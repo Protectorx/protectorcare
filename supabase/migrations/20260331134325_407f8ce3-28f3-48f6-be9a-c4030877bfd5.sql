@@ -1,0 +1,1 @@
+ALTER TABLE public.invoice_settings ADD COLUMN IF NOT EXISTS description_label text DEFAULT 'Services rendered';

@@ -1,0 +1,160 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { insertMutation } from "@/lib/migrate-mutation";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+import { Upload, Download, FileText } from "lucide-react";
+import { logAuditAction } from "@/lib/audit-log";
+
+export default function DocumentsTab() {
+  const { tenantId, user } = useAuth();
+  const qc = useQueryClient();
+  const [clientId, setClientId] = useState("");
+  const [docType, setDocType] = useState("general");
+
+  const { data: clients = [] } = useQuery({
+    queryKey: ["clients", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: docs = [] } = useQuery({
+    queryKey: ["client_documents", tenantId, clientId],
+    queryFn: async () => {
+      let q = supabase.from("client_documents").select("*").order("created_at", { ascending: false }).limit(50);
+      if (clientId) q = q.eq("client_id", clientId);
+      const { data, error } = await q;
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const upload = useMutation({
+    mutationFn: async (file: File) => {
+      if (!clientId) throw new Error("Select a client first");
+      const path = `client-docs/${tenantId}/${clientId}/${Date.now()}-${file.name}`;
+      const { error: uploadErr } = await supabase.storage.from("files").upload(path, file);
+      await insertMutation("client_documents", {
+        tenant_id: tenantId!, client_id: clientId, file_name: file.name,
+        file_path: path, file_size: file.size, mime_type: file.type,
+        document_type: docType, uploaded_by: user?.id, status: "uploaded",
+      }, { tenantId: tenantId!, userId: user?.id });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client_documents"] });
+      logAuditAction(tenantId, user?.id, "uploaded", "client_document", undefined, null, { client_id: clientId });
+      toast.success("Document uploaded");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const requestDoc = useMutation({
+    mutationFn: async () => {
+      if (!clientId) throw new Error("Select a client first");
+      await insertMutation("client_documents", {
+        tenant_id: tenantId!, client_id: clientId, file_name: "Pending Upload",
+        file_path: "", document_type: docType, status: "requested",
+        requested_by: user?.id,
+      }, { tenantId: tenantId!, userId: user?.id });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client_documents"] });
+      toast.success("Document requested");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const downloadDoc = async (path: string, name: string) => {
+    const { data, error } = await supabase.storage.from("files").download(path);
+    if (error) { toast.error("Download failed"); return; }
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) upload.mutate(file);
+    e.target.value = "";
+  };
+
+  const clientName = (id: string) => clients.find((c: any) => c.id === id)?.name || "Unknown";
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Select value={clientId} onValueChange={setClientId}>
+          <SelectTrigger className="w-[200px]"><SelectValue placeholder="Filter by client" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Clients</SelectItem>
+            {clients.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={docType} onValueChange={setDocType}>
+          <SelectTrigger className="w-[160px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="general">General</SelectItem>
+            <SelectItem value="contract">Contract</SelectItem>
+            <SelectItem value="id_document">ID Document</SelectItem>
+            <SelectItem value="report">Report</SelectItem>
+          </SelectContent>
+        </Select>
+        <label className="cursor-pointer">
+          <Button asChild variant="outline" disabled={!clientId || clientId === "all"}>
+            <span><Upload className="h-4 w-4 mr-1" />Upload</span>
+          </Button>
+          <input type="file" className="hidden" onChange={handleFileChange} disabled={!clientId || clientId === "all"} />
+        </label>
+        <Button variant="secondary" onClick={() => requestDoc.mutate()} disabled={!clientId || clientId === "all"}>
+          Request Document
+        </Button>
+      </div>
+
+      <Card><CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>File</TableHead>
+              <TableHead>Client</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Date</TableHead>
+              <TableHead className="w-[80px]">Action</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {docs.length === 0 ? (
+              <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">No documents yet</TableCell></TableRow>
+            ) : docs.map((d: any) => (
+              <TableRow key={d.id}>
+                <TableCell className="font-medium"><FileText className="h-4 w-4 inline mr-1" />{d.file_name}</TableCell>
+                <TableCell>{clientName(d.client_id)}</TableCell>
+                <TableCell><Badge variant="outline">{d.document_type}</Badge></TableCell>
+                <TableCell><Badge variant={d.status === "uploaded" ? "default" : "secondary"}>{d.status}</Badge></TableCell>
+                <TableCell className="text-sm text-muted-foreground">{new Date(d.created_at).toLocaleDateString()}</TableCell>
+                <TableCell>
+                  {d.file_path && d.status === "uploaded" && (
+                    <Button variant="ghost" size="icon" onClick={() => downloadDoc(d.file_path, d.file_name)}>
+                      <Download className="h-4 w-4" />
+                    </Button>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent></Card>
+    </div>
+  );
+}

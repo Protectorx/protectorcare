@@ -1,0 +1,533 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { generateSchadsPayrollRun, approvePayrollRun, processPayrollRun } from "@/lib/payroll-engine";
+import { insertMutation } from "@/lib/migrate-mutation";
+import { logAuditAction } from "@/lib/audit-log";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "sonner";
+import {
+  Plus, Landmark, Calculator, Loader2, Clock, DollarSign,
+  Shield, TrendingUp, CheckCircle, Lock, FileText, AlertTriangle,
+} from "lucide-react";
+import SchadsRatesManager from "@/components/client-management/SchadsRatesManager";
+import PayrollBankPayments from "@/components/payroll/PayrollBankPayments";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+const statusColors: Record<string, string> = {
+  draft: "bg-muted text-muted-foreground",
+  approved: "bg-primary/15 text-primary",
+  processed: "bg-info/15 text-info",
+  paid: "bg-success/15 text-success",
+};
+
+const superStatusColors: Record<string, string> = {
+  pending: "bg-warning/15 text-warning",
+  paid: "bg-success/15 text-success",
+  overdue: "bg-destructive/15 text-destructive",
+};
+
+export default function Payroll() {
+  const { tenantId, tenant, user } = useAuth();
+  const qc = useQueryClient();
+  const [genOpen, setGenOpen] = useState(false);
+  const [genPeriodStart, setGenPeriodStart] = useState("");
+  const [genPeriodEnd, setGenPeriodEnd] = useState("");
+  const [genRate, setGenRate] = useState(30);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+
+  // Fetch shift_pay records
+  const { data: shiftPayRecords = [] } = useQuery({
+    queryKey: ["shift_pay_records", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("shift_pay")
+        .select("*, employees(full_name, schads_level)")
+        .eq("tenant_id", tenantId!)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  // Fetch payroll runs
+  const { data: payrollRuns = [] } = useQuery({
+    queryKey: ["payroll_runs", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("payroll_runs")
+        .select("*")
+        .eq("tenant_id", tenantId!)
+        .order("created_at", { ascending: false });
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  // Fetch entries for selected run
+  const { data: runEntries = [] } = useQuery({
+    queryKey: ["payroll_entries", selectedRunId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("payroll_entries")
+        .select("*, employees(full_name, schads_level)")
+        .eq("payroll_run_id", selectedRunId!)
+        .order("gross_pay", { ascending: false });
+      return data || [];
+    },
+    enabled: !!selectedRunId,
+  });
+
+  // Super records
+  const { data: superRecords = [] } = useQuery({
+    queryKey: ["super_records", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("super_records")
+        .select("*, employees(full_name)")
+        .eq("tenant_id", tenantId!)
+        .order("created_at", { ascending: false })
+        .limit(200);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: employees = [] } = useQuery({
+    queryKey: ["payroll_employees", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("employees").select("id, full_name").eq("tenant_id", tenantId!).eq("is_active", true).is("deleted_at", null);
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  // Generate payroll run
+  const generateRun = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !user) throw new Error("Not authenticated");
+      return generateSchadsPayrollRun(tenantId, user.id, genPeriodStart, genPeriodEnd, {
+        defaultHourlyRate: genRate,
+      });
+    },
+    onSuccess: (result) => {
+      qc.invalidateQueries({ queryKey: ["payroll_runs"] });
+      qc.invalidateQueries({ queryKey: ["super_records"] });
+      setGenOpen(false);
+      setSelectedRunId(result.runId);
+      toast.success(`Payroll ${result.runNumber} created with ${result.entries.length} employees`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Approve payroll run
+  const approveMutation = useMutation({
+    mutationFn: async (runId: string) => {
+      if (!tenantId || !user) throw new Error("Not authenticated");
+      await approvePayrollRun(tenantId, user.id, runId);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["payroll_runs"] });
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      toast.success("Payroll approved — accounting entries created");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Process payroll run
+  const processMutation = useMutation({
+    mutationFn: async (runId: string) => {
+      if (!tenantId || !user) throw new Error("Not authenticated");
+      await processPayrollRun(tenantId, user.id, runId);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["payroll_runs"] });
+      toast.success("Payroll marked as paid");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Manual payslip (legacy)
+  const [form, setForm] = useState({ employee_id: "", period_start: "", period_end: "", gross_salary: "0", deductions: "0" });
+  const createManual = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !user) throw new Error("Not authenticated");
+      const gross = parseFloat(form.gross_salary);
+      const ded = parseFloat(form.deductions);
+      await insertMutation("payslips", {
+        employee_id: form.employee_id,
+        period_start: form.period_start,
+        period_end: form.period_end,
+        gross_salary: gross,
+        deductions: ded,
+        net_salary: gross - ded,
+        tenant_id: tenantId,
+      }, { tenantId, userId: user.id });
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["payslips"] }); setManualOpen(false); toast.success("Payslip created"); },
+  });
+
+  // Stats
+  const totalPayAmount = shiftPayRecords.reduce((s: number, r: any) => s + Number(r.pay_amount || 0), 0);
+  const totalBillable = shiftPayRecords.reduce((s: number, r: any) => s + Number(r.billable_amount || 0), 0);
+  const totalMargin = totalBillable - totalPayAmount;
+  const totalSuperPending = superRecords.filter((s: any) => s.status === "pending").reduce((acc: number, s: any) => acc + Number(s.super_amount || 0), 0);
+  const totalSuperOverdue = superRecords.filter((s: any) => {
+    if (s.status === "paid") return false;
+    return s.due_date && new Date(s.due_date) < new Date();
+  }).length;
+
+  const selectedRun = payrollRuns.find((r: any) => r.id === selectedRunId);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Payroll</h1>
+          <p className="text-muted-foreground">SCHADS Award-compliant pay management</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Dialog open={genOpen} onOpenChange={setGenOpen}>
+            <DialogTrigger asChild>
+              <Button variant="outline"><Calculator className="h-4 w-4 mr-2" />Generate Payroll Run</Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Clock className="h-5 w-5 text-primary" />
+                  Generate SCHADS Payroll from Attendance
+                </DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4">
+                <p className="text-sm text-muted-foreground">
+                  Calculates wages using SCHADS Award rates with penalties, loadings, and overtime.
+                  Super (11.5% SG) and tax (20% PAYG) are computed automatically.
+                </p>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>Period Start</Label>
+                    <Input type="date" value={genPeriodStart} onChange={(e) => setGenPeriodStart(e.target.value)} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Period End</Label>
+                    <Input type="date" value={genPeriodEnd} onChange={(e) => setGenPeriodEnd(e.target.value)} />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label>Fallback Hourly Rate ($)</Label>
+                  <Input type="number" min="0" step="0.01" value={genRate} onChange={(e) => setGenRate(Number(e.target.value))} className="w-32" />
+                  <p className="text-xs text-muted-foreground">Used when employee has no SCHADS level set</p>
+                </div>
+                <Button className="w-full" onClick={() => generateRun.mutate()} disabled={!genPeriodStart || !genPeriodEnd || generateRun.isPending}>
+                  {generateRun.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                  Generate Payroll Run
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={manualOpen} onOpenChange={setManualOpen}>
+            <DialogTrigger asChild><Button variant="outline" size="sm"><Plus className="h-4 w-4 mr-2" />Manual Payslip</Button></DialogTrigger>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Create Manual Payslip</DialogTitle></DialogHeader>
+              <div className="space-y-4">
+                <Select value={form.employee_id} onValueChange={(v) => setForm((f) => ({ ...f, employee_id: v }))}>
+                  <SelectTrigger><SelectValue placeholder="Select employee" /></SelectTrigger>
+                  <SelectContent>{employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
+                </Select>
+                <div className="grid grid-cols-2 gap-4">
+                  <div><Label>Period Start</Label><Input type="date" value={form.period_start} onChange={(e) => setForm((f) => ({ ...f, period_start: e.target.value }))} /></div>
+                  <div><Label>Period End</Label><Input type="date" value={form.period_end} onChange={(e) => setForm((f) => ({ ...f, period_end: e.target.value }))} /></div>
+                </div>
+                <Input type="number" placeholder="Gross salary" value={form.gross_salary} onChange={(e) => setForm((f) => ({ ...f, gross_salary: e.target.value }))} />
+                <Input type="number" placeholder="Deductions" value={form.deductions} onChange={(e) => setForm((f) => ({ ...f, deductions: e.target.value }))} />
+                <p className="text-sm text-muted-foreground">Net: ${(parseFloat(form.gross_salary) - parseFloat(form.deductions)).toFixed(2)}</p>
+                <Button onClick={() => createManual.mutate()} disabled={!form.employee_id || !form.period_start || !form.period_end} className="w-full">Create</Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        {[
+          { label: "Total Pay", value: `$${totalPayAmount.toFixed(2)}`, icon: DollarSign, color: "text-primary" },
+          { label: "Total Billable", value: `$${totalBillable.toFixed(2)}`, icon: TrendingUp, color: "text-success" },
+          { label: "Margin", value: `$${totalMargin.toFixed(2)}`, icon: TrendingUp, color: totalMargin >= 0 ? "text-success" : "text-destructive" },
+          { label: "Super Payable", value: `$${totalSuperPending.toFixed(2)}`, icon: Shield, color: "text-warning" },
+          { label: "Super Overdue", value: String(totalSuperOverdue), icon: AlertTriangle, color: totalSuperOverdue > 0 ? "text-destructive" : "text-muted-foreground" },
+        ].map((kpi) => (
+          <Card key={kpi.label}><CardContent className="p-4">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground mb-1"><kpi.icon className={`h-4 w-4 ${kpi.color}`} />{kpi.label}</div>
+            <p className={`text-xl font-bold ${kpi.color}`}>{kpi.value}</p>
+          </CardContent></Card>
+        ))}
+      </div>
+
+      <Tabs defaultValue="payroll-runs">
+        <TabsList>
+          <TabsTrigger value="payroll-runs">Payroll Runs</TabsTrigger>
+          <TabsTrigger value="shift-pay">Shift Pay (SCHADS)</TabsTrigger>
+          <TabsTrigger value="super">Superannuation</TabsTrigger>
+          <TabsTrigger value="bank-payments">Bank Payments</TabsTrigger>
+          <TabsTrigger value="schads-rates">SCHADS Rates</TabsTrigger>
+        </TabsList>
+
+        {/* Payroll Runs Tab */}
+        <TabsContent value="payroll-runs">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* Run List */}
+            <Card className="lg:col-span-1">
+              <CardHeader className="pb-2"><CardTitle className="text-base">Payroll Runs</CardTitle></CardHeader>
+              <CardContent className="p-0">
+                {payrollRuns.length === 0 ? (
+                  <p className="text-sm text-muted-foreground text-center py-8">No payroll runs yet</p>
+                ) : (
+                  <div className="divide-y">
+                    {payrollRuns.map((r: any) => (
+                      <div
+                        key={r.id}
+                        className={`p-3 cursor-pointer hover:bg-accent/50 transition-colors ${selectedRunId === r.id ? "bg-accent" : ""}`}
+                        onClick={() => setSelectedRunId(r.id)}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium text-sm">{r.run_number}</span>
+                          <Badge className={statusColors[r.status] || ""}>{r.status}</Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-1">{r.period_start} → {r.period_end}</p>
+                        <p className="text-xs mt-1">Gross: <span className="font-medium">${Number(r.total_gross).toFixed(2)}</span> · Net: <span className="font-medium">${Number(r.total_net).toFixed(2)}</span></p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Run Detail */}
+            <Card className="lg:col-span-2">
+              {selectedRun ? (
+                <>
+                  <CardHeader className="pb-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <CardTitle className="text-base flex items-center gap-2">
+                          {(selectedRun as any).run_number}
+                          <Badge className={statusColors[(selectedRun as any).status] || ""}>{(selectedRun as any).status}</Badge>
+                        </CardTitle>
+                        <CardDescription>{(selectedRun as any).period_start} → {(selectedRun as any).period_end}</CardDescription>
+                      </div>
+                      <div className="flex gap-2">
+                        {(selectedRun as any).status === "draft" && (
+                          <Button size="sm" onClick={() => approveMutation.mutate((selectedRun as any).id)} disabled={approveMutation.isPending}>
+                            {approveMutation.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <CheckCircle className="h-4 w-4 mr-1" />}
+                            Approve & Lock
+                          </Button>
+                        )}
+                        {(selectedRun as any).status === "approved" && (
+                          <Button size="sm" variant="outline" onClick={() => processMutation.mutate((selectedRun as any).id)} disabled={processMutation.isPending}>
+                            {processMutation.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Lock className="h-4 w-4 mr-1" />}
+                            Mark as Paid
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {/* Summary row */}
+                    <div className="grid grid-cols-4 gap-3 mt-3">
+                      {[
+                        { label: "Gross", value: `$${Number((selectedRun as any).total_gross).toFixed(2)}` },
+                        { label: "Tax (PAYG)", value: `$${Number((selectedRun as any).total_tax).toFixed(2)}` },
+                        { label: "Super (SG)", value: `$${Number((selectedRun as any).total_super).toFixed(2)}` },
+                        { label: "Net Pay", value: `$${Number((selectedRun as any).total_net).toFixed(2)}` },
+                      ].map((s) => (
+                        <div key={s.label} className="text-center p-2 rounded bg-muted/50">
+                          <p className="text-xs text-muted-foreground">{s.label}</p>
+                          <p className="font-semibold text-sm">{s.value}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Employee</TableHead>
+                          <TableHead>SCHADS</TableHead>
+                          <TableHead>Hours</TableHead>
+                          <TableHead>OT</TableHead>
+                          <TableHead className="text-right">Gross</TableHead>
+                          <TableHead className="text-right">Tax</TableHead>
+                          <TableHead className="text-right">Super</TableHead>
+                          <TableHead className="text-right">Net</TableHead>
+                          <TableHead></TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {runEntries.length === 0 ? (
+                           <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">No entries</TableCell></TableRow>
+                         ) : runEntries.map((e: any) => (
+                           <TableRow key={e.id}>
+                             <TableCell className="font-medium">{e.employees?.full_name || "—"}</TableCell>
+                             <TableCell>
+                               {(e.breakdown_json as any)?.schadsLevel ? <Badge variant="outline">L{(e.breakdown_json as any).schadsLevel}</Badge> : <span className="text-xs text-muted-foreground">Flat</span>}
+                             </TableCell>
+                             <TableCell>{Number(e.total_hours).toFixed(1)}h</TableCell>
+                             <TableCell>{Number(e.overtime_hours) > 0 ? `${Number(e.overtime_hours).toFixed(1)}h` : "—"}</TableCell>
+                             <TableCell className="text-right font-semibold">${Number(e.gross_pay).toFixed(2)}</TableCell>
+                             <TableCell className="text-right text-muted-foreground">${Number(e.tax_amount).toFixed(2)}</TableCell>
+                             <TableCell className="text-right text-muted-foreground">${Number(e.super_amount).toFixed(2)}</TableCell>
+                             <TableCell className="text-right font-semibold">${Number(e.net_pay).toFixed(2)}</TableCell>
+                             <TableCell>
+                               <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={async () => {
+                                 try {
+                                   const { data, error } = await supabase.functions.invoke("generate-payslip", { body: { payroll_entry_id: e.id } });
+                                   const win = window.open("", "_blank");
+                                   if (win) { win.document.write(data.html); win.document.close(); win.print(); }
+                                 } catch (err: any) { toast.error(err.message || "Failed to generate payslip"); }
+                               }}>
+                                 <FileText className="h-3 w-3 mr-1" />Payslip
+                               </Button>
+                             </TableCell>
+                           </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </>
+              ) : (
+                <CardContent className="py-16 text-center text-muted-foreground">
+                  <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
+                  <p>Select a payroll run to view details</p>
+                </CardContent>
+              )}
+            </Card>
+          </div>
+        </TabsContent>
+
+        {/* Shift Pay Tab */}
+        <TabsContent value="shift-pay">
+          <Card>
+            <CardHeader>
+              <CardTitle>Shift Pay Records</CardTitle>
+              <CardDescription>Auto-generated from completed shifts using SCHADS Award rates</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Employee</TableHead>
+                    <TableHead>SCHADS</TableHead>
+                    <TableHead>Hours</TableHead>
+                    <TableHead>Rate</TableHead>
+                    <TableHead>Penalty</TableHead>
+                    <TableHead>Loading</TableHead>
+                    <TableHead>OT</TableHead>
+                    <TableHead className="text-right">Pay</TableHead>
+                    <TableHead className="text-right">Billable</TableHead>
+                    <TableHead className="text-right">Margin</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {shiftPayRecords.length === 0 ? (
+                    <TableRow><TableCell colSpan={10} className="text-center py-8 text-muted-foreground">No shift pay records yet</TableCell></TableRow>
+                  ) : shiftPayRecords.map((r: any) => {
+                    const margin = Number(r.billable_amount || 0) - Number(r.pay_amount || 0);
+                    return (
+                      <TableRow key={r.id}>
+                        <TableCell className="font-medium">{r.employees?.full_name || "—"}</TableCell>
+                        <TableCell>{r.schads_level ? <Badge variant="outline">L{r.schads_level}</Badge> : <span className="text-muted-foreground text-xs">—</span>}</TableCell>
+                        <TableCell>{Number(r.hours_worked).toFixed(1)}h</TableCell>
+                        <TableCell>${Number(r.hourly_rate).toFixed(2)}</TableCell>
+                        <TableCell>{r.penalty_type && r.penalty_type !== "weekday" ? <Badge variant="secondary" className="text-xs">{r.penalty_type} ×{Number(r.penalty_multiplier).toFixed(2)}</Badge> : "—"}</TableCell>
+                        <TableCell>{Number(r.loading_amount) > 0 ? `+$${Number(r.loading_amount).toFixed(2)}` : "—"}</TableCell>
+                        <TableCell>{Number(r.overtime_hours) > 0 ? <span>{Number(r.overtime_hours).toFixed(1)}h (+${Number(r.overtime_amount).toFixed(2)})</span> : "—"}</TableCell>
+                        <TableCell className="text-right font-semibold">${Number(r.pay_amount).toFixed(2)}</TableCell>
+                        <TableCell className="text-right">${Number(r.billable_amount).toFixed(2)}</TableCell>
+                        <TableCell className={`text-right font-medium ${margin >= 0 ? "text-success" : "text-destructive"}`}>${margin.toFixed(2)}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Super Tab */}
+        <TabsContent value="super">
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Superannuation (SG 11.5%)</CardTitle>
+                  <CardDescription>Super Guarantee tracking per employee per pay run</CardDescription>
+                </div>
+                <div className="flex gap-3">
+                  <div className="text-right">
+                    <p className="text-xs text-muted-foreground">Pending</p>
+                    <p className="font-bold text-warning">${totalSuperPending.toFixed(2)}</p>
+                  </div>
+                  {totalSuperOverdue > 0 && (
+                    <div className="text-right">
+                      <p className="text-xs text-muted-foreground">Overdue</p>
+                      <p className="font-bold text-destructive">{totalSuperOverdue} records</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Employee</TableHead>
+                    <TableHead>Fund</TableHead>
+                    <TableHead>ABN</TableHead>
+                    <TableHead>Member #</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                    <TableHead>Due Date</TableHead>
+                    <TableHead>Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {superRecords.length === 0 ? (
+                    <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No super records yet. Generate a payroll run to create super entries.</TableCell></TableRow>
+                  ) : superRecords.map((s: any) => {
+                    const isOverdue = s.status !== "paid" && s.due_date && new Date(s.due_date) < new Date();
+                    const displayStatus = isOverdue ? "overdue" : s.status;
+                    return (
+                      <TableRow key={s.id}>
+                        <TableCell className="font-medium">{s.employees?.full_name || "—"}</TableCell>
+                        <TableCell>{s.fund_name}</TableCell>
+                        <TableCell className="text-muted-foreground text-xs">{s.fund_abn || "—"}</TableCell>
+                        <TableCell className="text-muted-foreground text-xs">{s.member_number || "—"}</TableCell>
+                        <TableCell className="text-right font-semibold">${Number(s.super_amount).toFixed(2)}</TableCell>
+                        <TableCell>{s.due_date || "—"}</TableCell>
+                        <TableCell><Badge className={superStatusColors[displayStatus] || ""}>{displayStatus}</Badge></TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="bank-payments">
+          <PayrollBankPayments />
+        </TabsContent>
+
+        <TabsContent value="schads-rates">
+          <SchadsRatesManager />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

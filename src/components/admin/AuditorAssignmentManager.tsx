@@ -1,0 +1,236 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { toast } from "sonner";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Plus, Trash2, ShieldCheck, Loader2 } from "lucide-react";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+export function AuditorAssignmentManager() {
+  const { tenant, user } = useAuth();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [selectedUser, setSelectedUser] = useState("");
+  const [expiresAt, setExpiresAt] = useState("");
+
+  // Get all assignments for this tenant
+  const { data: assignments = [], isLoading } = useQuery({
+    queryKey: ["auditor_assignments", tenant?.id],
+    queryFn: async () => {
+      const { data } = await dbUntyped
+        .from("auditor_assignments")
+        .select("*, profiles:auditor_user_id(full_name, avatar_url)")
+        .eq("tenant_id", tenant!.id)
+        .order("created_at", { ascending: false });
+      return data || [];
+    },
+    enabled: !!tenant?.id,
+  });
+
+  // Get users within THIS tenant only — prevents cross-tenant leakage
+  const { data: availableUsers = [] } = useQuery({
+    queryKey: ["available_auditors", tenant?.id],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("profiles")
+        .select("id, full_name")
+        .eq("tenant_id", tenant!.id)
+        .order("full_name");
+      return data || [];
+    },
+    enabled: !!tenant?.id,
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedUser || !tenant?.id || !user?.id) throw new Error("Missing required fields");
+      // Verify user belongs to same tenant
+      const userInTenant = availableUsers.some((u: any) => u.id === selectedUser);
+      if (!userInTenant) throw new Error("Selected user does not belong to this tenant");
+      const { error } = await dbUntyped
+        .from("auditor_assignments")
+        .insert({
+          auditor_user_id: selectedUser,
+          tenant_id: tenant.id,
+          assigned_by: user.id,
+          status: "active",
+          expires_at: expiresAt || null,
+        });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
+      toast.success("Auditor assigned successfully");
+      setOpen(false);
+      setSelectedUser("");
+      setExpiresAt("");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await dbUntyped
+        .from("auditor_assignments")
+        .update({ status: "revoked" })
+        .eq("id", id);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
+      toast.success("Assignment revoked");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const statusColors: Record<string, string> = {
+    active: "bg-success/10 text-success border-success/20",
+    completed: "bg-info/10 text-info border-info/20",
+    revoked: "bg-destructive/10 text-destructive border-destructive/20",
+    expired: "bg-muted text-muted-foreground",
+  };
+
+  // Mark expired assignments
+  const now = new Date();
+  const enrichedAssignments = assignments.map((a: any) => {
+    if (a.status === "active" && a.expires_at && new Date(a.expires_at) < now) {
+      return { ...a, status: "expired" };
+    }
+    return a;
+  });
+
+  const activeAssignments = enrichedAssignments.filter((a: any) => a.status === "active");
+  const pastAssignments = enrichedAssignments.filter((a: any) => a.status !== "active");
+
+  // Filter out users already assigned as active auditors
+  const activeAuditorIds = new Set(activeAssignments.map((a: any) => a.auditor_user_id));
+  const filteredUsers = availableUsers.filter((u: any) => !activeAuditorIds.has(u.id));
+
+  const renderTable = (items: any[]) => (
+    items.length === 0 ? (
+      <p className="text-center text-sm text-muted-foreground py-8">No assignments found.</p>
+    ) : (
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Auditor</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Assigned</TableHead>
+            <TableHead>Expires</TableHead>
+            <TableHead>Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {items.map((a: any) => (
+            <TableRow key={a.id}>
+              <TableCell className="font-medium">
+                {a.profiles?.full_name || a.auditor_user_id.slice(0, 8)}
+              </TableCell>
+              <TableCell>
+                <Badge variant="outline" className={statusColors[a.status] || ""}>
+                  {a.status}
+                </Badge>
+              </TableCell>
+              <TableCell className="text-sm text-muted-foreground">
+                {new Date(a.assigned_at || a.created_at).toLocaleDateString("en-AU")}
+              </TableCell>
+              <TableCell className="text-sm text-muted-foreground">
+                {a.expires_at ? new Date(a.expires_at).toLocaleDateString("en-AU") : "—"}
+              </TableCell>
+              <TableCell>
+                {a.status === "active" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive hover:text-destructive"
+                    onClick={() => revokeMutation.mutate(a.id)}
+                    disabled={revokeMutation.isPending}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 mr-1" /> Revoke
+                  </Button>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    )
+  );
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between">
+          <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4" /> Auditor Assignments
+          </CardTitle>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild>
+              <Button size="sm" className="gap-1.5">
+                <Plus className="h-3.5 w-3.5" /> Assign Auditor
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Assign External Auditor</DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 pt-2">
+                <div className="space-y-2">
+                  <Label>Select User</Label>
+                  <Select value={selectedUser} onValueChange={setSelectedUser}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Choose a user..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {filteredUsers.map((u: any) => (
+                        <SelectItem key={u.id} value={u.id}>{u.full_name || u.id.slice(0, 8)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Expires At (optional)</Label>
+                  <Input
+                    type="datetime-local"
+                    value={expiresAt}
+                    onChange={(e) => setExpiresAt(e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">Leave blank for no expiry. Access auto-revokes on audit completion.</p>
+                </div>
+                <Button
+                  className="w-full"
+                  onClick={() => createMutation.mutate()}
+                  disabled={!selectedUser || createMutation.isPending}
+                >
+                  {createMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                  Assign Auditor
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {isLoading ? (
+          <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+        ) : (
+          <Tabs defaultValue="active">
+            <TabsList>
+              <TabsTrigger value="active">Active ({activeAssignments.length})</TabsTrigger>
+              <TabsTrigger value="past">Completed / Expired ({pastAssignments.length})</TabsTrigger>
+            </TabsList>
+            <TabsContent value="active">{renderTable(activeAssignments)}</TabsContent>
+            <TabsContent value="past">{renderTable(pastAssignments)}</TabsContent>
+          </Tabs>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

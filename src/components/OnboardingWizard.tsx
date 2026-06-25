@@ -1,0 +1,254 @@
+import { useEffect, useState } from "react";
+import { Building2, ArrowRight, Loader2, Check, Sparkles, ShieldCheck, Heart, Baby } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { toast } from "sonner";
+import { GuidedOnboardingWizard } from "@/components/onboarding/GuidedOnboardingWizard";
+
+type Capability = "care.ndis" | "care.aged_care" | "care.childcare";
+const CAPABILITY_OPTIONS: { id: Capability; title: string; desc: string; icon: typeof ShieldCheck }[] = [
+  { id: "care.ndis", title: "NDIS", desc: "Plan-managed and self-managed NDIS supports.", icon: ShieldCheck },
+  { id: "care.aged_care", title: "Aged Care", desc: "Home Care Packages and aged-care services.", icon: Heart },
+  { id: "care.childcare", title: "Childcare (Early Learning)", desc: "Centres, kiosk attendance, CCS subsidy.", icon: Baby },
+];
+
+interface OnboardingWizardProps {
+  onComplete: () => void;
+}
+
+/**
+ * Entry point: if tenant already exists, show the guided 7-step wizard.
+ * Otherwise show the original 3-step workspace creation flow, which
+ * will reload and then show the guided wizard on next mount.
+ */
+export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
+  const { user, tenant } = useAuth();
+
+  // If tenant exists, show guided onboarding
+  if (tenant) {
+    return <GuidedOnboardingWizard onComplete={onComplete} />;
+  }
+
+  return <InitialSetupWizard onComplete={onComplete} />;
+}
+
+function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
+  const { user } = useAuth();
+  const isDemo = typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("demo") === "1";
+
+  const [step, setStep] = useState(0);
+  const [companyName, setCompanyName] = useState(
+    () => user?.user_metadata?.company_name || ""
+  );
+  const [fullName, setFullName] = useState(
+    () => user?.user_metadata?.full_name || ""
+  );
+  const [loading, setLoading] = useState(false);
+  const [selectedCaps, setSelectedCaps] = useState<Capability[]>(["care.ndis", "care.aged_care"]);
+
+  const steps = [
+    { title: isDemo ? "Welcome to your ProtectorCare demo" : "Welcome to ProtectorCare",
+      description: isDemo
+        ? "We'll set up a workspace pre-filled with realistic sample data so you can explore everything immediately."
+        : "Let's set up your workspace in a few steps." },
+    { title: "Your Company", description: "What's your company or organization name?" },
+    { title: "Your Name", description: "How should we address you?" },
+    { title: "Which services do you provide?", description: "Pick one or more. You can change this later in Settings → Care Services." },
+  ];
+
+  const toggleCap = (cap: Capability) => {
+    setSelectedCaps((prev) =>
+      prev.includes(cap) ? prev.filter((c) => c !== cap) : [...prev, cap]
+    );
+  };
+
+  // Auto-advance demo flow if metadata already has the values
+  useEffect(() => {
+    if (isDemo && companyName.length >= 2 && fullName.length >= 2 && step === 0) {
+      // give the welcome screen one render, then jump to finish
+    }
+  }, [isDemo, companyName, fullName, step]);
+
+  const handleFinish = async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("atomic-onboard", {
+        body: {
+          company_name: companyName,
+          full_name: fullName,
+          seed_demo_data: isDemo,
+          selected_capabilities: selectedCaps,
+        },
+      });
+
+      if (error) {
+        const msg = error.message ?? "";
+        if (msg.toLowerCase().includes("already") || msg.toLowerCase().includes("exists")) {
+          toast.info("Looks like your workspace is already set up. Reloading…");
+          setTimeout(() => window.location.reload(), 600);
+          return;
+        }
+        toast.error(msg || "Setup issue. Please try again or email hello@protectorcare.com.au.");
+        return;
+      }
+
+      if (data?.error) {
+        if (data.tenant_id) {
+          toast.info("Workspace already exists. Reloading…");
+          setTimeout(() => window.location.reload(), 600);
+        } else {
+          toast.error(data.error);
+        }
+        return;
+      }
+
+      // Persist the plan picked on /pricing (if any) onto the new tenant's subscription.
+      try {
+        const planCode = window.sessionStorage.getItem("protectorcare:selected_plan");
+        const tenantId = data?.tenant_id;
+        if (planCode && tenantId) {
+          await supabase
+            .from("subscriptions")
+            .update({ plan_code: planCode })
+            .eq("tenant_id", tenantId);
+          window.sessionStorage.removeItem("protectorcare:selected_plan");
+        }
+      } catch {
+        // Non-fatal — user can change plan later from /settings/subscription.
+      }
+
+      toast.success(isDemo ? "Demo workspace ready! Loading sample data…" : "Workspace created! Reloading…");
+      setTimeout(() => window.location.reload(), 1000);
+    } catch (err) {
+      toast.error("Something went wrong");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background p-4">
+      <Card className="w-full max-w-md">
+        <CardContent className="pt-8 pb-6 px-8">
+          <div className="flex items-center justify-center mb-6">
+            <div className="h-12 w-12 rounded-xl bg-primary flex items-center justify-center">
+              <Building2 className="h-6 w-6 text-primary-foreground" />
+            </div>
+          </div>
+
+          <div className="text-center mb-6">
+            <h2 className="text-xl font-bold">{steps[step].title}</h2>
+            <p className="text-sm text-muted-foreground mt-1">{steps[step].description}</p>
+          </div>
+
+          {/* Progress dots */}
+          <div className="flex items-center justify-center gap-2 mb-6">
+            {steps.map((_, i) => (
+              <div key={i} className={`h-2 rounded-full transition-all ${i === step ? "w-6 bg-primary" : i < step ? "w-2 bg-primary" : "w-2 bg-muted"}`} />
+            ))}
+          </div>
+
+          {step === 0 && (
+            <div className="space-y-4">
+              {isDemo && (
+                <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+                  <Sparkles className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+                  <p className="text-xs text-muted-foreground">
+                    Your workspace will be pre-loaded with sample clients, shifts, invoices, employees and more — so you can explore every module instantly.
+                  </p>
+                </div>
+              )}
+              <p className="text-sm text-muted-foreground text-center">
+                ProtectorCare is a compliance-first care operations platform. You'll set up your workspace, invite your team, and start managing your clients.
+              </p>
+              <Button className="w-full" onClick={() => setStep(1)}>
+                Get Started <ArrowRight className="h-4 w-4 ml-2" />
+              </Button>
+            </div>
+          )}
+
+          {step === 1 && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>Company Name</Label>
+                <Input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Acme Corporation" autoFocus />
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={() => setStep(0)}>Back</Button>
+                <Button className="flex-1" onClick={() => setStep(2)} disabled={companyName.length < 2}>
+                  Continue <ArrowRight className="h-4 w-4 ml-2" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>Your Full Name</Label>
+                <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="John Doe" autoFocus />
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={() => setStep(1)}>Back</Button>
+                <Button className="flex-1" onClick={() => setStep(3)} disabled={fullName.length < 2}>
+                  Continue <ArrowRight className="h-4 w-4 ml-2" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                {CAPABILITY_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  const checked = selectedCaps.includes(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => toggleCap(opt.id)}
+                      className={`w-full text-left flex items-start gap-3 rounded-lg border p-3 transition-colors ${
+                        checked
+                          ? "border-primary bg-primary/5"
+                          : "border-border hover:bg-muted/40"
+                      }`}
+                    >
+                      <Checkbox checked={checked} className="mt-0.5" tabIndex={-1} />
+                      <Icon className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium">{opt.title}</div>
+                        <div className="text-xs text-muted-foreground">{opt.desc}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              {selectedCaps.length === 0 && (
+                <p className="text-xs text-destructive">Pick at least one care segment.</p>
+              )}
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={() => setStep(2)}>Back</Button>
+                <Button
+                  className="flex-1"
+                  onClick={handleFinish}
+                  disabled={loading || selectedCaps.length === 0}
+                >
+                  {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Check className="h-4 w-4 mr-2" />}
+                  Create Workspace
+                </Button>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

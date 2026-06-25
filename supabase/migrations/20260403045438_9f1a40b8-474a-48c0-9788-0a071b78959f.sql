@@ -1,0 +1,1 @@
+ALTER TABLE public.ndis_price_guide ADD CONSTRAINT ndis_price_guide_tenant_item_unique UNIQUE (tenant_id, support_item_number);

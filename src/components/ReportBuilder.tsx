@@ -1,0 +1,365 @@
+import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FileDown, Play, Plus, X, BarChart3 } from "lucide-react";
+import { toast } from "sonner";
+
+interface DataSourceConfig {
+  label: string;
+  table: string;
+  columns: { key: string; label: string; type: "text" | "number" | "date" }[];
+}
+
+const DATA_SOURCES: DataSourceConfig[] = [
+  {
+    label: "Invoices",
+    table: "invoices",
+    columns: [
+      { key: "invoice_number", label: "Invoice #", type: "text" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "subtotal", label: "Subtotal", type: "number" },
+      { key: "tax_amount", label: "Tax", type: "number" },
+      { key: "total", label: "Total", type: "number" },
+      { key: "issued_date", label: "Issue Date", type: "date" },
+      { key: "due_date", label: "Due Date", type: "date" },
+      { key: "invoice_type", label: "Type", type: "text" },
+      { key: "created_at", label: "Created", type: "date" },
+    ],
+  },
+  {
+    label: "Deals",
+    table: "crm_deals",
+    columns: [
+      { key: "title", label: "Title", type: "text" },
+      { key: "stage", label: "Stage", type: "text" },
+      { key: "value", label: "Value", type: "number" },
+      { key: "probability", label: "Probability", type: "number" },
+      { key: "created_at", label: "Created", type: "date" },
+    ],
+  },
+  {
+    label: "Sales Orders",
+    table: "sales_orders",
+    columns: [
+      { key: "order_number", label: "Order #", type: "text" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "total", label: "Total", type: "number" },
+      { key: "order_date", label: "Order Date", type: "date" },
+      { key: "created_at", label: "Created", type: "date" },
+    ],
+  },
+  {
+    label: "Employees",
+    table: "employees",
+    columns: [
+      { key: "full_name", label: "Name", type: "text" },
+      { key: "department", label: "Department", type: "text" },
+      { key: "position", label: "Position", type: "text" },
+      { key: "salary", label: "Salary", type: "number" },
+      { key: "hire_date", label: "Hire Date", type: "date" },
+      { key: "is_active", label: "Active", type: "text" },
+    ],
+  },
+  {
+    label: "Products",
+    table: "products",
+    columns: [
+      { key: "name", label: "Name", type: "text" },
+      { key: "sku", label: "SKU", type: "text" },
+      { key: "category", label: "Category", type: "text" },
+      { key: "price", label: "Price", type: "number" },
+      { key: "stock_qty", label: "Stock Qty", type: "number" },
+      { key: "created_at", label: "Created", type: "date" },
+    ],
+  },
+  {
+    label: "Expenses",
+    table: "expenses",
+    columns: [
+      { key: "description", label: "Description", type: "text" },
+      { key: "category", label: "Category", type: "text" },
+      { key: "amount", label: "Amount", type: "number" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "expense_date", label: "Date", type: "date" },
+    ],
+  },
+  {
+    label: "Leads",
+    table: "leads",
+    columns: [
+      { key: "name", label: "Name", type: "text" },
+      { key: "email", label: "Email", type: "text" },
+      { key: "company", label: "Company", type: "text" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "source", label: "Source", type: "text" },
+      { key: "created_at", label: "Created", type: "date" },
+    ],
+  },
+  {
+    label: "Helpdesk Tickets",
+    table: "tickets",
+    columns: [
+      { key: "ticket_number", label: "Ticket #", type: "text" },
+      { key: "subject", label: "Subject", type: "text" },
+      { key: "status", label: "Status", type: "text" },
+      { key: "priority", label: "Priority", type: "text" },
+      { key: "created_at", label: "Created", type: "date" },
+    ],
+  },
+];
+
+type AggType = "none" | "count" | "sum" | "avg";
+interface FilterDef { column: string; operator: string; value: string }
+
+export function ReportBuilder() {
+  const { tenant } = useAuth();
+  const tenantId = tenant?.id;
+
+  const [sourceIdx, setSourceIdx] = useState(0);
+  const [selectedCols, setSelectedCols] = useState<string[]>([]);
+  const [groupBy, setGroupBy] = useState<string>("");
+  const [aggType, setAggType] = useState<AggType>("none");
+  const [aggColumn, setAggColumn] = useState<string>("");
+  const [filters, setFilters] = useState<FilterDef[]>([]);
+  const [executed, setExecuted] = useState(false);
+
+  const source = DATA_SOURCES[sourceIdx];
+
+  const toggleColumn = (key: string) => {
+    setSelectedCols((prev) => prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]);
+  };
+
+  const addFilter = () => {
+    setFilters((prev) => [...prev, { column: source.columns[0].key, operator: "eq", value: "" }]);
+  };
+
+  const removeFilter = (i: number) => {
+    setFilters((prev) => prev.filter((_, idx) => idx !== i));
+  };
+
+  const cols = selectedCols.length > 0 ? selectedCols : source.columns.map((c) => c.key);
+
+  const { data: reportData = [], isLoading, refetch } = useQuery({
+    queryKey: ["report_builder", source.table, tenantId, cols, filters, groupBy, aggType, aggColumn],
+    queryFn: async () => {
+      if (!tenantId) return [];
+      let query = supabase.from(source.table as any).select(cols.join(",")).eq("tenant_id", tenantId).limit(100);
+
+      // Apply filters
+      for (const f of filters) {
+        if (!f.value) continue;
+        if (f.operator === "eq") query = query.eq(f.column, f.value);
+        else if (f.operator === "neq") query = query.neq(f.column, f.value);
+        else if (f.operator === "gt") query = query.gt(f.column, f.value);
+        else if (f.operator === "lt") query = query.lt(f.column, f.value);
+        else if (f.operator === "ilike") query = query.ilike(f.column, `%${f.value}%`);
+      }
+
+      // Soft-delete filter for applicable tables
+      const softDeleteTables = ["invoices", "crm_deals", "employees", "products", "leads"];
+      if (softDeleteTables.includes(source.table)) {
+        query = query.is("deleted_at", null);
+      }
+
+      const { data, error } = await query;
+      return data || [];
+    },
+    enabled: !!tenantId && executed,
+  });
+
+  // Client-side aggregation
+  const aggregatedData = useMemo(() => {
+    if (!groupBy || aggType === "none" || !aggColumn || reportData.length === 0) return null;
+
+    const groups: Record<string, number[]> = {};
+    reportData.forEach((row: any) => {
+      const key = String(row[groupBy] ?? "Unknown");
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(Number(row[aggColumn]) || 0);
+    });
+
+    return Object.entries(groups).map(([group, values]) => {
+      let result: number;
+      if (aggType === "count") result = values.length;
+      else if (aggType === "sum") result = values.reduce((a, b) => a + b, 0);
+      else result = values.reduce((a, b) => a + b, 0) / values.length;
+      return { group, [aggType]: Math.round(result * 100) / 100 };
+    });
+  }, [reportData, groupBy, aggType, aggColumn]);
+
+  const exportCSV = () => {
+    const data = aggregatedData || reportData;
+    if (!data.length) return;
+    const headers = Object.keys(data[0]);
+    const csv = [headers.join(","), ...data.map((row: any) => headers.map((h) => `"${row[h] ?? ""}"`).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `report-${source.table}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("Report exported as CSV");
+  };
+
+  const numericCols = source.columns.filter((c) => c.type === "number");
+  const displayData = aggregatedData || reportData;
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2"><BarChart3 className="h-4 w-4" /> Report Builder</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {/* Data Source */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Data Source</Label>
+              <Select value={String(sourceIdx)} onValueChange={(v) => { setSourceIdx(Number(v)); setSelectedCols([]); setFilters([]); setGroupBy(""); setExecuted(false); }}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {DATA_SOURCES.map((ds, i) => <SelectItem key={i} value={String(i)}>{ds.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Group By</Label>
+              <Select value={groupBy} onValueChange={setGroupBy}>
+                <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">None</SelectItem>
+                  {source.columns.filter((c) => c.type === "text").map((c) => <SelectItem key={c.key} value={c.key}>{c.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Aggregate</Label>
+                <Select value={aggType} onValueChange={(v) => setAggType(v as AggType)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None</SelectItem>
+                    <SelectItem value="count">Count</SelectItem>
+                    <SelectItem value="sum">Sum</SelectItem>
+                    <SelectItem value="avg">Average</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {aggType !== "none" && aggType !== "count" && (
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Column</Label>
+                  <Select value={aggColumn} onValueChange={setAggColumn}>
+                    <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                    <SelectContent>
+                      {numericCols.map((c) => <SelectItem key={c.key} value={c.key}>{c.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Column Selection */}
+          <div className="space-y-1.5">
+            <Label className="text-xs">Columns ({selectedCols.length === 0 ? "all" : selectedCols.length})</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {source.columns.map((c) => (
+                <Badge
+                  key={c.key}
+                  variant={selectedCols.includes(c.key) ? "default" : "outline"}
+                  className="cursor-pointer text-xs"
+                  onClick={() => toggleColumn(c.key)}
+                >
+                  {c.label}
+                </Badge>
+              ))}
+            </div>
+          </div>
+
+          {/* Filters */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs">Filters</Label>
+              <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={addFilter}><Plus className="h-3 w-3 mr-1" /> Filter</Button>
+            </div>
+            {filters.map((f, i) => (
+              <div key={i} className="flex gap-2 items-center">
+                <Select value={f.column} onValueChange={(v) => setFilters((prev) => prev.map((x, j) => j === i ? { ...x, column: v } : x))}>
+                  <SelectTrigger className="w-36 h-8"><SelectValue /></SelectTrigger>
+                  <SelectContent>{source.columns.map((c) => <SelectItem key={c.key} value={c.key}>{c.label}</SelectItem>)}</SelectContent>
+                </Select>
+                <Select value={f.operator} onValueChange={(v) => setFilters((prev) => prev.map((x, j) => j === i ? { ...x, operator: v } : x))}>
+                  <SelectTrigger className="w-24 h-8"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="eq">Equals</SelectItem>
+                    <SelectItem value="neq">Not Equal</SelectItem>
+                    <SelectItem value="gt">Greater</SelectItem>
+                    <SelectItem value="lt">Less</SelectItem>
+                    <SelectItem value="ilike">Contains</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Input className="h-8 flex-1" value={f.value} onChange={(e) => setFilters((prev) => prev.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} placeholder="Value" />
+                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => removeFilter(i)}><X className="h-3.5 w-3.5" /></Button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex gap-2">
+            <Button onClick={() => { setExecuted(true); setTimeout(() => refetch(), 100); }}><Play className="h-4 w-4 mr-1" /> Run Report</Button>
+            {displayData.length > 0 && (
+              <Button variant="outline" onClick={exportCSV}><FileDown className="h-4 w-4 mr-1" /> Export CSV</Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Results */}
+      {executed && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">
+              Results — {displayData.length} {aggregatedData ? "groups" : "rows"}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {isLoading ? (
+              <div className="flex justify-center py-8 text-muted-foreground">Loading...</div>
+            ) : displayData.length === 0 ? (
+              <div className="text-center py-8 text-muted-foreground text-sm">No results found. Adjust filters and try again.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      {Object.keys(displayData[0]).map((key) => (
+                        <TableHead key={key} className="text-xs">{key}</TableHead>
+                      ))}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {displayData.slice(0, 100).map((row: any, i: number) => (
+                      <TableRow key={i}>
+                        {Object.values(row).map((val: any, j: number) => (
+                          <TableCell key={j} className="text-sm">{val != null ? String(val) : "—"}</TableCell>
+                        ))}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

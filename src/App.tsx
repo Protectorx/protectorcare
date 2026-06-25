@@ -1,0 +1,312 @@
+import { lazy, Suspense } from "react";
+import { Toaster } from "@/components/ui/toaster";
+import { Toaster as Sonner } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { useEffect } from "react";
+import { HelmetProvider } from "react-helmet-async";
+import { AuthProvider } from "@/contexts/AuthContext";
+import { WorkerSessionProvider } from "@/contexts/WorkerSessionContext";
+import { MobileLayout } from "@/components/mobile/MobileLayout";
+import { I18nProvider } from "@/lib/i18n";
+import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { AppLayout } from "@/components/AppLayout";
+import { Loader2 } from "lucide-react";
+
+// Eagerly loaded (critical path — small, no code splitting needed)
+import Landing from "./pages/Landing";
+import Login from "./pages/Login";
+import Signup from "./pages/Signup";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
+import PrivacyPolicy from "./pages/PrivacyPolicy";
+import TermsOfService from "./pages/TermsOfService";
+import Unsubscribe from "./pages/Unsubscribe";
+import ComplianceDocs from "./pages/ComplianceDocs";
+import ComplianceDocsSuccess from "./pages/ComplianceDocsSuccess";
+import NotFound from "./pages/NotFound";
+import Pricing from "./pages/Pricing";
+import SetupWelcome from "./pages/mobile/SetupWelcome";
+import SetupPin from "./pages/mobile/SetupPin";
+import MobileLogin from "./pages/mobile/Login";
+const MobileToday = lazy(() => import("./pages/mobile/Today"));
+const MobileProfile = lazy(() => import("./pages/mobile/Profile"));
+const MobileQualifications = lazy(() => import("./pages/mobile/MyQualifications"));
+
+// ── Core ──
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Settings = lazy(() => import("./pages/Settings"));
+const CareServices = lazy(() => import("./pages/CareServices"));
+const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications"));
+const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
+const IntegrationStatus = lazy(() => import("./pages/IntegrationStatus"));
+const AppStore = lazy(() => import("./pages/AppStore"));
+const Admin = lazy(() => import("./pages/Admin"));
+const Monitoring = lazy(() => import("./pages/Monitoring"));
+const Enterprise = lazy(() => import("./pages/Enterprise"));
+const ApiKeys = lazy(() => import("./pages/ApiKeys"));
+const Webhooks = lazy(() => import("./pages/Webhooks"));
+const Reporting = lazy(() => import("./pages/Reporting"));
+const Workflows = lazy(() => import("./pages/Workflows"));
+const DataMigration = lazy(() => import("./pages/DataMigration"));
+const Install = lazy(() => import("./pages/Install"));
+
+// ── Care Operations ──
+const ClientManagement = lazy(() => import("./pages/ClientManagement"));
+const WorkerPortal = lazy(() => import("./pages/WorkerPortal"));
+const ManagerDashboard = lazy(() => import("./pages/ManagerDashboard"));
+const FamilyPortal = lazy(() => import("./pages/FamilyPortal"));
+const AuditorPortal = lazy(() => import("./pages/AuditorPortal"));
+const Planning = lazy(() => import("./pages/Planning"));
+const FieldService = lazy(() => import("./pages/FieldService"));
+const OnboardingApprovals = lazy(() => import("./pages/OnboardingApprovals"));
+const RegulatoryNotifications = lazy(() => import("./pages/RegulatoryNotifications"));
+const Childcare = lazy(() => import("./pages/Childcare"));
+const ChildcareBilling = lazy(() => import("./pages/ChildcareBilling"));
+
+// ── Finance ──
+const Finance = lazy(() => import("./pages/Finance"));
+const Payroll = lazy(() => import("./pages/Payroll"));
+const Expenses = lazy(() => import("./pages/Expenses"));
+const Documents = lazy(() => import("./pages/Documents"));
+const Subscriptions = lazy(() => import("./pages/Subscriptions"));
+
+// ── Human Resources ──
+const HR = lazy(() => import("./pages/HR"));
+const EmployeeProfile = lazy(() => import("./pages/EmployeeProfile"));
+const Recruitment = lazy(() => import("./pages/Recruitment"));
+const TimeOff = lazy(() => import("./pages/TimeOff"));
+const Attendances = lazy(() => import("./pages/Attendances"));
+const Appraisals = lazy(() => import("./pages/Appraisals"));
+const Timesheets = lazy(() => import("./pages/Timesheets"));
+const Fleet = lazy(() => import("./pages/Fleet"));
+const Referrals = lazy(() => import("./pages/Referrals"));
+
+// ── Sales & CRM ──
+const CRM = lazy(() => import("./pages/CRM"));
+const Contacts = lazy(() => import("./pages/Contacts"));
+const Sales = lazy(() => import("./pages/Sales"));
+const EmailMarketing = lazy(() => import("./pages/EmailMarketing"));
+const SmsMarketing = lazy(() => import("./pages/SmsMarketing"));
+const SocialMarketing = lazy(() => import("./pages/SocialMarketing"));
+const MarketingAutomation = lazy(() => import("./pages/MarketingAutomation"));
+const Elearning = lazy(() => import("./pages/Elearning"));
+const LiveChat = lazy(() => import("./pages/LiveChat"));
+const SalesAgent = lazy(() => import("./pages/SalesAgent"));
+
+// ── Operations ──
+const Projects = lazy(() => import("./pages/Projects"));
+const Appointments = lazy(() => import("./pages/Appointments"));
+const Inventory = lazy(() => import("./pages/Inventory"));
+const Purchase = lazy(() => import("./pages/Purchase"));
+const Approvals = lazy(() => import("./pages/Approvals"));
+
+// ── Communications ──
+const Communications = lazy(() => import("./pages/Communications"));
+
+// ── AI & Agents ──
+const AI = lazy(() => import("./pages/AI"));
+const AgentsApp = lazy(() => import("./pages/AgentsApp"));
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+function PageLoader() {
+  return (
+    <div className="flex items-center justify-center h-64">
+      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+    </div>
+  );
+}
+
+function LP({ children }: { children: React.ReactNode }) {
+  return <Suspense fallback={<PageLoader />}>{children}</Suspense>;
+}
+
+function ModuleRoute({
+  moduleId,
+  children,
+  roles,
+}: {
+  moduleId?: string;
+  children: React.ReactNode;
+  roles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer")[];
+}) {
+  return (
+    <ProtectedRoute requiredRoles={roles} moduleId={moduleId}>
+      <AppLayout>
+        <LP>{children}</LP>
+      </AppLayout>
+    </ProtectedRoute>
+  );
+}
+
+function isMobileDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  const ua = navigator.userAgent;
+  const isIPad = /iPad/.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
+  if (isIPad) return false;
+  const phoneUaPattern = /iPhone|Android.*Mobile|Windows Phone|BlackBerry|IEMobile|Opera Mini/i;
+  if (phoneUaPattern.test(ua)) return true;
+  return window.innerWidth <= 767 && navigator.maxTouchPoints > 0;
+}
+
+const NEVER_REDIRECT = new Set([
+  "/", "/landing", "/login", "/signup", "/pricing",
+  "/forgot-password", "/reset-password", "/privacy", "/terms",
+  "/unsubscribe", "/compliance-docs", "/compliance-docs/success",
+]);
+
+function MobileRedirector() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const path = location.pathname;
+    if (path.startsWith("/m/")) return;
+    if (NEVER_REDIRECT.has(path)) return;
+    if (isMobileDevice()) navigate("/m/today", { replace: true });
+  }, [location.pathname, navigate]);
+  return null;
+}
+
+const App = () => (
+  <HelmetProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider>
+          <TooltipProvider>
+            <Toaster />
+            <Sonner />
+            <BrowserRouter>
+              <AuthProvider>
+                <WorkerSessionProvider>
+                <MobileRedirector />
+                <Routes>
+                  {/* ── Mobile worker app ── */}
+                  <Route path="/m" element={<MobileLayout />}>
+                    <Route index element={<Navigate to="/m/today" replace />} />
+                    <Route path="setup/:token" element={<SetupWelcome />} />
+                    <Route path="setup/:token/pin" element={<SetupPin />} />
+                    <Route path="login" element={<MobileLogin />} />
+                    <Route path="today" element={<LP><MobileToday /></LP>} />
+                    <Route path="profile" element={<LP><MobileProfile /></LP>} />
+                    <Route path="qualifications" element={<LP><MobileQualifications /></LP>} />
+                  </Route>
+                  {/* ── Public ── */}
+                  <Route path="/" element={<Landing />} />
+                  <Route path="/landing" element={<Landing />} />
+                  <Route path="/login" element={<Login />} />
+                  <Route path="/signup" element={<Signup />} />
+                  <Route path="/pricing" element={<Pricing />} />
+                  <Route path="/forgot-password" element={<ForgotPassword />} />
+                  <Route path="/reset-password" element={<ResetPassword />} />
+                  <Route path="/privacy" element={<PrivacyPolicy />} />
+                  <Route path="/terms" element={<TermsOfService />} />
+                  <Route path="/unsubscribe" element={<Unsubscribe />} />
+                  <Route path="/compliance-docs" element={<ComplianceDocs />} />
+                  <Route path="/compliance-docs/success" element={<ComplianceDocsSuccess />} />
+                  <Route path="/family" element={<LP><FamilyPortal /></LP>} />
+                  <Route path="/family-portal" element={<Navigate to="/family" replace />} />
+
+                  {/* ── Core ── */}
+                  <Route path="/dashboard" element={<ModuleRoute moduleId="dashboard"><Dashboard /></ModuleRoute>} />
+                  <Route path="/settings" element={<ModuleRoute moduleId="settings"><Settings /></ModuleRoute>} />
+                  <Route path="/settings/care-services" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><CareServices /></ModuleRoute>} />
+                  <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
+                  <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
+                  <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
+                  <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStore /></ModuleRoute>} />
+                  <Route path="/reporting" element={<ModuleRoute moduleId="reporting"><Reporting /></ModuleRoute>} />
+                  <Route path="/workflows" element={<ModuleRoute moduleId="workflows"><Workflows /></ModuleRoute>} />
+
+                  {/* ── Care Operations ── */}
+                  <Route path="/client-management" element={<ModuleRoute moduleId="client-management"><ClientManagement /></ModuleRoute>} />
+                  <Route path="/worker" element={<ProtectedRoute requiredRoles={["employee", "company_admin", "platform_admin"]} moduleId="client-management"><LP><WorkerPortal /></LP></ProtectedRoute>} />
+                  <Route path="/worker-portal" element={<Navigate to="/worker" replace />} />
+                  <Route path="/manager-dashboard" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><ManagerDashboard /></ModuleRoute>} />
+                  <Route path="/auditor" element={<ProtectedRoute><LP><AuditorPortal /></LP></ProtectedRoute>} />
+                  <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
+                  <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
+                  <Route path="/field-service" element={<ModuleRoute moduleId="field-service"><FieldService /></ModuleRoute>} />
+                  <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />
+                  <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing"><ChildcareBilling /></ModuleRoute>} />
+                  <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />
+                  <Route path="/regulatory-notifications" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
+                  <Route path="/regulatory-notifications/:id" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
+
+                  {/* ── Finance ── */}
+                  <Route path="/finance" element={<ModuleRoute moduleId="finance"><Finance /></ModuleRoute>} />
+                  <Route path="/payroll" element={<ModuleRoute moduleId="payroll"><Payroll /></ModuleRoute>} />
+                  <Route path="/expenses" element={<ModuleRoute moduleId="expenses"><Expenses /></ModuleRoute>} />
+                  <Route path="/documents" element={<ModuleRoute moduleId="documents"><Documents /></ModuleRoute>} />
+                  <Route path="/subscriptions" element={<ModuleRoute moduleId="subscriptions"><Subscriptions /></ModuleRoute>} />
+
+                  {/* ── Human Resources ── */}
+                  <Route path="/hr" element={<ModuleRoute moduleId="hr"><HR /></ModuleRoute>} />
+                  <Route path="/hr/employees/:id" element={<ModuleRoute moduleId="hr"><EmployeeProfile /></ModuleRoute>} />
+                  <Route path="/recruitment" element={<ModuleRoute moduleId="recruitment"><Recruitment /></ModuleRoute>} />
+                  <Route path="/time-off" element={<ModuleRoute moduleId="time-off"><TimeOff /></ModuleRoute>} />
+                  <Route path="/attendances" element={<ModuleRoute moduleId="attendances"><Attendances /></ModuleRoute>} />
+                  <Route path="/appraisals" element={<ModuleRoute moduleId="appraisals"><Appraisals /></ModuleRoute>} />
+                  <Route path="/timesheets" element={<ModuleRoute moduleId="timesheets"><Timesheets /></ModuleRoute>} />
+                  <Route path="/fleet" element={<ModuleRoute moduleId="fleet"><Fleet /></ModuleRoute>} />
+                  <Route path="/referrals" element={<ModuleRoute moduleId="referrals"><Referrals /></ModuleRoute>} />
+
+                  {/* ── Sales & CRM ── */}
+                  <Route path="/crm" element={<ModuleRoute moduleId="crm"><CRM /></ModuleRoute>} />
+                  <Route path="/contacts" element={<ModuleRoute moduleId="contacts"><Contacts /></ModuleRoute>} />
+                  <Route path="/sales" element={<ModuleRoute moduleId="sales"><Sales /></ModuleRoute>} />
+                  <Route path="/email-marketing" element={<ModuleRoute moduleId="email-marketing"><EmailMarketing /></ModuleRoute>} />
+                  <Route path="/sms-marketing" element={<ModuleRoute moduleId="sms-marketing"><SmsMarketing /></ModuleRoute>} />
+                  <Route path="/social-marketing" element={<ModuleRoute moduleId="social-marketing"><SocialMarketing /></ModuleRoute>} />
+                  <Route path="/marketing-automation" element={<ModuleRoute moduleId="marketing-automation"><MarketingAutomation /></ModuleRoute>} />
+                  <Route path="/elearning" element={<ModuleRoute moduleId="elearning"><Elearning /></ModuleRoute>} />
+                  <Route path="/live-chat" element={<ModuleRoute moduleId="live-chat"><LiveChat /></ModuleRoute>} />
+                  <Route path="/sales-agent" element={<ModuleRoute moduleId="sales-agent"><SalesAgent /></ModuleRoute>} />
+
+                  {/* ── Operations ── */}
+                  <Route path="/projects" element={<ModuleRoute moduleId="projects"><Projects /></ModuleRoute>} />
+                  <Route path="/appointments" element={<ModuleRoute moduleId="appointments"><Appointments /></ModuleRoute>} />
+                  <Route path="/inventory" element={<ModuleRoute moduleId="inventory"><Inventory /></ModuleRoute>} />
+                  <Route path="/purchase" element={<ModuleRoute moduleId="purchase"><Purchase /></ModuleRoute>} />
+                  <Route path="/approvals" element={<ModuleRoute moduleId="approvals"><Approvals /></ModuleRoute>} />
+
+                  {/* ── Communications ── */}
+                  <Route path="/communications" element={<ModuleRoute moduleId="communications"><Communications /></ModuleRoute>} />
+
+                  {/* ── AI & Agents ── */}
+                  <Route path="/ai" element={<ModuleRoute moduleId="ai"><AI /></ModuleRoute>} />
+                  <Route path="/agents" element={<ModuleRoute moduleId="agents"><AgentsApp /></ModuleRoute>} />
+
+                  {/* ── Platform / Admin ── */}
+                  <Route path="/admin" element={<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><Admin /></ModuleRoute>} />
+                  <Route path="/api-keys" element={<ModuleRoute moduleId="api-keys" roles={["platform_admin", "company_admin"]}><ApiKeys /></ModuleRoute>} />
+                  <Route path="/webhooks" element={<ModuleRoute moduleId="webhooks" roles={["platform_admin", "company_admin"]}><Webhooks /></ModuleRoute>} />
+                  <Route path="/monitoring" element={<ModuleRoute moduleId="monitoring" roles={["platform_admin", "company_admin"]}><Monitoring /></ModuleRoute>} />
+                  <Route path="/enterprise" element={<ModuleRoute moduleId="enterprise" roles={["platform_admin", "company_admin"]}><Enterprise /></ModuleRoute>} />
+                  <Route path="/data-migration" element={<ModuleRoute moduleId="data-migration" roles={["platform_admin", "company_admin"]}><DataMigration /></ModuleRoute>} />
+                  <Route path="/install" element={<LP><Install /></LP>} />
+
+                  <Route path="*" element={<NotFound />} />
+                </Routes>
+                </WorkerSessionProvider>
+              </AuthProvider>
+            </BrowserRouter>
+          </TooltipProvider>
+        </I18nProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
+  </HelmetProvider>
+);
+
+export default App;

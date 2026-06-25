@@ -1,0 +1,191 @@
+import { useState, useMemo } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "sonner";
+import { AlertTriangle, CheckCircle, Clock, MapPin, Shield, Bell, FileWarning, Users } from "lucide-react";
+import { format } from "date-fns";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+export default function ShiftAlertsManager() {
+  const { tenant, user } = useAuth();
+  const qc = useQueryClient();
+  const [tab, setTab] = useState("open");
+  const [resolveDialog, setResolveDialog] = useState<{ open: boolean; alertId: string | null }>({ open: false, alertId: null });
+  const [resolutionNotes, setResolutionNotes] = useState("");
+
+  const { data: alerts = [], isLoading } = useQuery({
+    queryKey: ["shift_alerts", tenant?.id, tab],
+    queryFn: async () => {
+      let query = dbUntyped
+        .from("shift_alerts")
+        .select("*, employees(full_name), clients(name)")
+        .eq("tenant_id", tenant!.id)
+        .order("created_at", { ascending: false })
+        .limit(200);
+
+      if (tab === "open") query = query.in("status", ["open", "escalated"]);
+      else query = query.eq("status", "resolved");
+
+      const { data } = await query;
+      return data || [];
+    },
+    enabled: !!tenant,
+  });
+
+  const resolveMut = useMutation({
+    mutationFn: async ({ alertId, notes }: { alertId: string; notes: string }) => {
+      const { error } = await dbUntyped
+        .from("shift_alerts")
+        .update({
+          status: "resolved",
+          resolved_at: new Date().toISOString(),
+          resolved_by: user?.id,
+          resolution_notes: notes,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", alertId);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["shift_alerts"] });
+      toast.success("Alert resolved");
+      setResolveDialog({ open: false, alertId: null });
+      setResolutionNotes("");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const severityIcon = (severity: string) => {
+    switch (severity) {
+      case "critical": return <AlertTriangle className="h-4 w-4 text-destructive" />;
+      case "high": return <AlertTriangle className="h-4 w-4 text-orange-500" />;
+      default: return <Bell className="h-4 w-4 text-muted-foreground" />;
+    }
+  };
+
+  const typeIcon = (type: string) => {
+    switch (type) {
+      case "geofence_violation": return <MapPin className="h-4 w-4 text-destructive" />;
+      case "missed_checkin": return <Clock className="h-4 w-4 text-orange-500" />;
+      case "sick_leave": return <Users className="h-4 w-4 text-blue-500" />;
+      case "document_expired": return <FileWarning className="h-4 w-4 text-amber-500" />;
+      default: return <Shield className="h-4 w-4" />;
+    }
+  };
+
+  const openCount = alerts.filter((a: any) => a.status === "open" || a.status === "escalated").length;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-semibold flex items-center gap-2">
+            <Shield className="h-5 w-5" /> Shift Alerts
+            {openCount > 0 && <Badge variant="destructive">{openCount}</Badge>}
+          </h2>
+        </div>
+      </div>
+
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList>
+          <TabsTrigger value="open">Open ({alerts.filter((a: any) => a.status !== "resolved").length})</TabsTrigger>
+          <TabsTrigger value="resolved">Resolved</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value={tab}>
+          <Card>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Severity</TableHead>
+                  <TableHead>Title</TableHead>
+                  <TableHead>Worker</TableHead>
+                  <TableHead>Client</TableHead>
+                  <TableHead>Time</TableHead>
+                  <TableHead>Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {alerts.map((a: any) => (
+                  <TableRow key={a.id}>
+                    <TableCell>{typeIcon(a.alert_type)}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        {severityIcon(a.severity)}
+                        <span className="text-xs capitalize">{a.severity}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <p className="text-sm font-medium">{a.title}</p>
+                      {a.description && <p className="text-xs text-muted-foreground truncate max-w-[300px]">{a.description}</p>}
+                    </TableCell>
+                    <TableCell className="text-sm">{a.employees?.full_name || "—"}</TableCell>
+                    <TableCell className="text-sm">{a.clients?.name || "—"}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {format(new Date(a.created_at), "MMM d, HH:mm")}
+                    </TableCell>
+                    <TableCell>
+                      {a.status !== "resolved" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setResolveDialog({ open: true, alertId: a.id })}
+                        >
+                          <CheckCircle className="h-3.5 w-3.5 mr-1" /> Resolve
+                        </Button>
+                      )}
+                      {a.status === "resolved" && (
+                        <span className="text-xs text-green-600">✓ {a.resolution_notes?.slice(0, 30)}</span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {alerts.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
+                      {tab === "open" ? "No open alerts — all clear!" : "No resolved alerts"}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* Resolve dialog */}
+      <Dialog open={resolveDialog.open} onOpenChange={o => { if (!o) setResolveDialog({ open: false, alertId: null }); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Resolve Alert</DialogTitle>
+          </DialogHeader>
+          <Textarea
+            value={resolutionNotes}
+            onChange={e => setResolutionNotes(e.target.value)}
+            placeholder="Resolution notes (min 10 characters)..."
+            rows={4}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setResolveDialog({ open: false, alertId: null })}>Cancel</Button>
+            <Button
+              onClick={() => resolveDialog.alertId && resolveMut.mutate({ alertId: resolveDialog.alertId, notes: resolutionNotes })}
+              disabled={resolutionNotes.length < 10 || resolveMut.isPending}
+            >
+              {resolveMut.isPending ? "Resolving..." : "Resolve"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

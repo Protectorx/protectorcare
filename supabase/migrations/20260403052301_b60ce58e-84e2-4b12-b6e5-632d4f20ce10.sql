@@ -1,0 +1,1 @@
+ALTER TABLE public.ndis_claims ADD COLUMN IF NOT EXISTS shift_id uuid REFERENCES public.client_shifts(id) ON DELETE SET NULL;

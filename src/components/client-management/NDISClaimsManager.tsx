@@ -1,0 +1,381 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { EmptyState } from "@/components/EmptyState";
+import { toast } from "sonner";
+import { Plus, Send, Receipt, FileText, DollarSign, Upload } from "lucide-react";
+import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+const statusColors: Record<string, string> = {
+  draft: "secondary",
+  submitted: "default",
+  paid: "default",
+  rejected: "destructive",
+};
+
+export default function NDISClaimsManager() {
+  const { tenant, user } = useAuth();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [form, setForm] = useState({
+    client_id: "",
+    service_booking_id: "",
+    support_item_number: "",
+    quantity: "",
+    unit_price: "",
+    notes: "",
+  });
+
+  const { data: clients = [] } = useQuery({
+    queryKey: ["clients-list"],
+    queryFn: async () => { const { data } = await supabase.from("clients").select("id, name").is("deleted_at", null).order("name"); return data || []; },
+    enabled: !!tenant,
+  });
+
+  const { data: bookings = [] } = useQuery({
+    queryKey: ["ndis-service-bookings"],
+    queryFn: async () => { const { data } = await dbUntyped.from("ndis_service_bookings").select("id, support_item_number, client_id").eq("status", "active"); return data || []; },
+    enabled: !!tenant,
+  });
+
+  const { data: priceItems = [] } = useQuery({
+    queryKey: ["ndis-price-guide"],
+    queryFn: async () => { const { data } = await dbUntyped.from("ndis_price_guide").select("support_item_number, support_item_name, price_national"); return data || []; },
+    enabled: !!tenant,
+  });
+
+  const { data: claims = [] } = useQuery({
+    queryKey: ["ndis-claims"],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("ndis_claims")
+        .select("*, clients(name)")
+        .order("created_at", { ascending: false })
+        .limit(200);
+      return data || [];
+    },
+    enabled: !!tenant,
+  });
+
+  const createMut = useMutation({
+    mutationFn: async () => {
+      if (!tenant) throw new Error("No tenant");
+      const total = Number(form.quantity) * Number(form.unit_price);
+      await insertMutation("ndis_claims", {
+        tenant_id: tenant.id,
+        client_id: form.client_id,
+        service_booking_id: form.service_booking_id || null,
+        support_item_number: form.support_item_number,
+        quantity: Number(form.quantity),
+        unit_price: Number(form.unit_price),
+        total,
+        notes: form.notes || null,
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      toast.success("Claim created");
+      setOpen(false);
+      setForm({ client_id: "", service_booking_id: "", support_item_number: "", quantity: "", unit_price: "", notes: "" });
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const bulkSubmitMut = useMutation({
+    mutationFn: async () => {
+      if (!tenant || !user || selected.length === 0) throw new Error("Select claims to submit");
+
+      // 1. Update claim statuses to submitted
+      const { error } = await dbUntyped.from("ndis_claims")
+        .update({ status: "submitted", submitted_at: new Date().toISOString() })
+        .in("id", selected);
+      // 2. Group selected claims by client and generate one invoice per client
+      const selectedClaims = claims.filter((c: any) => selected.includes(c.id));
+      const byClient = selectedClaims.reduce((acc: Record<string, any[]>, c: any) => {
+        const cid = c.client_id;
+        if (!acc[cid]) acc[cid] = [];
+        acc[cid].push(c);
+        return acc;
+      }, {} as Record<string, any[]>);
+
+      const invoiceIds: string[] = [];
+
+      for (const [clientId, clientClaims] of Object.entries(byClient)) {
+        const total = (clientClaims as any[]).reduce((s: number, c: any) => s + Number(c.total), 0);
+        const clientName = (clientClaims as any[])[0]?.clients?.name || "Client";
+
+        const { count } = await supabase.from("invoices").select("id", { count: "exact", head: true }).eq("tenant_id", tenant.id).is("deleted_at", null);
+        const invoiceNumber = `NDIS-${String((count || 0) + 1).padStart(4, "0")}`;
+
+        const invoice = await insertMutation("invoices", {
+          tenant_id: tenant.id,
+          invoice_number: invoiceNumber,
+          subtotal: total,
+          tax_amount: 0,
+          total,
+          status: "draft",
+          due_date: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
+          created_by: user.id,
+          source_type: "ndis_claim",
+          notes: `NDIS claims for ${clientName}: ${(clientClaims as any[]).length} item(s)`,
+        }, { select: "id", single: true }) as any;
+        if (!invoice) throw new Error("Invoice creation failed");
+
+        // Create invoice line items
+        for (const claim of clientClaims as any[]) {
+          await insertMutation("invoice_items", {
+            invoice_id: invoice.id,
+            description: `NDIS ${claim.support_item_number} — ${claim.quantity}h`,
+            quantity: Number(claim.quantity),
+            unit_price: Number(claim.unit_price),
+            total: Number(claim.total),
+          });
+        }
+
+        // Link claims to the invoice
+        const claimIds = (clientClaims as any[]).map((c: any) => c.id);
+        await dbUntyped.from("ndis_claims")
+          .update({ invoice_id: invoice.id })
+          .in("id", claimIds);
+
+        invoiceIds.push(invoice.id);
+      }
+
+      return { invoiceCount: invoiceIds.length, claimCount: selected.length };
+    },
+    onSuccess: (result) => {
+      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      toast.success(`${result.claimCount} claim(s) submitted → ${result.invoiceCount} invoice(s) generated`, {
+        action: { label: "View Invoices", onClick: () => window.location.assign("/finance") },
+      });
+      setSelected([]);
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const submitProdaMut = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await supabase.functions.invoke("submit-proda-claims", {
+        method: "POST",
+      });
+      if (error) throw error;
+      if (data && data.ok === false) {
+        const first = data.errors?.[0]?.message || "PRODA submission reported errors";
+        throw new Error(first);
+      }
+      return data as { claim_count: number; submitted_count: number; request_id: string | null };
+    },
+    onSuccess: (result) => {
+      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      if (!result || result.claim_count === 0) {
+        toast.info("No pending PRODA claims to submit");
+      } else {
+        toast.success(`PRODA: ${result.submitted_count}/${result.claim_count} claim(s) submitted`);
+      }
+    },
+    onError: (e: any) => {
+      const msg = e?.message || "PRODA submission failed";
+      const isCredError = /credential|device|activate|key|not configured|not found|unauthori[sz]ed/i.test(msg);
+      if (isCredError) {
+        toast.error("PRODA not configured for this tenant", {
+          description: "Activate your PRODA device in Admin → PRODA before submitting claims.",
+          action: { label: "Open PRODA setup", onClick: () => { window.location.href = "/admin?tab=proda"; } },
+        });
+      } else {
+        toast.error(msg);
+      }
+    },
+  });
+
+  const generateInvoiceMut = useMutation({
+    mutationFn: async () => {
+      if (!tenant || selected.length === 0) throw new Error("Select claims");
+      const selectedClaims = claims.filter((c: any) => selected.includes(c.id));
+      const total = selectedClaims.reduce((s: number, c: any) => s + Number(c.total), 0);
+
+      const { count } = await supabase.from("invoices").select("id", { count: "exact", head: true }).eq("tenant_id", tenant.id).is("deleted_at", null);
+      const invoiceNumber = `NDIS-${String((count || 0) + 1).padStart(4, "0")}`;
+
+      const invoice = await insertMutation("invoices", {
+        tenant_id: tenant.id,
+        invoice_number: invoiceNumber,
+        subtotal: total,
+        tax_amount: 0,
+        total,
+        status: "draft",
+        due_date: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
+        created_by: user?.id,
+        source_type: "ndis_claim",
+        notes: `NDIS bulk claim: ${selected.length} items`,
+      }, { select: "id", single: true }) as any;
+
+      await Promise.all(selected.map((claimId: string) => updateMutation("ndis_claims", claimId, { invoice_id: invoice.id })));
+
+      return invoice;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      toast.success("Invoice generated from selected claims");
+      setSelected([]);
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const clientBookings = bookings.filter((b: any) => b.client_id === form.client_id);
+
+  const handleItemSelect = (itemNumber: string) => {
+    const priceItem = priceItems.find((p: any) => p.support_item_number === itemNumber);
+    setForm(f => ({
+      ...f,
+      support_item_number: itemNumber,
+      unit_price: priceItem ? String(priceItem.price_national) : f.unit_price,
+    }));
+  };
+
+  const toggleSelect = (id: string) => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
+  const draftClaims = claims.filter((c: any) => c.status === "draft");
+  const totalDraft = draftClaims.reduce((s: number, c: any) => s + Number(c.total), 0);
+  const totalSubmitted = claims.filter((c: any) => c.status === "submitted").reduce((s: number, c: any) => s + Number(c.total), 0);
+  const totalPaid = claims.filter((c: any) => c.status === "paid").reduce((s: number, c: any) => s + Number(c.total), 0);
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {[
+          { label: "Draft", value: `$${totalDraft.toFixed(2)}`, count: draftClaims.length },
+          { label: "Submitted", value: `$${totalSubmitted.toFixed(2)}`, count: claims.filter((c: any) => c.status === "submitted").length },
+          { label: "Paid", value: `$${totalPaid.toFixed(2)}`, count: claims.filter((c: any) => c.status === "paid").length },
+          { label: "Total Claims", value: claims.length, count: null },
+        ].map(k => (
+          <Card key={k.label}>
+            <CardContent className="pt-4">
+              <p className="text-sm text-muted-foreground">{k.label}</p>
+              <p className="text-xl font-bold">{k.value}</p>
+              {k.count !== null && <p className="text-xs text-muted-foreground">{k.count} claim(s)</p>}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-2 justify-between">
+        <div className="flex flex-wrap gap-2">
+          {selected.length > 0 && (
+            <>
+              <Button size="sm" variant="outline" onClick={() => bulkSubmitMut.mutate()} disabled={bulkSubmitMut.isPending}>
+                <Send className="h-4 w-4 mr-1" /> Submit {selected.length} Claim(s)
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => generateInvoiceMut.mutate()} disabled={generateInvoiceMut.isPending}>
+                <Receipt className="h-4 w-4 mr-1" /> Generate Invoice
+              </Button>
+            </>
+          )}
+          <Button size="sm" onClick={() => submitProdaMut.mutate()} disabled={submitProdaMut.isPending}>
+            <Upload className="h-4 w-4 mr-1" />
+            {submitProdaMut.isPending ? "Submitting…" : "Submit to PRODA"}
+          </Button>
+        </div>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-1" /> New Claim</Button></DialogTrigger>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Create NDIS Claim</DialogTitle></DialogHeader>
+            <div className="space-y-3">
+              <div>
+                <Label>Client *</Label>
+                <Select value={form.client_id} onValueChange={v => setForm(f => ({ ...f, client_id: v, service_booking_id: "" }))}>
+                  <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
+                  <SelectContent>{clients.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              {clientBookings.length > 0 && (
+                <div>
+                  <Label>Service Booking</Label>
+                  <Select value={form.service_booking_id} onValueChange={v => {
+                    const bk = clientBookings.find((b: any) => b.id === v);
+                    setForm(f => ({ ...f, service_booking_id: v, support_item_number: bk?.support_item_number || f.support_item_number }));
+                  }}>
+                    <SelectTrigger><SelectValue placeholder="Link to booking" /></SelectTrigger>
+                    <SelectContent>{clientBookings.map((b: any) => <SelectItem key={b.id} value={b.id}>{b.support_item_number}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div>
+                <Label>Support Item *</Label>
+                <Select value={form.support_item_number} onValueChange={handleItemSelect}>
+                  <SelectTrigger><SelectValue placeholder="Select item" /></SelectTrigger>
+                  <SelectContent>{priceItems.map((p: any) => <SelectItem key={p.support_item_number} value={p.support_item_number}>{p.support_item_number} — {p.support_item_name}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><Label>Quantity (hours/units) *</Label><Input type="number" value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))} /></div>
+                <div><Label>Unit Price ($) *</Label><Input type="number" value={form.unit_price} onChange={e => setForm(f => ({ ...f, unit_price: e.target.value }))} /></div>
+              </div>
+              {form.quantity && form.unit_price && (
+                <div className="flex items-center gap-2 p-2 bg-muted rounded">
+                  <DollarSign className="h-4 w-4" />
+                  <span className="font-semibold">Total: ${(Number(form.quantity) * Number(form.unit_price)).toFixed(2)}</span>
+                </div>
+              )}
+              <div><Label>Notes</Label><Input value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} placeholder="Optional notes" /></div>
+            </div>
+            <Button onClick={() => createMut.mutate()} disabled={!form.client_id || !form.support_item_number || !form.quantity || !form.unit_price || createMut.isPending} className="mt-2 w-full">
+              {createMut.isPending ? "Creating..." : "Create Claim"}
+            </Button>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {claims.length === 0 ? (
+        <EmptyState icon={FileText} title="No claims yet" description="Create NDIS claims from completed shifts or manually." />
+      ) : (
+        <Card className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-8" />
+                <TableHead>Client</TableHead>
+                <TableHead>Support Item</TableHead>
+                <TableHead className="text-right">Qty</TableHead>
+                <TableHead className="text-right">Unit Price</TableHead>
+                <TableHead className="text-right">Total</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Date</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {claims.map((c: any) => (
+                <TableRow key={c.id}>
+                  <TableCell>
+                    {c.status === "draft" && (
+                      <Checkbox checked={selected.includes(c.id)} onCheckedChange={() => toggleSelect(c.id)} />
+                    )}
+                  </TableCell>
+                  <TableCell className="font-medium">{c.clients?.name || "—"}</TableCell>
+                  <TableCell className="font-mono text-xs">{c.support_item_number}</TableCell>
+                  <TableCell className="text-right">{c.quantity}</TableCell>
+                  <TableCell className="text-right">${Number(c.unit_price).toFixed(2)}</TableCell>
+                  <TableCell className="text-right font-semibold">${Number(c.total).toFixed(2)}</TableCell>
+                  <TableCell>
+                    <Badge variant={statusColors[c.status] as any || "secondary"}>{c.status}</Badge>
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{c.claim_date}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
+}

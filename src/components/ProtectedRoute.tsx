@@ -1,0 +1,115 @@
+import { ReactNode } from "react";
+import { Navigate, useLocation } from "react-router-dom";
+import { useAuth } from "@/contexts/AuthContext";
+import { Loader2, Lock } from "lucide-react";
+import { OnboardingWizard } from "@/components/OnboardingWizard";
+import { useTenantModules } from "@/hooks/use-tenant-modules";
+import { MODULE_REGISTRY } from "@/lib/modules";
+import { Button } from "@/components/ui/button";
+import { Link } from "react-router-dom";
+
+interface ProtectedRouteProps {
+  children: ReactNode;
+  requiredRoles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer")[];
+  moduleId?: string;
+}
+
+function isDevBypass(): boolean {
+  if (typeof window === "undefined") return false;
+  if (import.meta.env.PROD) return false; // NEVER allow dev bypass in production
+  const params = new URLSearchParams(window.location.search);
+  return params.get("dev_bypass") === "true";
+}
+
+function ModuleDisabled({ moduleId }: { moduleId: string }) {
+  const mod = MODULE_REGISTRY.find((m) => m.id === moduleId);
+  return (
+    <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
+      <Lock className="h-12 w-12 text-muted-foreground mb-4" />
+      <h2 className="text-xl font-bold mb-2">{mod?.name || "Module"} is not enabled</h2>
+      <p className="text-muted-foreground mb-6 max-w-md">
+        This module hasn't been installed for your organization. An admin can enable it from the App Store.
+      </p>
+      <Button asChild>
+        <Link to="/app-store">Go to App Store</Link>
+      </Button>
+    </div>
+  );
+}
+
+function ModuleComingSoon({ moduleId }: { moduleId: string }) {
+  const mod = MODULE_REGISTRY.find((m) => m.id === moduleId);
+  return (
+    <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
+      <Lock className="h-12 w-12 text-muted-foreground mb-4" />
+      <h2 className="text-xl font-bold mb-2">{mod?.name || "Module"} — Coming Soon</h2>
+      <p className="text-muted-foreground mb-6 max-w-md">
+        This module is planned for a future release and is not available yet.
+      </p>
+      <Button asChild>
+        <Link to="/dashboard">Back to Dashboard</Link>
+      </Button>
+    </div>
+  );
+}
+
+export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedRouteProps) {
+  const { user, isLoading, roles, profile, tenant } = useAuth();
+  const location = useLocation();
+  const { isModuleEnabled, isLoading: modulesLoading } = useTenantModules();
+
+  // Dev bypass mode
+  if (isDevBypass()) {
+    return <>{children}</>;
+  }
+
+  if (isLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  // Show onboarding if user has no tenant
+  if (profile && !profile.tenant_id && !tenant) {
+    return <OnboardingWizard onComplete={() => window.location.reload()} />;
+  }
+
+  // Check role requirements
+  if (requiredRoles && requiredRoles.length > 0) {
+    const params = new URLSearchParams(location.search);
+    const adminPreview = params.get("admin_preview") === "1";
+    const isAdmin = roles.includes("company_admin") || roles.includes("platform_admin");
+
+    // Worker portal special case: only employees may enter, unless admin_preview=1
+    const workerOnly = requiredRoles.length === 1 && requiredRoles[0] === "employee";
+    if (workerOnly && adminPreview && isAdmin) {
+      // allow through
+    } else {
+      const hasRequiredRole = requiredRoles.some((role) => roles.includes(role));
+      if (!hasRequiredRole) {
+        return <Navigate to="/" replace />;
+      }
+    }
+  }
+
+  // Block coming_soon modules at route level
+  if (moduleId) {
+    const mod = MODULE_REGISTRY.find((m) => m.id === moduleId);
+    if (mod?.status === "coming_soon") {
+      return <ModuleComingSoon moduleId={moduleId} />;
+    }
+  }
+
+  // Module gating — wait for modules to load, then check
+  if (moduleId && !modulesLoading && !isModuleEnabled(moduleId)) {
+    return <ModuleDisabled moduleId={moduleId} />;
+  }
+
+  return <>{children}</>;
+}

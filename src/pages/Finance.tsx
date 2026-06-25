@@ -1,0 +1,455 @@
+import { useState } from "react";
+import { Plus, Loader2, DollarSign, FileText, AlertTriangle, CheckCircle, Receipt, Download, ArrowRight, Trash2, CreditCard, Send, Settings2, Package, Landmark, Ban, ShieldAlert, SplitSquareHorizontal, ClipboardList } from "lucide-react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { InvoicePrintView } from "@/components/InvoicePrintView";
+import ShiftInvoiceGenerator from "@/components/finance/ShiftInvoiceGenerator";
+import CreateInvoiceDialog from "@/components/finance/CreateInvoiceDialog";
+import InvoiceSettingsDialog, { useInvoiceSettings } from "@/components/finance/InvoiceSettingsDialog";
+import CatalogItemsManager from "@/components/finance/CatalogItemsManager";
+import BankAccountsManager from "@/components/finance/BankAccountsManager";
+import BankStatementImport from "@/components/finance/BankStatementImport";
+import BankReconciliation from "@/components/finance/BankReconciliation";
+import BankFeedManager from "@/components/finance/BankFeedManager";
+import SuperBatchManager from "@/components/finance/SuperBatchManager";
+import { PartialPaymentDialog } from "@/components/finance/PartialPaymentDialog";
+import { InvoiceAdjustmentLog } from "@/components/finance/InvoiceAdjustmentLog";
+import { sendInvoiceToClient } from "@/lib/cross-module-automation";
+import { exportToCsv } from "@/lib/export-csv";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { useTenantSettings } from "@/hooks/use-tenant-settings";
+import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { DataTable, Column } from "@/components/DataTable";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { toast } from "sonner";
+import { isDemo, DEMO_INVOICES, DEMO_PAYMENTS } from "@/lib/demo-data";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+const paymentSchema = z.object({
+  invoiceId: z.string().min(1, "Select an invoice"),
+  amount: z.coerce.number().min(0.01),
+  method: z.enum(["bank_transfer", "credit_card", "cash", "check", "other"]),
+  reference: z.string().optional(),
+});
+type PaymentFormData = z.infer<typeof paymentSchema>;
+
+const statusColors: Record<string, string> = {
+  draft: "bg-muted text-muted-foreground",
+  sent: "bg-info/10 text-info",
+  paid: "bg-success/10 text-success",
+  overdue: "bg-destructive/10 text-destructive",
+  cancelled: "bg-muted text-muted-foreground",
+  rejected: "bg-destructive/10 text-destructive",
+  disputed: "bg-warning/10 text-warning",
+};
+
+const STATUS_FLOW: Record<string, string> = {
+  draft: "sent",
+  sent: "paid",
+};
+
+export default function Finance() {
+  const [isOpen, setIsOpen] = useState(false);
+  const [isPayOpen, setIsPayOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isCatalogOpen, setIsCatalogOpen] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [partialPayInvoice, setPartialPayInvoice] = useState<any>(null);
+  const [adjustmentInvoiceId, setAdjustmentInvoiceId] = useState<string | null>(null);
+  const { tenant, user } = useAuth();
+  const { settings, formatCurrency, formatDate, generateNumber, isFieldHidden } = useTenantSettings();
+  const queryClient = useQueryClient();
+  const payForm = useForm<PaymentFormData>({ resolver: zodResolver(paymentSchema), defaultValues: { method: "bank_transfer" } });
+  const demo = isDemo();
+  const { data: invoiceSettings } = useInvoiceSettings();
+
+  const { data: dbInvoices = [], isLoading } = useQuery({
+    queryKey: ["invoices"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("invoices")
+        .select("*, partners(name, email, phone, street, city, state, zip, vat)")
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (!data || data.length === 0) return [];
+
+      const ids = data.map((inv: any) => inv.id);
+      const [detailedItemsResult, simpleItemsResult, claimLinksResult] = await Promise.all([
+        dbUntyped.from("invoice_line_items").select("*").in("invoice_id", ids).order("sort_order"),
+        dbUntyped.from("invoice_items").select("invoice_id, description, quantity, unit_price, total, created_at").in("invoice_id", ids).order("created_at"),
+        dbUntyped.from("ndis_claims").select("invoice_id, clients(name)").in("invoice_id", ids),
+      ]);
+
+      if (detailedItemsResult.error) throw detailedItemsResult.error;
+      if (simpleItemsResult.error) throw simpleItemsResult.error;
+      if (claimLinksResult.error) throw claimLinksResult.error;
+
+      const itemsByInvoice: Record<string, any[]> = {};
+      (detailedItemsResult.data || []).forEach((li: any) => {
+        if (!itemsByInvoice[li.invoice_id]) itemsByInvoice[li.invoice_id] = [];
+        itemsByInvoice[li.invoice_id].push(li);
+      });
+
+      // Only use legacy invoice_items as fallback when no detailed line items exist
+      (simpleItemsResult.data || []).forEach((li: any) => {
+        if (!itemsByInvoice[li.invoice_id]) {
+          // Try to extract date from description like "... — 2026-05-04 (8h)"
+          const dateMatch = li.description?.match(/(\d{4}-\d{2}-\d{2})/);
+          itemsByInvoice[li.invoice_id] = [];
+          itemsByInvoice[li.invoice_id].push({
+            invoice_id: li.invoice_id,
+            service_date: dateMatch ? dateMatch[1] : null,
+            description: li.description,
+            quantity: Number(li.quantity || 0),
+            unit_price: Number(li.unit_price || 0),
+            tax_rate: 0,
+            total: Number(li.total || 0),
+            subtotal: Number(li.total || 0),
+          });
+        }
+      });
+
+      const claimClientByInvoice = (claimLinksResult.data || []).reduce((acc: Record<string, string>, claim: any) => {
+        if (claim.invoice_id && !acc[claim.invoice_id]) {
+          acc[claim.invoice_id] = claim.clients?.name || "NDIS client";
+        }
+        return acc;
+      }, {});
+
+      return data.map((inv: any) => ({
+        ...inv,
+        line_items: itemsByInvoice[inv.id] || [],
+        display_customer: inv.partners?.name || claimClientByInvoice[inv.id] || "—",
+      }));
+    },
+    enabled: !!tenant && !demo,
+    staleTime: 30_000,
+  });
+
+  const { data: dbPayments = [] } = useQuery({
+    queryKey: ["payments"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("payments").select("*, invoices(invoice_number)").order("paid_at", { ascending: false }).limit(50);
+      return data;
+    },
+    enabled: !!tenant && !demo,
+    staleTime: 30_000,
+  });
+
+  const invoices = demo ? DEMO_INVOICES : dbInvoices;
+  const payments = demo ? DEMO_PAYMENTS : dbPayments;
+
+  const createPaymentMutation = useMutation({
+    mutationFn: async (data: PaymentFormData) => {
+      if (!tenant || !user) throw new Error("Not authenticated");
+      await insertMutation("payments", {
+        tenant_id: tenant.id, invoice_id: data.invoiceId,
+        amount: data.amount, method: data.method, reference: data.reference || null,
+      }, { tenantId: tenant.id, userId: user.id });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["payments"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      setIsPayOpen(false); payForm.reset(); toast.success("Payment recorded");
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const updateStatusMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: string }) => {
+      if (!tenant || !user) throw new Error("Not authenticated");
+      await updateMutation("invoices", id, { status: status as any }, { tenantId: tenant.id, userId: user.id });
+    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["invoices"] }); toast.success("Status updated"); },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!tenant || !user) throw new Error("Not authenticated");
+      await softDeleteMutation("invoices", id, { tenantId: tenant.id, userId: user.id });
+    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["invoices"] }); setDeletingId(null); toast.success("Invoice deleted"); },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const fmt = formatCurrency;
+  const totalRevenue = invoices.filter((i: any) => i.status === "paid").reduce((s: number, i: any) => s + Number(i.total), 0);
+  const totalOutstanding = invoices.filter((i: any) => ["sent", "overdue"].includes(i.status)).reduce((s: number, i: any) => s + Number(i.total), 0);
+  const unpaidInvoices = invoices.filter((i: any) => ["sent", "overdue", "draft"].includes(i.status));
+
+  if (!demo && isLoading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">Finance</h1>
+          <p className="text-muted-foreground text-sm mt-1">Invoicing, payments & accounting</p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button variant="outline" size="sm" onClick={() => {
+            if (invoices.length === 0) return;
+            exportToCsv("invoices", ["Invoice #", "Customer", "Status", "Due Date", "Total"],
+              invoices.map((i: any) => [i.invoice_number, i.partners?.name || "", i.status, i.due_date || "", String(i.total)]));
+          }}><Download className="h-4 w-4 mr-1" /> Export</Button>
+          {!demo && <Button variant="outline" size="sm" onClick={() => setIsPayOpen(true)}><CreditCard className="h-4 w-4 mr-1" /> Record Payment</Button>}
+          {!demo && <Button variant="outline" size="sm" onClick={() => setIsCatalogOpen(true)}><Package className="h-4 w-4 mr-1" /> Catalog</Button>}
+          {!demo && <Button variant="outline" size="sm" onClick={() => setIsSettingsOpen(true)}><Settings2 className="h-4 w-4 mr-1" /> Invoice Settings</Button>}
+          {!demo && <Button size="sm" onClick={() => setIsOpen(true)}><Plus className="h-4 w-4 mr-1" /> New Invoice</Button>}
+        </div>
+      </div>
+
+      <CreateInvoiceDialog open={isOpen} onOpenChange={setIsOpen} invoiceCount={invoices.length} />
+      <InvoiceSettingsDialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen} />
+      <CatalogItemsManager open={isCatalogOpen} onOpenChange={setIsCatalogOpen} />
+
+      <Dialog open={isPayOpen} onOpenChange={setIsPayOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Record Payment</DialogTitle></DialogHeader>
+          <form onSubmit={payForm.handleSubmit((d) => createPaymentMutation.mutate(d))} className="space-y-4">
+            <div className="space-y-2">
+              <Label>Invoice</Label>
+              <Select onValueChange={(v) => payForm.setValue("invoiceId", v)}>
+                <SelectTrigger><SelectValue placeholder="Select invoice" /></SelectTrigger>
+                <SelectContent>
+                  {unpaidInvoices.map((i: any) => (
+                    <SelectItem key={i.id} value={i.id}>{i.invoice_number} — {fmt(Number(i.total))} ({i.status})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2"><Label>Amount ($)</Label><Input type="number" min="0.01" step="0.01" {...payForm.register("amount")} /></div>
+              <div className="space-y-2">
+                <Label>Method</Label>
+                <Select defaultValue="bank_transfer" onValueChange={(v) => payForm.setValue("method", v as any)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                    <SelectItem value="credit_card">Credit Card</SelectItem>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="check">Check</SelectItem>
+                    <SelectItem value="other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-2"><Label>Reference</Label><Input placeholder="Transaction ID, check #, etc." {...payForm.register("reference")} /></div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setIsPayOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={createPaymentMutation.isPending}>{createPaymentMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Record</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deletingId} onOpenChange={(open) => !open && setDeletingId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle>Delete invoice?</AlertDialogTitle><AlertDialogDescription>This will soft-delete the invoice.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => deletingId && deleteMutation.mutate(deletingId)}>Delete</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {invoices.length === 0 && payments.length === 0 ? (
+        <EmptyState icon={Receipt} title="No invoices yet" description="Create invoices, track payments, and manage your finances." actionLabel="Create First Invoice" onAction={() => setIsOpen(true)} />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {[
+              { label: "Total Revenue", value: fmt(totalRevenue), icon: DollarSign, color: "text-success" },
+              { label: "Outstanding", value: fmt(totalOutstanding), icon: AlertTriangle, color: "text-warning" },
+              { label: "Invoices", value: invoices.length, icon: FileText, color: "text-primary" },
+              { label: "Payments", value: payments.length, icon: CheckCircle, color: "text-info" },
+            ].map((kpi) => (
+              <Card key={kpi.label}><CardContent className="pt-6 flex items-start gap-3"><kpi.icon className={`h-5 w-5 mt-0.5 ${kpi.color}`} /><div><p className="text-sm text-muted-foreground">{kpi.label}</p><p className="text-2xl font-bold mt-1">{kpi.value}</p></div></CardContent></Card>
+            ))}
+          </div>
+
+          <Tabs defaultValue="invoices">
+            <TabsList className="w-full sm:w-auto"><TabsTrigger value="invoices">Invoices</TabsTrigger><TabsTrigger value="shifts">From Shifts</TabsTrigger><TabsTrigger value="payments">Payments</TabsTrigger><TabsTrigger value="banking"><Landmark className="h-4 w-4 mr-1 inline" />Banking</TabsTrigger><TabsTrigger value="super"><Package className="h-4 w-4 mr-1 inline" />Super</TabsTrigger></TabsList>
+            <TabsContent value="invoices">
+              <DataTable
+                data={invoices}
+                searchPlaceholder="Search invoices..."
+                searchKeys={["invoice_number", "display_customer"]}
+                filterKey="status"
+                filterLabel="Status"
+                filterOptions={[
+                  { label: "Draft", value: "draft" },
+                  { label: "Sent", value: "sent" },
+                  { label: "Paid", value: "paid" },
+                  { label: "Overdue", value: "overdue" },
+                  { label: "Rejected", value: "rejected" },
+                  { label: "Disputed", value: "disputed" },
+                  { label: "Cancelled", value: "cancelled" },
+                ]}
+                columns={[
+                  { key: "invoice_number", label: "Invoice #", sortable: true, render: (row: any) => <span className="font-medium">{row.invoice_number}</span> },
+                  { key: "customer", label: "Customer", sortable: true, getValue: (row: any) => row.display_customer || "", render: (row: any) => row.display_customer || "—" },
+                  { key: "source", label: "Source", render: (row: any) => {
+                    if ((row as any).source_type === "sales_order") {
+                      return <Badge variant="outline">Sales Order</Badge>;
+                    }
+                    if ((row as any).source_type === "ndis_claim") {
+                      return <Badge variant="outline">NDIS Claim</Badge>;
+                    }
+                    if ((row as any).source_type === "client_shift") {
+                      return <Badge variant="outline">Shift</Badge>;
+                    }
+                    return <span className="text-muted-foreground text-xs">Manual</span>;
+                  }},
+                  { key: "status", label: "Status", sortable: true, render: (row: any) => <Badge className={statusColors[row.status] || ""}>{row.status}</Badge> },
+                  { key: "due_date", label: "Due Date", sortable: true, className: "hidden sm:table-cell", render: (row: any) => row.due_date ? new Date(row.due_date).toLocaleDateString() : "—" },
+                  { key: "total", label: "Total", sortable: true, className: "text-right", getValue: (row: any) => Number(row.total), render: (row: any) => <span className="font-semibold">{fmt(Number(row.total))}</span> },
+                  {
+                    key: "actions", label: "", render: (row: any) => demo ? null : (
+                      <div className="flex items-center gap-1">
+                        <InvoicePrintView invoice={{
+                          invoice_number: row.invoice_number,
+                          issued_date: row.issued_date,
+                          due_date: row.due_date,
+                          status: row.status,
+                          subtotal: Number(row.subtotal),
+                          tax_amount: Number(row.tax_amount),
+                          total: Number(row.total),
+                          notes: row.notes,
+                          reference: (row as any).reference,
+                          contact_name: row.display_customer || row.partners?.name || "—",
+                          contact_address: [row.partners?.street, row.partners?.city, row.partners?.state, row.partners?.zip].filter(Boolean).join(", ") || null,
+                          contact_abn: row.partners?.vat || null,
+                          tenant_name: tenant?.name || "Company",
+                          line_items: (row.line_items || []).map((li: any) => ({
+                            service_date: li.service_date,
+                            description: li.description,
+                            quantity: li.quantity,
+                            unit_price: li.unit_price,
+                            tax_rate: li.tax_rate,
+                            subtotal: li.quantity * li.unit_price,
+                          })),
+                          settings: invoiceSettings,
+                        }} />
+                        {STATUS_FLOW[row.status] && (
+                          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => updateStatusMutation.mutate({ id: row.id, status: STATUS_FLOW[row.status] })}>
+                            <ArrowRight className="h-3 w-3 mr-1" />Mark {STATUS_FLOW[row.status]}
+                          </Button>
+                        )}
+                        {(row.status === "sent" || row.status === "overdue") && (
+                          <>
+                            <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "rejected" })}>
+                              <Ban className="h-3 w-3 mr-1" />Reject
+                            </Button>
+                            <Button variant="ghost" size="sm" className="h-7 text-xs text-warning" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "disputed" })}>
+                              <ShieldAlert className="h-3 w-3 mr-1" />Dispute
+                            </Button>
+                          </>
+                        )}
+                        {(row.status === "rejected" || row.status === "disputed") && (
+                          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "draft" })}>
+                            <ArrowRight className="h-3 w-3 mr-1" />Revert to Draft
+                          </Button>
+                        )}
+                        {row.status !== "paid" && row.status !== "cancelled" && row.status !== "rejected" && (
+                          <Button variant="ghost" size="sm" className="h-7 text-xs text-primary" onClick={() => {
+                            const invoicePayments = payments.filter((p: any) => p.invoice_id === row.id);
+                            const totalPaid = invoicePayments.reduce((sum: number, p: any) => sum + Number(p.amount), 0);
+                            setPartialPayInvoice({ ...row, existingPayments: totalPaid });
+                          }}>
+                            <SplitSquareHorizontal className="h-3 w-3 mr-1" />Partial Pay
+                          </Button>
+                        )}
+                        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setAdjustmentInvoiceId(row.id)}>
+                          <ClipboardList className="h-3 w-3 mr-1" />Adjustments
+                        </Button>
+                        {row.status !== "paid" && row.status !== "cancelled" && row.status !== "rejected" && row.status !== "disputed" && (
+                          <Button variant="ghost" size="sm" className="h-7 text-xs text-primary" onClick={async () => {
+                            if (!tenant || !user) return;
+                            try {
+                              const channels = await sendInvoiceToClient(tenant.id, user.id, row.id);
+                              if (channels.length > 0) {
+                                queryClient.invalidateQueries({ queryKey: ["invoices"] });
+                                toast.success(`Invoice sent via ${channels.join(" & ")}`);
+                              } else {
+                                toast.warning("No email or phone on client record — add contact details first");
+                              }
+                            } catch (err: any) {
+                              toast.error(err.message || "Failed to send invoice");
+                            }
+                          }}>
+                            <Send className="h-3 w-3 mr-1" />Send
+                          </Button>
+                        )}
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => setDeletingId(row.id)}><Trash2 className="h-3 w-3" /></Button>
+                      </div>
+                    ),
+                  },
+                ] as Column<any>[]}
+              />
+            </TabsContent>
+            <TabsContent value="shifts">
+              <ShiftInvoiceGenerator />
+            </TabsContent>
+            <TabsContent value="payments">
+              <Card className="overflow-x-auto">
+                <Table>
+                  <TableHeader><TableRow><TableHead>Invoice</TableHead><TableHead>Amount</TableHead><TableHead className="hidden sm:table-cell">Method</TableHead><TableHead className="hidden sm:table-cell">Reference</TableHead><TableHead>Date</TableHead></TableRow></TableHeader>
+                  <TableBody>
+                    {payments.length === 0 ? (
+                      <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8">No payments recorded</TableCell></TableRow>
+                    ) : payments.map((p: any) => (
+                      <TableRow key={p.id}>
+                        <TableCell className="font-medium">{p.invoices?.invoice_number || "—"}</TableCell>
+                        <TableCell className="font-semibold">{fmt(Number(p.amount))}</TableCell>
+                        <TableCell className="hidden sm:table-cell"><Badge variant="outline">{p.method?.replace("_", " ")}</Badge></TableCell>
+                        <TableCell className="hidden sm:table-cell text-muted-foreground">{p.reference || "—"}</TableCell>
+                        <TableCell className="text-muted-foreground">{new Date(p.paid_at).toLocaleDateString()}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Card>
+            </TabsContent>
+            <TabsContent value="banking">
+              <div className="space-y-6">
+                <BankFeedManager />
+                <BankAccountsManager />
+                <BankStatementImport />
+                <BankReconciliation />
+              </div>
+            </TabsContent>
+            <TabsContent value="super">
+              <SuperBatchManager />
+            </TabsContent>
+          </Tabs>
+        </>
+      )}
+
+      <PartialPaymentDialog
+        invoice={partialPayInvoice ? { id: partialPayInvoice.id, invoice_number: partialPayInvoice.invoice_number, total: partialPayInvoice.total } : null}
+        existingPayments={partialPayInvoice?.existingPayments || 0}
+        open={!!partialPayInvoice}
+        onOpenChange={(open) => !open && setPartialPayInvoice(null)}
+      />
+
+      <InvoiceAdjustmentLog
+        invoiceId={adjustmentInvoiceId || ""}
+        open={!!adjustmentInvoiceId}
+        onOpenChange={(open) => !open && setAdjustmentInvoiceId(null)}
+      />
+    </div>
+  );
+}

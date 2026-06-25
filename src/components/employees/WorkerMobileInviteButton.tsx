@@ -1,0 +1,81 @@
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Smartphone, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { useWorkerMobileStatus } from "@/hooks/use-worker-mobile-status";
+
+interface Props {
+  employeeId: string;
+  employeeEmail?: string | null;
+  size?: "sm" | "default";
+}
+
+export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm" }: Props) {
+  const qc = useQueryClient();
+  const [loading, setLoading] = useState(false);
+  const { data } = useWorkerMobileStatus(employeeId);
+
+  const status = data?.status ?? "not_set";
+  const label =
+    status === "active"
+      ? "Mobile: Active"
+      : status === "invited"
+      ? "Mobile: Resend invite"
+      : "Invite to mobile";
+
+  async function send() {
+    if (!employeeEmail) {
+      toast.error("Add an email to this employee first");
+      return;
+    }
+    setLoading(true);
+    try {
+      const { data: res, error } = await supabase.functions.invoke(
+        "worker-mobile-issue-invite",
+        { body: { employee_id: employeeId } },
+      );
+      const rawMsg = ((res as any)?.error || error?.message || "").toString();
+      if (error || (res && (res as any).error)) {
+        console.error("Worker mobile invite failed:", { error, res });
+        let userMessage =
+          "We couldn't send the invite. Please try again, or email hello@protectorcare.com.au if this keeps happening.";
+        const lower = rawMsg.toLowerCase();
+        if (lower.includes("already")) {
+          userMessage =
+            "This worker already has an active invite. Check the status badge or wait for them to complete setup.";
+        } else if (lower.includes("permission") || lower.includes("admin") || lower.includes("forbidden")) {
+          userMessage = "You need admin permissions to send mobile invites. Ask your account owner.";
+        } else if (lower.includes("email")) {
+          userMessage = "This employee needs a valid email address before we can send a mobile invite.";
+        }
+        toast.error(userMessage);
+        return;
+      }
+      toast.success(`Invite sent to ${employeeEmail}`);
+      qc.invalidateQueries({ queryKey: ["worker-mobile-status", employeeId] });
+    } catch (e: any) {
+      console.error("Worker mobile invite failed:", e);
+      toast.error(
+        "We couldn't send the invite. Please try again, or email hello@protectorcare.com.au if this keeps happening.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <Button
+      type="button"
+      variant={status === "active" ? "secondary" : "outline"}
+      size={size}
+      onClick={send}
+      disabled={loading}
+      className="gap-1.5"
+    >
+      {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Smartphone className="h-3.5 w-3.5" />}
+      {label}
+    </Button>
+  );
+}

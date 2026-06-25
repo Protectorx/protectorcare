@@ -1,0 +1,208 @@
+// @ts-nocheck
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
+};
+
+const PLAN_DEFAULTS: Record<string, { modules: string[]; maxModules: number }> = {
+  free: {
+    modules: ["dashboard", "crm", "contacts", "discuss", "settings", "app-store", "admin"],
+    maxModules: 4,
+  },
+  professional: {
+    modules: [
+      "dashboard", "crm", "contacts", "sales", "finance", "hr", "inventory",
+      "projects", "helpdesk", "discuss", "reporting", "workflows",
+      "settings", "app-store", "admin", "api-keys", "webhooks", "monitoring",
+    ],
+    maxModules: -1, // unlimited — matches module-tiers.ts (single source of truth)
+  },
+  enterprise: {
+    modules: [
+      "dashboard", "crm", "contacts", "sales", "finance", "hr", "inventory",
+      "projects", "helpdesk", "discuss", "reporting", "workflows",
+      "settings", "app-store", "admin", "api-keys", "webhooks", "monitoring",
+      "enterprise",
+    ],
+    maxModules: -1, // unlimited
+  },
+};
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader?.startsWith("Bearer ")) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const anonClient = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_ANON_KEY")!,
+      { global: { headers: { Authorization: authHeader } } }
+    );
+    const token = authHeader.replace("Bearer ", "");
+    const { data: claimsData, error: claimsError } = await anonClient.auth.getClaims(token);
+    if (claimsError || !claimsData?.claims) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const userId = claimsData.claims.sub;
+
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+    );
+
+    const {
+      company_name,
+      full_name,
+      plan = "free",
+      seed_demo_data = false,
+      selected_capabilities,
+    } = await req.json();
+
+    // Validate selected_capabilities (optional). Default = NDIS + Aged Care for backward compat.
+    const ALL_CAPS = ["care.ndis", "care.aged_care", "care.childcare"] as const;
+    type Cap = typeof ALL_CAPS[number];
+    let selectedCaps: Cap[];
+    if (Array.isArray(selected_capabilities) && selected_capabilities.length > 0) {
+      selectedCaps = selected_capabilities.filter((c: string): c is Cap =>
+        (ALL_CAPS as readonly string[]).includes(c)
+      );
+      if (selectedCaps.length === 0) {
+        return new Response(JSON.stringify({ error: "At least one valid capability required" }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    } else {
+      selectedCaps = ["care.ndis", "care.aged_care"];
+    }
+
+    if (!company_name || company_name.length < 2) {
+      return new Response(JSON.stringify({ error: "Company name required (min 2 chars)" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Validate plan
+    const validPlan = PLAN_DEFAULTS[plan] ? plan : "free";
+    const planConfig = PLAN_DEFAULTS[validPlan];
+
+    // Check if user already has a tenant
+    const { data: existingProfile } = await supabase
+      .from("profiles")
+      .select("tenant_id")
+      .eq("id", userId)
+      .single();
+
+    if (existingProfile?.tenant_id) {
+      return new Response(JSON.stringify({ error: "User already has a workspace", tenant_id: existingProfile.tenant_id }), {
+        status: 409,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const slug = company_name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 50) + "-" + crypto.randomUUID().slice(0, 8);
+
+    // Create tenant with plan info
+    const { data: tenant, error: tenantErr } = await supabase
+      .from("tenants")
+      .insert({ name: company_name, slug, plan: validPlan, max_modules: planConfig.maxModules })
+      .select("id")
+      .single();
+
+    if (tenantErr) {
+      return new Response(JSON.stringify({ error: "Failed to create tenant", detail: tenantErr.message }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Link profile, assign role, enable modules
+    const [profileRes, roleRes, modulesRes] = await Promise.all([
+      supabase.from("profiles").update({ tenant_id: tenant.id, full_name: full_name || null }).eq("id", userId),
+      supabase.from("user_roles").insert({ user_id: userId, role: "company_admin" }),
+      supabase.from("tenant_modules").insert(
+        planConfig.modules.map((m) => ({ tenant_id: tenant.id, module_id: m, is_enabled: true }))
+      ),
+    ]);
+
+    const errors = [profileRes.error, roleRes.error, modulesRes.error].filter(Boolean);
+    if (errors.length > 0) {
+      await Promise.all([
+        supabase.from("tenant_modules").delete().eq("tenant_id", tenant.id),
+        supabase.from("user_roles").delete().eq("user_id", userId),
+        supabase.from("profiles").update({ tenant_id: null }).eq("id", userId),
+        supabase.from("tenants").delete().eq("id", tenant.id),
+      ]);
+
+      return new Response(JSON.stringify({ error: "Onboarding failed", details: errors.map(e => e?.message) }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Seed tenant_capabilities for the new tenant
+    const capRows = ALL_CAPS.map((cap) => ({
+      tenant_id: tenant.id,
+      capability: cap,
+      enabled: selectedCaps.includes(cap),
+      enabled_at: selectedCaps.includes(cap) ? new Date().toISOString() : null,
+      enabled_by: selectedCaps.includes(cap) ? userId : null,
+    }));
+    const { error: capsError } = await supabase
+      .from("tenant_capabilities")
+      .insert(capRows);
+    if (capsError) {
+      console.error("[atomic-onboard] tenant_capabilities seed failed:", capsError.message);
+      // Non-fatal — admin can fix from /settings/care-services. Don't roll back tenant.
+    }
+
+    let demo_seeded = false;
+    let seed_error: string | null = null;
+    if (seed_demo_data) {
+      try {
+        const { seedDemoData } = await import("../_shared/demo-seed.ts");
+        await seedDemoData(supabase, tenant.id, userId);
+        demo_seeded = true;
+      } catch (e) {
+        seed_error = (e as Error).message;
+      }
+    }
+
+    return new Response(JSON.stringify({
+      success: true,
+      tenant_id: tenant.id,
+      slug,
+      plan: validPlan,
+      modules_enabled: planConfig.modules.length,
+      capabilities_enabled: selectedCaps,
+      demo_seeded,
+      seed_error,
+    }), {
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  } catch (err) {
+    return new Response(JSON.stringify({ error: err.message }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+});

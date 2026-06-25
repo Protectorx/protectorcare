@@ -1,0 +1,1 @@
+ALTER TABLE public.sales_orders ADD COLUMN IF NOT EXISTS deal_id uuid REFERENCES public.crm_deals(id);

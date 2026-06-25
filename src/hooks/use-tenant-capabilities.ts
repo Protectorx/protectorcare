@@ -1,0 +1,76 @@
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+
+export type CareSegment = "ndis" | "aged_care" | "early_learning";
+export type CareCapability = "care.ndis" | "care.aged_care" | "care.childcare";
+
+export interface TenantCapabilities {
+  ndis: boolean;
+  agedCare: boolean;
+  childcare: boolean;
+  /** Ordered: ndis, aged_care, early_learning */
+  availableSegments: CareSegment[];
+  hasMultiple: boolean;
+  isLoading: boolean;
+}
+
+const CAPABILITY_TO_SEGMENT: Record<CareCapability, CareSegment> = {
+  "care.ndis": "ndis",
+  "care.aged_care": "aged_care",
+  "care.childcare": "early_learning",
+};
+
+export const SEGMENT_TO_CAPABILITY: Record<CareSegment, CareCapability> = {
+  ndis: "care.ndis",
+  aged_care: "care.aged_care",
+  early_learning: "care.childcare",
+};
+
+export const SEGMENT_LABELS: Record<CareSegment, string> = {
+  ndis: "NDIS",
+  aged_care: "Aged Care",
+  early_learning: "Early Learning",
+};
+
+export function useTenantCapabilities(): TenantCapabilities {
+  const { tenant } = useAuth();
+  const { data, isLoading } = useQuery({
+    queryKey: ["tenant_capabilities", tenant?.id],
+    queryFn: async () => {
+      if (!tenant?.id) return [];
+      const { data, error } = await supabase
+        .from("tenant_capabilities")
+        .select("capability, enabled")
+        .eq("tenant_id", tenant.id);
+      if (error) {
+        console.error("[useTenantCapabilities] fetch error", error);
+        return [];
+      }
+      return (data ?? []) as unknown as { capability: string; enabled: boolean }[];
+    },
+    enabled: !!tenant?.id,
+    staleTime: 60_000,
+  });
+
+  const map = new Map((data ?? []).map((r) => [r.capability, r.enabled]));
+  const ndis = map.get("care.ndis") ?? false;
+  const agedCare = map.get("care.aged_care") ?? false;
+  const childcare = map.get("care.childcare") ?? false;
+
+  const availableSegments: CareSegment[] = [];
+  if (ndis) availableSegments.push("ndis");
+  if (agedCare) availableSegments.push("aged_care");
+  if (childcare) availableSegments.push("early_learning");
+
+  return {
+    ndis,
+    agedCare,
+    childcare,
+    availableSegments,
+    hasMultiple: availableSegments.length >= 2,
+    isLoading,
+  };
+}
+
+export { CAPABILITY_TO_SEGMENT };

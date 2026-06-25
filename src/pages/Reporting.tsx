@@ -1,0 +1,403 @@
+import { useState } from "react";
+import { TrendingUp, FileDown, DollarSign, ShoppingCart, Briefcase, CalendarIcon, Wrench } from "lucide-react";
+import { KpiCard } from "@/components/KpiCard";
+import { ReportBuilder } from "@/components/ReportBuilder";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Calendar } from "@/components/ui/calendar";
+import { cn } from "@/lib/utils";
+import { format, subDays, isWithinInterval, parseISO, startOfDay, endOfDay } from "date-fns";
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  PieChart, Pie, Cell, Legend,
+} from "recharts";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { toast } from "@/hooks/use-toast";
+
+const COLORS = [
+  "hsl(174, 62%, 38%)", "hsl(210, 80%, 52%)", "hsl(38, 92%, 50%)",
+  "hsl(152, 60%, 40%)", "hsl(0, 72%, 51%)", "hsl(280, 60%, 50%)",
+];
+
+const PRESETS = [
+  { label: "Last 7 days", days: 7 },
+  { label: "Last 30 days", days: 30 },
+  { label: "Last 90 days", days: 90 },
+  { label: "All time", days: 0 },
+];
+
+function downloadCSV(data: Record<string, unknown>[], filename: string) {
+  if (!data.length) return;
+  const headers = Object.keys(data[0]);
+  const csv = [headers.join(","), ...data.map((row) => headers.map((h) => `"${row[h] ?? ""}"`).join(","))].join("\n");
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = `${filename}.csv`; a.click();
+  URL.revokeObjectURL(url);
+}
+
+function inRange(dateStr: string, from: Date | undefined, to: Date | undefined): boolean {
+  if (!from) return true;
+  try {
+    const d = parseISO(dateStr);
+    return isWithinInterval(d, { start: startOfDay(from), end: endOfDay(to || from) });
+  } catch { return true; }
+}
+
+export default function Reporting() {
+  const { tenant } = useAuth();
+  const tenantId = tenant?.id;
+  const [from, setFrom] = useState<Date | undefined>(subDays(new Date(), 30));
+  const [to, setTo] = useState<Date | undefined>(new Date());
+
+  const { data: rawDeals = [] } = useQuery({
+    queryKey: ["report-deals-raw", tenantId],
+    queryFn: async () => {
+      if (!tenantId) return [];
+      const { data } = await supabase.from("crm_deals").select("stage, value, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: rawInvoices = [] } = useQuery({
+    queryKey: ["report-invoices-raw", tenantId],
+    queryFn: async () => {
+      if (!tenantId) return [];
+      const { data } = await supabase.from("invoices").select("status, total, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: rawProducts = [] } = useQuery({
+    queryKey: ["report-products-raw", tenantId],
+    queryFn: async () => {
+      if (!tenantId) return [];
+      const { data } = await supabase.from("products").select("name, price, stock_qty, category, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: rawTasks = [] } = useQuery({
+    queryKey: ["report-tasks-raw", tenantId],
+    queryFn: async () => {
+      if (!tenantId) return [];
+      const { data } = await supabase.from("tasks").select("status, created_at").eq("tenant_id", tenantId);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  // Filter by date range
+  const deals = rawDeals.filter((d) => inRange(d.created_at, from, to));
+  const invoices = rawInvoices.filter((i) => inRange(i.created_at, from, to));
+  const tasks = rawTasks.filter((t) => inRange(t.created_at, from, to));
+
+  // Aggregations
+  const pipelineData = (() => {
+    const stages: Record<string, number> = {};
+    deals.forEach((d) => { stages[d.stage] = (stages[d.stage] || 0) + Number(d.value); });
+    return Object.entries(stages).map(([stage, value]) => ({ stage, value }));
+  })();
+
+  const invoiceAgg = (() => {
+    const byStatus: Record<string, number> = {};
+    let total = 0, paid = 0, overdue = 0;
+    invoices.forEach((inv) => {
+      total += Number(inv.total);
+      if (inv.status === "paid") paid += Number(inv.total);
+      if (inv.status === "overdue") overdue += Number(inv.total);
+      byStatus[inv.status] = (byStatus[inv.status] || 0) + Number(inv.total);
+    });
+    return { total, paid, overdue, byStatus: Object.entries(byStatus).map(([name, value]) => ({ name, value })) };
+  })();
+
+  const inventoryAgg = (() => {
+    let totalValue = 0;
+    const cats: Record<string, number> = {};
+    rawProducts.forEach((p) => {
+      const val = Number(p.price) * Number(p.stock_qty);
+      totalValue += val;
+      const cat = p.category || "Uncategorized";
+      cats[cat] = (cats[cat] || 0) + val;
+    });
+    return { totalValue, byCategory: Object.entries(cats).map(([name, value]) => ({ name, value })) };
+  })();
+
+  const taskData = (() => {
+    const statuses: Record<string, number> = {};
+    tasks.forEach((t) => { statuses[t.status] = (statuses[t.status] || 0) + 1; });
+    return Object.entries(statuses).map(([name, value]) => ({ name, value }));
+  })();
+
+  const handleExport = (label: string, data: Record<string, unknown>[]) => {
+    downloadCSV(data, `${label}-${new Date().toISOString().slice(0, 10)}`);
+    toast({ title: "Exported", description: `${label} data downloaded as CSV.` });
+  };
+
+  const pipelineTotal = pipelineData.reduce((s, d) => s + d.value, 0);
+  const totalTasks = taskData.reduce((s, d) => s + d.value, 0);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">Reporting</h1>
+          <p className="text-muted-foreground text-sm mt-1">Cross-module analytics & data export</p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          {PRESETS.map((p) => (
+            <Button
+              key={p.label}
+              variant={p.days === 0 && !from ? "secondary" : "outline"}
+              size="sm"
+              className="text-xs"
+              onClick={() => {
+                if (p.days === 0) { setFrom(undefined); setTo(undefined); }
+                else { setFrom(subDays(new Date(), p.days)); setTo(new Date()); }
+              }}
+            >
+              {p.label}
+            </Button>
+          ))}
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="outline" size="sm" className="text-xs">
+                <CalendarIcon className="h-3.5 w-3.5 mr-1" />
+                {from ? `${format(from, "MMM d")} – ${to ? format(to, "MMM d") : "..."}` : "Custom"}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-0" align="end">
+              <Calendar
+                mode="range"
+                selected={{ from, to }}
+                onSelect={(range) => { setFrom(range?.from); setTo(range?.to); }}
+                numberOfMonths={2}
+                className={cn("p-3 pointer-events-auto")}
+              />
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard title="Pipeline Value" value={`$${pipelineTotal.toLocaleString()}`} icon={TrendingUp} />
+        <KpiCard title="Total Invoiced" value={`$${invoiceAgg.total.toLocaleString()}`} icon={DollarSign} />
+        <KpiCard title="Inventory Value" value={`$${inventoryAgg.totalValue.toLocaleString()}`} icon={ShoppingCart} />
+        <KpiCard title="Tasks Tracked" value={String(totalTasks)} icon={Briefcase} />
+      </div>
+
+      <Tabs defaultValue="pipeline">
+        <TabsList>
+          <TabsTrigger value="pipeline">Pipeline</TabsTrigger>
+          <TabsTrigger value="invoices">Invoices</TabsTrigger>
+          <TabsTrigger value="inventory">Inventory</TabsTrigger>
+          <TabsTrigger value="tasks">Tasks</TabsTrigger>
+          <TabsTrigger value="builder"><Wrench className="h-3.5 w-3.5 mr-1" /> Report Builder</TabsTrigger>
+          <TabsTrigger value="saved">Saved Reports</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="pipeline" className="mt-4">
+          <Card>
+            <CardHeader className="pb-2 flex flex-row items-center justify-between">
+              <CardTitle className="text-base font-semibold">Deal Pipeline by Stage</CardTitle>
+              <Button variant="outline" size="sm" onClick={() => handleExport("pipeline", pipelineData)}><FileDown className="h-4 w-4 mr-1" /> Export</Button>
+            </CardHeader>
+            <CardContent>
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={pipelineData}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(220, 13%, 91%)" />
+                  <XAxis dataKey="stage" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} />
+                  <YAxis tick={{ fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={(v) => `$${v / 1000}k`} />
+                  <Tooltip formatter={(v: number) => `$${v.toLocaleString()}`} />
+                  <Bar dataKey="value" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="invoices" className="mt-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Card>
+              <CardHeader className="pb-2 flex flex-row items-center justify-between">
+                <CardTitle className="text-base font-semibold">Invoice Breakdown</CardTitle>
+                <Button variant="outline" size="sm" onClick={() => handleExport("invoices", invoiceAgg.byStatus)}><FileDown className="h-4 w-4 mr-1" /> Export</Button>
+              </CardHeader>
+              <CardContent className="flex items-center justify-center">
+                <ResponsiveContainer width="100%" height={280}>
+                  <PieChart>
+                    <Pie data={invoiceAgg.byStatus} cx="50%" cy="50%" innerRadius={60} outerRadius={90} dataKey="value" label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}>
+                      {invoiceAgg.byStatus.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                    </Pie>
+                    <Tooltip formatter={(v: number) => `$${v.toLocaleString()}`} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-6 space-y-4">
+                <div className="flex justify-between items-center py-3 border-b"><span className="text-sm text-muted-foreground">Total Invoiced</span><span className="text-lg font-bold">${invoiceAgg.total.toLocaleString()}</span></div>
+                <div className="flex justify-between items-center py-3 border-b"><span className="text-sm text-muted-foreground">Paid</span><span className="text-lg font-bold text-success">${invoiceAgg.paid.toLocaleString()}</span></div>
+                <div className="flex justify-between items-center py-3"><span className="text-sm text-muted-foreground">Overdue</span><span className="text-lg font-bold text-destructive">${invoiceAgg.overdue.toLocaleString()}</span></div>
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="inventory" className="mt-4">
+          <Card>
+            <CardHeader className="pb-2 flex flex-row items-center justify-between">
+              <CardTitle className="text-base font-semibold">Inventory Value by Category</CardTitle>
+              <Button variant="outline" size="sm" onClick={() => handleExport("inventory", inventoryAgg.byCategory)}><FileDown className="h-4 w-4 mr-1" /> Export</Button>
+            </CardHeader>
+            <CardContent>
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={inventoryAgg.byCategory} layout="vertical">
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(220, 13%, 91%)" />
+                  <XAxis type="number" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={(v) => `$${v / 1000}k`} />
+                  <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} width={100} />
+                  <Tooltip formatter={(v: number) => `$${v.toLocaleString()}`} />
+                  <Bar dataKey="value" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="tasks" className="mt-4">
+          <Card>
+            <CardHeader className="pb-2 flex flex-row items-center justify-between">
+              <CardTitle className="text-base font-semibold">Tasks by Status</CardTitle>
+              <Button variant="outline" size="sm" onClick={() => handleExport("tasks", taskData)}><FileDown className="h-4 w-4 mr-1" /> Export</Button>
+            </CardHeader>
+            <CardContent className="flex items-center justify-center">
+              <ResponsiveContainer width="100%" height={300}>
+                <PieChart>
+                  <Pie data={taskData} cx="50%" cy="50%" innerRadius={60} outerRadius={100} dataKey="value" label={({ name, value }) => `${name}: ${value}`}>
+                    {taskData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                  </Pie>
+                  <Tooltip />
+                  <Legend />
+                </PieChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="builder" className="mt-4">
+          <ReportBuilder />
+        </TabsContent>
+
+        <TabsContent value="saved" className="mt-4">
+          <SavedReportsTab tenantId={tenantId} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+/* ─── Saved Reports Tab ─── */
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Loader2 as Loader2Icon, Plus, Trash2, Save } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+
+function SavedReportsTab({ tenantId }: { tenantId?: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  const queryClient = useQueryClient();
+
+  const { data: reports = [], isLoading } = useQuery({
+    queryKey: ["report_definitions", tenantId],
+    queryFn: async () => {
+      if (!tenantId) return [];
+      const { data, error } = await supabase.from("report_definitions").select("*").eq("tenant_id", tenantId).order("created_at", { ascending: false });
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async () => {
+      if (!tenantId) throw new Error("No tenant");
+      await insertMutation("report_definitions", {
+        tenant_id: tenantId, name, description: desc || null, query_config: {},
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["report_definitions"] });
+      setIsOpen(false); setName(""); setDesc("");
+      toast({ title: "Report definition saved" });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await migrateMutation("report_definitions", "delete", {}, { id: id });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["report_definitions"] }),
+  });
+
+  if (isLoading) return <div className="flex justify-center py-8"><Loader2Icon className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-end">
+        <Button size="sm" onClick={() => setIsOpen(true)}><Plus className="h-4 w-4 mr-1" /> Save Report</Button>
+      </div>
+
+      <Dialog open={isOpen} onOpenChange={setIsOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Save Report Definition</DialogTitle></DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2"><Label>Name</Label><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Monthly Revenue" /></div>
+            <div className="space-y-2"><Label>Description</Label><Input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Optional" /></div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setIsOpen(false)}>Cancel</Button>
+              <Button onClick={() => createMutation.mutate()} disabled={!name || createMutation.isPending}>
+                <Save className="h-4 w-4 mr-1" /> Save
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {reports.length === 0 ? (
+        <Card><CardContent className="py-8 text-center text-muted-foreground text-sm">No saved reports yet. Create report definitions to reuse later.</CardContent></Card>
+      ) : (
+        <Card>
+          <Table>
+            <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Description</TableHead><TableHead>Created</TableHead><TableHead></TableHead></TableRow></TableHeader>
+            <TableBody>
+              {reports.map((r: any) => (
+                <TableRow key={r.id}>
+                  <TableCell className="font-medium">{r.name}</TableCell>
+                  <TableCell className="text-muted-foreground text-sm">{r.description || "—"}</TableCell>
+                  <TableCell className="text-muted-foreground text-sm">{new Date(r.created_at).toLocaleDateString()}</TableCell>
+                  <TableCell>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteMutation.mutate(r.id)}>
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
+}

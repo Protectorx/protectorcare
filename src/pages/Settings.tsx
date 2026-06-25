@@ -1,0 +1,896 @@
+import { useState, useRef } from "react";
+import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationWizard";
+import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
+import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield } from "lucide-react";
+import { useI18n, SUPPORTED_LOCALES } from "@/lib/i18n";
+import { NotificationPreferences } from "@/components/NotificationPreferences";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { useTenantSettings } from "@/hooks/use-tenant-settings";
+import type { Database } from "@/integrations/supabase/types";
+import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+
+type AppRole = Database["public"]["Enums"]["app_role"];
+const ALL_ROLES: AppRole[] = ["company_admin", "manager", "employee", "viewer"];
+
+const roleColors: Record<string, string> = {
+  platform_admin: "bg-destructive/10 text-destructive border-destructive/20",
+  company_admin: "bg-primary/10 text-primary border-primary/20",
+  manager: "bg-info/10 text-info border-info/20",
+  employee: "bg-muted text-muted-foreground",
+  viewer: "bg-muted text-muted-foreground",
+};
+
+export default function SettingsPage() {
+  const { user, profile, tenant, hasRole } = useAuth();
+  const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
+  const { settings, updateSettings } = useTenantSettings();
+
+  const [fullName, setFullName] = useState(profile?.full_name || "");
+  const [saving, setSaving] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [changingPw, setChangingPw] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState(profile?.avatar_url || "");
+  const [darkMode, setDarkMode] = useState(document.documentElement.classList.contains("dark"));
+
+  // Tenant settings
+  const [tenantName, setTenantName] = useState(tenant?.name || "");
+  const [savingTenant, setSavingTenant] = useState(false);
+
+  // Invite
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<AppRole>("employee");
+  const [inviting, setInviting] = useState(false);
+
+  // Team members
+  const { data: members = [] } = useQuery({
+    queryKey: ["settings-members", tenant?.id],
+    queryFn: async () => {
+      if (!tenant?.id) return [];
+      const { data: profiles } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);
+      if (!profiles) return [];
+      const ids = profiles.map((p) => p.id);
+      const { data: roles } = await supabase.from("user_roles").select("*").in("user_id", ids);
+      return profiles.map((p) => ({
+        ...p,
+        roles: (roles || []).filter((r) => r.user_id === p.id).map((r) => r.role),
+      }));
+    },
+    enabled: !!tenant?.id,
+  });
+
+  const handleSaveProfile = async () => {
+    if (!user) return;
+    setSaving(true);
+    try {
+      await updateMutation("profiles", user.id, { full_name: fullName, updated_at: new Date().toISOString() });
+      toast.success("Profile updated");
+    } catch { toast.error("Failed to update profile"); }
+    setSaving(false);
+  };
+
+  const handleSaveTenant = async () => {
+    if (!tenant) return;
+    setSavingTenant(true);
+    try {
+      await updateMutation("tenants", tenant.id, { name: tenantName, updated_at: new Date().toISOString() });
+      toast.success("Company name updated");
+    } catch { toast.error("Failed to update company"); }
+    setSavingTenant(false);
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    const allowedTypes = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+    if (!allowedTypes.includes(file.type)) { toast.error("Only JPEG, PNG, GIF and WebP images are allowed"); return; }
+    if (file.size > 5 * 1024 * 1024) { toast.error("File size must be under 5MB"); return; }
+    setUploading(true);
+    const ext = file.name.split(".").pop();
+    const path = `${user.id}/avatar.${ext}`;
+    const { error: uploadError } = await supabase.storage.from("avatars").upload(path, file, { upsert: true });
+    if (uploadError) { toast.error("Upload failed"); setUploading(false); return; }
+    const { data: { publicUrl } } = supabase.storage.from("avatars").getPublicUrl(path);
+    const url = `${publicUrl}?t=${Date.now()}`;
+    await updateMutation("profiles", user.id, { avatar_url: url });
+    setAvatarUrl(url);
+    setUploading(false);
+    toast.success("Avatar updated");
+  };
+
+  const handleChangePassword = async () => {
+    if (newPassword !== confirmPassword) { toast.error("Passwords don't match"); return; }
+    if (newPassword.length < 8) { toast.error("Password must be at least 8 characters"); return; }
+    if (!/[A-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) { toast.error("Password must contain at least one uppercase letter and one number"); return; }
+    setChangingPw(true);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setChangingPw(false);
+    if (error) toast.error(error.message);
+    else { toast.success("Password updated"); setNewPassword(""); setConfirmPassword(""); }
+  };
+
+  const handleInvite = async () => {
+    if (!inviteEmail || !tenant) return;
+    setInviting(true);
+    // Email invites are not enabled yet — there is no edge function sending them.
+    // Be honest that nothing was emailed: the admin must share the signup link
+    // manually. Use an informational toast, not a success toast.
+    toast.warning("Email invites aren't enabled yet", {
+      description: `No email was sent to ${inviteEmail}. To add them as ${inviteRole}, send them your signup link manually — they'll join your organization after they sign up.`,
+    });
+    setInviteEmail("");
+    setInviting(false);
+  };
+
+  const toggleTheme = (checked: boolean) => {
+    setDarkMode(checked);
+    if (checked) { document.documentElement.classList.add("dark"); localStorage.setItem("theme", "dark"); }
+    else { document.documentElement.classList.remove("dark"); localStorage.setItem("theme", "light"); }
+  };
+
+  const initials = fullName ? fullName.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2) : "??";
+
+  return (
+    <div className="space-y-6 max-w-3xl">
+      <div className="module-header">
+        <div>
+          <h1 className="text-2xl font-bold">Settings</h1>
+          <p className="text-muted-foreground text-sm mt-1">Manage your account, team, and preferences</p>
+        </div>
+      </div>
+
+      <Tabs defaultValue="profile">
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="profile">Profile</TabsTrigger>
+          <TabsTrigger value="security">Security</TabsTrigger>
+          {isAdmin && <TabsTrigger value="company">Company</TabsTrigger>}
+          {isAdmin && <TabsTrigger value="customize">Customize</TabsTrigger>}
+          {isAdmin && <TabsTrigger value="team">Team</TabsTrigger>}
+          {isAdmin && <TabsTrigger value="sso"><Shield className="h-3 w-3 mr-1" />SSO</TabsTrigger>}
+          <TabsTrigger value="billing">Subscription & Billing</TabsTrigger>
+          <TabsTrigger value="notifications">Notifications</TabsTrigger>
+          <TabsTrigger value="appearance">Appearance</TabsTrigger>
+          {isAdmin && <TabsTrigger value="danger" className="text-destructive">Danger Zone</TabsTrigger>}
+        </TabsList>
+
+        {/* Profile Tab */}
+        <TabsContent value="profile" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader><CardTitle className="text-base">Profile Information</CardTitle><CardDescription>Update your name and avatar</CardDescription></CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center gap-4 mb-4">
+                <div className="relative group">
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt="Avatar" className="h-16 w-16 rounded-full object-cover" />
+                  ) : (
+                    <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center text-xl font-bold text-primary">{initials}</div>
+                  )}
+                  <button onClick={() => fileRef.current?.click()} className="absolute inset-0 rounded-full bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                    {uploading ? <Loader2 className="h-5 w-5 text-white animate-spin" /> : <Camera className="h-5 w-5 text-white" />}
+                  </button>
+                  <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarUpload} />
+                </div>
+                <div>
+                  <p className="font-medium">{fullName || "Unnamed"}</p>
+                  <p className="text-sm text-muted-foreground">{user?.email}</p>
+                </div>
+              </div>
+              <div className="space-y-2"><Label>Full Name</Label><Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Your full name" /></div>
+              <div className="space-y-2"><Label>Email</Label><Input value={user?.email || ""} disabled className="bg-muted" /><p className="text-xs text-muted-foreground">Email cannot be changed</p></div>
+              <Button onClick={handleSaveProfile} disabled={saving}>
+                {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}Save Changes
+              </Button>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Security Tab */}
+        <TabsContent value="security" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader><CardTitle className="text-base">Change Password</CardTitle><CardDescription>Update your account password</CardDescription></CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2"><Label>New Password</Label><Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="••••••••" /></div>
+              <div className="space-y-2"><Label>Confirm New Password</Label><Input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="••••••••" /></div>
+              <Button onClick={handleChangePassword} disabled={changingPw || !newPassword}>
+                {changingPw ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <KeyRound className="h-4 w-4 mr-2" />}Update Password
+              </Button>
+              </CardContent>
+            </Card>
+            <DemoDataCard />
+          </TabsContent>
+
+        {/* Company Tab */}
+        {isAdmin && (
+          <TabsContent value="company" className="mt-4 space-y-4">
+            <Card>
+              <CardHeader><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Company Settings</CardTitle><CardDescription>Manage your organization details</CardDescription></CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2"><Label>Company Name</Label><Input value={tenantName} onChange={(e) => setTenantName(e.target.value)} /></div>
+                <div className="space-y-2"><Label>Slug</Label><Input value={tenant?.slug || ""} disabled className="bg-muted" /><p className="text-xs text-muted-foreground">Slug cannot be changed after creation</p></div>
+                <div className="space-y-2">
+                  <Label>Plan</Label>
+                  <div><Badge variant="outline" className="capitalize">{tenant?.plan || "free"}</Badge></div>
+                </div>
+                <Button onClick={handleSaveTenant} disabled={savingTenant}>
+                  {savingTenant ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}Save
+                </Button>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {/* Customize Tab */}
+        {isAdmin && (
+          <TabsContent value="customize" className="mt-4 space-y-4">
+            {/* Number Format & Prefixes */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2"><Sliders className="h-4 w-4" /> Number Formats & Prefixes</CardTitle>
+                <CardDescription>Customize invoice/order numbering, currency, and date formats</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>Invoice Prefix</Label>
+                    <Input
+                      defaultValue={settings.invoice_prefix}
+                      placeholder="INV"
+                      onBlur={(e) => updateSettings.mutate({ invoice_prefix: e.target.value || "INV" })}
+                    />
+                    <p className="text-xs text-muted-foreground">e.g. INV → INV-0001, BILL → BILL-0001</p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Order Prefix</Label>
+                    <Input
+                      defaultValue={settings.order_prefix}
+                      placeholder="SO"
+                      onBlur={(e) => updateSettings.mutate({ order_prefix: e.target.value || "SO" })}
+                    />
+                    <p className="text-xs text-muted-foreground">e.g. SO → SO-0001, ORD → ORD-0001</p>
+                  </div>
+                </div>
+
+                <Separator />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-2">
+                    <Label>Currency</Label>
+                    <Select
+                      defaultValue={settings.currency}
+                      onValueChange={(v) => {
+                        const symbols: Record<string, string> = { USD: "$", EUR: "€", GBP: "£", JPY: "¥", CAD: "CA$", AUD: "A$", CHF: "CHF", INR: "₹", BRL: "R$", ZAR: "R" };
+                        updateSettings.mutate({ currency: v, currency_symbol: symbols[v] || v });
+                      }}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "INR", "BRL", "ZAR"].map((c) => (
+                          <SelectItem key={c} value={c}>{c}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Date Format</Label>
+                    <Select
+                      defaultValue={settings.date_format}
+                      onValueChange={(v) => updateSettings.mutate({ date_format: v })}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="MM/DD/YYYY">MM/DD/YYYY</SelectItem>
+                        <SelectItem value="DD/MM/YYYY">DD/MM/YYYY</SelectItem>
+                        <SelectItem value="YYYY-MM-DD">YYYY-MM-DD</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Payment Terms (days)</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      defaultValue={settings.default_payment_terms_days}
+                      onBlur={(e) => updateSettings.mutate({ default_payment_terms_days: Number(e.target.value) || 30 })}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Default Tax Rate (%)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    defaultValue={settings.default_tax_rate}
+                    onBlur={(e) => updateSettings.mutate({ default_tax_rate: Number(e.target.value) || 0 })}
+                  />
+                  <p className="text-xs text-muted-foreground">Auto-applied when creating new invoices</p>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Compliance reminders (Bundle D pending) */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Qualification Expiry Reminders</CardTitle>
+                <CardDescription>
+                  Email admins and the affected employee 30, 7, and 0 days before any qualification expires.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex items-start justify-between gap-4 opacity-60">
+                  <div className="space-y-1">
+                    <Label>Send reminders</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Email reminders coming soon — we're finishing the email delivery pipeline. Reminders are logged to the audit trail today and will start sending once available.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    disabled
+                    checked={Boolean((settings as any).expiry_reminders_enabled)}
+                    className="mt-1 h-4 w-4"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Field Visibility */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2"><Eye className="h-4 w-4" /> Field Visibility</CardTitle>
+                <CardDescription>Choose which fields to show or hide in each module</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {[
+                  { module: "finance", label: "Finance", fields: ["tax_amount", "notes", "due_date"] },
+                  { module: "sales", label: "Sales", fields: ["notes", "order_date"] },
+                  { module: "hr", label: "HR", fields: ["salary", "phone", "department"] },
+                  { module: "inventory", label: "Inventory", fields: ["sku", "cost", "category"] },
+                  { module: "crm", label: "CRM", fields: ["probability", "company", "phone"] },
+                ].map((mod) => (
+                  <div key={mod.module}>
+                    <p className="text-sm font-medium mb-2">{mod.label}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {mod.fields.map((field) => {
+                        const hidden = settings.hidden_fields[mod.module]?.includes(field);
+                        return (
+                          <Button
+                            key={field}
+                            variant={hidden ? "outline" : "secondary"}
+                            size="sm"
+                            className={`text-xs ${hidden ? "opacity-50 line-through" : ""}`}
+                            onClick={() => {
+                              const current = { ...settings.hidden_fields };
+                              const moduleFields = current[mod.module] || [];
+                              if (hidden) {
+                                current[mod.module] = moduleFields.filter((f) => f !== field);
+                              } else {
+                                current[mod.module] = [...moduleFields, field];
+                              }
+                              updateSettings.mutate({ hidden_fields: current });
+                              toast.success(hidden ? `${field} is now visible` : `${field} is now hidden`);
+                            }}
+                          >
+                            {hidden ? <EyeOff className="h-3 w-3 mr-1" /> : <Eye className="h-3 w-3 mr-1" />}
+                            {field.replace("_", " ")}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                    {mod.module !== "crm" && <Separator className="mt-3" />}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+
+            {/* Module Defaults */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Module Defaults</CardTitle>
+                <CardDescription>Set default values used across modules</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-2">
+                    <Label>Default Deal Stage</Label>
+                    <Select defaultValue={settings.default_deal_stage} onValueChange={(v) => updateSettings.mutate({ default_deal_stage: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {["new", "qualified", "proposal", "negotiation"].map((s) => <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Default Project Status</Label>
+                    <Select defaultValue={settings.default_project_status} onValueChange={(v) => updateSettings.mutate({ default_project_status: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {["planning", "active", "on_hold"].map((s) => <SelectItem key={s} value={s} className="capitalize">{s.replace("_", " ")}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Default Task Priority</Label>
+                    <Select defaultValue={settings.default_task_priority} onValueChange={(v) => updateSettings.mutate({ default_task_priority: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {["low", "medium", "high", "urgent"].map((s) => <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {updateSettings.isPending && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Saving...
+              </div>
+            )}
+          </TabsContent>
+        )}
+
+        {/* Team Tab */}
+        {isAdmin && (
+          <TabsContent value="team" className="mt-4 space-y-4">
+            <Card>
+              <CardHeader><CardTitle className="text-base flex items-center gap-2"><UserPlus className="h-4 w-4" /> Invite Team Member</CardTitle><CardDescription>Add people to your organization</CardDescription></CardHeader>
+              <CardContent>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Input placeholder="colleague@company.com" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} className="flex-1" />
+                  <Select value={inviteRole} onValueChange={(v) => setInviteRole(v as AppRole)}>
+                    <SelectTrigger className="w-full sm:w-36"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ALL_ROLES.map((r) => <SelectItem key={r} value={r} className="capitalize">{r.replace("_", " ")}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Button onClick={handleInvite} disabled={inviting || !inviteEmail}>
+                    {inviting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Mail className="h-4 w-4 mr-2" />}Invite
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader><CardTitle className="text-base">Team Members ({members.length})</CardTitle></CardHeader>
+              <CardContent>
+                <div className="divide-y">
+                  {members.map((m) => (
+                    <div key={m.id} className="flex items-center justify-between py-3">
+                      <div className="flex items-center gap-3">
+                        {m.avatar_url ? (
+                          <img src={m.avatar_url} alt="" className="h-8 w-8 rounded-full object-cover" />
+                        ) : (
+                          <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center text-xs font-bold text-primary">
+                            {(m.full_name || "?").charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div>
+                          <p className="text-sm font-medium">{m.full_name || "Unnamed"}</p>
+                          <p className="text-xs text-muted-foreground">Joined {new Date(m.created_at).toLocaleDateString()}</p>
+                        </div>
+                      </div>
+                      <div className="flex gap-1 flex-wrap">
+                        {m.roles.length > 0 ? m.roles.map((r: string) => (
+                          <Badge key={r} variant="outline" className={`text-[10px] capitalize ${roleColors[r] || ""}`}>{r.replace("_", " ")}</Badge>
+                        )) : (
+                          <Badge variant="outline" className="text-[10px]">No role</Badge>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {/* Notifications Tab */}
+        <TabsContent value="notifications" className="mt-4 space-y-4">
+          <NotificationPreferences />
+        </TabsContent>
+
+        {/* Subscription & Billing Tab */}
+        <TabsContent value="billing" className="mt-4 space-y-4">
+          <SubscriptionBillingTab />
+        </TabsContent>
+
+        {/* Appearance Tab */}
+        <TabsContent value="appearance" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader><CardTitle className="text-base">Theme</CardTitle><CardDescription>Choose your preferred appearance</CardDescription></CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium">Dark Mode</p>
+                  <p className="text-xs text-muted-foreground">Switch between light and dark themes</p>
+                </div>
+                <Switch checked={darkMode} onCheckedChange={toggleTheme} />
+              </div>
+            </CardContent>
+          </Card>
+          <LanguageCurrencyCard />
+        </TabsContent>
+
+        {isAdmin && (
+          <TabsContent value="sso" className="mt-4 space-y-4">
+            <SSOConfigManager />
+          </TabsContent>
+        )}
+
+        {isAdmin && (
+          <TabsContent value="danger" className="mt-4 space-y-4">
+            <DeleteOrganisationWizard />
+          </TabsContent>
+        )}
+      </Tabs>
+    </div>
+  );
+}
+
+// ─── Subscription & Billing Tab ───
+function SubscriptionBillingTab() {
+  const { tenant, tenantId } = useAuth();
+
+  const { data: subscription } = useQuery({
+    queryKey: ["my-subscription", tenantId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("subscriptions")
+        .select("*")
+        .eq("tenant_id", tenantId!)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(1);
+      return data?.[0] || null;
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: installedModules = [] } = useQuery({
+    queryKey: ["billing-modules", tenantId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("tenant_modules")
+        .select("module_id, created_at")
+        .eq("tenant_id", tenantId!);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: usageSummary } = useQuery({
+    queryKey: ["billing-usage", tenantId],
+    queryFn: async () => {
+      const { data } = await supabase.rpc("check_billing_limit", { _tenant_id: tenantId! });
+      return data as any;
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: recentInvoices = [] } = useQuery({
+    queryKey: ["billing-invoices", tenantId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("invoices")
+        .select("id, invoice_number, total, status, created_at, due_date")
+        .eq("tenant_id", tenantId!)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(5);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const plan = tenant?.plan || "free";
+  const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
+
+  const planFeatures: Record<string, string[]> = {
+    free: ["Up to 5 participants", "Basic compliance", "Email support"],
+    professional: ["Up to 100 participants", "Full compliance suite", "AI automation", "Priority support"],
+    enterprise: ["Unlimited participants", "Custom workflows", "Dedicated account manager", "SLA guarantee"],
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Current Plan */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Package className="h-4 w-4" /> Current Plan
+          </CardTitle>
+          <CardDescription>Your organisation's active subscription</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-start justify-between">
+            <div>
+              <div className="flex items-center gap-2 mb-2">
+                <span className="text-2xl font-bold">{planLabel}</span>
+                <Badge variant={plan === "enterprise" ? "default" : plan === "professional" ? "secondary" : "outline"}>
+                  {plan === "free" ? "Free Tier" : "Active"}
+                </Badge>
+              </div>
+              <ul className="text-sm text-muted-foreground space-y-1">
+                {(planFeatures[plan] || planFeatures.free).map((f) => (
+                  <li key={f} className="flex items-center gap-1.5">
+                    <span className="text-primary">✓</span> {f}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => window.location.href = "/app-store"}>
+              <TrendingUp className="h-3.5 w-3.5 mr-1.5" /> Upgrade Plan
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Usage & Limits */}
+      {usageSummary && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base flex items-center gap-2">
+              <CreditCard className="h-4 w-4" /> Usage & Limits
+            </CardTitle>
+            <CardDescription>AI automation usage for this billing cycle</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between text-sm">
+              <span>Current Usage</span>
+              <span className="font-medium">${Number(usageSummary.current_usage || 0).toFixed(2)} / ${Number(usageSummary.monthly_limit || 0).toFixed(2)}</span>
+            </div>
+            <div className="w-full bg-muted rounded-full h-2.5">
+              <div
+                className={`h-2.5 rounded-full transition-all ${
+                  (usageSummary.usage_percent || 0) > 80 ? "bg-destructive" : "bg-primary"
+                }`}
+                style={{ width: `${Math.min(usageSummary.usage_percent || 0, 100)}%` }}
+              />
+            </div>
+            <div className="flex justify-between text-xs text-muted-foreground">
+              <span>{Number(usageSummary.usage_percent || 0).toFixed(1)}% used</span>
+              <Badge variant={usageSummary.status === "blocked" ? "destructive" : usageSummary.status === "warning" ? "secondary" : "outline"} className="text-xs">
+                {usageSummary.status === "blocked" ? "Limit Reached" : usageSummary.status === "warning" ? "Approaching Limit" : "Healthy"}
+              </Badge>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Usage-Based Add-Ons */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <TrendingUp className="h-4 w-4" /> Usage-Based Add-Ons
+          </CardTitle>
+          <CardDescription>Pay only for what you use — no hidden surprise costs</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="border rounded-lg p-4 flex items-center justify-between">
+            <div>
+              <p className="font-medium text-sm">Per Participant / Month</p>
+              <p className="text-xs text-muted-foreground">Billed based on active participants in the system</p>
+            </div>
+            <div className="text-right">
+              <p className="text-lg font-bold">$13.99</p>
+              <p className="text-xs text-muted-foreground">/participant/month</p>
+            </div>
+          </div>
+          <div className="border rounded-lg p-4 flex items-center justify-between">
+            <div>
+              <p className="font-medium text-sm">AI Automation</p>
+              <p className="text-xs text-muted-foreground">Agents, smart notes, alerts & compliance checks</p>
+            </div>
+            <div className="text-right">
+              <p className="text-lg font-bold">$59</p>
+              <p className="text-xs text-muted-foreground">/month</p>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground italic">Fair usage included on all plans — no hidden surprise costs.</p>
+          <Button size="sm" onClick={() => toast.info("Our team will be in touch to activate your add-ons. Contact support@protectorcare.com.au")}>
+            Subscribe to Add-Ons
+          </Button>
+        </CardContent>
+      </Card>
+
+      {/* Installed Modules */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Package className="h-4 w-4" /> Installed Modules
+          </CardTitle>
+          <CardDescription>{installedModules.length} module(s) active on your account</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {installedModules.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No modules installed yet. Visit the <a href="/app-store" className="text-primary underline">App Store</a> to get started.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {installedModules.map((m) => (
+                <Badge key={m.module_id} variant="secondary" className="text-xs">
+                  {m.module_id.replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase())}
+                </Badge>
+              ))}
+            </div>
+          )}
+          <div className="mt-3">
+            <Button variant="outline" size="sm" onClick={() => window.location.href = "/app-store"}>
+              Manage Modules
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Recent Invoices */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Receipt className="h-4 w-4" /> Recent Invoices
+          </CardTitle>
+          <CardDescription>Your latest billing documents</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {recentInvoices.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No invoices yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {recentInvoices.map((inv: any) => (
+                <div key={inv.id} className="flex items-center justify-between py-2 border-b last:border-0">
+                  <div>
+                    <p className="text-sm font-medium">{inv.invoice_number}</p>
+                    <p className="text-xs text-muted-foreground">{new Date(inv.created_at).toLocaleDateString()}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium">${Number(inv.total || 0).toFixed(2)}</span>
+                    <Badge variant={inv.status === "paid" ? "default" : inv.status === "overdue" ? "destructive" : "outline"} className="text-xs">
+                      {inv.status}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="mt-3">
+            <Button variant="outline" size="sm" onClick={() => window.location.href = "/finance"}>
+              View All Invoices
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Subscription Details */}
+      {subscription && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base flex items-center gap-2">
+              <CreditCard className="h-4 w-4" /> Subscription Details
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-muted-foreground">Name</p>
+                <p className="font-medium">{subscription.name || "—"}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Status</p>
+                <Badge variant={subscription.status === "active" ? "default" : "secondary"}>{subscription.status}</Badge>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Interval</p>
+                <p className="font-medium capitalize">{subscription.recurring_interval || "—"}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Amount</p>
+                <p className="font-medium">${Number(subscription.recurring_amount || 0).toFixed(2)}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Start Date</p>
+                <p className="font-medium">{subscription.start_date || "—"}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Next Renewal</p>
+                <p className="font-medium">{subscription.next_invoice_date || "—"}</p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+// ─── Language & Currency Card ───
+function LanguageCurrencyCard() {
+  const { locale, setLocale } = useI18n();
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">Language & Region</CardTitle><CardDescription>Set your preferred language and locale</CardDescription></CardHeader>
+      <CardContent className="space-y-4">
+        <div className="space-y-2">
+          <Label className="text-sm">Language</Label>
+          <Select value={locale} onValueChange={setLocale}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {SUPPORTED_LOCALES.map((l) => (
+                <SelectItem key={l.code} value={l.code}>{l.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DemoDataCard() {
+  const [loading, setLoading] = useState<"load" | "clear" | null>(null);
+
+  const run = async (action: "load" | "clear") => {
+    setLoading(action);
+    try {
+      const { data, error } = await supabase.functions.invoke("seed-demo-data", {
+        body: { action },
+      });
+      if (error || data?.error) {
+        let msg = error?.message || data?.error || "Action failed";
+        try {
+          const ctx = (error as any)?.context;
+          if (ctx?.body) {
+            const txt = typeof ctx.body === "string" ? ctx.body : await new Response(ctx.body).text();
+            const parsed = JSON.parse(txt);
+            if (parsed?.error) msg = parsed.error;
+          }
+        } catch { /* ignore */ }
+        throw new Error(msg);
+      }
+      toast.success(action === "load" ? "Demo data loaded" : "Demo data cleared");
+      setTimeout(() => window.location.reload(), 800);
+    } catch (e) {
+      toast.error((e as Error).message || "Action failed");
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base flex items-center gap-2">
+          <Sliders className="h-4 w-4" /> Demo Data
+        </CardTitle>
+        <CardDescription>
+          Pre-fill your workspace with sample clients, shifts, invoices and more — or clear it when you're ready to go live.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex gap-2">
+        <Button onClick={() => run("load")} disabled={loading !== null}>
+          {loading === "load" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+          Load demo data
+        </Button>
+        <Button variant="outline" onClick={() => run("clear")} disabled={loading !== null}>
+          {loading === "clear" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+          Clear demo data
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}

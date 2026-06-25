@@ -1,0 +1,13 @@
+ALTER TABLE public.partners ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.crm_contacts ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.crm_deals ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.client_shifts ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.client_notes ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.incidents ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;
+ALTER TABLE public.knowledge_articles ADD COLUMN IF NOT EXISTS is_demo_data boolean NOT NULL DEFAULT false;

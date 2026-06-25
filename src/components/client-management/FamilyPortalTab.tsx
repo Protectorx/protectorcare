@@ -1,0 +1,491 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { toast } from "sonner";
+import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt } from "lucide-react";
+import { format, addDays } from "date-fns";
+import FamilyVerificationForm from "./FamilyVerificationForm";
+import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+export default function FamilyPortalTab() {
+  const { tenantId, user } = useAuth();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ client_id: "", name: "", email: "", relationship: "" });
+  const [activeTab, setActiveTab] = useState("manage");
+  const [selectedClient, setSelectedClient] = useState<string>("");
+
+  const { data: clients } = useQuery({
+    queryKey: ["clients-list"],
+    queryFn: async () => {
+      const { data } = await supabase.from("clients").select("id, name").order("name");
+      return data || [];
+    },
+  });
+
+  const { data: portalUsers, isLoading } = useQuery({
+    queryKey: ["family-portal-users"],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("family_portal_users")
+        .select("*, clients(name)")
+        .order("created_at", { ascending: false });
+      return data || [];
+    },
+  });
+
+  // Shift History for selected client
+  const { data: shiftHistory = [] } = useQuery({
+    queryKey: ["family-shift-history", selectedClient],
+    queryFn: async () => {
+      const { data } = await supabase.from("client_shifts")
+        .select("id, shift_date, start_time, end_time, status, employees(full_name), notes")
+        .eq("client_id", selectedClient)
+        .eq("status", "completed")
+        .order("shift_date", { ascending: false })
+        .limit(20);
+      return data || [];
+    },
+    enabled: !!selectedClient,
+  });
+
+  // Upcoming shifts (next 7 days)
+  const todayStr = new Date().toISOString().split("T")[0];
+  const nextWeekStr = addDays(new Date(), 7).toISOString().split("T")[0];
+
+  const { data: upcomingShifts = [] } = useQuery({
+    queryKey: ["family-upcoming-shifts", selectedClient],
+    queryFn: async () => {
+      const { data } = await supabase.from("client_shifts")
+        .select("id, shift_date, start_time, end_time, status, employees(full_name)")
+        .eq("client_id", selectedClient)
+        .gte("shift_date", todayStr)
+        .lte("shift_date", nextWeekStr)
+        .in("status", ["scheduled", "approved"])
+        .order("shift_date");
+      return data || [];
+    },
+    enabled: !!selectedClient,
+  });
+
+  // Invoices for client
+  const { data: clientInvoices = [] } = useQuery({
+    queryKey: ["family-invoices", selectedClient],
+    queryFn: async () => {
+      const { data } = await supabase.from("invoices")
+        .select("id, invoice_number, total, status, due_date, created_at")
+        .eq("source_type", "client_shift")
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(20);
+      return data || [];
+    },
+    enabled: !!selectedClient,
+  });
+
+  // Feedback records
+  const { data: feedbackRecords = [] } = useQuery({
+    queryKey: ["family-feedback", selectedClient],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("family_portal_feedback")
+        .select("*, client_shifts(shift_date, employees(full_name))")
+        .eq("client_id", selectedClient)
+        .order("created_at", { ascending: false });
+      return data || [];
+    },
+    enabled: !!selectedClient,
+  });
+
+  // Shifts needing feedback
+  const feedbackShiftIds = new Set(feedbackRecords.map((f: any) => f.shift_id));
+  const shiftsNeedingFeedback = shiftHistory.filter((s: any) => !feedbackShiftIds.has(s.id));
+
+  const createUser = useMutation({
+    mutationFn: async () => {
+      const { data: profile } = await supabase.from("profiles").select("tenant_id").single();
+      if (!profile?.tenant_id) throw new Error("No tenant");
+      const token = crypto.randomUUID();
+      await insertMutation("family_portal_users", {
+        tenant_id: profile.tenant_id,
+        client_id: form.client_id,
+        name: form.name,
+        email: form.email,
+        relationship: form.relationship || null,
+        access_token: token,
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["family-portal-users"] });
+      setOpen(false);
+      setForm({ client_id: "", name: "", email: "", relationship: "" });
+      toast.success("Family portal user created");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const toggleActive = useMutation({
+    mutationFn: async ({ id, active }: { id: string; active: boolean }) => {
+      const { error } = await dbUntyped.from("family_portal_users")
+        .update({ is_active: active, updated_at: new Date().toISOString() })
+        .eq("id", id);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["family-portal-users"] });
+      toast.success("Updated");
+    },
+  });
+
+  const submitFeedback = useMutation({
+    mutationFn: async ({ shiftId, rating, comments }: { shiftId: string; rating: string; comments: string }) => {
+      await insertMutation("family_portal_feedback", {
+        tenant_id: tenantId!,
+        client_id: selectedClient,
+        shift_id: shiftId,
+        portal_user_id: user?.id || null,
+        rating,
+        comments: comments || null,
+      });
+      // If issue, notify admin
+      if (rating === "issue") {
+        await insertMutation("notifications", {
+          tenant_id: tenantId!,
+          user_id: user?.id || null,
+          title: "⚠️ Family Feedback: Issue Reported",
+          message: `Issue reported for shift on ${shiftHistory.find((s: any) => s.id === shiftId)?.shift_date || "unknown date"}. ${comments || "No details."}`,
+          type: "warning",
+          link: "/client-management",
+        });
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["family-feedback"] });
+      qc.invalidateQueries({ queryKey: ["family-shift-history"] });
+      toast.success("Feedback submitted");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const [feedbackForm, setFeedbackForm] = useState<{ shiftId: string; rating: string; comments: string } | null>(null);
+
+  return (
+    <div className="space-y-4">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="flex flex-wrap h-auto gap-1 p-1">
+          <TabsTrigger value="manage" className="flex items-center gap-1 text-xs">
+            <Users className="h-3.5 w-3.5" /> Manage Users
+          </TabsTrigger>
+          <TabsTrigger value="self-service" className="flex items-center gap-1 text-xs">
+            <ShieldCheck className="h-3.5 w-3.5" /> Self-Service
+          </TabsTrigger>
+          <TabsTrigger value="shift_history" className="flex items-center gap-1 text-xs">
+            <Clock className="h-3.5 w-3.5" /> Shift History
+          </TabsTrigger>
+          <TabsTrigger value="schedule" className="flex items-center gap-1 text-xs">
+            <CalendarDays className="h-3.5 w-3.5" /> Schedule
+          </TabsTrigger>
+          <TabsTrigger value="invoices" className="flex items-center gap-1 text-xs">
+            <Receipt className="h-3.5 w-3.5" /> Invoices
+          </TabsTrigger>
+          <TabsTrigger value="feedback" className="flex items-center gap-1 text-xs">
+            <MessageSquare className="h-3.5 w-3.5" /> Feedback
+          </TabsTrigger>
+        </TabsList>
+
+        {/* Client selector for portal views */}
+        {["shift_history", "schedule", "invoices", "feedback"].includes(activeTab) && (
+          <div className="flex items-center gap-2 mt-3">
+            <Label className="text-sm">Client:</Label>
+            <Select value={selectedClient} onValueChange={setSelectedClient}>
+              <SelectTrigger className="w-[250px]">
+                <SelectValue placeholder="Select client" />
+              </SelectTrigger>
+              <SelectContent>
+                {clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
+        {/* Manage Users Tab */}
+        <TabsContent value="manage" className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Users className="h-5 w-5 text-muted-foreground" />
+              <h3 className="font-semibold">Family Portal Users</h3>
+            </div>
+            <Dialog open={open} onOpenChange={setOpen}>
+              <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-1" />Add Portal User</Button></DialogTrigger>
+              <DialogContent>
+                <DialogHeader><DialogTitle>Add Family Portal User</DialogTitle></DialogHeader>
+                <div className="space-y-3">
+                  <div>
+                    <Label>Client *</Label>
+                    <Select value={form.client_id} onValueChange={v => setForm(p => ({ ...p, client_id: v }))}>
+                      <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
+                      <SelectContent>{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  <div><Label>Name *</Label><Input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} /></div>
+                  <div><Label>Email *</Label><Input type="email" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} /></div>
+                  <div><Label>Relationship</Label><Input value={form.relationship} onChange={e => setForm(p => ({ ...p, relationship: e.target.value }))} placeholder="e.g. Parent, Sibling" /></div>
+                  <Button className="w-full" onClick={() => createUser.mutate()} disabled={!form.client_id || !form.name || !form.email || createUser.isPending}>Create User</Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </div>
+          {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : !portalUsers?.length ? (
+            <Card><CardContent className="py-6 text-center text-muted-foreground">No family portal users</CardContent></Card>
+          ) : (
+            <div className="space-y-2">
+              {portalUsers.map((u: any) => (
+                <Card key={u.id}>
+                  <CardContent className="py-3 flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <p className="text-sm font-medium">{u.name}</p>
+                      <p className="text-xs text-muted-foreground flex items-center gap-1">
+                        <Mail className="h-3 w-3" />{u.email}
+                        {u.relationship && <> · {u.relationship}</>}
+                        {u.clients?.name && <> · Client: {u.clients.name}</>}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {u.last_login && <span className="text-xs text-muted-foreground">Last login: {format(new Date(u.last_login), "dd MMM")}</span>}
+                      <Badge variant={u.is_active ? "default" : "secondary"}>{u.is_active ? "Active" : "Disabled"}</Badge>
+                      <Switch checked={u.is_active} onCheckedChange={v => toggleActive.mutate({ id: u.id, active: v })} />
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="self-service">
+          <FamilyVerificationForm />
+        </TabsContent>
+
+        {/* Shift History */}
+        <TabsContent value="shift_history">
+          {!selectedClient ? (
+            <Card><CardContent className="py-8 text-center text-muted-foreground">Select a client to view shift history</CardContent></Card>
+          ) : (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Completed Shifts</CardTitle>
+                <CardDescription>Full shift history with timestamps and notes</CardDescription>
+              </CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Worker</TableHead>
+                      <TableHead>Time</TableHead>
+                      <TableHead>Notes</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {shiftHistory.length === 0 ? (
+                      <TableRow><TableCell colSpan={5} className="text-center py-6 text-muted-foreground">No completed shifts</TableCell></TableRow>
+                    ) : shiftHistory.map((s: any) => (
+                      <TableRow key={s.id}>
+                        <TableCell className="text-sm font-medium">{s.shift_date}</TableCell>
+                        <TableCell className="text-sm">{(s.employees as any)?.full_name || "—"}</TableCell>
+                        <TableCell className="text-sm">{s.start_time} – {s.end_time}</TableCell>
+                        <TableCell className="text-sm max-w-[200px] truncate">{s.notes || "—"}</TableCell>
+                        <TableCell>
+                          <Badge variant="default">Completed</Badge>
+                          {feedbackShiftIds.has(s.id) && <Badge variant="secondary" className="ml-1 text-[10px]">Reviewed</Badge>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        {/* Schedule */}
+        <TabsContent value="schedule">
+          {!selectedClient ? (
+            <Card><CardContent className="py-8 text-center text-muted-foreground">Select a client to view schedule</CardContent></Card>
+          ) : (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Upcoming Schedule (Next 7 Days)</CardTitle>
+                {upcomingShifts.length > 0 && (
+                  <CardDescription>Next shift: {upcomingShifts[0]?.shift_date} at {upcomingShifts[0]?.start_time}</CardDescription>
+                )}
+              </CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Worker</TableHead>
+                      <TableHead>Time</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {upcomingShifts.length === 0 ? (
+                      <TableRow><TableCell colSpan={4} className="text-center py-6 text-muted-foreground">No upcoming shifts</TableCell></TableRow>
+                    ) : upcomingShifts.map((s: any) => (
+                      <TableRow key={s.id}>
+                        <TableCell className="text-sm font-medium">{s.shift_date}</TableCell>
+                        <TableCell className="text-sm">{(s.employees as any)?.full_name || "TBD"}</TableCell>
+                        <TableCell className="text-sm">{s.start_time} – {s.end_time}</TableCell>
+                        <TableCell><Badge variant="secondary">{s.status}</Badge></TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        {/* Invoices */}
+        <TabsContent value="invoices">
+          {!selectedClient ? (
+            <Card><CardContent className="py-8 text-center text-muted-foreground">Select a client to view invoices</CardContent></Card>
+          ) : (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Invoices</CardTitle>
+              </CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Invoice #</TableHead>
+                      <TableHead>Amount</TableHead>
+                      <TableHead>Due Date</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {clientInvoices.length === 0 ? (
+                      <TableRow><TableCell colSpan={4} className="text-center py-6 text-muted-foreground">No invoices</TableCell></TableRow>
+                    ) : clientInvoices.map((inv: any) => (
+                      <TableRow key={inv.id}>
+                        <TableCell className="font-medium">{inv.invoice_number}</TableCell>
+                        <TableCell>${Number(inv.total).toFixed(2)}</TableCell>
+                        <TableCell className="text-sm">{inv.due_date}</TableCell>
+                        <TableCell>
+                          <Badge variant={inv.status === "paid" ? "default" : inv.status === "overdue" ? "destructive" : "secondary"}>
+                            {inv.status}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        {/* Feedback */}
+        <TabsContent value="feedback">
+          {!selectedClient ? (
+            <Card><CardContent className="py-8 text-center text-muted-foreground">Select a client to provide feedback</CardContent></Card>
+          ) : (
+            <div className="space-y-4">
+              {/* Shifts needing feedback */}
+              {shiftsNeedingFeedback.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Provide Feedback</CardTitle>
+                    <CardDescription>Was support delivered as expected?</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    {shiftsNeedingFeedback.slice(0, 5).map((s: any) => (
+                      <div key={s.id} className="flex items-center justify-between p-3 rounded-md border">
+                        <div>
+                          <p className="text-sm font-medium">{s.shift_date} • {(s.employees as any)?.full_name || "Worker"}</p>
+                          <p className="text-xs text-muted-foreground">{s.start_time} – {s.end_time}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button size="sm" variant="outline" onClick={() => submitFeedback.mutate({ shiftId: s.id, rating: "yes", comments: "" })}>
+                            ✓ Yes
+                          </Button>
+                          <Button size="sm" variant="destructive" onClick={() => setFeedbackForm({ shiftId: s.id, rating: "issue", comments: "" })}>
+                            ⚠ Issue
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Issue feedback dialog */}
+              {feedbackForm && feedbackForm.rating === "issue" && (
+                <Card className="border-destructive/30">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Report Issue</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <Textarea
+                      placeholder="Describe the issue..."
+                      value={feedbackForm.comments}
+                      onChange={e => setFeedbackForm(p => p ? { ...p, comments: e.target.value } : null)}
+                      rows={3}
+                    />
+                    <div className="flex gap-2">
+                      <Button size="sm" onClick={() => {
+                        submitFeedback.mutate(feedbackForm);
+                        setFeedbackForm(null);
+                      }} disabled={!feedbackForm.comments.trim()}>Submit Issue</Button>
+                      <Button size="sm" variant="outline" onClick={() => setFeedbackForm(null)}>Cancel</Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Past feedback */}
+              {feedbackRecords.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Past Feedback</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {feedbackRecords.map((f: any) => (
+                      <div key={f.id} className="flex items-center justify-between p-2 rounded border text-sm">
+                        <div>
+                          <span className="font-medium">{f.client_shifts?.shift_date || "—"}</span>
+                          <span className="text-muted-foreground ml-2">{f.client_shifts?.employees?.full_name || ""}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Badge variant={f.rating === "yes" ? "default" : "destructive"}>
+                            {f.rating === "yes" ? "✓ Satisfied" : "⚠ Issue"}
+                          </Badge>
+                          {f.comments && <span className="text-xs text-muted-foreground max-w-[150px] truncate">{f.comments}</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

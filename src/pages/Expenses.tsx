@@ -1,0 +1,307 @@
+import { useState } from "react";
+import { Plus, Loader2, CreditCard, Download, Trash2, CheckCircle, XCircle } from "lucide-react";
+import { onExpenseApproved } from "@/lib/automations/expenses-finance";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { useTenantSettings } from "@/hooks/use-tenant-settings";
+import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { exportToCsv } from "@/lib/export-csv";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DataTable, Column } from "@/components/DataTable";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { toast } from "sonner";
+import { format } from "date-fns";
+
+const CATEGORIES = ["travel", "meals", "supplies", "equipment", "software", "training", "other"] as const;
+
+const statusColors: Record<string, string> = {
+  draft: "bg-muted text-muted-foreground",
+  submitted: "bg-info/10 text-info",
+  approved: "bg-success/10 text-success",
+  rejected: "bg-destructive/10 text-destructive",
+  posted: "bg-primary/10 text-primary",
+};
+
+const schema = z.object({
+  description: z.string().min(1, "Description is required"),
+  amount: z.coerce.number().min(0.01, "Amount must be positive"),
+  category: z.enum(CATEGORIES).default("other"),
+  expenseDate: z.string().min(1),
+  employeeId: z.string().optional(),
+  notes: z.string().optional(),
+});
+type FormData = z.infer<typeof schema>;
+
+export default function Expenses() {
+  const [isOpen, setIsOpen] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const { tenant, user } = useAuth();
+  const { formatCurrency } = useTenantSettings();
+  const queryClient = useQueryClient();
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<FormData>({
+    resolver: zodResolver(schema),
+    defaultValues: { category: "other", expenseDate: format(new Date(), "yyyy-MM-dd") },
+  });
+
+  const { data: expenses = [], isLoading } = useQuery({
+    queryKey: ["expenses"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("expenses")
+        .select("*, employees(full_name)")
+        .order("expense_date", { ascending: false })
+        .limit(50);
+      return data;
+    },
+    enabled: !!tenant,
+  });
+
+  const { data: employees = [] } = useQuery({
+    queryKey: ["employees_list"],
+    queryFn: async () => {
+      const { data } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).eq("is_active", true).order("full_name");
+      return data || [];
+    },
+    enabled: !!tenant,
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async (d: FormData) => {
+      if (!tenant || !user) throw new Error("Not authenticated");
+      await insertMutation("expenses", {
+        tenant_id: tenant.id,
+        description: d.description,
+        amount: d.amount,
+        category: d.category,
+        expense_date: d.expenseDate,
+        employee_id: d.employeeId || null,
+        notes: d.notes || null,
+        created_by: user.id,
+      }, { tenantId: tenant.id, userId: user.id });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["expenses"] });
+      setIsOpen(false);
+      reset();
+      toast.success("Expense created");
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const updateStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: string }) => {
+      if (!tenant || !user) throw new Error("Not authenticated");
+      const payload: any = { status, updated_at: new Date().toISOString() };
+      if (status === "approved") {
+        payload.approved_by = user.id;
+        payload.approved_at = new Date().toISOString();
+      }
+      await updateMutation("expenses", id, payload, { tenantId: tenant.id, userId: user.id });
+      return { id, status };
+    },
+    onSuccess: async (result) => {
+      queryClient.invalidateQueries({ queryKey: ["expenses"] });
+      toast.success("Status updated");
+
+      if (result.status === "approved" && tenant && user) {
+        const expense = expenses.find((e: any) => e.id === result.id);
+        if (expense) {
+          await onExpenseApproved(tenant.id, user.id, {
+            id: expense.id,
+            description: expense.description,
+            amount: Number(expense.amount),
+            employee_id: expense.employee_id,
+            category: expense.category,
+          });
+          queryClient.invalidateQueries({ queryKey: ["invoices"] });
+        }
+      }
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!tenant || !user) throw new Error("Not authenticated");
+      await migrateMutation("expenses", "delete", {}, { id, tenantId: tenant.id, userId: user.id });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["expenses"] });
+      setDeletingId(null);
+      toast.success("Expense deleted");
+    },
+  });
+
+  const totalAmount = expenses.reduce((s: number, e: any) => s + Number(e.amount), 0);
+  const approvedAmount = expenses.filter((e: any) => e.status === "approved" || e.status === "posted").reduce((s: number, e: any) => s + Number(e.amount), 0);
+  const pendingCount = expenses.filter((e: any) => e.status === "submitted").length;
+
+  const columns: Column<any>[] = [
+    { key: "expense_date", label: "Date", render: (r) => format(new Date(r.expense_date), "MMM dd, yyyy") },
+    { key: "description", label: "Description" },
+    { key: "amount", label: "Amount", render: (r) => formatCurrency(Number(r.amount)) },
+    { key: "category", label: "Category", render: (r) => <Badge variant="outline">{r.category}</Badge> },
+    { key: "employee", label: "Employee", render: (r) => r.employees?.full_name || "—" },
+    { key: "status", label: "Status", render: (r) => <Badge className={statusColors[r.status]}>{r.status}</Badge> },
+    {
+      key: "actions", label: "", render: (r) => (
+        <TooltipProvider>
+          <div className="flex gap-1">
+            {r.status === "draft" && (
+              <Tooltip><TooltipTrigger asChild>
+                <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: r.id, status: "submitted" })}>
+                  <CheckCircle className="h-4 w-4 text-info" />
+                </Button>
+              </TooltipTrigger><TooltipContent>Submit</TooltipContent></Tooltip>
+            )}
+            {r.status === "submitted" && (
+              <>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: r.id, status: "approved" })}>
+                    <CheckCircle className="h-4 w-4 text-success" />
+                  </Button>
+                </TooltipTrigger><TooltipContent>Approve</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: r.id, status: "rejected" })}>
+                    <XCircle className="h-4 w-4 text-destructive" />
+                  </Button>
+                </TooltipTrigger><TooltipContent>Reject</TooltipContent></Tooltip>
+              </>
+            )}
+            {r.status === "approved" && (
+              <Tooltip><TooltipTrigger asChild>
+                <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: r.id, status: "posted" })}>
+                  <CheckCircle className="h-4 w-4 text-primary" />
+                </Button>
+              </TooltipTrigger><TooltipContent>Post to Accounting</TooltipContent></Tooltip>
+            )}
+            <Button variant="ghost" size="icon" onClick={() => setDeletingId(r.id)}>
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          </div>
+        </TooltipProvider>
+      ),
+    },
+  ];
+
+  const handleExport = () => {
+    const headers = ["Date", "Description", "Amount", "Category", "Status", "Employee"];
+    const rows = expenses.map((e: any) => [e.expense_date, e.description, String(e.amount), e.category, e.status, e.employees?.full_name || ""]);
+    exportToCsv("expenses", headers, rows);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Expenses</h1>
+          <p className="text-muted-foreground">Submit, validate & track employee expenses</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={handleExport}>
+            <Download className="mr-2 h-4 w-4" /> Export
+          </Button>
+          <Button onClick={() => { reset(); setIsOpen(true); }}>
+            <Plus className="mr-2 h-4 w-4" /> New Expense
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="rounded-lg border bg-card p-4">
+          <p className="text-sm text-muted-foreground">Total Expenses</p>
+          <p className="text-2xl font-bold">{formatCurrency(totalAmount)}</p>
+        </div>
+        <div className="rounded-lg border bg-card p-4">
+          <p className="text-sm text-muted-foreground">Approved</p>
+          <p className="text-2xl font-bold text-success">{formatCurrency(approvedAmount)}</p>
+        </div>
+        <div className="rounded-lg border bg-card p-4">
+          <p className="text-sm text-muted-foreground">Pending Review</p>
+          <p className="text-2xl font-bold">{pendingCount}</p>
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="flex justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>
+      ) : expenses.length === 0 ? (
+        <EmptyState icon={CreditCard} title="No expenses" description="Start tracking employee expenses." actionLabel="New Expense" onAction={() => setIsOpen(true)} />
+      ) : (
+        <DataTable data={expenses} columns={columns} searchKeys={["description"]} />
+      )}
+
+      <Dialog open={isOpen} onOpenChange={setIsOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>New Expense</DialogTitle></DialogHeader>
+          <form onSubmit={handleSubmit((d) => createMutation.mutate(d))} className="space-y-4">
+            <div>
+              <Label>Description *</Label>
+              <Input {...register("description")} />
+              {errors.description && <p className="text-sm text-destructive">{errors.description.message}</p>}
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <Label>Amount *</Label>
+                <Input type="number" step="0.01" {...register("amount")} />
+                {errors.amount && <p className="text-sm text-destructive">{errors.amount.message}</p>}
+              </div>
+              <div>
+                <Label>Date *</Label>
+                <Input type="date" {...register("expenseDate")} />
+              </div>
+            </div>
+            <div>
+              <Label>Category</Label>
+              <Select defaultValue="other" onValueChange={(v: any) => setValue("category", v)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>Employee</Label>
+              <Select onValueChange={(v) => setValue("employeeId", v)}>
+                <SelectTrigger><SelectValue placeholder="Select employee" /></SelectTrigger>
+                <SelectContent>
+                  {employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>Notes</Label>
+              <Textarea {...register("notes")} rows={2} />
+            </div>
+            <Button type="submit" className="w-full" disabled={createMutation.isPending}>
+              {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Create Expense
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deletingId} onOpenChange={() => setDeletingId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete expense?</AlertDialogTitle>
+            <AlertDialogDescription>This action cannot be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => deletingId && deleteMutation.mutate(deletingId)}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

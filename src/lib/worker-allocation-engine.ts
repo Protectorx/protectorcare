@@ -1,0 +1,291 @@
+import { supabase } from "@/integrations/supabase/client";
+import { haversineDistance } from "@/lib/geofence-engine";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+export interface AllocationCandidate {
+  employeeId: string;
+  fullName: string;
+  distanceKm: number | null;
+  matchScore: number;
+  schadsLevel: number | null;
+  hasRequiredSkills: boolean;
+  isAvailable: boolean;
+  isExcluded: boolean;
+}
+
+interface AllocationCriteria {
+  tenantId: string;
+  clientId: string;
+  shiftDate: string;
+  startTime: string;
+  endTime: string;
+  requiredSkills?: string[];
+  schadsLevel?: number;
+  clientLat?: number | null;
+  clientLng?: number | null;
+  excludeEmployeeIds?: string[];
+}
+
+/**
+ * Worker Allocation Engine — scores and ranks workers for shift assignment.
+ *
+ * Scoring weights:
+ * - Distance (nearest first): 30 pts max
+ * - Certifications match: 25 pts max
+ * - Availability match: 20 pts max
+ * - SCHADS level match: 15 pts max
+ * - No exclusions: 10 pts (binary)
+ */
+export async function rankCandidates(criteria: AllocationCriteria): Promise<AllocationCandidate[]> {
+  const {
+    tenantId, clientId, shiftDate, startTime, endTime,
+    requiredSkills = [], schadsLevel, clientLat, clientLng,
+    excludeEmployeeIds = [],
+  } = criteria;
+
+  // 1. Fetch all active employees
+  const { data: employees } = await supabase
+    .from("employees")
+    .select("id, full_name, schads_level, address")
+    .eq("tenant_id", tenantId)
+    .eq("is_active", true)
+    .is("deleted_at", null);
+
+  if (!employees?.length) return [];
+
+  // 2. Fetch exclusions for this client
+  const { data: exclusions } = await dbUntyped
+    .from("worker_exclusions")
+    .select("employee_id")
+    .eq("tenant_id", tenantId)
+    .eq("client_id", clientId);
+
+  const excludedSet = new Set([
+    ...(exclusions?.map((e: any) => e.employee_id) || []),
+    ...excludeEmployeeIds,
+  ]);
+
+  // 3. Fetch availability for the shift day
+  const dayOfWeek = new Date(shiftDate).getDay();
+  const { data: availabilities } = await dbUntyped
+    .from("worker_availability")
+    .select("employee_id, start_time, end_time")
+    .eq("tenant_id", tenantId)
+    .eq("day_of_week", dayOfWeek);
+
+  const availMap = new Map<string, { start: string; end: string }[]>();
+  for (const a of availabilities || []) {
+    const list = availMap.get(a.employee_id) || [];
+    list.push({ start: a.start_time, end: a.end_time });
+    availMap.set(a.employee_id, list);
+  }
+
+  // 4. Fetch existing shifts on that date to check conflicts
+  const { data: existingShifts } = await supabase
+    .from("client_shifts")
+    .select("employee_id, start_time, end_time")
+    .eq("tenant_id", tenantId)
+    .eq("shift_date", shiftDate)
+    .not("status", "in", "(cancelled,sick)");
+
+  const busyMap = new Map<string, { start: string; end: string }[]>();
+  for (const s of existingShifts || []) {
+    if (!s.employee_id) continue;
+    const list = busyMap.get(s.employee_id) || [];
+    list.push({ start: s.start_time, end: s.end_time });
+    busyMap.set(s.employee_id, list);
+  }
+
+  // 5. Fetch skills for all employees if required
+  const skillMap = new Map<string, Set<string>>();
+  if (requiredSkills.length > 0) {
+    const { data: skills } = await supabase
+      .from("carer_skills")
+      .select("employee_id, skill_type")
+      .eq("tenant_id", tenantId);
+
+    for (const s of skills || []) {
+      const set = skillMap.get(s.employee_id) || new Set();
+      set.add(s.skill_type.toLowerCase());
+      skillMap.set(s.employee_id, set);
+    }
+  }
+
+  // 6. Score each employee
+  const candidates: AllocationCandidate[] = [];
+
+  for (const emp of employees) {
+    const isExcluded = excludedSet.has(emp.id);
+
+    // Check time conflicts
+    const busy = busyMap.get(emp.id) || [];
+    const hasConflict = busy.some(b => b.start < endTime && b.end > startTime);
+    if (hasConflict) continue; // Skip entirely — can't work this shift
+
+    // Availability score (20 pts)
+    const avail = availMap.get(emp.id);
+    const isAvailable = !avail?.length || avail.some(a => a.start <= startTime && a.end >= endTime);
+    const availScore = isAvailable ? 20 : 0;
+
+    // Distance score (30 pts) — we'd need employee geocoding, approximate for now
+    const distanceKm: number | null = null;
+    let distScore = 15; // Default mid-score if no location data
+    if (clientLat && clientLng) {
+      // In production, we'd geocode employee addresses; for now use a placeholder
+      distScore = 15;
+    }
+
+    // Skills score (25 pts)
+    const empSkills = skillMap.get(emp.id) || new Set();
+    const hasAllSkills = requiredSkills.every(s => empSkills.has(s.toLowerCase()));
+    const skillScore = requiredSkills.length === 0 ? 25 : hasAllSkills ? 25 : 0;
+
+    // SCHADS level score (15 pts)
+    let schadsScore = 10;
+    if (schadsLevel && emp.schads_level) {
+      schadsScore = emp.schads_level >= schadsLevel ? 15 : Math.max(0, 15 - (schadsLevel - emp.schads_level) * 5);
+    }
+
+    // Exclusion score (10 pts)
+    const exclusionScore = isExcluded ? 0 : 10;
+
+    const totalScore = availScore + distScore + skillScore + schadsScore + exclusionScore;
+
+    candidates.push({
+      employeeId: emp.id,
+      fullName: emp.full_name,
+      distanceKm,
+      matchScore: totalScore,
+      schadsLevel: emp.schads_level,
+      hasRequiredSkills: hasAllSkills,
+      isAvailable,
+      isExcluded,
+    });
+  }
+
+  // Sort by score descending
+  candidates.sort((a, b) => b.matchScore - a.matchScore);
+
+  return candidates;
+}
+
+/**
+ * Auto-assign the top-ranked candidate to a shift.
+ */
+export async function autoAssignShift(
+  tenantId: string,
+  shiftId: string,
+  userId: string
+): Promise<{ assigned: boolean; employeeId?: string; fullName?: string }> {
+  const { data: shift } = await supabase
+    .from("client_shifts")
+    .select("client_id, shift_date, start_time, end_time, schads_level")
+    .eq("id", shiftId)
+    .single();
+
+  if (!shift) return { assigned: false };
+
+  // Get client location for distance scoring
+  const { data: client } = await supabase
+    .from("clients")
+    .select("latitude, longitude")
+    .eq("id", shift.client_id)
+    .single();
+
+  const candidates = await rankCandidates({
+    tenantId,
+    clientId: shift.client_id,
+    shiftDate: shift.shift_date,
+    startTime: shift.start_time,
+    endTime: shift.end_time,
+    schadsLevel: shift.schads_level || undefined,
+    clientLat: client?.latitude,
+    clientLng: client?.longitude,
+  });
+
+  const best = candidates.find(c => !c.isExcluded && c.isAvailable && c.matchScore >= 50);
+  if (!best) return { assigned: false };
+
+  await supabase
+    .from("client_shifts")
+    .update({ employee_id: best.employeeId, status: "scheduled", updated_at: new Date().toISOString() })
+    .eq("id", shiftId);
+
+  return { assigned: true, employeeId: best.employeeId, fullName: best.fullName };
+}
+
+/**
+ * Sick leave auto-replacement flow:
+ * 1. Mark original shift as sick
+ * 2. Create shift bids for top candidates
+ * 3. Return candidates list
+ */
+export async function triggerSickLeaveReplacement(
+  tenantId: string,
+  shiftId: string,
+  sickEmployeeId: string,
+  userId: string,
+  incentiveAmount: number = 20
+): Promise<AllocationCandidate[]> {
+  // Mark shift as sick
+  await supabase
+    .from("client_shifts")
+    .update({ status: "sick" as any, updated_at: new Date().toISOString() })
+    .eq("id", shiftId);
+
+  const { data: shift } = await supabase
+    .from("client_shifts")
+    .select("client_id, shift_date, start_time, end_time, schads_level")
+    .eq("id", shiftId)
+    .single();
+
+  if (!shift) return [];
+
+  const { data: client } = await supabase
+    .from("clients")
+    .select("latitude, longitude")
+    .eq("id", shift.client_id)
+    .single();
+
+  const candidates = await rankCandidates({
+    tenantId,
+    clientId: shift.client_id,
+    shiftDate: shift.shift_date,
+    startTime: shift.start_time,
+    endTime: shift.end_time,
+    schadsLevel: shift.schads_level || undefined,
+    clientLat: client?.latitude,
+    clientLng: client?.longitude,
+    excludeEmployeeIds: [sickEmployeeId],
+  });
+
+  // Create bids for top 5 candidates
+  const topCandidates = candidates.filter(c => !c.isExcluded && c.isAvailable).slice(0, 5);
+
+  for (const c of topCandidates) {
+    await dbUntyped.from("shift_bids").insert({
+      tenant_id: tenantId,
+      shift_id: shiftId,
+      original_employee_id: sickEmployeeId,
+      bidder_employee_id: c.employeeId,
+      incentive_amount: incentiveAmount,
+      distance_km: c.distanceKm,
+      match_score: c.matchScore,
+      status: "pending",
+    });
+  }
+
+  // Create alert
+  await dbUntyped.from("shift_alerts").insert({
+    tenant_id: tenantId,
+    shift_id: shiftId,
+    employee_id: sickEmployeeId,
+    client_id: shift.client_id,
+    alert_type: "sick_leave",
+    severity: "high",
+    title: "Sick Leave — Replacement Required",
+    description: `Worker called in sick. ${topCandidates.length} replacement candidates notified.`,
+  });
+
+  return topCandidates;
+}

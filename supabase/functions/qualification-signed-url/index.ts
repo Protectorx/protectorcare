@@ -1,0 +1,74 @@
+// Admin/auditor: get a 15-min signed URL for a qualification document.
+// Validates JWT, checks the user is either tenant admin/manager OR an active
+// auditor for the tenant that owns the document, then returns a signed URL.
+import { createClient } from 'npm:@supabase/supabase-js@2'
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  })
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
+
+  const auth = req.headers.get('Authorization') || ''
+  if (!auth.startsWith('Bearer ')) return json({ error: 'Unauthorized' }, 401)
+  const accessToken = auth.replace('Bearer ', '').trim()
+
+  const url = Deno.env.get('SUPABASE_URL')!
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY')!
+
+  const userClient = createClient(url, anonKey, {
+    global: { headers: { Authorization: `Bearer ${accessToken}` } },
+  })
+  const { data: userRes, error: userErr } = await userClient.auth.getUser()
+  if (userErr || !userRes?.user) return json({ error: 'Invalid session' }, 401)
+  const userId = userRes.user.id
+
+  let body: { qualification_id?: string }
+  try { body = await req.json() } catch { return json({ error: 'Invalid JSON' }, 400) }
+  const qualificationId = body.qualification_id
+  if (!qualificationId || !/^[0-9a-f-]{36}$/i.test(qualificationId)) {
+    return json({ error: 'qualification_id required' }, 400)
+  }
+
+  const admin = createClient(url, serviceKey)
+  const { data: qual, error: qualErr } = await admin
+    .from('employee_qualifications')
+    .select('id, tenant_id, document_url')
+    .eq('id', qualificationId)
+    .is('deleted_at', null)
+    .maybeSingle()
+  if (qualErr || !qual) return json({ error: 'Qualification not found' }, 404)
+  if (!qual.document_url) return json({ error: 'No document on this qualification' }, 404)
+
+  // Authorisation: tenant admin/manager OR active auditor for the tenant
+  const [{ data: roles }, { data: assigns }] = await Promise.all([
+    admin.from('user_roles').select('role, tenant_id').eq('user_id', userId),
+    admin.from('auditor_assignments').select('tenant_id, status').eq('auditor_user_id', userId).eq('status', 'active'),
+  ])
+  const isTenantAdmin = (roles ?? []).some((r: any) =>
+    r.tenant_id === qual.tenant_id &&
+    ['company_admin', 'manager', 'platform_admin'].includes(r.role),
+  )
+  const isAuditor = (assigns ?? []).some((a: any) => a.tenant_id === qual.tenant_id)
+  if (!isTenantAdmin && !isAuditor) return json({ error: 'Forbidden' }, 403)
+
+  const { data: signed, error: signErr } = await admin.storage
+    .from('qualification-documents')
+    .createSignedUrl(qual.document_url, 900)
+  if (signErr || !signed?.signedUrl) {
+    console.error('sign failed', signErr)
+    return json({ error: 'Could not generate signed URL' }, 500)
+  }
+  return json({ signed_url: signed.signedUrl, expires_in: 900 })
+})

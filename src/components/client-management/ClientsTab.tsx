@@ -1,0 +1,359 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Card, CardContent } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { toast } from "sonner";
+import { Plus, Pencil, Trash2, UserPlus } from "lucide-react";
+import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
+import { validateClientForm } from "@/lib/validation/client-schema";
+import AssignWorkerDialog from "./AssignWorkerDialog";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+interface ClientForm {
+  name: string;
+  company: string;
+  email: string;
+  phone: string;
+  address: string;
+  city: string;
+  state: string;
+  zip_code: string;
+  country: string;
+  notes: string;
+  status: string;
+  ndis_number: string;
+  date_of_birth: string;
+  primary_disability: string;
+  support_level: string;
+  plan_manager_name: string;
+  plan_manager_email: string;
+  plan_manager_phone: string;
+  support_coordinator_name: string;
+  support_coordinator_email: string;
+  support_coordinator_phone: string;
+}
+
+const emptyForm: ClientForm = {
+  name: "", company: "", email: "", phone: "", address: "",
+  city: "", state: "", zip_code: "", country: "", notes: "", status: "active",
+  ndis_number: "", date_of_birth: "", primary_disability: "", support_level: "",
+  plan_manager_name: "", plan_manager_email: "", plan_manager_phone: "",
+  support_coordinator_name: "", support_coordinator_email: "", support_coordinator_phone: "",
+};
+
+export default function ClientsTab({ segment }: { segment?: string }) {
+  const { tenantId, user, hasRole } = useAuth();
+  const canDelete = hasRole("platform_admin") || hasRole("company_admin");
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [form, setForm] = useState<ClientForm>(emptyForm);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState("");
+
+  const { data: clients = [], isLoading } = useQuery({
+    queryKey: ["clients", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("clients")
+        .select("*")
+        .eq("tenant_id", tenantId!)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(50);
+      return data as any[];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: assignments = [] } = useQuery({
+    queryKey: ["client_assignments", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("client_assignments")
+        .select("*, employees(full_name)")
+        .eq("tenant_id", tenantId!)
+        .eq("is_active", true);
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const save = useMutation({
+    mutationFn: async () => {
+      // Validate first
+      const result = validateClientForm(form as unknown as Record<string, unknown>);
+      if (!result.success) {
+        const fieldErrors: Record<string, string> = {};
+        for (const issue of result.error.issues) {
+          const key = issue.path[0]?.toString() ?? "_form";
+          if (!fieldErrors[key]) fieldErrors[key] = issue.message;
+        }
+        setErrors(fieldErrors);
+        throw new Error(Object.values(fieldErrors)[0] ?? "Please fix the highlighted fields");
+      }
+      setErrors({});
+      const v = result.data;
+      const payload: Record<string, any> = {
+        name: v.name.trim(),
+        company: v.company || null,
+        email: v.email || null,
+        phone: v.phone || null,
+        address: v.address || null,
+        city: v.city || null,
+        state: v.state || null,
+        zip_code: v.zip_code || null,
+        country: form.country || null,
+        notes: v.notes || null,
+        status: form.status,
+        ndis_number: v.ndis_number || null,
+        date_of_birth: v.date_of_birth || null,
+        primary_disability: v.primary_disability || null,
+        support_level: form.support_level || null,
+        plan_manager_name: form.plan_manager_name || null,
+        plan_manager_email: v.plan_manager_email || null,
+        plan_manager_phone: v.plan_manager_phone || null,
+        support_coordinator_name: form.support_coordinator_name || null,
+        support_coordinator_email: v.support_coordinator_email || null,
+        support_coordinator_phone: v.support_coordinator_phone || null,
+        updated_at: new Date().toISOString(),
+      };
+      if (editId) {
+        await updateMutation("clients", editId, payload, { tenantId: tenantId!, userId: user?.id });
+      } else {
+        payload.tenant_id = tenantId!;
+        payload.created_by = user?.id;
+        await insertMutation("clients", payload, { tenantId: tenantId!, userId: user?.id });
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["clients"] });
+      toast.success(editId ? "Client updated" : "Client created");
+      setOpen(false);
+      setEditId(null);
+      setForm(emptyForm);
+      setErrors({});
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const remove = useMutation({
+    mutationFn: async (id: string) => {
+      await softDeleteMutation("clients", id, { tenantId: tenantId!, userId: user?.id });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["clients"] });
+      toast.success("Client deleted");
+    },
+  });
+
+  const openEdit = (c: any) => {
+    setEditId(c.id);
+    setForm({
+      name: c.name, company: c.company || "", email: c.email || "",
+      phone: c.phone || "", address: c.address || "", city: c.city || "",
+      state: c.state || "", zip_code: c.zip_code || "", country: c.country || "",
+      notes: c.notes || "", status: c.status,
+      ndis_number: c.ndis_number || "", date_of_birth: c.date_of_birth || "",
+      primary_disability: c.primary_disability || "", support_level: c.support_level || "",
+      plan_manager_name: c.plan_manager_name || "", plan_manager_email: c.plan_manager_email || "",
+      plan_manager_phone: c.plan_manager_phone || "",
+      support_coordinator_name: c.support_coordinator_name || "",
+      support_coordinator_email: c.support_coordinator_email || "",
+      support_coordinator_phone: c.support_coordinator_phone || "",
+    });
+    setOpen(true);
+  };
+
+  const filtered = clients.filter((c: any) =>
+    c.name.toLowerCase().includes(search.toLowerCase()) ||
+    (c.company || "").toLowerCase().includes(search.toLowerCase()) ||
+    (c.ndis_number || "").toLowerCase().includes(search.toLowerCase())
+  );
+
+  const getAssignedWorkers = (clientId: string) =>
+    assignments.filter((a: any) => a.client_id === clientId)
+      .map((a: any) => (a as any).employees?.full_name || "Unknown")
+      .join(", ");
+
+  const set = (key: keyof ClientForm, val: string) => setForm(f => ({ ...f, [key]: val }));
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4">
+        <Input placeholder="Search clients or NDIS #…" value={search} onChange={e => setSearch(e.target.value)} className="max-w-sm" />
+        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(emptyForm); } }}>
+          <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Client</Button></DialogTrigger>
+          <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+            <DialogHeader><DialogTitle>{editId ? "Edit Client" : "New Client"}</DialogTitle></DialogHeader>
+            <div className="grid gap-4">
+              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">Basic Information</h4>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Input placeholder="Name *" value={form.name} onChange={e => set("name", e.target.value)} aria-invalid={!!errors.name} />
+                  {errors.name && <p className="text-xs text-destructive mt-1">{errors.name}</p>}
+                </div>
+                <Input placeholder="Company / Organisation" value={form.company} onChange={e => set("company", e.target.value)} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Input placeholder="Email" type="email" value={form.email} onChange={e => set("email", e.target.value)} aria-invalid={!!errors.email} />
+                  {errors.email && <p className="text-xs text-destructive mt-1">{errors.email}</p>}
+                </div>
+                <div>
+                  <Input placeholder="Phone (e.g. 0412 345 678)" value={form.phone} onChange={e => set("phone", e.target.value)} aria-invalid={!!errors.phone} />
+                  {errors.phone && <p className="text-xs text-destructive mt-1">{errors.phone}</p>}
+                </div>
+              </div>
+              <Input placeholder="Address" value={form.address} onChange={e => set("address", e.target.value)} />
+              <div className="grid grid-cols-3 gap-3">
+                <Input placeholder="City" value={form.city} onChange={e => set("city", e.target.value)} />
+                <Input placeholder="State" value={form.state} onChange={e => set("state", e.target.value)} />
+                <div>
+                  <Input placeholder="Postcode" inputMode="numeric" maxLength={4} value={form.zip_code} onChange={e => set("zip_code", e.target.value)} aria-invalid={!!errors.zip_code} />
+                  {errors.zip_code && <p className="text-xs text-destructive mt-1">{errors.zip_code}</p>}
+                </div>
+              </div>
+
+              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">NDIS & Disability Details</h4>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Input placeholder="NDIS Number (10 digits, starts with 43)" inputMode="numeric" maxLength={10} value={form.ndis_number} onChange={e => set("ndis_number", e.target.value)} aria-invalid={!!errors.ndis_number} />
+                  {errors.ndis_number && <p className="text-xs text-destructive mt-1">{errors.ndis_number}</p>}
+                </div>
+                <div>
+                  <label className="text-xs text-muted-foreground">Date of Birth</label>
+                  <Input type="date" value={form.date_of_birth} onChange={e => set("date_of_birth", e.target.value)} aria-invalid={!!errors.date_of_birth} />
+                  {errors.date_of_birth && <p className="text-xs text-destructive mt-1">{errors.date_of_birth}</p>}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Input placeholder="Primary Disability" value={form.primary_disability} onChange={e => set("primary_disability", e.target.value)} />
+                <Select value={form.support_level} onValueChange={v => set("support_level", v)}>
+                  <SelectTrigger><SelectValue placeholder="Support Level" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="low">Low</SelectItem>
+                    <SelectItem value="medium">Medium</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="complex">Complex</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">Plan Manager</h4>
+              <div className="grid grid-cols-3 gap-3">
+                <Input placeholder="Name" value={form.plan_manager_name} onChange={e => set("plan_manager_name", e.target.value)} />
+                <Input placeholder="Email" value={form.plan_manager_email} onChange={e => set("plan_manager_email", e.target.value)} />
+                <Input placeholder="Phone" value={form.plan_manager_phone} onChange={e => set("plan_manager_phone", e.target.value)} />
+              </div>
+
+              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">Support Coordinator</h4>
+              <div className="grid grid-cols-3 gap-3">
+                <Input placeholder="Name" value={form.support_coordinator_name} onChange={e => set("support_coordinator_name", e.target.value)} />
+                <Input placeholder="Email" value={form.support_coordinator_email} onChange={e => set("support_coordinator_email", e.target.value)} />
+                <Input placeholder="Phone" value={form.support_coordinator_phone} onChange={e => set("support_coordinator_phone", e.target.value)} />
+              </div>
+
+              <Select value={form.status} onValueChange={v => set("status", v)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="active">Active</SelectItem>
+                  <SelectItem value="inactive">Inactive</SelectItem>
+                  <SelectItem value="prospect">Prospect</SelectItem>
+                </SelectContent>
+              </Select>
+              <Textarea placeholder="Notes" value={form.notes} onChange={e => set("notes", e.target.value)} rows={3} />
+              <Button onClick={() => save.mutate()} disabled={!form.name || save.isPending} className="w-full">
+                {save.isPending ? "Saving…" : editId ? "Update" : "Create"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      <Card><CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>NDIS #</TableHead>
+              <TableHead className="hidden md:table-cell">Contact</TableHead>
+              <TableHead className="hidden lg:table-cell">Workers</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="w-[120px]">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
+            ) : filtered.length === 0 ? (
+              <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">No clients yet. Create your first client above.</TableCell></TableRow>
+            ) : filtered.map((c: any) => (
+              <TableRow key={c.id}>
+                <TableCell>
+                  <div>
+                    <span className="font-medium">{c.name}</span>
+                    {c.primary_disability && <span className="block text-xs text-muted-foreground">{c.primary_disability}</span>}
+                  </div>
+                </TableCell>
+                <TableCell className="text-sm">{c.ndis_number || "—"}</TableCell>
+                <TableCell className="text-sm hidden md:table-cell">
+                  {c.email && <div>{c.email}</div>}
+                  {c.phone && <div className="text-muted-foreground">{c.phone}</div>}
+                </TableCell>
+                <TableCell className="text-sm text-muted-foreground hidden lg:table-cell">{getAssignedWorkers(c.id) || "—"}</TableCell>
+                <TableCell><Badge variant={c.status === "active" ? "default" : "secondary"}>{c.status}</Badge></TableCell>
+                <TableCell>
+                  <div className="flex gap-1">
+                    <Button variant="ghost" size="icon" onClick={() => { setSelectedClientId(c.id); setAssignOpen(true); }}>
+                      <UserPlus className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="h-4 w-4" /></Button>
+                    {canDelete ? (
+                      <Button variant="ghost" size="icon" onClick={() => remove.mutate(c.id)} aria-label="Delete client">
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    ) : (
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span tabIndex={0}>
+                              <Button variant="ghost" size="icon" disabled aria-label="Delete client (disabled)">
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent side="left" className="max-w-xs">
+                            Client deletion is reserved for the workspace owner or company admin. Archive the client instead, or contact your account owner.
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent></Card>
+
+      {selectedClientId && (
+        <AssignWorkerDialog
+          open={assignOpen}
+          onOpenChange={setAssignOpen}
+          clientId={selectedClientId}
+        />
+      )}
+    </div>
+  );
+}

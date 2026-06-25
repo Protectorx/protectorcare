@@ -1,0 +1,443 @@
+import { useState, useMemo } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Navigate } from "react-router-dom";
+import { supabase } from "@/integrations/supabase/client";
+import { Helmet } from "react-helmet-async";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
+import {
+  Shield, AlertTriangle, CheckCircle2, XCircle, FileText, Clock, Eye,
+  BarChart3, ClipboardCheck, Loader2, Search, Filter, Download, Users,
+} from "lucide-react";
+import { AuditorEmployeesTab } from "@/components/auditor/AuditorEmployeesTab";
+
+function exportAuditPdf(audits: any[], assignment: any) {
+  const lines = [
+    "PROTECTORCARE COMPLIANCE AUDIT REPORT",
+    "================================",
+    `Assignment Date: ${new Date(assignment.assigned_at).toLocaleDateString()}`,
+    assignment.expires_at ? `Expires: ${new Date(assignment.expires_at).toLocaleDateString()}` : "",
+    `Total Audits: ${audits.length}`,
+    `Pass: ${audits.filter(a => a.result === "pass").length}  |  Fail: ${audits.filter(a => a.result !== "pass").length}`,
+    "",
+    ...audits.flatMap((a, i) => [
+      `--- Audit #${i + 1} ---`,
+      `Result: ${a.result?.toUpperCase()}`,
+      `Date: ${new Date(a.completed_at).toLocaleDateString()}`,
+      `Follow-up: ${a.follow_up_required ? "YES" + (a.follow_up_date ? " — " + a.follow_up_date : "") : "No"}`,
+      `Notes: ${a.notes || "—"}`,
+      "",
+    ]),
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `audit-report-${new Date().toISOString().split("T")[0]}.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+import { logAuditAction } from "@/lib/audit-log";
+import { AuditorShiftReview } from "@/components/auditor/AuditorShiftReview";
+
+const VAGUE_REGEX = /^(ok|fine|all good|no issue|good|all fine|nothing|no issues|went well|n\/a|na|nil|none)$/i;
+
+export default function AuditorPortal() {
+  const { user, signOut, isLoading: authLoading } = useAuth();
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  if (!user) {
+    return <AuditorRedirect />;
+  }
+  return <AuditorPortalAuthed user={user} signOut={signOut} />;
+}
+
+function AuditorRedirect() {
+  return <Navigate to="/login?next=/auditor" replace />;
+}
+
+function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Promise<void> }) {
+  const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState("dashboard");
+  const [selectedShiftId, setSelectedShiftId] = useState<string | null>(null);
+  const [dateFilter, setDateFilter] = useState("");
+  const [clientFilter, setClientFilter] = useState("");
+  const [workerFilter, setWorkerFilter] = useState("");
+
+  // Fetch active auditor assignment
+  const { data: assignment, isLoading: assignmentLoading } = useQuery({
+    queryKey: ["auditor-assignment", user?.id],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("auditor_assignments")
+        .select("*")
+        .eq("auditor_user_id", user!.id)
+        .eq("status", "active")
+        .maybeSingle();
+      return data;
+    },
+    enabled: !!user?.id,
+  });
+
+  const tenantId = assignment?.tenant_id;
+
+  // Dashboard stats
+  const { data: shifts } = useQuery({
+    queryKey: ["auditor-shifts", tenantId, dateFilter, clientFilter, workerFilter],
+    queryFn: async () => {
+      let q = supabase
+        .from("client_shifts")
+        .select("*, clients(name), employees(full_name)")
+        .eq("tenant_id", tenantId!)
+        .order("shift_date", { ascending: false })
+        .limit(200);
+      if (dateFilter) q = q.gte("shift_date", dateFilter);
+      if (clientFilter) q = q.ilike("clients.name" as any, `%${clientFilter}%`);
+      const { data, error } = await q;
+      return (data || []).filter((s: any) => {
+        if (workerFilter && !(s as any).employees?.full_name?.toLowerCase().includes(workerFilter.toLowerCase())) return false;
+        return true;
+      });
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: incidents } = useQuery({
+    queryKey: ["auditor-incidents", tenantId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("incidents")
+        .select("*")
+        .eq("tenant_id", tenantId!)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: overrides } = useQuery({
+    queryKey: ["auditor-overrides", tenantId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("compliance_overrides")
+        .select("*")
+        .eq("tenant_id", tenantId!)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: escalations } = useQuery({
+    queryKey: ["auditor-escalations", tenantId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("system_escalations")
+        .select("*")
+        .eq("tenant_id", tenantId!)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: existingAudits } = useQuery({
+    queryKey: ["auditor-existing-results", tenantId, user?.id],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("audit_results")
+        .select("*")
+        .eq("tenant_id", tenantId!)
+        .eq("auditor_user_id", user!.id)
+        .order("completed_at", { ascending: false });
+      return data || [];
+    },
+    enabled: !!tenantId && !!user?.id,
+  });
+
+  // Log view actions
+  const logView = (entityType: string, entityId: string) => {
+    if (tenantId && user?.id) {
+      logAuditAction(tenantId, user.id, "auditor_viewed", entityType, entityId, null, {
+        source: "auditor_portal",
+      });
+    }
+  };
+
+  // Stats
+  const stats = useMemo(() => {
+    if (!shifts) return null;
+    const total = shifts.length;
+    const completed = shifts.filter((s: any) => s.compliance_status === "completed").length;
+    const nonCompliant = shifts.filter((s: any) => s.compliance_status !== "completed" && s.status === "completed").length;
+    const slaBreaches = shifts.filter((s: any) => {
+      if (!s.end_time || !s.updated_at) return false;
+      const endTime = new Date(`${s.shift_date}T${s.end_time}`);
+      const updated = new Date(s.updated_at);
+      return (updated.getTime() - endTime.getTime()) > 2 * 60 * 60 * 1000;
+    }).length;
+    const failedSync = shifts.filter((s: any) => s.sync_status === "failed").length;
+    const openIncidents = incidents?.filter((i: any) => i.status !== "resolved").length || 0;
+    const resolvedIncidents = incidents?.filter((i: any) => i.status === "resolved").length || 0;
+    const overrideCount = overrides?.length || 0;
+    const complianceScore = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+    return { total, completed, nonCompliant, slaBreaches, failedSync, openIncidents, resolvedIncidents, overrideCount, complianceScore };
+  }, [shifts, incidents, overrides]);
+
+  if (assignmentLoading) {
+    return (
+      <div className="flex items-center justify-center h-[60vh]">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (!assignment) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
+        <Shield className="h-16 w-16 text-muted-foreground mb-4" />
+        <h2 className="text-xl font-bold mb-2">No Active Audit Assignment</h2>
+        <p className="text-muted-foreground max-w-md">
+          You do not have an active audit assignment. Contact a platform administrator to be assigned.
+        </p>
+      </div>
+    );
+  }
+
+  if (selectedShiftId) {
+    return (
+      <>
+        <Helmet><title>Shift Audit Review | ProtectorCare</title></Helmet>
+        {/* READ-ONLY banner */}
+        <div className="bg-destructive/10 border-b border-destructive/30 px-4 py-2 flex items-center gap-2 text-sm font-semibold text-destructive">
+          <Eye className="h-4 w-4" /> READ-ONLY AUDIT MODE — No operational data can be modified
+        </div>
+        <div className="p-4">
+          <Button variant="outline" onClick={() => setSelectedShiftId(null)} className="mb-4">
+            ← Back to Dashboard
+          </Button>
+          <AuditorShiftReview
+            shiftId={selectedShiftId}
+            tenantId={tenantId!}
+            auditorUserId={user!.id}
+            assignmentId={assignment.id}
+            onComplete={() => {
+              setSelectedShiftId(null);
+              queryClient.invalidateQueries({ queryKey: ["auditor-existing-results"] });
+            }}
+          />
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Helmet><title>Auditor Portal | ProtectorCare</title></Helmet>
+      {/* READ-ONLY banner */}
+      <div className="bg-destructive/10 border-b border-destructive/30 px-4 py-2 flex items-center gap-2 text-sm font-semibold text-destructive">
+        <Eye className="h-4 w-4" /> READ-ONLY AUDIT MODE — No operational data can be modified
+      </div>
+
+      <div className="p-4 md:p-6 space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold flex items-center gap-2">
+              <Shield className="h-6 w-6 text-primary" /> Compliance Audit Portal
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Assignment active since {new Date(assignment.assigned_at).toLocaleDateString()}
+              {assignment.expires_at && ` • Expires ${new Date(assignment.expires_at).toLocaleDateString()}`}
+            </p>
+          </div>
+        </div>
+
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
+          <TabsList>
+            <TabsTrigger value="dashboard"><BarChart3 className="h-4 w-4 mr-1" /> Dashboard</TabsTrigger>
+            <TabsTrigger value="shifts"><ClipboardCheck className="h-4 w-4 mr-1" /> Shifts</TabsTrigger>
+            <TabsTrigger value="employees"><Users className="h-4 w-4 mr-1" /> Employees</TabsTrigger>
+            <TabsTrigger value="history"><FileText className="h-4 w-4 mr-1" /> Audit History</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="employees" className="space-y-4">
+            <AuditorEmployeesTab tenantId={tenantId!} accessToken={null} />
+          </TabsContent>
+
+          {/* DASHBOARD TAB */}
+          <TabsContent value="dashboard" className="space-y-4">
+            {stats && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <StatCard label="Compliance Score" value={`${stats.complianceScore}%`} icon={<Shield className="h-5 w-5" />}
+                  variant={stats.complianceScore >= 90 ? "success" : stats.complianceScore >= 70 ? "warning" : "danger"} />
+                <StatCard label="SLA Breaches" value={stats.slaBreaches} icon={<Clock className="h-5 w-5" />}
+                  variant={stats.slaBreaches === 0 ? "success" : "danger"} />
+                <StatCard label="Non-Compliant Shifts" value={stats.nonCompliant} icon={<XCircle className="h-5 w-5" />}
+                  variant={stats.nonCompliant === 0 ? "success" : "danger"} />
+                <StatCard label="Open Incidents" value={stats.openIncidents} icon={<AlertTriangle className="h-5 w-5" />}
+                  variant={stats.openIncidents === 0 ? "success" : "warning"} />
+                <StatCard label="Resolved Incidents" value={stats.resolvedIncidents} icon={<CheckCircle2 className="h-5 w-5" />} variant="success" />
+                <StatCard label="Override Usage" value={stats.overrideCount} icon={<Shield className="h-5 w-5" />}
+                  variant={stats.overrideCount === 0 ? "success" : "warning"} />
+                <StatCard label="Failed Syncs" value={stats.failedSync} icon={<AlertTriangle className="h-5 w-5" />}
+                  variant={stats.failedSync === 0 ? "success" : "danger"} />
+                <StatCard label="Total Shifts" value={stats.total} icon={<ClipboardCheck className="h-5 w-5" />} variant="neutral" />
+              </div>
+            )}
+
+            {/* Overrides list */}
+            {overrides && overrides.length > 0 && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">Compliance Overrides</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {overrides.map((o: any) => (
+                      <div key={o.id} className="text-xs p-2 border rounded-md bg-muted/50">
+                        <span className="font-medium">{o.override_type}</span> — {o.reason?.slice(0, 80)}…
+                        <span className="text-muted-foreground ml-2">{new Date(o.created_at).toLocaleDateString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+
+          {/* SHIFTS TAB */}
+          <TabsContent value="shifts" className="space-y-4">
+            {/* Filters */}
+            <div className="flex flex-wrap gap-3">
+              <Input type="date" value={dateFilter} onChange={e => setDateFilter(e.target.value)} placeholder="From date" className="w-40" />
+              <Input value={clientFilter} onChange={e => setClientFilter(e.target.value)} placeholder="Filter by client" className="w-40" />
+              <Input value={workerFilter} onChange={e => setWorkerFilter(e.target.value)} placeholder="Filter by worker" className="w-40" />
+              <Button variant="ghost" size="sm" onClick={() => { setDateFilter(""); setClientFilter(""); setWorkerFilter(""); }}>Clear</Button>
+            </div>
+
+            <Card>
+              <CardContent className="p-0">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="border-b bg-muted/50">
+                      <tr>
+                        <th className="text-left p-3">Date</th>
+                        <th className="text-left p-3">Client</th>
+                        <th className="text-left p-3">Worker</th>
+                        <th className="text-left p-3">Status</th>
+                        <th className="text-left p-3">Compliance</th>
+                        <th className="text-left p-3">Sync</th>
+                        <th className="text-left p-3">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(shifts || []).map((shift: any) => (
+                        <tr key={shift.id} className="border-b hover:bg-muted/30">
+                          <td className="p-3">{shift.shift_date}</td>
+                          <td className="p-3">{shift.clients?.name || "—"}</td>
+                          <td className="p-3">{shift.employees?.full_name || "—"}</td>
+                          <td className="p-3"><Badge variant={shift.status === "completed" ? "default" : "secondary"}>{shift.status}</Badge></td>
+                          <td className="p-3">
+                            <Badge variant={shift.compliance_status === "completed" ? "default" : shift.compliance_status === "error" ? "destructive" : "secondary"}>
+                              {shift.compliance_status || "draft"}
+                            </Badge>
+                          </td>
+                          <td className="p-3">
+                            <Badge variant={shift.sync_status === "success" ? "default" : shift.sync_status === "failed" ? "destructive" : "secondary"}>
+                              {shift.sync_status || "pending"}
+                            </Badge>
+                          </td>
+                          <td className="p-3">
+                            <Button size="sm" variant="outline" onClick={() => {
+                              logView("client_shift", shift.id);
+                              setSelectedShiftId(shift.id);
+                            }}>
+                              <Eye className="h-3 w-3 mr-1" /> Audit
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                      {(!shifts || shifts.length === 0) && (
+                        <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">No shifts found</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          {/* HISTORY TAB */}
+          <TabsContent value="history" className="space-y-4">
+            <Card>
+              <CardHeader className="pb-2 flex flex-row items-center justify-between">
+                <CardTitle className="text-sm">Completed Audits</CardTitle>
+                {existingAudits && existingAudits.length > 0 && (
+                  <Button size="sm" variant="outline" onClick={() => exportAuditPdf(existingAudits, assignment)}>
+                    <Download className="h-3 w-3 mr-1" /> Export PDF
+                  </Button>
+                )}
+              </CardHeader>
+              <CardContent>
+                {existingAudits && existingAudits.length > 0 ? (
+                  <div className="space-y-3">
+                    {existingAudits.map((a: any) => (
+                      <div key={a.id} className="p-3 border rounded-md flex items-center justify-between">
+                        <div>
+                          <Badge variant={a.result === "pass" ? "default" : "destructive"} className="mr-2">
+                            {a.result === "pass" ? "✓ PASS" : "✗ FAIL"}
+                          </Badge>
+                          <span className="text-sm text-muted-foreground">
+                            {new Date(a.completed_at).toLocaleDateString()} • {a.follow_up_required ? "Follow-up required" : "No follow-up"}
+                          </span>
+                        </div>
+                        <span className="text-xs text-muted-foreground">{a.notes?.slice(0, 60)}…</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground text-center py-8">No completed audits yet</p>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
+      </div>
+    </>
+  );
+}
+
+function StatCard({ label, value, icon, variant }: { label: string; value: string | number; icon: React.ReactNode; variant: "success" | "warning" | "danger" | "neutral" }) {
+  const colors = {
+    success: "border-primary/30 bg-primary/5 text-primary",
+    warning: "border-amber-500/30 bg-amber-500/5 text-amber-600 dark:text-amber-400",
+    danger: "border-destructive/30 bg-destructive/5 text-destructive",
+    neutral: "border-border bg-muted/30 text-foreground",
+  };
+  return (
+    <Card className={`${colors[variant]} border`}>
+      <CardContent className="p-4 flex items-center gap-3">
+        {icon}
+        <div>
+          <p className="text-2xl font-bold">{value}</p>
+          <p className="text-xs opacity-80">{label}</p>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

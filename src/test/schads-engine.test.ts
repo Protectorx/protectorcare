@@ -1,0 +1,212 @@
+/**
+ * SCHADS Award Rate Engine Tests
+ * Tests the core pay calculation logic — these calculations generate real revenue
+ * and must be correct before any billing or payroll goes live.
+ *
+ * Rates based on SCHADS Award FY2025-26 (effective 1 July 2025)
+ */
+import { describe, it, expect } from "vitest";
+import {
+  getDayType,
+  getTimeband,
+  calculateSchadsPay,
+  type SchadsRate,
+} from "@/lib/schads-engine";
+
+// ─── Test fixture: Level 2.1 SCHADS rate (most common classification) ───────
+const LEVEL_2_1_RATE: SchadsRate = {
+  id: "test-l2-1",
+  classification_level: 2,
+  pay_point: 1,
+  description: "Level 2.1 - Home Care Worker",
+  base_hourly_rate: 30.58,
+  saturday_multiplier: 1.5,
+  sunday_multiplier: 2.0,
+  public_holiday_multiplier: 2.5,
+  evening_loading: 0.15,  // 15% on base
+  night_loading: 0.30,    // 30% on base
+  overtime_first_2h_multiplier: 1.5,
+  overtime_after_2h_multiplier: 2.0,
+  sleepover_allowance: 58.71,
+  broken_shift_allowance: 18.68,
+};
+
+// ─── getDayType ───────────────────────────────────────────────────────────────
+
+describe("getDayType", () => {
+  it("identifies weekdays correctly", () => {
+    expect(getDayType("2025-07-07")).toBe("weekday"); // Monday
+    expect(getDayType("2025-07-09")).toBe("weekday"); // Wednesday
+    expect(getDayType("2025-07-11")).toBe("weekday"); // Friday
+  });
+
+  it("identifies Saturday correctly", () => {
+    expect(getDayType("2025-07-12")).toBe("saturday");
+  });
+
+  it("identifies Sunday correctly", () => {
+    expect(getDayType("2025-07-13")).toBe("sunday");
+  });
+
+  it("identifies public holidays", () => {
+    const pubHols = ["2025-12-25", "2026-01-01", "2025-04-25"];
+    expect(getDayType("2025-12-25", pubHols)).toBe("public_holiday"); // Christmas
+    expect(getDayType("2026-01-01", pubHols)).toBe("public_holiday"); // New Year
+    expect(getDayType("2025-04-25", pubHols)).toBe("public_holiday"); // ANZAC Day
+    // 2025-12-25 is a Thursday, which is a weekday for award purposes.
+    expect(getDayType("2025-12-25")).toBe("weekday");
+  });
+});
+
+// ─── getTimeband ─────────────────────────────────────────────────────────────
+
+describe("getTimeband", () => {
+  it("normal daytime shifts", () => {
+    expect(getTimeband("08:00", "16:00")).toBe("normal");
+    expect(getTimeband("09:00", "17:00")).toBe("normal");
+    expect(getTimeband("07:00", "15:00")).toBe("normal");
+  });
+
+  it("evening shifts (start or end after 18:00)", () => {
+    expect(getTimeband("18:00", "22:00")).toBe("evening");
+    expect(getTimeband("14:00", "21:00")).toBe("evening");
+  });
+
+  it("night shifts (hours before 06:00)", () => {
+    expect(getTimeband("00:00", "06:00")).toBe("night");
+    expect(getTimeband("02:00", "10:00")).toBe("night");
+    expect(getTimeband("05:00", "13:00")).toBe("night");
+  });
+});
+
+// ─── calculateSchadsPay — weekday standard ────────────────────────────────────
+
+describe("calculateSchadsPay — standard weekday shift", () => {
+  it("calculates base pay for 7.6h standard shift correctly", () => {
+    const result = calculateSchadsPay(
+      LEVEL_2_1_RATE,
+      7.6,
+      "weekday",
+      "09:00",
+      "17:00",
+      7.6
+    );
+    expect(result).not.toBeNull();
+    // 7.6h × $30.58 = $232.41
+    expect(result!.basePay).toBeCloseTo(232.41, 1);
+    expect(result!.penaltyMultiplier).toBe(1.0);
+    expect(result!.overtimeHours).toBe(0);
+    expect(result!.totalPay).toBeCloseTo(232.41, 1);
+  });
+
+  it("calculates overtime: first 2h at 1.5x, remainder at 2x", () => {
+    // 10h shift = 7.6h normal + 2.4h OT
+    const result = calculateSchadsPay(
+      LEVEL_2_1_RATE,
+      10,
+      "weekday",
+      "07:00",
+      "17:00",
+      7.6
+    );
+    expect(result).not.toBeNull();
+    expect(result!.normalHours).toBe(7.6);
+    expect(result!.overtimeHours).toBeCloseTo(2.4, 1);
+
+    const base = 7.6 * 30.58;               // normal hours
+    const ot1 = 2 * 30.58 * 1.5;           // first 2h OT at 1.5x
+    const ot2 = 0.4 * 30.58 * 2.0;         // remaining 0.4h at 2x
+    const expected = base + ot1 + ot2;
+    expect(result!.totalPay).toBeCloseTo(expected, 1);
+  });
+
+  it("zero hours returns zero pay", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 0, "weekday", "09:00", "09:00", 7.6);
+    expect(result!.totalPay).toBe(0);
+  });
+});
+
+// ─── calculateSchadsPay — weekend and public holiday penalties ────────────────
+
+describe("calculateSchadsPay — penalty rates", () => {
+  it("applies 1.5x Saturday multiplier", () => {
+    const weekday = calculateSchadsPay(LEVEL_2_1_RATE, 4, "weekday", "09:00", "13:00", 7.6);
+    const saturday = calculateSchadsPay(LEVEL_2_1_RATE, 4, "saturday", "09:00", "13:00", 7.6);
+    expect(saturday!.effectiveRate).toBeCloseTo(30.58 * 1.5, 2);
+    expect(saturday!.totalPay).toBeCloseTo(weekday!.totalPay * 1.5, 1);
+  });
+
+  it("applies 2.0x Sunday multiplier", () => {
+    const sunday = calculateSchadsPay(LEVEL_2_1_RATE, 4, "sunday", "09:00", "13:00", 7.6);
+    expect(sunday!.effectiveRate).toBeCloseTo(30.58 * 2.0, 2);
+    expect(sunday!.penaltyType).toBe("sunday");
+  });
+
+  it("applies 2.5x public holiday multiplier", () => {
+    const ph = calculateSchadsPay(LEVEL_2_1_RATE, 4, "public_holiday", "09:00", "13:00", 7.6);
+    expect(ph!.effectiveRate).toBeCloseTo(30.58 * 2.5, 2);
+    expect(ph!.penaltyType).toBe("public_holiday");
+  });
+});
+
+// ─── calculateSchadsPay — allowances ─────────────────────────────────────────
+
+describe("calculateSchadsPay — allowances", () => {
+  it("adds sleepover allowance when flagged", () => {
+    const without = calculateSchadsPay(LEVEL_2_1_RATE, 7.6, "weekday", "09:00", "17:00", 7.6, false, false);
+    const with_ = calculateSchadsPay(LEVEL_2_1_RATE, 7.6, "weekday", "09:00", "17:00", 7.6, true, false);
+    expect(with_!.allowanceAmount).toBeCloseTo(58.71, 2);
+    expect(with_!.totalPay - without!.totalPay).toBeCloseTo(58.71, 2);
+  });
+
+  it("adds broken shift allowance when flagged", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 7.6, "weekday", "09:00", "17:00", 7.6, false, true);
+    expect(result!.allowanceAmount).toBeCloseTo(18.68, 2);
+  });
+
+  it("stacks sleepover + broken shift allowances", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 7.6, "weekday", "09:00", "17:00", 7.6, true, true);
+    expect(result!.allowanceAmount).toBeCloseTo(58.71 + 18.68, 2);
+  });
+});
+
+// ─── calculateSchadsPay — time loading ────────────────────────────────────────
+
+describe("calculateSchadsPay — time-of-day loadings", () => {
+  it("applies 15% evening loading", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 4, "weekday", "18:00", "22:00", 7.6);
+    const expectedLoading = 4 * 30.58 * 0.15;
+    expect(result!.loadingAmount).toBeCloseTo(expectedLoading, 2);
+  });
+
+  it("applies 30% night loading", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 4, "weekday", "01:00", "05:00", 7.6);
+    const expectedLoading = 4 * 30.58 * 0.30;
+    expect(result!.loadingAmount).toBeCloseTo(expectedLoading, 2);
+  });
+
+  it("no loading for standard daytime shift", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 7.6, "weekday", "09:00", "17:00", 7.6);
+    expect(result!.loadingAmount).toBe(0);
+  });
+});
+
+// ─── breakdown string ─────────────────────────────────────────────────────────
+
+describe("calculateSchadsPay — breakdown string", () => {
+  it("includes level and hours in breakdown", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 7.6, "weekday", "09:00", "17:00", 7.6);
+    expect(result!.breakdown).toContain("L2.1");
+    expect(result!.breakdown).toContain("7.6h");
+  });
+
+  it("includes penalty type in breakdown for weekend", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 4, "sunday", "09:00", "13:00", 7.6);
+    expect(result!.breakdown).toContain("sunday");
+  });
+
+  it("includes OT in breakdown when applicable", () => {
+    const result = calculateSchadsPay(LEVEL_2_1_RATE, 10, "weekday", "07:00", "17:00", 7.6);
+    expect(result!.breakdown).toContain("OT");
+  });
+});

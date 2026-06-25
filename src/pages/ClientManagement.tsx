@@ -1,0 +1,277 @@
+import { useState, useEffect } from "react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useCoordinatorSession } from "@/hooks/use-coordinator-session";
+import { Badge } from "@/components/ui/badge";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning } from "lucide-react";
+import { cn } from "@/lib/utils";
+import ClientsTab from "@/components/client-management/ClientsTab";
+import NotesTab from "@/components/client-management/NotesTab";
+import DocumentsTab from "@/components/client-management/DocumentsTab";
+import AttendanceTab from "@/components/client-management/AttendanceTab";
+import ShiftsTab from "@/components/client-management/ShiftsTab";
+import ComplianceChecklistManager from "@/components/compliance/ComplianceChecklistManager";
+import ComplianceDashboard from "@/components/compliance/ComplianceDashboard";
+import CarePlansTab from "@/components/client-management/CarePlansTab";
+import ClientContactsTab from "@/components/client-management/ClientContactsTab";
+import NDISPriceGuide from "@/components/client-management/NDISPriceGuide";
+import NDISServiceBookings from "@/components/client-management/NDISServiceBookings";
+import NDISClaimsManager from "@/components/client-management/NDISClaimsManager";
+import IncidentsTab from "@/components/client-management/IncidentsTab";
+import EMARTab from "@/components/client-management/EMARTab";
+import RosteringTab from "@/components/client-management/RosteringTab";
+import CarerSkillsTab from "@/components/client-management/CarerSkillsTab";
+import ShiftOffersTab from "@/components/client-management/ShiftOffersTab";
+import FamilyPortalTab from "@/components/client-management/FamilyPortalTab";
+import HCPPriceGuide from "@/components/client-management/HCPPriceGuide";
+import CarePlanUpload from "@/components/client-management/CarePlanUpload";
+import ShiftAlertsManager from "@/components/ShiftAlertsManager";
+import BudgetReports from "@/components/BudgetReports";
+import MessagingCenter from "@/components/MessagingCenter";
+import DocumentComplianceManager from "@/components/DocumentComplianceManager";
+import Childcare from "@/pages/Childcare";
+import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
+import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
+
+type Segment = "ndis" | "aged_care" | "early_learning";
+
+interface NavItem {
+  id: string;
+  label: string;
+  icon: React.ElementType;
+  ndisOnly?: boolean;
+}
+
+interface NavGroup {
+  title: string;
+  icon: React.ElementType;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    title: "Operations",
+    icon: CalendarDays,
+    items: [
+      { id: "compliance", label: "Compliance", icon: BarChart3 },
+      { id: "shift_alerts", label: "Shift Alerts", icon: Bell },
+      { id: "shifts", label: "Shifts", icon: CalendarDays },
+      { id: "rostering", label: "Rostering", icon: Calendar },
+      { id: "shift_offers", label: "Vacant Shifts", icon: Megaphone },
+      { id: "attendance", label: "Attendance", icon: Clock },
+      { id: "doc_compliance", label: "Worker Docs", icon: FileWarning },
+    ],
+  },
+  {
+    title: "Clinical",
+    icon: Heart,
+    items: [
+      { id: "clients", label: "Clients", icon: Users },
+      { id: "care_plans", label: "Care Plans", icon: Heart },
+      { id: "incidents", label: "Incidents", icon: AlertTriangle },
+      { id: "emar", label: "eMAR", icon: Pill },
+      { id: "notes", label: "Notes", icon: FileText },
+      { id: "skills", label: "Carer Skills", icon: Award },
+    ],
+  },
+  {
+    title: "Admin & Billing",
+    icon: Settings,
+    items: [
+      { id: "pricing", label: "Price Guide", icon: BookOpen },
+      { id: "ndis_bookings", label: "Bookings", icon: FileText, ndisOnly: true },
+      { id: "ndis_claims", label: "Claims", icon: Receipt, ndisOnly: true },
+      { id: "budget_reports", label: "Budget Reports", icon: DollarSign },
+      { id: "contacts", label: "Contacts", icon: Contact },
+      { id: "checklists", label: "Checklists", icon: Shield },
+      { id: "family_portal", label: "Family Portal", icon: Users2 },
+      { id: "documents", label: "Documents", icon: FileText },
+      { id: "messaging", label: "Messages", icon: MessageSquare },
+    ],
+  },
+];
+
+export default function ClientManagement() {
+  const { childcare } = useTenantCapabilities();
+  const { activeSegment, setActiveSegment, availableSegments } = useActiveSegment();
+  const initialSegment: Segment =
+    (activeSegment as Segment) || (availableSegments[0] as Segment) || "ndis";
+  const [segment, setSegment] = useState<Segment>(initialSegment);
+
+  // Keep local segment in sync with the global active segment selector.
+  useEffect(() => {
+    if (activeSegment && activeSegment !== segment) {
+      setSegment(activeSegment as Segment);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSegment]);
+
+  const handleSegmentChange = (v: Segment) => {
+    setSegment(v);
+    setActiveSegment(v);
+  };
+
+  const [activeTab, setActiveTab] = useState("compliance");
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    Operations: true,
+    Clinical: false,
+    "Admin & Billing": false,
+  });
+
+  // Track coordinator time when viewing client-specific tabs
+  const clientContextTabs = ["clients", "care_plans", "incidents", "emar", "notes"];
+  const isClientContext = clientContextTabs.includes(activeTab);
+  const { reportActivity } = useCoordinatorSession(
+    isClientContext ? "client-management-context" : null,
+    activeTab
+  );
+
+  const segmentLabel =
+    segment === "ndis" ? "NDIS" : segment === "aged_care" ? "Aged Care" : "Early Learning";
+  const isEarlyLearning = segment === "early_learning";
+  // Children that only accept ndis|aged_care fall back to "ndis" while in early_learning mode
+  // (the Early Learning view renders the dedicated Childcare module instead).
+  const legacySegment: "ndis" | "aged_care" = segment === "aged_care" ? "aged_care" : "ndis";
+
+  const toggleGroup = (title: string) => {
+    setOpenGroups((prev) => ({ ...prev, [title]: !prev[title] }));
+  };
+
+  const renderContent = () => {
+    if (isEarlyLearning) {
+      // Early Learning has its own dedicated workflow tree.
+      return <Childcare />;
+    }
+    switch (activeTab) {
+      case "compliance": return <ComplianceDashboard />;
+      case "shift_alerts": return <ShiftAlertsManager />;
+      case "shifts": return <ShiftsTab segment={legacySegment} />;
+      case "rostering": return <RosteringTab />;
+      case "shift_offers": return <ShiftOffersTab />;
+      case "attendance": return <AttendanceTab />;
+      case "doc_compliance": return <DocumentComplianceManager />;
+      case "clients": return <ClientsTab segment={legacySegment} />;
+      case "care_plans": return <CarePlansTab />;
+      case "contacts": return <ClientContactsTab />;
+      case "incidents": return <IncidentsTab />;
+      case "emar": return <EMARTab />;
+      case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <HCPPriceGuide />;
+      case "ndis_bookings": return <NDISServiceBookings />;
+      case "ndis_claims": return <NDISClaimsManager />;
+      case "budget_reports": return <BudgetReports />;
+      case "skills": return <CarerSkillsTab />;
+      case "checklists": return <ComplianceChecklistManager />;
+      case "family_portal": return <FamilyPortalTab />;
+      case "notes": return <NotesTab />;
+      case "documents": return <DocumentsTab />;
+      case "messaging": return <MessagingCenter />;
+      default: return <ComplianceDashboard />;
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">{segmentLabel} Compliance & Client Management</h1>
+          <p className="text-muted-foreground">
+            {segment === "ndis"
+              ? "Zero-tolerance documentation enforcement for every NDIS shift"
+              : segment === "aged_care"
+              ? "Home Care Package management and aged care service delivery"
+              : "Centre, room, enrolment and CCS-ready management for Early Learning"}
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          {!isEarlyLearning && <CarePlanUpload segment={legacySegment} />}
+          <Select value={segment} onValueChange={(v) => handleSegmentChange(v as Segment)}>
+            <SelectTrigger className="w-[220px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ndis">
+                <div className="flex items-center gap-2">
+                  <Badge variant="default" className="text-xs">NDIS</Badge>
+                  National Disability
+                </div>
+              </SelectItem>
+              <SelectItem value="aged_care">
+                <div className="flex items-center gap-2">
+                  <Badge variant="secondary" className="text-xs">HCP</Badge>
+                  Aged Care
+                </div>
+              </SelectItem>
+              {childcare && (
+                <SelectItem value="early_learning">
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="text-xs">ELC</Badge>
+                    Early Learning / Childcare
+                  </div>
+                </SelectItem>
+              )}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {isEarlyLearning ? (
+        <div onClick={reportActivity} onKeyDown={reportActivity}>
+          {renderContent()}
+        </div>
+      ) : (
+        <div className="flex flex-col lg:flex-row gap-6">
+          {/* Sidebar navigation */}
+          <nav className="lg:w-56 shrink-0 space-y-1">
+            {NAV_GROUPS.map((group) => {
+              const visibleItems = group.items.filter(
+                (item) => !item.ndisOnly || segment === "ndis"
+              );
+              if (visibleItems.length === 0) return null;
+
+              return (
+                <Collapsible
+                  key={group.title}
+                  open={openGroups[group.title]}
+                  onOpenChange={() => toggleGroup(group.title)}
+                >
+                  <CollapsibleTrigger className="flex items-center justify-between w-full px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider hover:text-foreground transition-colors">
+                    <span className="flex items-center gap-2">
+                      <group.icon className="h-3.5 w-3.5" />
+                      {group.title}
+                    </span>
+                    <ChevronDown className={cn(
+                      "h-3.5 w-3.5 transition-transform",
+                      openGroups[group.title] && "rotate-180"
+                    )} />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="space-y-0.5 mt-0.5">
+                    {visibleItems.map((item) => (
+                      <button
+                        key={item.id}
+                        onClick={() => setActiveTab(item.id)}
+                        className={cn(
+                          "flex items-center gap-2.5 w-full px-3 py-2 text-sm rounded-md transition-colors",
+                          activeTab === item.id
+                            ? "bg-primary/10 text-primary font-medium"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        )}
+                      >
+                        <item.icon className="h-4 w-4 shrink-0" />
+                        {item.label}
+                      </button>
+                    ))}
+                  </CollapsibleContent>
+                </Collapsible>
+              );
+            })}
+          </nav>
+
+          {/* Content area */}
+          <div className="flex-1 min-w-0" onClick={reportActivity} onKeyDown={reportActivity}>
+            {renderContent()}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,375 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+};
+
+const MAX_EVENT_DEPTH = 3;
+
+const AGENT_EVENT_MAP: Record<string, string[]> = {
+  sales: ["lead_created", "lead_updated", "deal_stage_changed", "enquiry_received", "contact_created"],
+  buyer: ["service_enquiry", "client_onboarded", "care_plan_created", "service_requested"],
+  compliance: ["document_uploaded", "document_expired", "shift_completed", "incident_created", "compliance_check_failed", "worker_onboarded"],
+  support: ["ticket_created", "ticket_updated", "ticket_escalated", "support_request", "feedback_received"],
+  billing: ["invoice_created", "payment_received", "invoice_overdue", "shift_completed", "service_delivered", "timesheet_logged"],
+};
+
+async function sendToDLQ(
+  supabase: any, tenantId: string, eventName: string,
+  payload: any, error: string, agentId?: string, traceId?: string
+) {
+  const retryDelays = [60, 300, 900, 2700, 8100];
+  await supabase.from("dead_letter_events").insert({
+    tenant_id: tenantId,
+    event_name: eventName,
+    event_payload: { ...payload, _execution_trace_id: traceId },
+    error: error.substring(0, 2000),
+    source_agent_id: agentId || null,
+    next_retry_at: new Date(Date.now() + retryDelays[0] * 1000).toISOString(),
+  });
+}
+
+async function logSecurity(
+  supabase: any, tenantId: string, eventType: string,
+  detail: Record<string, unknown>, actorId?: string, actorType = "agent", traceId?: string
+) {
+  try {
+    await supabase.from("security_logs").insert({
+      tenant_id: tenantId, event_type: eventType, severity: "warning",
+      actor_id: actorId || null, actor_type: actorType,
+      detail, execution_trace_id: traceId || null,
+    });
+  } catch (e) {
+    console.error("[SecurityLog] Failed:", e);
+  }
+}
+
+// Fix #4: Stable idempotency key based on event_id + agent_id + action_type (NOT time-based)
+function generateIdempotencyKey(eventId: string, agentId: string, actionType: string): string {
+  return `${eventId}:${agentId}:${actionType}`;
+}
+
+async function updateEventStatus(supabase: any, eventId: string | undefined, status: string) {
+  if (!eventId) return;
+  try {
+    await supabase.from("system_events").update({ status }).eq("id", eventId);
+  } catch (_) { /* best effort */ }
+}
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const lovableKey = Deno.env.get("LOVABLE_API_KEY");
+
+    // Fix #5: Validate Authorization — only service role key allowed
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader || authHeader !== `Bearer ${serviceKey}`) {
+      console.warn("[AgentTrigger] Unauthorized request rejected");
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (!lovableKey) {
+      return new Response(JSON.stringify({ skipped: true, reason: "AI not configured" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const supabase = createClient(supabaseUrl, serviceKey);
+    const body = await req.json();
+    const { event_name, payload, tenant_id, event_id } = body;
+
+    if (!event_name || !tenant_id) {
+      return new Response(JSON.stringify({ error: "Missing event_name or tenant_id" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const traceId = payload?._execution_trace_id || crypto.randomUUID();
+
+    if (event_id) {
+      await supabase.from("system_events").update({
+        status: "processing",
+        execution_trace_id: traceId,
+      }).eq("id", event_id);
+    }
+
+    // Depth guard using constant
+    const depth = Number(payload?._depth) || 0;
+    if (depth > MAX_EVENT_DEPTH) {
+      await updateEventStatus(supabase, event_id, "completed");
+      return new Response(JSON.stringify({ skipped: true, reason: "max_depth" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Billing hard limit check
+    const { data: billingCheck } = await supabase.rpc("check_billing_limit", { _tenant_id: tenant_id });
+    if (billingCheck && !billingCheck.allowed) {
+      console.log(`[AgentTrigger] Billing blocked for tenant ${tenant_id}: ${billingCheck.status}`);
+      await logSecurity(supabase, tenant_id, "billing_blocked", { status: billingCheck.status, usage: billingCheck.current_usage }, undefined, "system", traceId);
+      await updateEventStatus(supabase, event_id, "completed");
+      return new Response(JSON.stringify({ skipped: true, reason: "billing_blocked", billing: billingCheck }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Find matching agent types
+    const matchingTypes: string[] = [];
+    for (const [agentType, events] of Object.entries(AGENT_EVENT_MAP)) {
+      if (events.includes(event_name)) matchingTypes.push(agentType);
+    }
+
+    if (matchingTypes.length === 0) {
+      await updateEventStatus(supabase, event_id, "completed");
+      return new Response(JSON.stringify({ skipped: true, reason: "no_matching_agents" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const { data: agents } = await supabase
+      .from("agents")
+      .select("id, type, config, state, name, tenant_id, is_paused, error_count, error_rate, allowed_actions, allowed_entities")
+      .eq("tenant_id", tenant_id)
+      .eq("status", "active")
+      .in("type", matchingTypes);
+
+    if (!agents?.length) {
+      await updateEventStatus(supabase, event_id, "completed");
+      return new Response(JSON.stringify({ skipped: true, reason: "no_active_agents" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const { data: pricing } = await supabase.from("agent_pricing").select("action_type, cost");
+    const pricingMap: Record<string, number> = {};
+    if (pricing) for (const p of pricing) pricingMap[p.action_type] = Number(p.cost);
+
+    const results: Record<string, unknown> = {};
+    let hasFailure = false;
+
+    for (const agent of agents) {
+      // Circuit breaker
+      if (agent.is_paused) {
+        results[agent.id] = { skipped: true, reason: "circuit_breaker_paused" };
+        continue;
+      }
+
+      // Fix #7: Fail-closed scope validation — deny if null/error
+      const { data: scopeCheck, error: scopeErr } = await supabase.rpc("validate_agent_scope", {
+        _agent_id: agent.id, _action_type: `event:${event_name}`, _entity_type: payload?.entity_type || null,
+      });
+      if (scopeErr || !scopeCheck || !scopeCheck.allowed) {
+        const reason = scopeCheck?.reason || scopeErr?.message || "scope_check_failed";
+        await logSecurity(supabase, tenant_id, "agent_scope_denied", {
+          agent_id: agent.id, action: event_name, reason,
+        }, agent.id, "agent", traceId);
+        results[agent.id] = { skipped: true, reason: `scope_denied:${reason}` };
+        continue;
+      }
+
+      // Fix #6: Atomic rate limiting via DB function
+      const { data: rateResult } = await supabase.rpc("atomic_rate_check", {
+        _key: `agent:${agent.id}`, _tenant_id: tenant_id, _window_seconds: 300, _max_count: 30,
+      });
+      if (rateResult && !rateResult.allowed) {
+        await logSecurity(supabase, tenant_id, "rate_limit_exceeded", { agent_id: agent.id, count: rateResult.count }, agent.id, "agent", traceId);
+        results[agent.id] = { skipped: true, reason: "rate_limited" };
+        continue;
+      }
+
+      // Fix #4: Stable idempotency check using event_id (not time-based)
+      const stableEventId = event_id || payload?.entity_id || payload?.id || crypto.randomUUID();
+      const eventIdempotencyKey = generateIdempotencyKey(stableEventId, agent.id, `event:${event_name}`);
+
+      const { data: existing } = await supabase
+        .from("agent_actions").select("id")
+        .eq("idempotency_key", eventIdempotencyKey).limit(1);
+      if (existing?.length) {
+        results[agent.id] = { skipped: true, reason: "duplicate" };
+        continue;
+      }
+
+      // Execute agent
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 25000);
+
+        const engineResponse = await fetch(`${supabaseUrl}/functions/v1/agent-engine`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${serviceKey}` },
+          signal: controller.signal,
+          body: JSON.stringify({
+            agent_id: agent.id, agent_type: agent.type,
+            trigger_event: event_name,
+            event_payload: { ...payload, _depth: depth },
+            agent_config: agent.config, agent_state: agent.state || {},
+            mode: "orchestrate",
+            execution_trace_id: traceId,
+          }),
+        });
+        clearTimeout(timeout);
+
+        if (!engineResponse.ok) {
+          const errText = await engineResponse.text();
+          console.error(`[AgentTrigger] Engine error for agent ${agent.id}:`, errText);
+          await supabase.rpc("agent_record_error", { _agent_id: agent.id });
+          await sendToDLQ(supabase, tenant_id, event_name, { ...payload, _depth: depth }, `Engine HTTP ${engineResponse.status}: ${errText}`, agent.id, traceId);
+          hasFailure = true;
+          results[agent.id] = { error: errText };
+          continue;
+        }
+
+        const engineData = await engineResponse.json();
+        const decisions = engineData?.decisions || [];
+
+        // Process decisions with scope validation + stable idempotency
+        for (const decision of decisions) {
+          // Fix #7: Fail-closed for action scope too
+          const { data: actionScope, error: actionScopeErr } = await supabase.rpc("validate_agent_scope", {
+            _agent_id: agent.id, _action_type: decision.action_type, _entity_type: decision.entity_type || null,
+          });
+          if (actionScopeErr || !actionScope || !actionScope.allowed) {
+            await logSecurity(supabase, tenant_id, "agent_action_scope_denied", {
+              agent_id: agent.id, action: decision.action_type, entity: decision.entity_type, reason: actionScope?.reason || "scope_check_failed",
+            }, agent.id, "agent", traceId);
+            continue;
+          }
+
+          const actionCost = pricingMap[decision.action_type] || pricingMap["default"] || 0.02;
+          // Fix #4: Stable idempotency key — event_id based, NOT time-based
+          const actionIdempotencyKey = generateIdempotencyKey(stableEventId, agent.id, decision.action_type);
+
+          if (decision.requires_approval || decision.priority === "critical") {
+            await supabase.from("agent_approvals").insert({
+              tenant_id, agent_id: agent.id,
+              action_type: decision.action_type, action_description: decision.reason,
+              risk_level: decision.priority || "medium", payload: decision.payload || {},
+              status: "pending",
+            });
+          } else {
+            // Insert with idempotency key — unique index prevents duplicates
+            const { error: insertErr } = await supabase.from("agent_actions").insert({
+              tenant_id, agent_id: agent.id,
+              action_type: decision.action_type,
+              payload: { ...decision.payload, reason: decision.reason, priority: decision.priority },
+              entity_type: decision.entity_type || null, entity_id: decision.entity_id || null,
+              status: "completed",
+              idempotency_key: actionIdempotencyKey,
+              execution_trace_id: traceId,
+            });
+
+            // If duplicate key violation, skip billing
+            if (insertErr) {
+              if (insertErr.code === "23505") {
+                // Unique violation — duplicate, skip
+                continue;
+              }
+              console.error(`[AgentTrigger] Action insert error:`, insertErr);
+              continue;
+            }
+          }
+
+          // Only bill if action was successfully inserted (no duplicate)
+          await supabase.from("agent_usage_logs").insert({ tenant_id, agent_id: agent.id, action_type: decision.action_type, cost: actionCost });
+          await supabase.rpc("increment_usage", { _tenant_id: tenant_id, _cost: actionCost });
+
+          await supabase.from("agent_scores").insert({
+            tenant_id, agent_id: agent.id,
+            metric: `action:${decision.action_type}`, value: 1,
+            context: { trigger: event_name, priority: decision.priority },
+          });
+        }
+
+        // Handle plans with trace
+        if (engineData?.plan?.goal && engineData.plan.steps?.length) {
+          await supabase.from("agent_plans").insert({
+            tenant_id, agent_id: agent.id,
+            goal: engineData.plan.goal, steps: engineData.plan.steps,
+            current_step: 0, status: "pending",
+            execution_trace_id: traceId,
+          });
+        }
+
+        // Store memory
+        if (engineData?.memory) {
+          for (const mem of engineData.memory) {
+            await supabase.from("agent_memory").insert({
+              tenant_id, agent_id: agent.id,
+              memory_type: mem.type || "insight", content: mem.content,
+              category: mem.category || null, metadata: mem.metadata || {},
+              confidence: mem.confidence || 0.5,
+            });
+          }
+        }
+
+        // Inter-agent messages
+        if (engineData?.messages) {
+          for (const msg of engineData.messages) {
+            const targetAgent = agents.find((a: any) => a.type === msg.to_agent_type);
+            if (targetAgent) {
+              await supabase.from("agent_messages").insert({
+                tenant_id, from_agent_id: agent.id, to_agent_id: targetAgent.id,
+                message_type: msg.type || "info", subject: msg.subject || "Agent communication",
+                payload: msg.payload || {},
+              });
+            }
+          }
+        }
+
+        // Reset error count on success
+        await supabase.from("agents").update({
+          error_count: 0, error_rate: 0,
+          state: {
+            ...(agent.state as Record<string, unknown> || {}),
+            last_trigger: event_name,
+            last_action: decisions[0]?.action_type || null,
+            last_run: new Date().toISOString(),
+            last_trace_id: traceId,
+            decisions_count: (((agent.state as any)?.decisions_count) || 0) + decisions.length,
+          },
+          updated_at: new Date().toISOString(),
+        }).eq("id", agent.id);
+
+        // Fix #11: Use MAX_EVENT_DEPTH constant instead of magic _depth: 99
+        if (billingCheck && billingCheck.usage_percent >= 80) {
+          await supabase.from("system_events").insert({
+            tenant_id, event_name: "billing_warning",
+            source_module: "agent-trigger",
+            payload: { usage_percent: billingCheck.usage_percent, current_usage: billingCheck.current_usage, monthly_limit: billingCheck.monthly_limit, _depth: MAX_EVENT_DEPTH + 1 },
+            execution_trace_id: traceId,
+          });
+        }
+
+        results[agent.id] = { decisions: decisions.length, trace_id: traceId };
+      } catch (agentErr) {
+        console.error(`[AgentTrigger] Error executing agent ${agent.id}:`, agentErr);
+        await supabase.rpc("agent_record_error", { _agent_id: agent.id });
+        await sendToDLQ(supabase, tenant_id, event_name, { ...payload, _depth: depth }, String(agentErr), agent.id, traceId);
+        hasFailure = true;
+        results[agent.id] = { error: String(agentErr) };
+      }
+    }
+
+    await updateEventStatus(supabase, event_id, hasFailure ? "failed" : "completed");
+
+    return new Response(JSON.stringify({ processed: Object.keys(results).length, results, trace_id: traceId }), {
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  } catch (e) {
+    console.error("[AgentTrigger] Fatal error:", e);
+    return new Response(
+      JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  }
+});

@@ -1,0 +1,355 @@
+import { useMemo, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { toast } from "sonner";
+import { Plus, Calendar, Copy, Trash2 } from "lucide-react";
+import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
+import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
+import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+export default function RosteringTab() {
+  const qc = useQueryClient();
+  const { tenantId, user, roles } = useAuth();
+  const { childcare } = useTenantCapabilities();
+  const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
+  const [open, setOpen] = useState(false);
+  const [shiftOpen, setShiftOpen] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
+  const [form, setForm] = useState({ name: "", recurrence_pattern: "weekly" });
+  const [shiftForm, setShiftForm] = useState({ client_id: "", employee_id: "", day_of_week: "1", start_time: "09:00", end_time: "17:00" });
+
+  // Template shifts have no concrete date — use today as the reference for the
+  // qualification check ("could this educator work this template right now").
+  // The per-shift check in ShiftsTab will re-validate against the actual date
+  // when the template is later expanded.
+  const todayAtTime = useMemo(() => {
+    if (!shiftForm.start_time) return "";
+    return `${new Date().toISOString().slice(0, 10)}T${shiftForm.start_time}:00`;
+  }, [shiftForm.start_time]);
+
+  const rosterCheck = useCanRosterEducator({
+    employeeId: shiftForm.employee_id,
+    shiftStart: todayAtTime,
+    enabled: childcare && !!shiftForm.employee_id && !!shiftForm.start_time,
+  });
+
+  const isBlocked = !!(childcare && rosterCheck.data && !rosterCheck.data.ok);
+
+  const { data: templates } = useQuery({
+    queryKey: ["roster-templates"],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("roster_templates").select("*").eq("is_active", true).order("name");
+      return data || [];
+    },
+  });
+
+  const { data: templateShifts } = useQuery({
+    queryKey: ["roster-template-shifts", selectedTemplate],
+    enabled: !!selectedTemplate,
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("roster_template_shifts")
+        .select("*, clients(name), employees(full_name)")
+        .eq("template_id", selectedTemplate)
+        .order("day_of_week");
+      return data || [];
+    },
+  });
+
+  const { data: clients } = useQuery({
+    queryKey: ["clients-list"],
+    queryFn: async () => {
+      const { data } = await supabase.from("clients").select("id, name").order("name");
+      return data || [];
+    },
+  });
+
+  const { data: employees } = useQuery({
+    queryKey: ["employees-list"],
+    queryFn: async () => {
+      const { data } = await supabase.from("employees").select("id, full_name").eq("is_active", true).order("full_name");
+      return data || [];
+    },
+  });
+
+  const createTemplate = useMutation({
+    mutationFn: async () => {
+      const { data: profile } = await supabase.from("profiles").select("tenant_id, id").single();
+      if (!profile?.tenant_id) throw new Error("No tenant");
+      await insertMutation("roster_templates", {
+        tenant_id: profile.tenant_id, ...form, created_by: profile.id,
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["roster-templates"] });
+      setOpen(false);
+      setForm({ name: "", recurrence_pattern: "weekly" });
+      toast.success("Template created");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const addShift = useMutation({
+    mutationFn: async () => {
+      const { data: profile } = await supabase.from("profiles").select("tenant_id").single();
+      if (!profile?.tenant_id) throw new Error("No tenant");
+      await insertMutation("roster_template_shifts", {
+        tenant_id: profile.tenant_id,
+        template_id: selectedTemplate,
+        client_id: shiftForm.client_id || null,
+        employee_id: shiftForm.employee_id || null,
+        day_of_week: parseInt(shiftForm.day_of_week),
+        start_time: shiftForm.start_time,
+        end_time: shiftForm.end_time,
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["roster-template-shifts"] });
+      setShiftOpen(false);
+      setShiftForm({ client_id: "", employee_id: "", day_of_week: "1", start_time: "09:00", end_time: "17:00" });
+      toast.success("Shift added to template");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const addShiftWithOverride = useMutation({
+    mutationFn: async ({ justification }: { justification: string }) => {
+      if (!rosterCheck.data || rosterCheck.data.ok) {
+        throw new Error("Override called but no block detected");
+      }
+      const { data: profile } = await supabase.from("profiles").select("tenant_id").single();
+      const _tenantId = tenantId || profile?.tenant_id;
+      if (!_tenantId) throw new Error("No tenant");
+
+      // Today-anchored start/end ISO strings for the audit row.
+      const today = new Date().toISOString().slice(0, 10);
+      const shiftStartIso = `${today}T${shiftForm.start_time}:00`;
+      const shiftEndIso = `${today}T${shiftForm.end_time}:00`;
+
+      // 1. Append-only override audit row.
+      const { error: ovErr } = await dbUntyped
+        .from("childcare_rostering_overrides")
+        .insert({
+          tenant_id: _tenantId,
+          employee_id: shiftForm.employee_id,
+          shift_start: shiftStartIso,
+          shift_end: shiftEndIso,
+          blocked_reasons: rosterCheck.data.reasons,
+          override_justification: justification,
+          overridden_by: user?.id,
+        });
+      if (ovErr) throw ovErr;
+
+      // 2. General audit log.
+      await dbUntyped.from("audit_logs").insert({
+        tenant_id: _tenantId,
+        user_id: user?.id,
+        action: "childcare_rostering_override",
+        entity_type: "roster_template_shifts",
+        entity_id: null,
+        new_data: {
+          template_id: selectedTemplate,
+          employee_id: shiftForm.employee_id,
+          day_of_week: parseInt(shiftForm.day_of_week),
+          start_time: shiftForm.start_time,
+          blocked_reasons: rosterCheck.data.reasons,
+          justification,
+          note: "Template shift override; per-shift re-check applies on expansion",
+        },
+      });
+
+      // 3. Add the template shift.
+      await insertMutation("roster_template_shifts", {
+        tenant_id: _tenantId,
+        template_id: selectedTemplate,
+        client_id: shiftForm.client_id || null,
+        employee_id: shiftForm.employee_id || null,
+        day_of_week: parseInt(shiftForm.day_of_week),
+        start_time: shiftForm.start_time,
+        end_time: shiftForm.end_time,
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["roster-template-shifts"] });
+      qc.invalidateQueries({ queryKey: ["can-roster-educator"] });
+      setShiftOpen(false);
+      setShiftForm({ client_id: "", employee_id: "", day_of_week: "1", start_time: "09:00", end_time: "17:00" });
+      toast.success("Template shift added with regulatory override (logged)");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const generateShifts = useMutation({
+    mutationFn: async () => {
+      const { data: profile } = await supabase.from("profiles").select("tenant_id, id").single();
+      if (!profile?.tenant_id) throw new Error("No tenant");
+
+      const today = new Date();
+      const shifts = templateShifts.map((ts: any) => {
+        const diff = (ts.day_of_week - today.getDay() + 7) % 7;
+        const shiftDate = new Date(today);
+        shiftDate.setDate(today.getDate() + diff);
+        return {
+          tenant_id: profile.tenant_id,
+          client_id: ts.client_id,
+          employee_id: ts.employee_id,
+          shift_date: shiftDate.toISOString().split("T")[0],
+          start_time: ts.start_time,
+          end_time: ts.end_time,
+          status: "scheduled",
+          created_by: profile.id,
+        };
+      });
+
+      await insertMutation("client_shifts", shifts);
+      return shifts.length;
+    },
+    onSuccess: (count) => {
+      toast.success(`${count} shifts generated for this week`);
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  const deleteShift = useMutation({
+    mutationFn: async (id: string) => {
+      await migrateMutation("roster_template_shifts", "delete", {}, { id });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["roster-template-shifts"] });
+      toast.success("Shift removed");
+    },
+  });
+
+  // Group shifts by day
+  const shiftsByDay: Record<number, any[]> = {};
+  templateShifts?.forEach((s: any) => {
+    if (!shiftsByDay[s.day_of_week]) shiftsByDay[s.day_of_week] = [];
+    shiftsByDay[s.day_of_week].push(s);
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3 flex-wrap">
+        <Select value={selectedTemplate || ""} onValueChange={setSelectedTemplate}>
+          <SelectTrigger className="w-[250px]"><SelectValue placeholder="Select template" /></SelectTrigger>
+          <SelectContent>{templates?.map((t: any) => <SelectItem key={t.id} value={t.id}>{t.name} ({t.recurrence_pattern})</SelectItem>)}</SelectContent>
+        </Select>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild><Button variant="outline"><Plus className="h-4 w-4 mr-1" />New Template</Button></DialogTrigger>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Create Roster Template</DialogTitle></DialogHeader>
+            <div className="space-y-3">
+              <div><Label>Name *</Label><Input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} /></div>
+              <div>
+                <Label>Recurrence</Label>
+                <Select value={form.recurrence_pattern} onValueChange={v => setForm(p => ({ ...p, recurrence_pattern: v }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="weekly">Weekly</SelectItem>
+                    <SelectItem value="fortnightly">Fortnightly</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button className="w-full" onClick={() => createTemplate.mutate()} disabled={!form.name || createTemplate.isPending}>Create</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+        {selectedTemplate && (
+          <>
+            <Button variant="outline" onClick={() => setShiftOpen(true)}><Plus className="h-4 w-4 mr-1" />Add Shift</Button>
+            <Button onClick={() => generateShifts.mutate()} disabled={generateShifts.isPending}>
+              <Copy className="h-4 w-4 mr-1" />Generate This Week
+            </Button>
+          </>
+        )}
+      </div>
+
+      {!selectedTemplate ? (
+        <Card><CardContent className="py-8 text-center text-muted-foreground">Select or create a roster template</CardContent></Card>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-7">
+          {DAYS.map((day, idx) => (
+            <Card key={idx} className={shiftsByDay[idx]?.length ? "" : "opacity-60"}>
+              <CardHeader className="pb-2"><CardTitle className="text-sm">{day}</CardTitle></CardHeader>
+              <CardContent className="space-y-2">
+                {(shiftsByDay[idx] || []).map((s: any) => (
+                  <div key={s.id} className="p-2 rounded bg-muted text-xs space-y-1">
+                    <div className="flex justify-between items-center">
+                      <span className="font-medium">{s.start_time?.slice(0, 5)}–{s.end_time?.slice(0, 5)}</span>
+                      <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => deleteShift.mutate(s.id)}><Trash2 className="h-3 w-3" /></Button>
+                    </div>
+                    {s.clients?.name && <p className="text-muted-foreground">{s.clients.name}</p>}
+                    {s.employees?.full_name && <Badge variant="outline" className="text-xs">{s.employees.full_name}</Badge>}
+                  </div>
+                ))}
+                {!shiftsByDay[idx]?.length && <p className="text-xs text-muted-foreground text-center">—</p>}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <Dialog open={shiftOpen} onOpenChange={setShiftOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Add Template Shift</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>Day of Week</Label>
+              <Select value={shiftForm.day_of_week} onValueChange={v => setShiftForm(p => ({ ...p, day_of_week: v }))}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>{DAYS.map((d, i) => <SelectItem key={i} value={String(i)}>{d}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><Label>Start Time</Label><Input type="time" value={shiftForm.start_time} onChange={e => setShiftForm(p => ({ ...p, start_time: e.target.value }))} /></div>
+              <div><Label>End Time</Label><Input type="time" value={shiftForm.end_time} onChange={e => setShiftForm(p => ({ ...p, end_time: e.target.value }))} /></div>
+            </div>
+            <div>
+              <Label>Client</Label>
+              <Select value={shiftForm.client_id} onValueChange={v => setShiftForm(p => ({ ...p, client_id: v }))}>
+                <SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger>
+                <SelectContent>{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>Worker</Label>
+              <Select value={shiftForm.employee_id} onValueChange={v => setShiftForm(p => ({ ...p, employee_id: v }))}>
+                <SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger>
+                <SelectContent>{employees?.map(e => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            {isBlocked && rosterCheck.data && (
+              <RosteringBlockAlert
+                reasons={rosterCheck.data.reasons}
+                canOverride={isAdmin}
+                onOverride={async (justification) => {
+                  await addShiftWithOverride.mutateAsync({ justification });
+                }}
+                isOverriding={addShiftWithOverride.isPending}
+                contextNote="This block is checked against today's date. Individual shifts created from this template will be re-checked against their actual date."
+              />
+            )}
+            <Button
+              className="w-full"
+              onClick={() => addShift.mutate()}
+              disabled={addShift.isPending || isBlocked}
+            >
+              Add Shift
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

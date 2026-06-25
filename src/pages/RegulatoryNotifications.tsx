@@ -1,0 +1,245 @@
+import { useEffect, useMemo, useState } from "react";
+import { Helmet } from "react-helmet-async";
+import { supabase } from "@/integrations/supabase/client";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from "@/components/ui/table";
+import { AlertTriangle, CheckCircle2, Clock, ShieldAlert } from "lucide-react";
+import { toast } from "sonner";
+import { format, formatDistanceToNow } from "date-fns";
+
+type RegNotif = {
+  id: string;
+  incident_id: string;
+  client_id: string | null;
+  regulator: "acecqa" | "ndis_commission" | "sirs";
+  program: "childcare" | "ndis" | "aged_care";
+  priority: 1 | 2;
+  status: "pending" | "submitted" | "acknowledged" | "overdue" | "withdrawn";
+  due_at: string;
+  submitted_at: string | null;
+  reference_number: string | null;
+  notes: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+const REGULATOR_LABEL: Record<RegNotif["regulator"], string> = {
+  acecqa: "ACECQA",
+  ndis_commission: "NDIS Commission",
+  sirs: "SIRS (Aged Care)",
+};
+
+function statusVariant(status: RegNotif["status"]): "default" | "secondary" | "destructive" | "outline" {
+  switch (status) {
+    case "pending": return "secondary";
+    case "submitted": return "default";
+    case "acknowledged": return "default";
+    case "overdue": return "destructive";
+    case "withdrawn": return "outline";
+  }
+}
+
+export default function RegulatoryNotifications() {
+  const [rows, setRows] = useState<RegNotif[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [active, setActive] = useState<RegNotif | null>(null);
+  const [refNum, setRefNum] = useState("");
+  const [notes, setNotes] = useState("");
+
+  async function load() {
+    setLoading(true);
+    const { data, error } = await supabase
+      .from("regulatory_notifications")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (error) {
+      toast.error("Failed to load regulatory notifications", { description: error.message });
+    } else {
+      setRows((data ?? []) as RegNotif[]);
+    }
+    setLoading(false);
+  }
+
+  useEffect(() => { load(); }, []);
+
+  const counts = useMemo(() => ({
+    pending: rows.filter(r => r.status === "pending").length,
+    overdue: rows.filter(r => r.status === "overdue").length,
+    submitted: rows.filter(r => r.status === "submitted" || r.status === "acknowledged").length,
+  }), [rows]);
+
+  async function markSubmitted() {
+    if (!active) return;
+    if (!refNum.trim()) {
+      toast.error("Reference number is required");
+      return;
+    }
+    const { error } = await supabase
+      .from("regulatory_notifications")
+      .update({
+        status: "submitted",
+        submitted_at: new Date().toISOString(),
+        reference_number: refNum.trim(),
+        notes: notes.trim() || null,
+      })
+      .eq("id", active.id);
+    if (error) {
+      toast.error("Failed to update", { description: error.message });
+      return;
+    }
+    toast.success("Marked as submitted");
+    setActive(null);
+    setRefNum("");
+    setNotes("");
+    load();
+  }
+
+  return (
+    <div className="space-y-6">
+      <Helmet>
+        <title>Regulatory Notifications | ProtectorCare</title>
+        <meta
+          name="description"
+          content="Track reportable incidents that must be submitted to ACECQA, the NDIS Commission, or Aged Care SIRS."
+        />
+      </Helmet>
+
+      <div>
+        <h1 className="text-2xl font-bold flex items-center gap-2">
+          <ShieldAlert className="h-6 w-6 text-destructive" />
+          Regulatory Notifications
+        </h1>
+        <p className="text-muted-foreground text-sm mt-1">
+          Reportable incidents auto-routed to the correct regulator (ACECQA, NDIS Commission, or SIRS).
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <Clock className="h-4 w-4 text-muted-foreground" /> Pending
+            </CardTitle>
+          </CardHeader>
+          <CardContent><p className="text-2xl font-bold">{counts.pending}</p></CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-destructive" /> Overdue
+            </CardTitle>
+          </CardHeader>
+          <CardContent><p className="text-2xl font-bold text-destructive">{counts.overdue}</p></CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-primary" /> Submitted
+            </CardTitle>
+          </CardHeader>
+          <CardContent><p className="text-2xl font-bold">{counts.submitted}</p></CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>All notifications</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <p className="text-sm text-muted-foreground">Loading…</p>
+          ) : rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No regulatory notifications yet.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Regulator</TableHead>
+                  <TableHead>Priority</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Due</TableHead>
+                  <TableHead>Created</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map(r => (
+                  <TableRow key={r.id}>
+                    <TableCell className="font-medium">{REGULATOR_LABEL[r.regulator]}</TableCell>
+                    <TableCell>
+                      <Badge variant={r.priority === 1 ? "destructive" : "secondary"}>
+                        P{r.priority}
+                      </Badge>
+                    </TableCell>
+                    <TableCell><Badge variant={statusVariant(r.status)}>{r.status}</Badge></TableCell>
+                    <TableCell className="text-sm">
+                      {format(new Date(r.due_at), "dd/MM/yyyy HH:mm")}
+                      <span className="text-muted-foreground ml-1 text-xs">
+                        ({formatDistanceToNow(new Date(r.due_at), { addSuffix: true })})
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {format(new Date(r.created_at), "dd/MM/yyyy")}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {r.status === "pending" || r.status === "overdue" ? (
+                        <Dialog open={active?.id === r.id} onOpenChange={(o) => !o && setActive(null)}>
+                          <DialogTrigger asChild>
+                            <Button size="sm" onClick={() => setActive(r)}>Mark submitted</Button>
+                          </DialogTrigger>
+                          <DialogContent>
+                            <DialogHeader>
+                              <DialogTitle>Record submission to {REGULATOR_LABEL[r.regulator]}</DialogTitle>
+                            </DialogHeader>
+                            <div className="space-y-3">
+                              <div>
+                                <Label htmlFor="ref">Reference number *</Label>
+                                <Input
+                                  id="ref"
+                                  value={refNum}
+                                  onChange={(e) => setRefNum(e.target.value)}
+                                  placeholder="e.g. NDIS-2026-0042"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor="notes">Notes (optional)</Label>
+                                <Textarea
+                                  id="notes"
+                                  value={notes}
+                                  onChange={(e) => setNotes(e.target.value)}
+                                  placeholder="Anything worth recording about the submission"
+                                />
+                              </div>
+                            </div>
+                            <DialogFooter>
+                              <Button variant="outline" onClick={() => setActive(null)}>Cancel</Button>
+                              <Button onClick={markSubmitted}>Submit</Button>
+                            </DialogFooter>
+                          </DialogContent>
+                        </Dialog>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          {r.reference_number ?? "—"}
+                        </span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

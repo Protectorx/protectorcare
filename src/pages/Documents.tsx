@@ -1,0 +1,96 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { toast } from "sonner";
+import { Plus, Folder, FileText, Upload } from "lucide-react";
+import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+
+export default function Documents() {
+  const { tenantId, user } = useAuth();
+  const qc = useQueryClient();
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [folderName, setFolderName] = useState("");
+  const [currentFolder, setCurrentFolder] = useState<string | null>(null);
+
+  const { data: folders = [] } = useQuery({
+    queryKey: ["document_folders", tenantId, currentFolder],
+    queryFn: async () => {
+      let q = supabase.from("document_folders").select("*").order("name");
+      if (currentFolder) q = q.eq("parent_id", currentFolder);
+      else q = q.is("parent_id", null);
+      const { data, error } = await q;
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: files = [] } = useQuery({
+    queryKey: ["file_attachments_docs", tenantId, currentFolder],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("file_attachments").select("*").eq("entity_type", "document").eq("entity_id", currentFolder || "root").order("created_at", { ascending: false });
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const createFolder = useMutation({
+    mutationFn: async () => {
+      await insertMutation("document_folders", { name: folderName, tenant_id: tenantId!, parent_id: currentFolder, created_by: user?.id });
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["document_folders"] }); setFolderOpen(false); setFolderName(""); toast.success("Folder created"); },
+  });
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Documents</h1>
+          <p className="text-muted-foreground">Organize & manage your files</p>
+        </div>
+        <div className="flex gap-2">
+          {currentFolder && <Button variant="outline" onClick={() => setCurrentFolder(null)}>← Back</Button>}
+          <Dialog open={folderOpen} onOpenChange={setFolderOpen}>
+            <DialogTrigger asChild><Button variant="outline"><Folder className="h-4 w-4 mr-2" />New Folder</Button></DialogTrigger>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Create Folder</DialogTitle></DialogHeader>
+              <div className="space-y-4">
+                <Input placeholder="Folder name" value={folderName} onChange={e => setFolderName(e.target.value)} />
+                <Button onClick={() => createFolder.mutate()} disabled={!folderName} className="w-full">Create</Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
+      </div>
+      <Card><CardContent className="p-0">
+        <Table>
+          <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Type</TableHead><TableHead>Created</TableHead></TableRow></TableHeader>
+          <TableBody>
+            {folders.map((f: any) => (
+              <TableRow key={f.id} className="cursor-pointer" onClick={() => setCurrentFolder(f.id)}>
+                <TableCell className="font-medium"><Folder className="h-4 w-4 inline mr-2 text-primary" />{f.name}</TableCell>
+                <TableCell>Folder</TableCell>
+                <TableCell>{new Date(f.created_at).toLocaleDateString()}</TableCell>
+              </TableRow>
+            ))}
+            {files.map((f: any) => (
+              <TableRow key={f.id}>
+                <TableCell className="font-medium"><FileText className="h-4 w-4 inline mr-2" />{f.file_name}</TableCell>
+                <TableCell>{f.mime_type || "File"}</TableCell>
+                <TableCell>{new Date(f.created_at).toLocaleDateString()}</TableCell>
+              </TableRow>
+            ))}
+            {folders.length === 0 && files.length === 0 && (
+              <TableRow><TableCell colSpan={3} className="text-center py-8 text-muted-foreground">No documents yet</TableCell></TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </CardContent></Card>
+    </div>
+  );
+}

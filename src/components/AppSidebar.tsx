@@ -1,0 +1,292 @@
+import { useState, useRef, useCallback } from "react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { NavLink } from "@/components/NavLink";
+import {
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem,
+  SidebarHeader, SidebarFooter, useSidebar,
+} from "@/components/ui/sidebar";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Button } from "@/components/ui/button";
+import { getModulesByCategory, type ModuleCategory } from "@/lib/modules";
+import { useAuth } from "@/contexts/AuthContext";
+import { useTenantModules } from "@/hooks/use-tenant-modules";
+import { Separator } from "@/components/ui/separator";
+import { SegmentSwitcher } from "@/components/SegmentSwitcher";
+
+type SidebarGroupDef = { key: string; label: string; categories: ModuleCategory[] };
+
+const SIDEBAR_GROUPS: SidebarGroupDef[] = [
+  { key: "care", label: "Care Operations", categories: ["care"] },
+  { key: "finance", label: "Finance", categories: ["finance"] },
+  { key: "hr", label: "Human Resources", categories: ["hr"] },
+  { key: "sales", label: "Sales & CRM", categories: ["sales"] },
+  { key: "operations", label: "Operations", categories: ["operations"] },
+  { key: "communications", label: "Communications", categories: ["communications"] },
+  { key: "ai", label: "AI & Automation", categories: ["ai"] },
+  { key: "platform", label: "Platform", categories: ["platform"] },
+];
+
+// These IDs go into the tenant header menu instead of the sidebar body
+const TENANT_MENU_IDS = ["admin", "settings", "app-store", "api-keys", "webhooks"];
+
+const TENANT_QUICK_LINKS = [
+  { id: "settings", label: "Settings & Admin", icon: Settings, route: "/settings" },
+  { id: "care-services", label: "Care Services", icon: Layers, route: "/settings/care-services" },
+  { id: "integrations", label: "Integrations", icon: Plug, route: "/settings/integrations" },
+  { id: "app-store", label: "App Store", icon: Store, route: "/app-store" },
+];
+
+function isDevBypass(): boolean {
+  if (typeof window === "undefined") return false;
+  if (import.meta.env.PROD) return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get("dev_bypass") === "true";
+}
+
+export function AppSidebar() {
+  const { state, setOpen } = useSidebar();
+  const collapsed = state === "collapsed";
+  const { profile, tenant, roles, signOut } = useAuth();
+  const { isModuleEnabled } = useTenantModules();
+  const devBypass = isDevBypass();
+  const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const tenantMenuRef = useRef<HTMLDivElement>(null);
+
+  // Determine which sidebar group contains the active route
+  const getActiveGroup = (): string | null => {
+    for (const group of SIDEBAR_GROUPS) {
+      const modules = group.categories.flatMap((c) => getModulesByCategory(c));
+      if (modules.some((m) => location.pathname === m.route || location.pathname.startsWith(m.route + "/"))) {
+        return group.key;
+      }
+    }
+    return null;
+  };
+  const [openCategory, setOpenCategory] = useState<string | null>(getActiveGroup);
+
+  const getInitials = (name: string | null) => {
+    if (!name) return "??";
+    return name.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
+  };
+
+  const getRoleLabel = () => {
+    if (devBypass) return "Demo User";
+    if (roles.includes("platform_admin")) return "Platform Admin";
+    if (roles.includes("company_admin")) return "Admin";
+    if (roles.includes("manager")) return "Manager";
+    if (roles.includes("employee")) return "Employee";
+    if (roles.includes("viewer")) return "Viewer";
+    return "User";
+  };
+
+  const tenantName = devBypass ? "ProtectorCare Demo" : (tenant?.name || "ProtectorCare");
+  const tenantPlan = devBypass
+    ? "Live Preview"
+    : tenant?.plan
+      ? `${tenant.plan.charAt(0).toUpperCase() + tenant.plan.slice(1)} Plan`
+      : "Enterprise Platform";
+
+  // Auto-collapse sidebar on mouse leave (desktop only)
+  const handleMouseLeave = useCallback(() => {
+    if (!collapsed) {
+      setOpen(false);
+    }
+  }, [collapsed, setOpen]);
+
+  const handleMouseEnter = useCallback(() => {
+    if (collapsed) {
+      setOpen(true);
+    }
+  }, [collapsed, setOpen]);
+
+  // Close tenant menu when mouse leaves the panel
+  const handleTenantMenuLeave = useCallback(() => {
+    setTenantMenuOpen(false);
+  }, []);
+
+  const handleLogout = async () => {
+    await signOut();
+    navigate("/login");
+  };
+
+  // Workers (employee role only, no manager/admin) get a heavily restricted sidebar
+  const isWorkerOnly =
+    !devBypass &&
+    roles.length > 0 &&
+    roles.includes("employee") &&
+    !roles.includes("manager") &&
+    !roles.includes("company_admin") &&
+    !roles.includes("platform_admin");
+
+  const WORKER_ALLOWED_IDS = new Set(["worker-portal", "discuss", "settings"]);
+
+  const renderGroup = (group: SidebarGroupDef) => {
+    const modules = group.categories.flatMap((c) => getModulesByCategory(c));
+    const visible = modules
+      .filter((m) => m.status === "installed" && isModuleEnabled(m.id))
+      .filter((m) => !TENANT_MENU_IDS.includes(m.id))
+      .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id));
+    if (visible.length === 0) return null;
+
+    const isOpen = openCategory === group.key;
+
+    return (
+      <SidebarGroup key={group.key}>
+        <Collapsible open={isOpen} onOpenChange={(open) => setOpenCategory(open ? group.key : null)}>
+          <CollapsibleTrigger className="w-full">
+            {!collapsed && (
+              <div className="flex items-center justify-between px-2 py-1 rounded-md hover:bg-sidebar-accent transition-colors cursor-pointer">
+                <span className="text-sidebar-muted text-[10px] uppercase tracking-wider font-semibold">
+                  {group.label}
+                </span>
+                <ChevronRight className={`h-3 w-3 text-sidebar-muted transition-transform duration-200 ${isOpen ? "rotate-90" : ""}`} />
+              </div>
+            )}
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {visible.map((item) => {
+                  const to = devBypass ? `${item.route}?dev_bypass=true` : item.route;
+                  return (
+                    <SidebarMenuItem key={item.id}>
+                      <SidebarMenuButton asChild>
+                        <NavLink
+                          to={to}
+                          end={item.route === "/dashboard"}
+                          className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                          activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                        >
+                          <item.icon className="h-3.5 w-3.5 shrink-0" />
+                          {!collapsed && <span>{item.name}</span>}
+                        </NavLink>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </CollapsibleContent>
+        </Collapsible>
+      </SidebarGroup>
+    );
+  };
+
+  return (
+    <Sidebar
+      collapsible="icon"
+      className="border-r-0"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+    >
+      {/* Tenant Header with Admin/Settings dropdown */}
+      <SidebarHeader className="p-1.5">
+        <div
+          ref={tenantMenuRef}
+          onMouseLeave={handleTenantMenuLeave}
+        >
+          <Collapsible open={tenantMenuOpen} onOpenChange={setTenantMenuOpen}>
+            <CollapsibleTrigger className="w-full">
+              <div className="flex items-center gap-2 rounded-lg p-2 hover:bg-sidebar-accent transition-colors cursor-pointer">
+                <div className="h-7 w-7 rounded-lg bg-sidebar-primary flex items-center justify-center shrink-0">
+                  <Building2 className="h-3.5 w-3.5 text-sidebar-primary-foreground" />
+                </div>
+                {!collapsed && (
+                  <>
+                    <div className="flex flex-col text-left flex-1 min-w-0">
+                      <span className="text-xs font-semibold text-sidebar-accent-foreground truncate">
+                        {tenantName}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-sidebar-muted">
+                          {tenantPlan}
+                        </span>
+                        <span onClick={(e) => e.stopPropagation()}>
+                          <SegmentSwitcher />
+                        </span>
+                      </div>
+                    </div>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 text-sidebar-muted transition-transform duration-200 ${tenantMenuOpen ? "rotate-180" : ""}`}
+                    />
+                  </>
+                )}
+              </div>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              {!collapsed && (
+                <div className="mt-1 ml-1 space-y-1">
+                  {/* User info */}
+                  <div className="flex items-center gap-2 px-2 py-1.5">
+                    <div className="h-5 w-5 rounded-full bg-sidebar-primary flex items-center justify-center text-[9px] font-semibold text-sidebar-primary-foreground shrink-0">
+                      {devBypass ? "DM" : getInitials(profile?.full_name)}
+                    </div>
+                    <div className="flex flex-col min-w-0 flex-1">
+                      <span className="text-[11px] font-medium text-sidebar-accent-foreground truncate">
+                        {devBypass ? "Demo User" : (profile?.full_name || "User")}
+                      </span>
+                      <span className="text-[9px] text-sidebar-muted">{getRoleLabel()}</span>
+                    </div>
+                  </div>
+                  <Separator className="bg-sidebar-muted/30" />
+                  {/* Quick links */}
+                  <SidebarMenu>
+                    {TENANT_QUICK_LINKS.map((item) => {
+                      const to = devBypass ? `${item.route}?dev_bypass=true` : item.route;
+                      return (
+                        <SidebarMenuItem key={item.id}>
+                          <SidebarMenuButton asChild>
+                            <NavLink
+                              to={to}
+                              className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                              activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                            >
+                              <item.icon className="h-3.5 w-3.5 shrink-0" />
+                              <span>{item.label}</span>
+                            </NavLink>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      );
+                    })}
+                  </SidebarMenu>
+                  <Separator className="bg-sidebar-muted/30" />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full justify-start gap-2 text-xs text-sidebar-muted hover:text-destructive hover:bg-destructive/10 h-7"
+                    onClick={handleLogout}
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign Out
+                  </Button>
+                </div>
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+        </div>
+      </SidebarHeader>
+
+      <SidebarContent className="px-1.5">
+        {SIDEBAR_GROUPS.map(renderGroup)}
+      </SidebarContent>
+
+      <SidebarFooter className="p-1">
+        {collapsed && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-sidebar-muted hover:text-destructive mx-auto"
+            onClick={handleLogout}
+            title="Sign Out"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+          </Button>
+        )}
+      </SidebarFooter>
+    </Sidebar>
+  );
+}

@@ -1,0 +1,1 @@
+ALTER TYPE public.workflow_action_type ADD VALUE IF NOT EXISTS 'call_webhook';

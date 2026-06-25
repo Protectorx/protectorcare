@@ -1,0 +1,190 @@
+import { useState } from "react";
+import { Plus, Loader2, CalendarDays, Download } from "lucide-react";
+import { onLeaveApproved } from "@/lib/automations/timeoff-attendance";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { toast } from "sonner";
+import { CheckCircle, XCircle } from "lucide-react";
+import { exportToCsv } from "@/lib/export-csv";
+
+const leaveSchema = z.object({
+  employee_id: z.string().min(1, "Select an employee"),
+  type: z.string().min(1),
+  start_date: z.string().min(1),
+  end_date: z.string().min(1),
+  reason: z.string().optional(),
+});
+type LeaveForm = z.infer<typeof leaveSchema>;
+
+const statusColors: Record<string, string> = {
+  pending: "bg-warning/10 text-warning",
+  approved: "bg-success/10 text-success",
+  rejected: "bg-destructive/10 text-destructive",
+};
+
+export default function TimeOff() {
+  const [isOpen, setIsOpen] = useState(false);
+  const { tenant, user } = useAuth();
+  const qc = useQueryClient();
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<LeaveForm>({ resolver: zodResolver(leaveSchema) });
+
+  const { data: employees = [] } = useQuery({
+    queryKey: ["employees"],
+    queryFn: async () => { const { data } = await supabase.from("employees").select("id, full_name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("full_name"); return data || []; },
+    enabled: !!tenant,
+  });
+
+  const { data: leaves = [], isLoading } = useQuery({
+    queryKey: ["leave_requests"],
+    queryFn: async () => { const { data } = await supabase.from("leave_requests").select("*, employees(full_name)").eq("tenant_id", tenant!.id).order("created_at", { ascending: false }); return data || []; },
+    enabled: !!tenant,
+  });
+
+  const createMut = useMutation({
+    mutationFn: async (d: LeaveForm) => {
+      if (!tenant) throw new Error("No tenant");
+      await insertMutation("leave_requests", {
+        tenant_id: tenant.id,
+        employee_id: d.employee_id,
+        type: d.type,
+        start_date: d.start_date,
+        end_date: d.end_date,
+        reason: d.reason || null,
+      }, { tenantId: tenant.id, userId: user?.id });
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["leave_requests"] }); setIsOpen(false); reset(); toast.success("Leave request created"); },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const reviewMut = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: string }) => {
+      if (!user || !tenant) throw new Error("No user");
+      await updateMutation("leave_requests", id, { status, reviewed_by: user.id }, { tenantId: tenant.id, userId: user.id });
+      return { id, status };
+    },
+    onSuccess: (result) => {
+      qc.invalidateQueries({ queryKey: ["leave_requests"] });
+      toast.success("Updated");
+      if (result.status === "approved" && tenant && user) {
+        const leave = leaves.find((l: any) => l.id === result.id);
+        if (leave) {
+          onLeaveApproved(tenant.id, user.id, {
+            id: result.id,
+            employee_id: (leave as any).employee_id,
+            employee_name: (leave as any).employees?.full_name || "Unknown",
+            type: (leave as any).type,
+            start_date: (leave as any).start_date,
+            end_date: (leave as any).end_date,
+          });
+        }
+      }
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  if (isLoading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+
+  const pending = leaves.filter((l: any) => l.status === "pending").length;
+  const approved = leaves.filter((l: any) => l.status === "approved").length;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div><h1 className="text-2xl font-bold">Time Off</h1><p className="text-muted-foreground text-sm mt-1">Manage leave requests & allocations</p></div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => exportToCsv("time-off", ["Employee","Type","From","To","Status"], leaves.map((l: any) => [(l as any).employees?.full_name || "", l.type, l.start_date, l.end_date, l.status]))}><Download className="h-4 w-4 mr-1" /> Export</Button>
+          <Button size="sm" onClick={() => { reset(); setIsOpen(true); }}><Plus className="h-4 w-4 mr-1" /> New Request</Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {[{ label: "Total Requests", value: leaves.length }, { label: "Pending", value: pending }, { label: "Approved", value: approved }, { label: "Employees", value: employees.length }].map(k => (
+          <Card key={k.label}><CardContent className="pt-6"><p className="text-sm text-muted-foreground">{k.label}</p><p className="text-2xl font-bold mt-1">{k.value}</p></CardContent></Card>
+        ))}
+      </div>
+
+      <Dialog open={isOpen} onOpenChange={setIsOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>New Leave Request</DialogTitle></DialogHeader>
+          <form onSubmit={handleSubmit((d) => createMut.mutate(d))} className="space-y-4">
+            <div className="space-y-2">
+              <Label>Employee</Label>
+              <Select onValueChange={(v) => setValue("employee_id", v)}>
+                <SelectTrigger><SelectValue placeholder="Select employee" /></SelectTrigger>
+                <SelectContent>{employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
+              </Select>
+              {errors.employee_id && <p className="text-sm text-destructive">{errors.employee_id.message}</p>}
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Type</Label>
+                <Select onValueChange={(v) => setValue("type", v)} defaultValue="annual">
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="annual">Annual</SelectItem>
+                    <SelectItem value="sick">Sick</SelectItem>
+                    <SelectItem value="personal">Personal</SelectItem>
+                    <SelectItem value="unpaid">Unpaid</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2"><Label>Start Date</Label><Input type="date" {...register("start_date")} /></div>
+              <div className="space-y-2"><Label>End Date</Label><Input type="date" {...register("end_date")} /></div>
+            </div>
+            <div className="space-y-2"><Label>Reason</Label><Textarea {...register("reason")} /></div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setIsOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={createMut.isPending}>{createMut.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Submit</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {leaves.length === 0 ? (
+        <EmptyState icon={CalendarDays} title="No leave requests" description="Create leave requests for your team." actionLabel="New Request" onAction={() => setIsOpen(true)} />
+      ) : (
+        <Card className="overflow-x-auto">
+          <Table>
+            <TableHeader><TableRow><TableHead>Employee</TableHead><TableHead>Type</TableHead><TableHead className="hidden sm:table-cell">From</TableHead><TableHead className="hidden sm:table-cell">To</TableHead><TableHead>Status</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {leaves.map((l: any) => (
+                <TableRow key={l.id}>
+                  <TableCell className="font-medium">{l.employees?.full_name || "—"}</TableCell>
+                  <TableCell><Badge variant="outline">{l.type}</Badge></TableCell>
+                  <TableCell className="hidden sm:table-cell">{new Date(l.start_date).toLocaleDateString()}</TableCell>
+                  <TableCell className="hidden sm:table-cell">{new Date(l.end_date).toLocaleDateString()}</TableCell>
+                  <TableCell><Badge className={statusColors[l.status] || ""}>{l.status}</Badge></TableCell>
+                  <TableCell>
+                    {l.status === "pending" && (
+                      <div className="flex gap-1">
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-success" onClick={() => reviewMut.mutate({ id: l.id, status: "approved" })}><CheckCircle className="h-4 w-4" /></Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => reviewMut.mutate({ id: l.id, status: "rejected" })}><XCircle className="h-4 w-4" /></Button>
+                      </div>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
+}

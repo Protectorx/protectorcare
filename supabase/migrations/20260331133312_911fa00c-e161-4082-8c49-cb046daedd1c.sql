@@ -1,0 +1,1 @@
+ALTER TABLE public.invoice_settings ADD COLUMN IF NOT EXISTS visible_fields jsonb DEFAULT '{"service_date":true,"description":true,"quantity":true,"price":true,"tax":true,"reference":true,"due_date":true,"issue_date":true,"notes":true,"customer":true}'::jsonb;

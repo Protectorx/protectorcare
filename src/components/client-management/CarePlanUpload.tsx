@@ -1,0 +1,675 @@
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { triggerWorkflow } from "@/lib/workflow-trigger";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+import { Upload, FileText, Loader2, Sparkles, Plus } from "lucide-react";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
+import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+interface CarePlanUploadProps {
+  segment: "ndis" | "aged_care";
+  onPlanCreated?: () => void;
+}
+
+interface ExtractedData {
+  client_name?: string;
+  ndis_number?: string;
+  hcp_level?: number;
+  plan_start_date?: string;
+  plan_end_date?: string;
+  total_budget?: number;
+  plan_manager?: string;
+  support_coordinator?: string;
+  goals?: string[];
+  support_categories?: Array<{
+    category: string;
+    support_item_number?: string;
+    support_item_name?: string;
+    unit_price?: number;
+    allocated_hours: number;
+    allocated_amount: number;
+  }>;
+  notes?: string;
+}
+
+const MAX_EXTRACTION_CHARS = 18000;
+
+function toNumber(value: unknown, fallback = 0) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const normalized = Number(value.replace(/[$,]/g, "").trim());
+    if (Number.isFinite(normalized)) return normalized;
+  }
+  return fallback;
+}
+
+function parseExtractedData(reply: string): ExtractedData | null {
+  const cleaned = reply
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```/i, "")
+    .replace(/```$/i, "")
+    .trim();
+
+  const candidate = cleaned.match(/\{[\s\S]*\}/)?.[0] || cleaned;
+
+  try {
+    const parsed = JSON.parse(candidate);
+    return {
+      client_name: parsed.client_name?.trim?.() || undefined,
+      ndis_number: parsed.ndis_number?.trim?.() || undefined,
+      hcp_level: toNumber(parsed.hcp_level, 0) || undefined,
+      plan_start_date: parsed.plan_start_date || undefined,
+      plan_end_date: parsed.plan_end_date || undefined,
+      total_budget: toNumber(parsed.total_budget, 0),
+      plan_manager: parsed.plan_manager?.trim?.() || undefined,
+      support_coordinator: parsed.support_coordinator?.trim?.() || undefined,
+      goals: Array.isArray(parsed.goals) ? parsed.goals.map((goal: unknown) => String(goal).trim()).filter(Boolean) : [],
+      support_categories: Array.isArray(parsed.support_categories)
+        ? parsed.support_categories.map((category: any) => ({
+            category: String(category?.category || category?.support_item_name || "General Support").trim(),
+            support_item_number: category?.support_item_number ? String(category.support_item_number).trim() : undefined,
+            support_item_name: category?.support_item_name ? String(category.support_item_name).trim() : undefined,
+            unit_price: toNumber(category?.unit_price, 0),
+            allocated_hours: toNumber(category?.allocated_hours, 0),
+            allocated_amount: toNumber(category?.allocated_amount, 0),
+          })).filter((category: any) => category.category)
+        : [],
+      notes: parsed.notes?.trim?.() || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function extractPdfText(file: File) {
+  const pdfjs = await import("pdfjs-dist/build/pdf.mjs");
+  if ((pdfjs as any).GlobalWorkerOptions) {
+    (pdfjs as any).GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  }
+
+  const data = new Uint8Array(await file.arrayBuffer());
+  const loadingTask = (pdfjs as any).getDocument({ data });
+  const pdf = await loadingTask.promise;
+  const pages: string[] = [];
+
+  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+    const page = await pdf.getPage(pageNumber);
+    const textContent = await page.getTextContent();
+    const pageText = textContent.items
+      .map((item: any) => item?.str || "")
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (pageText) pages.push(pageText);
+  }
+
+  await loadingTask.destroy?.();
+  return pages.join("\n\n");
+}
+
+async function extractDocxText(file: File) {
+  const mammoth = await import("mammoth/mammoth.browser");
+  const result = await (mammoth as any).extractRawText({ arrayBuffer: await file.arrayBuffer() });
+  return String(result?.value || "");
+}
+
+async function extractDocumentText(file: File) {
+  const lowerName = file.name.toLowerCase();
+
+  let rawText = "";
+  if (lowerName.endsWith(".pdf")) {
+    rawText = await extractPdfText(file);
+  } else if (lowerName.endsWith(".docx")) {
+    rawText = await extractDocxText(file);
+  } else {
+    throw new Error("AI extraction currently supports PDF and DOCX care plans.");
+  }
+
+  return rawText
+    .replace(/\r/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, MAX_EXTRACTION_CHARS);
+}
+
+export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploadProps) {
+  const { tenantId, user } = useAuth();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"upload" | "manual">("upload");
+  const [uploading, setUploading] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [extractedData, setExtractedData] = useState<ExtractedData | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadedDocumentPath, setUploadedDocumentPath] = useState<string | null>(null);
+  const [selectedClientId, setSelectedClientId] = useState("");
+  const [autoMatchedClient, setAutoMatchedClient] = useState<string | null>(null);
+
+  const [form, setForm] = useState({
+    ndis_number: "",
+    hcp_level: "1",
+    plan_start_date: "",
+    plan_end_date: "",
+    plan_manager: "",
+    support_coordinator: "",
+    total_budget: "0",
+    notes: "",
+  });
+
+  const [clients, setClients] = useState<any[]>([]);
+
+  // Load clients
+  const loadClients = async () => {
+    const { data } = await dbUntyped.from("clients")
+      .select("id, name, ndis_number")
+      .eq("tenant_id", tenantId!)
+      .is("deleted_at", null)
+      .order("name");
+    setClients(data || []);
+    return data || [];
+  };
+
+  // Auto-match or create client from extracted data
+  const autoMatchOrCreateClient = async (parsed: ExtractedData, existingClients: any[]) => {
+    if (!tenantId || !parsed.client_name) return;
+
+    const extractedName = parsed.client_name.trim().toLowerCase();
+    const extractedNdis = parsed.ndis_number?.trim();
+
+    // Try matching by NDIS number first (exact match)
+    if (extractedNdis) {
+      const ndisMatch = existingClients.find(
+        (c: any) => c.ndis_number && c.ndis_number.trim() === extractedNdis
+      );
+      if (ndisMatch) {
+        setSelectedClientId(ndisMatch.id);
+        setAutoMatchedClient(ndisMatch.name);
+        toast.success(`Matched to existing client: ${ndisMatch.name}`);
+        return;
+      }
+    }
+
+    // Try fuzzy match by name (case-insensitive contains)
+    const nameMatch = existingClients.find(
+      (c: any) => c.name && (
+        c.name.toLowerCase() === extractedName ||
+        c.name.toLowerCase().includes(extractedName) ||
+        extractedName.includes(c.name.toLowerCase())
+      )
+    );
+    if (nameMatch) {
+      setSelectedClientId(nameMatch.id);
+      setAutoMatchedClient(nameMatch.name);
+      toast.success(`Matched to existing client: ${nameMatch.name}`);
+      return;
+    }
+
+    // No match → create new client
+    const newClient: any = {
+      tenant_id: tenantId,
+      name: parsed.client_name.trim(),
+      status: "active",
+      segment,
+    };
+    if (extractedNdis) newClient.ndis_number = extractedNdis;
+
+    const { data: created, error } = await dbUntyped.from("clients")
+      .insert(newClient)
+      .select("id, name")
+      .single();
+
+    if (error) {
+      toast.error("Could not auto-create client: " + error.message);
+      return;
+    }
+
+    // Refresh client list and select the new one
+    setClients((prev) => [...prev, { id: created.id, name: created.name, ndis_number: extractedNdis || null }]);
+    setSelectedClientId(created.id);
+    setAutoMatchedClient(created.name);
+    toast.success(`New client created: ${created.name}`);
+  };
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSelectedFile(file);
+
+    // Upload to storage and extract via AI
+    setUploading(true);
+    try {
+      const filePath = `${tenantId}/care-plans/${Date.now()}-${file.name}`;
+      const { error: uploadError } = await supabase.storage
+        .from("files")
+        .upload(filePath, file);
+      setUploadedDocumentPath(filePath);
+
+      const documentText = await extractDocumentText(file);
+      if (!documentText) {
+        throw new Error("Could not read any text from the care plan. Try a text-based PDF/DOCX or use manual entry.");
+      }
+
+      // Now extract data using AI edge function
+      setExtracting(true);
+      const { data: extractResult, error: extractError } = await supabase.functions.invoke("ai-assistant", {
+        body: {
+          message: `Extract structured care plan details from this ${segment === "ndis" ? "NDIS" : "Home Care Package"} document. Return ONLY valid JSON with these keys: client_name, ${segment === "ndis" ? "ndis_number" : "hcp_level"}, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes. support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing.`,
+          context: `Document filename: ${file.name}\nSegment: ${segment}\n\nExtracted care plan text:\n${documentText}`,
+        },
+      });
+      if (!extractResult?.reply) throw new Error("AI extraction returned no data.");
+
+      const parsed = parseExtractedData(extractResult.reply);
+      if (!parsed) {
+        throw new Error("AI extraction returned an invalid format. Please review manually.");
+      }
+
+      setExtractedData(parsed);
+      setForm(f => ({
+        ...f,
+        ndis_number: parsed.ndis_number || "",
+        hcp_level: String(parsed.hcp_level || 1),
+        plan_start_date: parsed.plan_start_date || "",
+        plan_end_date: parsed.plan_end_date || "",
+        plan_manager: parsed.plan_manager || "",
+        support_coordinator: parsed.support_coordinator || "",
+        total_budget: String(parsed.total_budget || 0),
+        notes: parsed.notes || parsed.goals?.join("\n") || "",
+      }));
+      toast.success("Care plan data extracted successfully!");
+
+      const currentClients = await loadClients();
+      await autoMatchOrCreateClient(parsed, currentClients);
+    } catch (err: any) {
+      toast.error("Upload failed: " + err.message);
+    } finally {
+      setUploading(false);
+      setExtracting(false);
+    }
+  };
+
+  const savePlan = useMutation({
+    mutationFn: async () => {
+      if (!selectedClientId) throw new Error("Please select a client");
+      if (!tenantId) throw new Error("No tenant");
+
+      const payload: any = {
+        client_id: selectedClientId,
+        plan_type: segment,
+        segment,
+        plan_start_date: form.plan_start_date,
+        plan_end_date: form.plan_end_date,
+        plan_manager: form.plan_manager || null,
+        support_coordinator: form.support_coordinator || null,
+        status: "active",
+        total_budget: parseFloat(form.total_budget) || 0,
+        notes: form.notes || null,
+        tenant_id: tenantId,
+        created_by: user?.id,
+        ai_extracted_data: extractedData || null,
+        uploaded_document_path: uploadedDocumentPath,
+      };
+
+      if (segment === "ndis") {
+        payload.ndis_number = form.ndis_number || null;
+      } else {
+        payload.hcp_level = parseInt(form.hcp_level) || 1;
+      }
+
+      const { data: plan, error } = await dbUntyped.from("care_plans")
+        .insert(payload)
+        .select()
+        .single();
+      let shiftCount = 0;
+      let assignedShiftCount = 0;
+
+      const { data: assignedWorkers = [] } = await dbUntyped.from("client_assignments")
+        .select("employee_id, employees(user_id, full_name)")
+        .eq("tenant_id", tenantId)
+        .eq("client_id", selectedClientId)
+        .eq("is_active", true)
+        .order("created_at", { ascending: true });
+
+      const workerRotation = (assignedWorkers || []).filter((worker: any) => worker.employee_id);
+      const workerLookup = new Map<string, { userId: string | null; fullName: string }>(
+        workerRotation.map((worker: any) => [
+          worker.employee_id,
+          {
+            userId: worker.employees?.user_id || null,
+            fullName: worker.employees?.full_name || "Assigned worker",
+          },
+        ])
+      );
+
+      // Auto-generate shifts from support categories
+      if (extractedData?.support_categories?.length) {
+        const shifts = extractedData.support_categories.map((cat, index) => {
+          const assignedWorker = workerRotation.length ? workerRotation[index % workerRotation.length] : null;
+          const durationHours = Math.max(1, Math.min(Math.ceil((cat.allocated_hours || 1) / 52), 8));
+          const endHour = 9 + durationHours;
+
+          return {
+            tenant_id: tenantId,
+            client_id: selectedClientId,
+            care_plan_id: plan.id,
+            segment,
+            employee_id: assignedWorker?.employee_id || null,
+            title: cat.support_item_name || cat.category,
+            shift_date: form.plan_start_date,
+            start_time: "09:00",
+            end_time: `${String(endHour).padStart(2, "0")}:00`,
+            status: assignedWorker ? "scheduled" : "draft",
+            is_recurring: true,
+            recurrence_pattern: "weekly",
+            ndis_support_item_number: cat.support_item_number || null,
+            unit_price: cat.unit_price || 0,
+            notes: `Auto-generated from care plan. ${cat.support_item_number ? `Item: ${cat.support_item_number}. ` : ""}${cat.allocated_hours}h allocated, $${cat.allocated_amount} budget.`,
+          };
+        });
+
+        const { data: insertedShifts } = await dbUntyped.from("client_shifts")
+          .insert(shifts)
+          .select("id, employee_id, title, shift_date, status");
+        
+        shiftCount = insertedShifts?.length || shifts.length;
+        assignedShiftCount = (insertedShifts || shifts).filter((shift: any) => !!shift.employee_id).length;
+
+        // Notify assigned workers for each shift that has an employee
+        if (insertedShifts?.length) {
+          const workerNotifications = insertedShifts
+            .filter((s: any) => s.employee_id)
+            .map((s: any) => {
+              const worker = workerLookup.get(s.employee_id);
+              if (!worker?.userId) return null;
+
+              return {
+              tenant_id: tenantId,
+              user_id: worker.userId,
+              title: "New Shift Assigned",
+              message: `You have been assigned a new shift: ${s.title || "Care shift"} on ${s.shift_date || form.plan_start_date}`,
+              type: "info",
+              link: "/client-management",
+              };
+            })
+            .filter(Boolean);
+
+          if (workerNotifications.length > 0) {
+            await insertMutation("notifications", workerNotifications);
+          }
+        }
+
+        // Auto-create NDIS service bookings for each support category
+        if (segment === "ndis") {
+          const serviceBookings = extractedData.support_categories
+            .filter(cat => cat.support_item_number)
+            .map((cat) => ({
+              tenant_id: tenantId,
+              client_id: selectedClientId,
+              care_plan_id: plan.id,
+              support_item_number: cat.support_item_number,
+              start_date: form.plan_start_date,
+              end_date: form.plan_end_date,
+              allocated_hours: cat.allocated_hours,
+              allocated_amount: cat.allocated_amount,
+              status: "active",
+            }));
+
+          if (serviceBookings.length > 0) {
+            await insertMutation("ndis_service_bookings", serviceBookings);
+          }
+        }
+      }
+
+      // Trigger workflows
+      if (user?.id) {
+        const clientName = clients.find(c => c.id === selectedClientId)?.name || autoMatchedClient || "";
+        
+        await triggerWorkflow("care_plan_created", tenantId, {
+          id: plan.id,
+          client_id: selectedClientId,
+          client_name: clientName,
+          total_budget: parseFloat(form.total_budget) || 0,
+          segment,
+          plan_start_date: form.plan_start_date,
+          plan_end_date: form.plan_end_date,
+        }, user.id);
+
+        if (shiftCount > 0) {
+          await triggerWorkflow("shift_roster_created", tenantId, {
+            care_plan_id: plan.id,
+            client_id: selectedClientId,
+            client_name: clientName,
+            shift_count: shiftCount,
+          }, user.id);
+        }
+      }
+
+      return { plan, shiftCount, assignedShiftCount };
+    },
+    onSuccess: ({ shiftCount, assignedShiftCount }) => {
+      qc.invalidateQueries({ queryKey: ["care_plans"] });
+      qc.invalidateQueries({ queryKey: ["client_shifts"] });
+      qc.invalidateQueries({ queryKey: ["worker_shifts"] });
+      toast.success(
+        shiftCount > 0
+          ? `Care plan created with ${shiftCount} generated shift${shiftCount === 1 ? "" : "s"}.`
+          : "Care plan created.",
+        {
+          description:
+            shiftCount === 0
+              ? "Add support categories or create shifts manually."
+              : assignedShiftCount === shiftCount
+                ? "All generated shifts were assigned and are ready for attendance."
+                : "Some generated shifts still need a worker assignment.",
+        }
+      );
+      setOpen(false);
+      resetForm();
+      onPlanCreated?.();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const resetForm = () => {
+    setForm({ ndis_number: "", hcp_level: "1", plan_start_date: "", plan_end_date: "", plan_manager: "", support_coordinator: "", total_budget: "0", notes: "" });
+    setExtractedData(null);
+    setSelectedFile(null);
+    setUploadedDocumentPath(null);
+    setSelectedClientId("");
+    setAutoMatchedClient(null);
+    setMode("upload");
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) resetForm(); if (o) loadClients(); }}>
+      <DialogTrigger asChild>
+        <Button>
+          <Plus className="h-4 w-4 mr-2" />
+          New {segment === "ndis" ? "NDIS" : "Aged Care"} Plan
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <FileText className="h-5 w-5" />
+            Create {segment === "ndis" ? "NDIS" : "Home Care Package"} Care Plan
+          </DialogTitle>
+        </DialogHeader>
+
+        {/* Mode Toggle */}
+        <div className="flex gap-2 mb-4">
+          <Button
+            variant={mode === "upload" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setMode("upload")}
+          >
+            <Upload className="h-4 w-4 mr-1" /> Upload & Extract
+          </Button>
+          <Button
+            variant={mode === "manual" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setMode("manual")}
+          >
+            <FileText className="h-4 w-4 mr-1" /> Manual Entry
+          </Button>
+        </div>
+
+        {/* Upload Section */}
+        {mode === "upload" && (
+          <Card className="border-dashed">
+            <CardContent className="pt-6">
+              <div className="text-center space-y-3">
+                {uploading || extracting ? (
+                  <div className="flex flex-col items-center gap-2 py-4">
+                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                    <p className="text-sm text-muted-foreground">
+                      {extracting ? "AI extracting care plan details..." : "Uploading document..."}
+                    </p>
+                  </div>
+                ) : selectedFile ? (
+                  <div className="flex items-center gap-2 justify-center">
+                    <FileText className="h-5 w-5 text-primary" />
+                    <span className="text-sm font-medium">{selectedFile.name}</span>
+                    {extractedData && (
+                      <Badge variant="default" className="gap-1">
+                        <Sparkles className="h-3 w-3" /> Data Extracted
+                      </Badge>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <Upload className="h-10 w-10 text-muted-foreground mx-auto" />
+                    <p className="text-sm text-muted-foreground">
+                      Upload a care plan document (PDF, DOCX) to auto-extract details
+                    </p>
+                  </>
+                )}
+                <Input
+                  type="file"
+                    accept=".pdf,.docx"
+                  onChange={handleFileSelect}
+                  className="max-w-xs mx-auto"
+                  disabled={uploading || extracting}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Auto-matched client indicator */}
+        {autoMatchedClient && (
+          <div className="flex items-center gap-2 p-2 rounded-md bg-muted">
+            <Sparkles className="h-4 w-4 text-primary" />
+            <span className="text-sm">Auto-matched client: <strong>{autoMatchedClient}</strong></span>
+          </div>
+        )}
+
+        {/* Form Fields */}
+        <div className="grid gap-3 mt-2">
+          <div>
+            <Label>Client *</Label>
+            <Select value={selectedClientId} onValueChange={(v) => { setSelectedClientId(v); setAutoMatchedClient(null); }}>
+              <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
+              <SelectContent>
+                {clients.map((c: any) => (
+                  <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {segment === "ndis" ? (
+            <div>
+              <Label>NDIS Number</Label>
+              <Input value={form.ndis_number} onChange={e => setForm(f => ({ ...f, ndis_number: e.target.value }))} placeholder="NDIS participant number" />
+            </div>
+          ) : (
+            <div>
+              <Label>HCP Level *</Label>
+              <Select value={form.hcp_level} onValueChange={v => setForm(f => ({ ...f, hcp_level: v }))}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">Level 1 — Basic Care ($9,179.75/yr)</SelectItem>
+                  <SelectItem value="2">Level 2 — Low Level ($16,147.75/yr)</SelectItem>
+                  <SelectItem value="3">Level 3 — Intermediate ($35,138.75/yr)</SelectItem>
+                  <SelectItem value="4">Level 4 — High Level ($53,268.00/yr)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Start Date *</Label>
+              <Input type="date" value={form.plan_start_date} onChange={e => setForm(f => ({ ...f, plan_start_date: e.target.value }))} />
+            </div>
+            <div>
+              <Label>End Date *</Label>
+              <Input type="date" value={form.plan_end_date} onChange={e => setForm(f => ({ ...f, plan_end_date: e.target.value }))} />
+            </div>
+          </div>
+
+          <Input placeholder="Plan Manager" value={form.plan_manager} onChange={e => setForm(f => ({ ...f, plan_manager: e.target.value }))} />
+          <Input placeholder="Support Coordinator" value={form.support_coordinator} onChange={e => setForm(f => ({ ...f, support_coordinator: e.target.value }))} />
+          <Input placeholder="Total Budget ($)" type="number" value={form.total_budget} onChange={e => setForm(f => ({ ...f, total_budget: e.target.value }))} />
+
+          <Textarea
+            placeholder="Notes / Goals"
+            value={form.notes}
+            onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
+            rows={3}
+          />
+
+          {/* Extracted Support Categories Preview */}
+          {extractedData?.support_categories && extractedData.support_categories.length > 0 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm flex items-center gap-1">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  Extracted Support Categories (will generate shifts)
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1">
+                {extractedData.support_categories.map((cat, i) => (
+                  <div key={i} className="flex justify-between text-sm py-1 border-b last:border-0">
+                    <div>
+                      <span>{cat.category}</span>
+                      {cat.support_item_number && (
+                        <span className="ml-2 text-xs font-mono text-muted-foreground">{cat.support_item_number}</span>
+                      )}
+                    </div>
+                    <span className="text-muted-foreground">
+                      {cat.unit_price ? `$${cat.unit_price}/h · ` : ""}{cat.allocated_hours}h / ${cat.allocated_amount}
+                    </span>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+
+          <Button
+            onClick={() => savePlan.mutate()}
+            disabled={!selectedClientId || !form.plan_start_date || !form.plan_end_date || savePlan.isPending}
+            className="w-full"
+          >
+            {savePlan.isPending ? "Creating plan & generating shifts..." : "Create Plan & Generate Roster"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

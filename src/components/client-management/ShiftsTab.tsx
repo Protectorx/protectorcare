@@ -1,0 +1,372 @@
+import { useState, useMemo } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+import { Plus, Check, X, Shield, Lock, DollarSign } from "lucide-react";
+import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
+import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
+import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
+import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
+import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+function calcHours(start: string, end: string): number {
+  const [sh, sm] = start.split(":").map(Number);
+  const [eh, em] = end.split(":").map(Number);
+  let diff = (eh * 60 + em) - (sh * 60 + sm);
+  if (diff < 0) diff += 24 * 60;
+  return Math.round((diff / 60) * 100) / 100;
+}
+
+export default function ShiftsTab({ segment }: { segment?: string }) {
+  const { tenantId, user, roles } = useAuth();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [filterClient, setFilterClient] = useState("");
+  const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "",
+    ndis_support_item_number: "",
+  });
+
+  const isManager = roles.includes("platform_admin") || roles.includes("company_admin") || roles.includes("manager");
+  const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
+  const { childcare } = useTenantCapabilities();
+
+  // Compose ISO start from shift_date + start_time for the rostering check.
+  const shiftStartIso = useMemo(() => {
+    if (!form.shift_date || !form.start_time) return "";
+    return `${form.shift_date}T${form.start_time}:00`;
+  }, [form.shift_date, form.start_time]);
+
+  const rosterCheck = useCanRosterEducator({
+    employeeId: form.employee_id,
+    shiftStart: shiftStartIso,
+    enabled: childcare && !!form.employee_id && !!shiftStartIso,
+  });
+
+  const isBlocked = !!(childcare && rosterCheck.data && !rosterCheck.data.ok);
+
+  const { data: clients = [] } = useQuery({
+    queryKey: ["clients", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: employees = [] } = useQuery({
+    queryKey: ["employees_active", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("employees").select("id, full_name").eq("is_active", true);
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: priceGuideItems = [] } = useQuery({
+    queryKey: ["ndis-price-guide-select"],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("ndis_price_guide")
+        .select("support_item_number, support_item_name, price_national, unit")
+        .order("support_item_number");
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
+  const { data: shifts = [] } = useQuery({
+    queryKey: ["client_shifts", tenantId, filterClient],
+    queryFn: async () => {
+      let q = supabase.from("client_shifts")
+        .select("*, employees(full_name)")
+        .order("shift_date", { ascending: false }).limit(50);
+      if (filterClient && filterClient !== "all") q = q.eq("client_id", filterClient);
+      const { data, error } = await q;
+      return data;
+    },
+    enabled: !!tenantId,
+  });
+
+  const selectedPriceItem = useMemo(() => {
+    if (!form.ndis_support_item_number) return null;
+    return priceGuideItems.find((p: any) => p.support_item_number === form.ndis_support_item_number);
+  }, [form.ndis_support_item_number, priceGuideItems]);
+
+  const create = useMutation({
+    mutationFn: async () => {
+      const unitPrice = selectedPriceItem?.price_national || 0;
+      await insertMutation("client_shifts", {
+        tenant_id: tenantId!, ...form,
+        ndis_support_item_number: form.ndis_support_item_number || null,
+        unit_price: unitPrice,
+        created_by: user?.id,
+      }, { tenantId: tenantId!, userId: user?.id });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client_shifts"] });
+      toast.success("Shift created");
+      setOpen(false);
+      setForm({ client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "", ndis_support_item_number: "" });
+    },
+    onError: (e: any) => {
+      // DB-level regulatory hard-block surfaces here when the UI fail-open
+      // missed it (RPC error, race condition, non-UI write path).
+      const msg = e?.message ?? "Failed to create shift";
+      if (typeof msg === "string" && msg.includes("Regulatory hard-block")) {
+        toast.error("Regulatory hard-block: this educator's qualifications are insufficient for this shift. Use the Override flow if you have authority and a documented reason.");
+        return;
+      }
+      toast.error(msg);
+    },
+  });
+
+  const createWithOverride = useMutation({
+    mutationFn: async ({ justification }: { justification: string }) => {
+      if (!rosterCheck.data || rosterCheck.data.ok) {
+        throw new Error("Override called but no block detected");
+      }
+      const unitPrice = selectedPriceItem?.price_national || 0;
+
+      const { data, error } = await dbUntyped.rpc("create_shift_with_override", {
+        _shift: {
+          tenant_id: tenantId,
+          client_id: form.client_id,
+          employee_id: form.employee_id,
+          shift_date: form.shift_date,
+          start_time: form.start_time,
+          end_time: form.end_time,
+          notes: form.notes,
+          ndis_support_item_number: form.ndis_support_item_number || null,
+          unit_price: unitPrice,
+          segment: segment || "ndis",
+        },
+        _justification: justification,
+        _blocked_reasons: rosterCheck.data.reasons,
+      });
+
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client_shifts"] });
+      qc.invalidateQueries({ queryKey: ["can-roster-educator"] });
+      toast.success("Shift created with regulatory override (logged)");
+      setOpen(false);
+      setForm({ client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "", ndis_support_item_number: "" });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const updateStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: string }) => {
+      await updateMutation("client_shifts", id, {
+        status, approved_by: status === "approved" ? user?.id : null, updated_at: new Date().toISOString(),
+      }, { tenantId: tenantId!, userId: user?.id });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client_shifts"] });
+      toast.success("Shift updated");
+    },
+  });
+
+  const clientName = (id: string) => clients.find((c: any) => c.id === id)?.name || "Unknown";
+  const set = (key: string, val: string) => setForm(f => ({ ...f, [key]: val }));
+
+  const statusColor = (s: string) => {
+    if (s === "approved") return "default";
+    if (s === "completed") return "default";
+    if (s === "cancelled") return "destructive";
+    return "secondary";
+  };
+
+  const complianceColor = (s: string) => {
+    if (s === "completed") return "default";
+    if (s === "escalated") return "destructive";
+    return "secondary";
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Select value={filterClient} onValueChange={setFilterClient}>
+          <SelectTrigger className="w-[200px]"><SelectValue placeholder="Filter by client" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Clients</SelectItem>
+            {clients.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        {isManager && (
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Shift</Button></DialogTrigger>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Create Shift</DialogTitle></DialogHeader>
+              <div className="grid gap-3">
+                <Select value={form.client_id} onValueChange={v => set("client_id", v)}>
+                  <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
+                  <SelectContent>{clients.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                </Select>
+                <Select value={form.employee_id} onValueChange={v => set("employee_id", v)}>
+                  <SelectTrigger><SelectValue placeholder="Select worker" /></SelectTrigger>
+                  <SelectContent>{employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
+                </Select>
+
+                <div>
+                  <Label className="text-xs text-muted-foreground mb-1 block">NDIS Support Item (for billing)</Label>
+                  <Select value={form.ndis_support_item_number} onValueChange={v => set("ndis_support_item_number", v)}>
+                    <SelectTrigger><SelectValue placeholder="Select support item..." /></SelectTrigger>
+                    <SelectContent className="max-h-[250px]">
+                      {priceGuideItems.map((p: any) => (
+                        <SelectItem key={p.support_item_number} value={p.support_item_number}>
+                          <span className="font-mono text-xs mr-2">{p.support_item_number}</span>
+                          <span className="truncate">{p.support_item_name}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedPriceItem && (
+                    <div className="flex items-center gap-1 mt-1 text-xs text-muted-foreground">
+                      <DollarSign className="h-3 w-3" />
+                      Rate: ${Number(selectedPriceItem.price_national).toFixed(2)}/{selectedPriceItem.unit || "Hour"}
+                    </div>
+                  )}
+                </div>
+
+                <Input type="date" value={form.shift_date} onChange={e => set("shift_date", e.target.value)} />
+                <div className="grid grid-cols-2 gap-3">
+                  <Input type="time" value={form.start_time} onChange={e => set("start_time", e.target.value)} />
+                  <Input type="time" value={form.end_time} onChange={e => set("end_time", e.target.value)} />
+                </div>
+                <Input placeholder="Notes (optional)" value={form.notes} onChange={e => set("notes", e.target.value)} />
+                {isBlocked && rosterCheck.data && (
+                  <RosteringBlockAlert
+                    reasons={rosterCheck.data.reasons}
+                    canOverride={isAdmin}
+                    onOverride={async (justification) => {
+                      await createWithOverride.mutateAsync({ justification });
+                    }}
+                    isOverriding={createWithOverride.isPending}
+                  />
+                )}
+                <Button
+                  onClick={() => create.mutate()}
+                  disabled={
+                    !form.client_id || !form.employee_id || !form.shift_date ||
+                    create.isPending || isBlocked
+                  }
+                >
+                  Create Shift
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
+      </div>
+
+      <Card><CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Date</TableHead>
+              <TableHead>Worker</TableHead>
+              <TableHead>Client</TableHead>
+              <TableHead>Time</TableHead>
+              <TableHead>Support Item</TableHead>
+              <TableHead className="text-right">Rate</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Compliance</TableHead>
+              <TableHead className="w-[140px]">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {shifts.length === 0 ? (
+              <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">No shifts scheduled</TableCell></TableRow>
+            ) : shifts.map((s: any) => {
+              const hours = calcHours(s.start_time, s.end_time);
+              const rate = Number(s.unit_price) || 0;
+              return (
+                <TableRow key={s.id}>
+                  <TableCell className="font-medium">
+                    <div className="flex items-center gap-2">
+                      <span>{s.shift_date}</span>
+                      {s.regulatory_override && (
+                        <Badge variant="outline" className="text-amber-600 border-amber-300 text-[10px] gap-1">
+                          <Shield className="h-3 w-3" />
+                          Override
+                        </Badge>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell>{s.employee_id ? ((s as any).employees?.full_name || "—") : <Badge variant="outline" className="text-xs">Unassigned</Badge>}</TableCell>
+                  <TableCell>{clientName(s.client_id)}</TableCell>
+                  <TableCell className="text-sm">{s.start_time} – {s.end_time}</TableCell>
+                  <TableCell className="font-mono text-xs">{s.ndis_support_item_number || "—"}</TableCell>
+                  <TableCell className="text-right text-sm">
+                    {rate > 0 ? (
+                      <span className="text-primary font-medium">${rate.toFixed(2)} × {hours}h = ${(rate * hours).toFixed(2)}</span>
+                    ) : "—"}
+                  </TableCell>
+                  <TableCell><Badge variant={statusColor(s.status)}>{s.status}</Badge></TableCell>
+                  <TableCell>
+                    <Badge variant={complianceColor(s.compliance_status)} className="text-[10px] gap-1">
+                      {s.compliance_status === "completed" ? (
+                        <><Shield className="h-3 w-3" /> Done</>
+                      ) : s.compliance_status === "escalated" ? (
+                        <><Lock className="h-3 w-3" /> Escalated</>
+                      ) : (
+                        <><Lock className="h-3 w-3" /> Pending</>
+                      )}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex gap-1">
+                      {(s.status === "approved" || s.status === "scheduled") && s.compliance_status !== "completed" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-1 text-xs"
+                          onClick={() => setCompletionShiftId(s.id)}
+                        >
+                          <Shield className="h-3.5 w-3.5" />
+                          Complete
+                        </Button>
+                      )}
+                      {isManager && s.status === "scheduled" && (
+                        <>
+                          <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: s.id, status: "approved" })}>
+                            <Check className="h-4 w-4 text-primary" />
+                          </Button>
+                          <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: s.id, status: "cancelled" })}>
+                            <X className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </CardContent></Card>
+
+      {completionShiftId && (
+        <ShiftCompletionWizard
+          shiftId={completionShiftId}
+          open={!!completionShiftId}
+          onOpenChange={(o) => { if (!o) setCompletionShiftId(null); }}
+        />
+      )}
+    </div>
+  );
+}

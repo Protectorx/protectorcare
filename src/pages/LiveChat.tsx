@@ -1,0 +1,261 @@
+import { useState, useEffect, useRef } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
+import { toast } from "sonner";
+import {
+  MessageCircle, Send, User, Clock, CheckCircle2,
+  Circle, Loader2, Phone, Mail, XCircle,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+const STATUS_CONFIG: Record<string, { label: string; color: string; variant: "default" | "secondary" | "outline" }> = {
+  active:  { label: "Active",   color: "text-green-600",  variant: "default" },
+  waiting: { label: "Waiting",  color: "text-amber-600",  variant: "secondary" },
+  ended:   { label: "Ended",    color: "text-muted-foreground", variant: "outline" },
+};
+
+export default function LiveChat() {
+  const { tenantId, user } = useAuth();
+  const qc = useQueryClient();
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [reply, setReply] = useState("");
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const { data: sessions = [], isLoading } = useQuery({
+    queryKey: ["chat_sessions", tenantId],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("chat_sessions")
+        .select("*").order("started_at", { ascending: false });
+      return data ?? [];
+    },
+    enabled: !!tenantId,
+    refetchInterval: 15_000,
+  });
+
+  const { data: messages = [] } = useQuery({
+    queryKey: ["chat_messages", selectedSessionId],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("chat_messages")
+        .select("*").eq("session_id", selectedSessionId!).order("sent_at", { ascending: true });
+      return data ?? [];
+    },
+    enabled: !!selectedSessionId,
+    refetchInterval: 5_000,
+  });
+
+  const selectedSession: any = sessions.find((s: any) => s.id === selectedSessionId);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const sendReply = useMutation({
+    mutationFn: async () => {
+      if (!reply.trim() || !selectedSessionId) return;
+      await insertMutation("chat_messages", {
+        session_id: selectedSessionId,
+        sender_id: user!.id,
+        sender_type: "staff",
+        content: reply.trim(),
+        tenant_id: tenantId!,
+      });
+    },
+    onSuccess: () => {
+      setReply("");
+      qc.invalidateQueries({ queryKey: ["chat_messages", selectedSessionId] });
+    },
+    onError: () => toast.error("Failed to send message"),
+  });
+
+  const closeSession = useMutation({
+    mutationFn: async (id: string) => {
+      await updateMutation("chat_sessions", id, { status: "ended", ended_at: new Date().toISOString() });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["chat_sessions"] });
+      toast.success("Chat session closed");
+    },
+  });
+
+  const active  = sessions.filter((s: any) => s.status === "active").length;
+  const waiting = sessions.filter((s: any) => s.status === "waiting").length;
+  const total   = sessions.length;
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendReply.mutate(); }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold flex items-center gap-2">
+          <MessageCircle className="h-6 w-6 text-primary" /> Live Chat
+        </h1>
+        <p className="text-muted-foreground text-sm mt-1">
+          Real-time support for participants, families, and referral partners
+        </p>
+      </div>
+
+      {/* KPIs */}
+      <div className="grid grid-cols-3 gap-4">
+        <Card><CardContent className="pt-4">
+          <p className="text-xs text-muted-foreground">Active</p>
+          <div className="flex items-center gap-2 mt-1">
+            <Circle className="h-2.5 w-2.5 fill-green-500 text-green-500" />
+            <p className="text-2xl font-bold">{active}</p>
+          </div>
+        </CardContent></Card>
+        <Card><CardContent className="pt-4">
+          <p className="text-xs text-muted-foreground">Waiting</p>
+          <div className="flex items-center gap-2 mt-1">
+            <Clock className="h-3.5 w-3.5 text-amber-500" />
+            <p className="text-2xl font-bold">{waiting}</p>
+          </div>
+        </CardContent></Card>
+        <Card><CardContent className="pt-4">
+          <p className="text-xs text-muted-foreground">Total sessions</p>
+          <p className="text-2xl font-bold mt-1">{total}</p>
+        </CardContent></Card>
+      </div>
+
+      {/* Main split panel */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4" style={{ minHeight: 480 }}>
+        {/* Session list */}
+        <Card className="md:col-span-1">
+          <CardHeader className="pb-2 pt-4 px-4">
+            <CardTitle className="text-sm">Conversations</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {isLoading ? (
+              <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+            ) : sessions.length === 0 ? (
+              <div className="text-center py-8 text-muted-foreground text-sm px-4">
+                <MessageCircle className="h-8 w-8 mx-auto mb-2 opacity-30" />
+                No chat sessions yet
+              </div>
+            ) : (
+              <ScrollArea className="h-96">
+                {sessions.map((s: any) => (
+                  <button
+                    key={s.id}
+                    onClick={() => setSelectedSessionId(s.id)}
+                    className={cn(
+                      "w-full text-left px-4 py-3 border-b hover:bg-muted/50 transition-colors",
+                      selectedSessionId === s.id && "bg-muted"
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-sm truncate">{s.visitor_name || "Anonymous Visitor"}</span>
+                      <Badge variant={STATUS_CONFIG[s.status]?.variant ?? "secondary"} className="text-xs ml-1 shrink-0">
+                        {STATUS_CONFIG[s.status]?.label ?? s.status}
+                      </Badge>
+                    </div>
+                    {s.visitor_email && (
+                      <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
+                        <Mail className="h-2.5 w-2.5" />{s.visitor_email}
+                      </p>
+                    )}
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {new Date(s.started_at).toLocaleString()}
+                    </p>
+                  </button>
+                ))}
+              </ScrollArea>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Message panel */}
+        <Card className="md:col-span-2 flex flex-col">
+          {!selectedSession ? (
+            <CardContent className="flex-1 flex items-center justify-center text-muted-foreground">
+              <div className="text-center">
+                <MessageCircle className="h-10 w-10 mx-auto mb-2 opacity-20" />
+                <p className="text-sm">Select a conversation to view messages</p>
+              </div>
+            </CardContent>
+          ) : (
+            <>
+              {/* Session header */}
+              <div className="flex items-center justify-between px-4 py-3 border-b">
+                <div>
+                  <p className="font-medium">{selectedSession.visitor_name || "Anonymous"}</p>
+                  <p className="text-xs text-muted-foreground flex items-center gap-2">
+                    {selectedSession.visitor_email && <><Mail className="h-3 w-3" />{selectedSession.visitor_email}</>}
+                    {selectedSession.visitor_phone && <><Phone className="h-3 w-3 ml-1" />{selectedSession.visitor_phone}</>}
+                  </p>
+                </div>
+                {selectedSession.status !== "ended" && (
+                  <Button size="sm" variant="outline" className="text-destructive border-destructive/30 hover:bg-destructive/5"
+                    onClick={() => closeSession.mutate(selectedSession.id)}>
+                    <XCircle className="h-3.5 w-3.5 mr-1.5" />Close
+                  </Button>
+                )}
+              </div>
+
+              {/* Messages */}
+              <ScrollArea className="flex-1 p-4" style={{ height: 300 }}>
+                {messages.length === 0 ? (
+                  <p className="text-center text-sm text-muted-foreground py-8">No messages yet</p>
+                ) : (
+                  <div className="space-y-3">
+                    {messages.map((m: any) => (
+                      <div key={m.id} className={cn("flex gap-2", m.sender_type === "staff" ? "justify-end" : "justify-start")}>
+                        {m.sender_type !== "staff" && (
+                          <div className="h-7 w-7 rounded-full bg-muted flex items-center justify-center shrink-0 mt-0.5">
+                            <User className="h-3.5 w-3.5 text-muted-foreground" />
+                          </div>
+                        )}
+                        <div className={cn(
+                          "rounded-xl px-3 py-2 max-w-xs text-sm",
+                          m.sender_type === "staff"
+                            ? "bg-primary text-primary-foreground rounded-br-sm"
+                            : "bg-muted rounded-bl-sm"
+                        )}>
+                          <p>{m.content}</p>
+                          <p className={cn("text-xs mt-1 opacity-70")}>{new Date(m.sent_at).toLocaleTimeString()}</p>
+                        </div>
+                      </div>
+                    ))}
+                    <div ref={messagesEndRef} />
+                  </div>
+                )}
+              </ScrollArea>
+
+              {/* Reply box */}
+              {selectedSession.status !== "ended" ? (
+                <div className="p-3 border-t flex gap-2">
+                  <Textarea
+                    placeholder="Type your reply… (Enter to send, Shift+Enter for new line)"
+                    value={reply}
+                    onChange={e => setReply(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    rows={2}
+                    className="resize-none text-sm"
+                  />
+                  <Button onClick={() => sendReply.mutate()} disabled={!reply.trim() || sendReply.isPending} className="shrink-0 self-end">
+                    {sendReply.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  </Button>
+                </div>
+              ) : (
+                <div className="p-3 border-t text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
+                  <CheckCircle2 className="h-4 w-4" />Session ended
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}

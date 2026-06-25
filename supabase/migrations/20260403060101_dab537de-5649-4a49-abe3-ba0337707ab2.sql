@@ -1,0 +1,1 @@
+ALTER TABLE public.shift_compliance_records ALTER COLUMN checklist_id DROP NOT NULL;

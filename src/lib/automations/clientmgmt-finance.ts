@@ -1,0 +1,195 @@
+import { supabase } from "@/integrations/supabase/client";
+import { logAuditAction } from "@/lib/audit-log";
+import { triggerWorkflow } from "@/lib/workflow-trigger";
+import { resolveBillingPartner } from "@/lib/automations/billing-partner-lookup";
+import { toast } from "sonner";
+import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { dbUntyped } from "@/integrations/supabase/db";
+
+// Helper: lock shift + notify on invoice creation
+async function lockShiftAndNotify(tenantId: string, userId: string, shiftId: string, invoiceId: string, clientName: string) {
+  try {
+    // Lock the shift
+    await dbUntyped.from("client_shifts").update({
+      is_locked: true,
+      locked_at: new Date().toISOString(),
+    }).eq("id", shiftId);
+
+    // Lock the invoice
+    await supabase.from("invoices").update({
+      is_locked: true,
+      locked_at: new Date().toISOString(),
+    } as any).eq("id", invoiceId);
+
+    // Notify family portal users
+    const { data: familyUsers } = await dbUntyped.from("family_portal_users")
+      .select("id")
+      .eq("client_id", (await supabase.from("client_shifts").select("client_id").eq("id", shiftId).single()).data?.client_id)
+      .eq("is_active", true);
+
+    if (familyUsers?.length) {
+      await insertMutation("notifications", {
+        tenant_id: tenantId,
+        user_id: userId,
+        title: "Invoice Generated",
+        message: `Invoice created for ${clientName}`,
+        type: "info",
+        link: "/finance",
+      });
+    }
+  } catch (e) {
+    console.error("Post-invoice actions failed:", e);
+  }
+}
+
+/**
+ * Client Management → Finance
+ * Completed NDIS/care shift → auto-create invoice using NDIS price guide rates.
+ */
+export async function onClientShiftCompleted(
+  tenantId: string,
+  userId: string,
+  shift: {
+    id: string;
+    clientId: string;
+    clientName: string;
+    employeeId: string;
+    workedHours: number;
+    hourlyRate: number;
+    shiftDate: string;
+  }
+) {
+  // Look up the shift to get NDIS support item and unit_price
+  const { data: shiftRecord } = await dbUntyped.from("client_shifts")
+    .select("ndis_support_item_number, unit_price, segment")
+    .eq("id", shift.id)
+    .single();
+
+  // Use NDIS price guide rate if available, otherwise fall back to provided hourlyRate
+  const effectiveRate = (shiftRecord && Number(shiftRecord.unit_price) > 0)
+    ? Number(shiftRecord.unit_price)
+    : shift.hourlyRate;
+
+  const total = shift.workedHours * effectiveRate;
+
+  if (total <= 0) return;
+
+  // Check for existing invoice from this shift
+  const { data: existing } = await supabase
+    .from("invoices")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("source_type", "client_shift")
+    .eq("source_id", shift.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (existing) return;
+
+  const { data: count } = await supabase
+    .from("invoices")
+    .select("id", { count: "exact", head: true })
+    .eq("tenant_id", tenantId);
+
+  const supportItemLabel = shiftRecord?.ndis_support_item_number
+    ? ` [${shiftRecord.ndis_support_item_number}]`
+    : "";
+
+  const invoiceNumber = `INV-CARE-${String(((count as unknown as number) || 0) + 1).padStart(4, "0")}`;
+
+  // Resolve billing partner (plan manager / support coordinator) from care plan
+  const billingPartnerId = await resolveBillingPartner(tenantId, shift.clientId, userId, shiftRecord?.segment || "ndis");
+
+  const { data: invoice, error } = await supabase
+    .from("invoices")
+    .insert({
+      tenant_id: tenantId,
+      invoice_number: invoiceNumber,
+      subtotal: total,
+      tax_amount: 0, // NDIS is GST-free
+      total,
+      due_date: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
+      created_by: userId,
+      source_type: "client_shift",
+      source_id: shift.id,
+      partner_id: billingPartnerId,
+      reference: shift.clientName,
+      notes: `NDIS Care shift${supportItemLabel}: ${shift.clientName} on ${shift.shiftDate}. ${shift.workedHours}h × $${effectiveRate.toFixed(2)}/h = $${total.toFixed(2)}.`,
+    })
+    .select("id")
+    .single();
+
+  if (error || !invoice) {
+    console.error("Failed to create client shift invoice:", error);
+    return;
+  }
+
+  // Create invoice line item (legacy)
+  await insertMutation("invoice_items", {
+    invoice_id: invoice.id,
+    description: shiftRecord?.ndis_support_item_number
+      ? `NDIS ${shiftRecord.ndis_support_item_number}: ${shift.clientName} — ${shift.shiftDate} (${shift.workedHours}h)`
+      : `Care shift: ${shift.clientName} — ${shift.shiftDate} (${shift.workedHours}h)`,
+    quantity: shift.workedHours,
+    unit_price: effectiveRate,
+    total: total,
+  });
+
+  // Create structured invoice line item with service_date
+  await insertMutation("invoice_line_items", {
+    tenant_id: tenantId,
+    invoice_id: invoice.id,
+    description: shiftRecord?.ndis_support_item_number
+      ? `NDIS ${shiftRecord.ndis_support_item_number}: ${shift.clientName} (${shift.workedHours}h)`
+      : `Care shift: ${shift.clientName} (${shift.workedHours}h)`,
+    quantity: shift.workedHours,
+    unit_price: effectiveRate,
+    tax_rate: 0,
+    service_date: shift.shiftDate,
+    sort_order: 1,
+  });
+
+  // Auto-create NDIS claim for completed shift if it has a support item
+  if (shiftRecord?.ndis_support_item_number && shiftRecord?.segment === "ndis") {
+    const { data: existingClaim } = await dbUntyped.from("ndis_claims")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("shift_id", shift.id)
+      .maybeSingle();
+
+    if (!existingClaim) {
+      await dbUntyped.from("ndis_claims").insert({
+        tenant_id: tenantId,
+        client_id: shift.clientId,
+        support_item_number: shiftRecord.ndis_support_item_number,
+        quantity: shift.workedHours,
+        unit_price: effectiveRate,
+        total: total,
+        claim_date: shift.shiftDate,
+        status: "draft",
+        invoice_id: invoice.id,
+        shift_id: shift.id,
+        notes: `Auto-generated from completed shift on ${shift.shiftDate}`,
+      });
+    }
+  }
+
+  logAuditAction(tenantId, userId, "created", "invoice", invoice.id, null, {
+    invoice_number: invoiceNumber,
+    source: "client_shift",
+    shift_id: shift.id,
+    ndis_support_item: shiftRecord?.ndis_support_item_number || null,
+    rate_source: Number(shiftRecord?.unit_price) > 0 ? "ndis_price_guide" : "manual",
+    ndis_claim_created: !!shiftRecord?.ndis_support_item_number,
+  });
+
+  // Post-invoice: lock shift, notify family
+  lockShiftAndNotify(tenantId, userId, shift.id, invoice.id, shift.clientName);
+
+  triggerWorkflow("invoice_created", tenantId, { id: invoice.id, source: "client_shift" }, userId);
+
+  toast.success(`Invoice ${invoiceNumber} created for ${shift.clientName} shift`, {
+    description: `$${total.toFixed(2)} — NDIS rate: $${effectiveRate.toFixed(2)}/h${shiftRecord?.ndis_support_item_number ? " · Claim created" : ""}`,
+    action: { label: "View", onClick: () => window.location.assign("/finance") },
+  });
+}

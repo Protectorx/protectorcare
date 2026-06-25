@@ -1,0 +1,11 @@
+CREATE INDEX IF NOT EXISTS idx_crm_deals_tenant_deleted ON public.crm_deals(tenant_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_crm_contacts_tenant_deleted ON public.crm_contacts(tenant_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_sales_orders_tenant_deleted ON public.sales_orders(tenant_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_invoices_tenant_deleted ON public.invoices(tenant_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_products_tenant_deleted ON public.products(tenant_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_employees_tenant_deleted ON public.employees(tenant_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_projects_tenant_deleted ON public.projects(tenant_id, deleted_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_modules_unique ON public.tenant_modules(tenant_id, module_id);
+CREATE INDEX IF NOT EXISTS idx_user_roles_user_id ON public.user_roles(user_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_tenant_created ON public.audit_logs(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON public.notifications(user_id, is_read);

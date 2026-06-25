@@ -1,0 +1,1 @@
+UPDATE public.tenants SET plan = 'enterprise', max_modules = -1 WHERE id = 'd19b5696-5e36-416c-b77c-e274a69d690c';

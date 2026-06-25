@@ -1,0 +1,21 @@
+# ProtectorCare — BETA (not for public indexing yet)
+# Once GA, replace this file with public/robots.txt.ga (see comment below).
+
+User-agent: *
+Disallow: /
+
+# ─────────────────────────────────────────────────────────────────────
+# WHEN GOING GA, REPLACE THE ABOVE WITH:
+# ─────────────────────────────────────────────────────────────────────
+# User-agent: *
+# Allow: /$
+# Allow: /pricing
+# Allow: /features
+# Allow: /about
+# Disallow: /dashboard
+# Disallow: /admin
+# Disallow: /auditor
+# Disallow: /api/
+# Disallow: /worker
+# Disallow: /family
+# Sitemap: https://protectorcare.com.au/sitemap.xml
