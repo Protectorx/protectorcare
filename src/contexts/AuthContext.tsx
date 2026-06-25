@@ -101,12 +101,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const fetchUserData = async (userId: string) => {
     try {
-      // Fetch profile
-      const { data: profileData } = await supabase
+      // Fetch profile. A brand-new, tenant-less user may be unable to read
+      // their own row yet (the tenant-scoped RLS SELECT policy can't match a
+      // null tenant_id), which surfaces as PGRST116 / HTTP 406. That is an
+      // expected case: log a warning and leave profile = null so that
+      // ProtectedRoute can route the user into onboarding.
+      const { data: profileData, error: profileError } = await supabase
         .from("profiles")
         .select("*")
         .eq("id", userId)
         .single();
+
+      if (profileError) {
+        if (profileError.code === "PGRST116" || profileError.code === "406") {
+          console.warn(
+            "[auth] No readable profile row (likely tenant-less user pending onboarding)",
+            { userId, code: profileError.code, message: profileError.message },
+          );
+        } else {
+          console.error("[auth] Failed to fetch profile", profileError);
+        }
+      }
 
       if (profileData) {
         setProfile(profileData as Profile);

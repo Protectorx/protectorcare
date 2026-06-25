@@ -54,7 +54,7 @@ function ModuleComingSoon({ moduleId }: { moduleId: string }) {
 }
 
 export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedRouteProps) {
-  const { user, isLoading, roles, profile, tenant } = useAuth();
+  const { user, isLoading, roles, tenant } = useAuth();
   const location = useLocation();
   const { isModuleEnabled, isLoading: modulesLoading } = useTenantModules();
 
@@ -75,8 +75,14 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Show onboarding if user has no tenant
-  if (profile && !profile.tenant_id && !tenant) {
+  // Show onboarding whenever a logged-in user has no tenant.
+  // We gate on `!tenant` alone (not on `profile`): a brand-new, tenant-less
+  // user often cannot read their own profile row yet (the tenant-scoped RLS
+  // SELECT policy can't match a null tenant_id), so `profile` may be null
+  // here. Gating on `profile` would skip onboarding entirely and strand the
+  // user on a platform page (e.g. /app-store) with no workspace. `user` is
+  // guaranteed non-null at this point (handled by the !user guard above).
+  if (user && !tenant) {
     return <OnboardingWizard onComplete={() => window.location.reload()} />;
   }
 
