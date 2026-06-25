@@ -1,7 +1,14 @@
-
-UPDATE public.profiles 
-SET tenant_id = 'd19b5696-5e36-416c-b77c-e274a69d690c', updated_at = now() 
-WHERE id = 'a77cbcc7-5e43-4a10-a274-8ad2b1247c80';
-
-INSERT INTO public.user_roles (user_id, role) 
-VALUES ('a77cbcc7-5e43-4a10-a274-8ad2b1247c80', 'company_admin');
+-- ─────────────────────────────────────────────────────────────────────
+-- NEUTRALIZED: was Lovable developer seed data
+--
+-- Original contents tried to insert a hardcoded developer user ID
+-- (a77cbcc7-5e43-...) into public.user_roles as 'company_admin' and
+-- update their profile to a hardcoded tenant. That user doesn't exist
+-- in this project, so the FK constraint blew the migration up.
+--
+-- We keep the file (so the migration sequence is intact) but make it
+-- a no-op. Real admin assignment happens through the application's
+-- onboarding flow (atomic-onboard edge function), not through baked-in
+-- migration data.
+-- ─────────────────────────────────────────────────────────────────────
+SELECT 1;
