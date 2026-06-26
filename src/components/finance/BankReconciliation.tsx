@@ -48,18 +48,33 @@ export default function BankReconciliation() {
   });
 
   const { data: invoices = [] } = useQuery({
-    queryKey: ["invoices_for_match"],
+    // Defense in depth: explicit tenant_id filter on top of RLS. The
+    // RLS policy already restricts rows, but a future RLS regression
+    // would otherwise leak cross-tenant invoices into the match UI.
+    queryKey: ["invoices_for_match", tenant?.id],
     queryFn: async () => {
-      const { data, error } = await supabase.from("invoices").select("id, invoice_number, total, due_date, status, partner_id").is("deleted_at", null).in("status", ["sent", "draft", "overdue"]).order("due_date", { ascending: false }).limit(500);
+      const { data } = await supabase
+        .from("invoices")
+        .select("id, invoice_number, total, due_date, status, partner_id")
+        .eq("tenant_id", tenant!.id)
+        .is("deleted_at", null)
+        .in("status", ["sent", "draft", "overdue"])
+        .order("due_date", { ascending: false })
+        .limit(500);
       return data || [];
     },
     enabled: !!tenant,
   });
 
   const { data: payments = [] } = useQuery({
-    queryKey: ["payments_for_match"],
+    queryKey: ["payments_for_match", tenant?.id],
     queryFn: async () => {
-      const { data, error } = await supabase.from("payments").select("id, amount, method, paid_at, reference, invoice_id").order("paid_at", { ascending: false }).limit(500);
+      const { data } = await supabase
+        .from("payments")
+        .select("id, amount, method, paid_at, reference, invoice_id")
+        .eq("tenant_id", tenant!.id)
+        .order("paid_at", { ascending: false })
+        .limit(500);
       return data || [];
     },
     enabled: !!tenant,

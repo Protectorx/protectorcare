@@ -11,7 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Plus, Check, X, Shield, Lock, DollarSign } from "lucide-react";
+import { Plus, Check, X, Shield, Lock, DollarSign, Printer } from "lucide-react";
+import { usePrintDocument } from "@/hooks/use-print-document";
 import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
@@ -30,6 +31,7 @@ function calcHours(start: string, end: string): number {
 export default function ShiftsTab({ segment }: { segment?: string }) {
   const { tenantId, user, roles } = useAuth();
   const qc = useQueryClient();
+  const { print, isPrinting } = usePrintDocument();
   const [open, setOpen] = useState(false);
   const [filterClient, setFilterClient] = useState("");
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
@@ -330,6 +332,19 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                   </TableCell>
                   <TableCell>
                     <div className="flex gap-1">
+                      {s.compliance_status === "completed" && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="gap-1 text-xs"
+                          disabled={isPrinting}
+                          title="Print shift report with attendance + 7-step checklist (signed copy, logs to print_jobs)"
+                          onClick={() => print("shift_report", s.id)}
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          Print
+                        </Button>
+                      )}
                       {(s.status === "approved" || s.status === "scheduled") && s.compliance_status !== "completed" && (
                         <Button
                           variant="outline"

@@ -1,6 +1,9 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { verifyWebhook, EventName, type PaddleEnv } from '../_shared/paddle.ts';
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { logger, getOrCreateRequestId } from "../_shared/log.ts";
+
 let _supabase: ReturnType<typeof createClient> | null = null;
 function getSupabase() {
   if (!_supabase) {
@@ -112,7 +115,7 @@ async function handleTransactionCompleted(data: any, env: PaddleEnv) {
   }
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("payments-webhook", async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
   const url = new URL(req.url);
   const env = (url.searchParams.get('env') || 'sandbox') as PaddleEnv;

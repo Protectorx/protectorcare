@@ -11,14 +11,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
-import { Shield, AlertTriangle, CheckCircle, Upload, FileWarning, Clock } from "lucide-react";
+import { Shield, AlertTriangle, CheckCircle, Upload, FileWarning, Clock, Printer } from "lucide-react";
 import { format, differenceInDays } from "date-fns";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { usePrintDocument } from "@/hooks/use-print-document";
 
 export default function DocumentComplianceManager() {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [filter, setFilter] = useState<string>("all");
+  const { print, isPrinting } = usePrintDocument();
 
   const { data: documents = [], isLoading } = useQuery({
     queryKey: ["document_compliance", tenant?.id],
@@ -127,6 +129,7 @@ export default function DocumentComplianceManager() {
               <TableHead>Expiry Date</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Blocks Shifts</TableHead>
+              <TableHead className="w-[60px]">Print</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -144,11 +147,26 @@ export default function DocumentComplianceManager() {
                     <span className="text-xs text-muted-foreground">No</span>
                   )}
                 </TableCell>
+                <TableCell>
+                  {d.file_path ? (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={isPrinting}
+                      title="Print compliance document (opens signed URL in new tab, logs to print_jobs)"
+                      onClick={() => print("document_compliance", d.id)}
+                    >
+                      <Printer className="h-4 w-4" />
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  )}
+                </TableCell>
               </TableRow>
             ))}
             {filtered.length === 0 && (
               <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
                   No documents found
                 </TableCell>
               </TableRow>

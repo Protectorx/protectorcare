@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import * as React from 'npm:react@18.3.1'
 import { renderAsync } from 'npm:@react-email/components@0.0.22'
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -34,7 +35,7 @@ function generateToken(): string {
 // gateway validates the caller's JWT (anon or service_role) before the request
 // reaches this code. No in-function auth check is needed.
 
-Deno.serve(async (req) => {
+serveWithSentry("send-transactional-email", async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders })
@@ -65,7 +66,24 @@ Deno.serve(async (req) => {
     templateName = body.templateName || body.template_name
     recipientEmail = body.recipientEmail || body.recipient_email
     messageId = crypto.randomUUID()
-    idempotencyKey = body.idempotencyKey || body.idempotency_key || messageId
+    // Real idempotency: prefer the caller's explicit key. If absent,
+    // derive a stable one from (template + recipient + payload-hash +
+    // UTC day) so retries within a day collapse instead of double-
+    // sending. The previous fallback to a fresh UUID meant a workflow
+    // that re-fires after a transient error always sent a second copy.
+    if (body.idempotencyKey || body.idempotency_key) {
+      idempotencyKey = body.idempotencyKey || body.idempotency_key
+    } else {
+      const recipientForKey = (body.recipientEmail || body.recipient_email || "").toLowerCase()
+      const payloadStr = JSON.stringify(body.templateData ?? {})
+      const payloadBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payloadStr))
+      const payloadHash = Array.from(new Uint8Array(payloadBytes))
+        .slice(0, 8)
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("")
+      const day = new Date().toISOString().slice(0, 10)
+      idempotencyKey = `${templateName}:${recipientForKey}:${payloadHash}:${day}`
+    }
     if (body.templateData && typeof body.templateData === 'object') {
       templateData = body.templateData
     }
@@ -146,6 +164,33 @@ Deno.serve(async (req) => {
     )
   }
 
+  // Dedup check — if we've already sent (or attempted to send) for
+  // this idempotency key, return success without re-sending. Uses
+  // email_send_log which must have an idempotency_key column added
+  // by the 20260628000700 migration; if the column doesn't exist
+  // yet the query errors silently and we proceed (graceful rollout).
+  try {
+    const { data: priorSend } = await supabase
+      .from('email_send_log')
+      .select('id, status, message_id')
+      .eq('idempotency_key', idempotencyKey)
+      .in('status', ['sent', 'suppressed'])
+      .maybeSingle()
+    if (priorSend) {
+      return new Response(
+        JSON.stringify({
+          success: priorSend.status === 'sent',
+          replayed: true,
+          message_id: priorSend.message_id,
+          status: priorSend.status,
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
+  } catch {
+    // Column missing or table not yet migrated. Continue.
+  }
+
   if (suppressed) {
     // Log the suppressed attempt
     await supabase.from('email_send_log').insert({
@@ -153,6 +198,7 @@ Deno.serve(async (req) => {
       template_name: templateName,
       recipient_email: effectiveRecipient,
       status: 'suppressed',
+      idempotency_key: idempotencyKey,
     })
 
     console.log('Email suppressed', { effectiveRecipient, templateName })

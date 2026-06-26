@@ -1,0 +1,15 @@
+# Cheap local gate: same checks CI runs, in the same order.
+# If any of these fails the push aborts. Override (rarely) with
+# `git push --no-verify`. The expensive build step is left to CI so
+# pushes stay snappy on a laptop.
+
+set -e
+
+echo "→ lint"
+npx eslint . --max-warnings 9999
+
+echo "→ typecheck"
+npx tsc --noEmit -p tsconfig.app.json
+
+echo "→ tests"
+npm test --silent

@@ -2,7 +2,27 @@ import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { dbUntyped } from "@/integrations/supabase/db";
 
-const DEFAULT_RATE_PER_KM = 0.90;
+// ATO cents-per-km method, FY25-26: 88 cents/km.
+// Historical retained for restating prior periods. Going forward this
+// should move to a tenant_settings table with effective_from like
+// payg-tax.ts so future ATO rate changes don't need a code release.
+const ATO_KM_RATES: Array<{ from: string; rate: number }> = [
+  { from: "2025-07-01", rate: 0.88 }, // FY25-26 onwards
+  { from: "2024-07-01", rate: 0.88 }, // FY24-25
+  { from: "2023-07-01", rate: 0.85 }, // FY23-24
+  { from: "2022-07-01", rate: 0.78 }, // FY22-23
+];
+
+/** Resolve the ATO cents-per-km rate for a shift date. */
+export function getKmRateForDate(shiftDate?: string): number {
+  if (!shiftDate) return ATO_KM_RATES[0].rate;
+  for (const tier of ATO_KM_RATES) {
+    if (shiftDate >= tier.from) return tier.rate;
+  }
+  return ATO_KM_RATES[ATO_KM_RATES.length - 1].rate;
+}
+
+const DEFAULT_RATE_PER_KM = ATO_KM_RATES[0].rate;
 
 /**
  * Record KM reimbursement for a completed shift.

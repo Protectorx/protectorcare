@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Worker mobile: get a 15-min signed URL to view their own qualification document.
 // Body: { session_token, qualification_id }
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -14,7 +15,7 @@ function json(body: unknown, status = 200) {
   })
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("worker-mobile-qualification-signed-url", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 

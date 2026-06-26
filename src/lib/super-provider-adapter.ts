@@ -55,6 +55,21 @@ export class BeamAdapter implements SuperProviderAdapter {
           records: batch.records,
         },
       });
+      // supabase-js does not throw on non-2xx responses from invoke; it
+      // resolves with `error` populated. Previously this branch silently
+      // surfaced a TypeError when `data` was null, hiding real failures.
+      if (error || !data || !data.batchId) {
+        const msg =
+          error?.message ??
+          (data && (data as any).error) ??
+          "Super clearing house request failed";
+        return {
+          batchId: "",
+          providerReference: null,
+          status: "failed",
+          errors: [String(msg)],
+        };
+      }
       return {
         batchId: data.batchId,
         providerReference: data.providerReference || null,
@@ -66,7 +81,7 @@ export class BeamAdapter implements SuperProviderAdapter {
         batchId: "",
         providerReference: null,
         status: "failed",
-        errors: [err.message || "Beam API call failed"],
+        errors: [err.message || "Super clearing house request failed"],
       };
     }
   }
@@ -119,11 +134,20 @@ export async function createAndSubmitSuperBatch(
   payrollRunId: string,
   provider: string = "beam"
 ): Promise<{ batchId: string; status: string }> {
-  // 1. Fetch super_records for this payroll run
+  // 1. Fetch super_records for this payroll run.
+  // NOTE: super_records has BOTH payroll_run_id (this run) and
+  // payroll_entry_id (per-employee row). We want all records for the run,
+  // so filter on payroll_run_id. The previous query filtered on
+  // payroll_entry_id with a run id, which can never match, so every batch
+  // failed end-to-end with "No super records found for this payroll run".
   const { data: superRecords, error: srErr } = await supabase
     .from("super_records")
     .select("*, employees(full_name)")
-    .eq("payroll_entry_id", payrollRunId);
+    .eq("tenant_id", tenantId)
+    .eq("payroll_run_id", payrollRunId);
+  if (srErr) {
+    throw new Error(`Failed to load super records: ${srErr.message}`);
+  }
   if (!superRecords || superRecords.length === 0) {
     throw new Error("No super records found for this payroll run");
   }

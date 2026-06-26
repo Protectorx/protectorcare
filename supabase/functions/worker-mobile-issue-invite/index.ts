@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Issue a magic-link mobile invite for a worker. Admin-only.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -26,7 +27,7 @@ function json(body: unknown, status = 200) {
   })
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("worker-mobile-issue-invite", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 

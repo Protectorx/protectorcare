@@ -270,22 +270,52 @@ async function syncPendingFiles() {
 
 /**
  * Start periodic sync polling.
+ *
+ * Page-Visibility aware: when the tab is hidden the interval is
+ * cleared so we don't burn battery / waste connections polling for
+ * users who aren't looking. Resumes on visibility change -> visible
+ * or when the network comes back online.
  */
 export function startSyncEngine() {
   if (syncInterval) return;
 
-  if (navigator.onLine) {
-    processSyncQueue();
-  }
-
-  syncInterval = setInterval(() => {
-    if (navigator.onLine) {
+  const runOnce = () => {
+    if (navigator.onLine && document.visibilityState === "visible") {
       processSyncQueue();
     }
-  }, 30_000);
+  };
+
+  const tick = () => {
+    if (document.visibilityState !== "visible") {
+      if (syncInterval) {
+        clearInterval(syncInterval);
+        syncInterval = null;
+      }
+      return;
+    }
+    runOnce();
+  };
+
+  const start = () => {
+    if (syncInterval) return;
+    runOnce();
+    syncInterval = setInterval(tick, 30_000);
+  };
+
+  start();
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      start();
+    } else if (syncInterval) {
+      clearInterval(syncInterval);
+      syncInterval = null;
+    }
+  });
 
   window.addEventListener("online", () => {
     processSyncQueue();
+    start();
   });
 }
 

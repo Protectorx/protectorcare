@@ -12,10 +12,11 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
-import { Plus, AlertTriangle, Shield, Clock, CheckCircle, UserCheck } from "lucide-react";
+import { Plus, AlertTriangle, Shield, Clock, CheckCircle, UserCheck, Printer } from "lucide-react";
 import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
 import { format } from "date-fns";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { usePrintDocument } from "@/hooks/use-print-document";
 
 const INCIDENT_TYPES = ["fall", "behaviour", "medication_error", "injury", "near_miss", "abuse", "property_damage", "other"];
 const SEVERITIES = ["low", "medium", "high", "critical"];
@@ -38,6 +39,7 @@ const statusIcon: Record<string, React.ReactNode> = {
 export default function IncidentsTab() {
   const { tenantId, user } = useAuth();
   const qc = useQueryClient();
+  const { print, isPrinting } = usePrintDocument();
   const [open, setOpen] = useState(false);
   const [filterSeverity, setFilterSeverity] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
@@ -294,6 +296,16 @@ export default function IncidentsTab() {
                   <div className="flex items-center justify-between pt-2">
                     <span className="text-xs text-muted-foreground">{format(new Date(inc.created_at), "dd MMM yyyy HH:mm")}</span>
                     <div className="flex gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={isPrinting}
+                        title="Print incident report (signed copy, logs to print_jobs)"
+                        onClick={() => print("incident_report", inc.id)}
+                      >
+                        <Printer className="h-3.5 w-3.5 mr-1" />
+                        Print
+                      </Button>
                       {inc.status === "open" && (
                         <Button size="sm" variant="outline" onClick={() => updateStatus.mutate({ id: inc.id, status: "investigating" })}>
                           Investigate

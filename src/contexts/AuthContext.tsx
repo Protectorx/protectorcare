@@ -1,9 +1,15 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, ReactNode } from "react";
 import { User, Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { setSentryUser } from "@/lib/sentry";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
+
+// Routes where a "session_expired" redirect would loop or be wrong.
+const PUBLIC_AUTH_PATHS = new Set([
+  "/", "/login", "/signup", "/reset-password", "/forgot-password",
+  "/auth/callback", "/family", "/family-portal", "/auditor",
+]);
 
 type AppRole = "platform_admin" | "company_admin" | "manager" | "employee" | "viewer";
 
@@ -46,14 +52,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [roles, setRoles] = useState<AppRole[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Remember whether we previously had an authenticated session so a
+  // null-session event can be distinguished from "never had one".
+  const hadSessionRef = useRef(false);
+
   useEffect(() => {
-    // Set up auth state listener
+    // Set up auth state listener.
+    //
+    // Supabase emits these events: INITIAL_SESSION, SIGNED_IN,
+    // SIGNED_OUT, TOKEN_REFRESHED, USER_UPDATED, PASSWORD_RECOVERY,
+    // MFA_CHALLENGE_VERIFIED. When the refresh token is rejected
+    // (revoked, user deleted, server-side invalidation) the SDK
+    // silently emits SIGNED_OUT with a null session — the user has no
+    // way to know what happened. Differentiate by checking whether we
+    // previously had a session.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (event, session) => {
         setSession(session);
         setUser(session?.user ?? null);
 
         if (session?.user) {
+          hadSessionRef.current = true;
+
           // Cache session for offline access
           cacheSession({
             user_id: session.user.id,
@@ -73,18 +93,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             });
           }
 
-          // Defer data fetching to avoid blocking auth state
+          // Defer data fetching to avoid recursive supabase calls
+          // inside the auth-state callback. setTimeout(0) breaks the
+          // synchronous chain; fetchUserData then awaits its work and
+          // clears isLoading itself.
           setTimeout(() => {
-            fetchUserData(session.user.id);
+            void fetchUserData(session.user.id);
           }, 0);
         } else {
+          const wasAuthenticated = hadSessionRef.current;
+          hadSessionRef.current = false;
+
           setProfile(null);
           setTenant(null);
           setRoles([]);
           setSentryUser(null);
           setIsLoading(false);
+
+          // If we were authenticated and we're now not, treat the
+          // event as a session-expiry (refresh-token reject, deleted
+          // user, password change in another tab, etc.) and route the
+          // user to login with a hint. Skip the redirect on public
+          // routes so the family portal and login pages don't loop.
+          if (
+            wasAuthenticated &&
+            typeof window !== "undefined" &&
+            !PUBLIC_AUTH_PATHS.has(window.location.pathname) &&
+            !window.location.pathname.startsWith("/family") &&
+            !window.location.pathname.startsWith("/auditor")
+          ) {
+            const next = encodeURIComponent(
+              window.location.pathname + window.location.search,
+            );
+            window.location.assign(`/login?reason=session_expired&next=${next}`);
+          }
         }
-      }
+      },
     );
 
     // Check initial session

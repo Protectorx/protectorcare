@@ -85,14 +85,34 @@ export function NotificationCenter() {
   const markAllRead = async () => {
     const unreadIds = notifications.filter((n) => !n.is_read).map((n) => n.id);
     if (unreadIds.length === 0) return;
-    await Promise.all(unreadIds.map(id => updateMutation("notifications", id, { is_read: true })));
+    // Single bulk UPDATE rather than N parallel mutations. The previous
+    // Promise.all fan-out reported success even on partial failure and
+    // hit the DB connection pool hard for power users with hundreds of
+    // unread notifications.
+    const { error } = await (supabase as any)
+      .from("notifications")
+      .update({ is_read: true })
+      .in("id", unreadIds);
+    if (error) {
+      console.error("markAllRead failed:", error);
+      return;
+    }
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
   };
 
   const clearAll = async () => {
     const ids = notifications.map((n) => n.id);
     if (ids.length === 0) return;
-    await Promise.all(ids.map(id => migrateMutation("notifications", "delete", {}, { id })));
+    // Same bulk pattern. Uses the soft-delete column directly so we
+    // get one round trip instead of N.
+    const { error } = await (supabase as any)
+      .from("notifications")
+      .update({ deleted_at: new Date().toISOString() })
+      .in("id", ids);
+    if (error) {
+      console.error("clearAll failed:", error);
+      return;
+    }
     setNotifications([]);
   };
 

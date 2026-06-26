@@ -3,6 +3,42 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Content Security Policy.
+
+      Notes on each directive:
+        - default-src 'self'   — block everything not explicitly allowed.
+        - script-src           — 'self' for our bundles; Sentry's CDN if
+          we ever switch to the CDN init (currently bundled, harmless).
+          'unsafe-inline' is required because vite injects a tiny inline
+          theme bootstrap script in <body> and we can't switch that off
+          without losing the no-flash-of-wrong-theme behaviour.
+        - connect-src          — Supabase REST + Realtime websocket,
+          Sentry ingest, Lovable AI gateway, Paddle, our own origin.
+        - img-src              — data: for inline base64 (avatars,
+          Lovable previews), blob: for runtime canvases (PDF viewer).
+        - style-src            — Tailwind injects inline <style>, so we
+          need 'unsafe-inline'. Google Fonts CSS is permitted.
+        - font-src             — Google Fonts files.
+        - frame-ancestors      — refuse to be embedded anywhere we
+          don't own (clickjacking protection).
+        - object-src 'none'    — block <object>/<embed>/<applet>.
+        - base-uri 'self'      — <base> can't be hijacked to rewrite
+          relative URLs at runtime.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="
+      default-src 'self';
+      script-src 'self' 'unsafe-inline' https://browser.sentry-cdn.com https://js.sentry-cdn.com;
+      connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://*.ingest.de.sentry.io https://ai.gateway.lovable.dev https://connector-gateway.lovable.dev https://*.paddle.com https://*.paddle.io;
+      img-src 'self' data: blob: https://*.supabase.co https://protectorcare.com.au;
+      style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+      font-src 'self' data: https://fonts.gstatic.com;
+      frame-ancestors 'self';
+      frame-src 'self' https://*.paddle.com https://*.paddle.io;
+      object-src 'none';
+      base-uri 'self';
+      form-action 'self';
+    " />
     <title>ProtectorCare — Care platform for NDIS, Aged Care & Early Learning</title>
     <meta name="description" content="The all-in-one platform for Australian care providers. NDIS, Aged Care, and Early Learning in one workspace. Compliance-first shift management, rostering, invoicing, and payroll." />
     <meta name="author" content="ProtectorCare" />

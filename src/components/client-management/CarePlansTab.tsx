@@ -12,9 +12,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
-import { Plus, Pencil, Target, DollarSign } from "lucide-react";
+import { Plus, Pencil, Target, DollarSign, Printer } from "lucide-react";
 import GoalsTracker from "./GoalsTracker";
 import FundsManagement from "./FundsManagement";
+import { usePrintDocument } from "@/hooks/use-print-document";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 interface CarePlanForm {
@@ -44,6 +45,10 @@ const emptyForm: CarePlanForm = {
 export default function CarePlansTab() {
   const { tenantId, user } = useAuth();
   const qc = useQueryClient();
+  // Server-rendered print: writes a print_jobs audit row, escapes HTML,
+  // tenant-guarded — preferable to a client-only render for documents
+  // that end up in a compliance file.
+  const { print, isPrinting } = usePrintDocument();
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<CarePlanForm>(emptyForm);
@@ -277,6 +282,15 @@ export default function CarePlansTab() {
                       </Button>
                       <Button variant="ghost" size="icon" title="Funding" onClick={() => { setSelectedPlanId(p.id); setView("funds"); }}>
                         <DollarSign className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={isPrinting}
+                        title="Print signed copy (logs a print_jobs audit row)"
+                        onClick={() => print("care_plan", p.id)}
+                      >
+                        <Printer className="h-4 w-4" />
                       </Button>
                       <Button variant="ghost" size="icon" onClick={() => openEdit(p)}>
                         <Pencil className="h-4 w-4" />

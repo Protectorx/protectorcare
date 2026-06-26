@@ -50,28 +50,107 @@ export interface SchadsPayResult {
 }
 
 /**
- * Determine day type from a date string
+ * Determine day type from a date string.
+ *
+ * Accepts either "YYYY-MM-DD" or a full ISO timestamp. Parses the calendar
+ * portion as a *local* date so getDay() returns the correct day-of-week
+ * regardless of the server's timezone.
+ *
+ * Previously this used `new Date(dateStr).getDay()`, which parses bare
+ * "YYYY-MM-DD" as UTC midnight. On a server running in any timezone west
+ * of UTC, an AEST Sunday read back as Saturday, applying the 1.5×
+ * Saturday penalty instead of the 2.0× Sunday penalty on every
+ * Saturday→Sunday boundary shift.
  */
 export function getDayType(dateStr: string, publicHolidays: string[] = []): DayType {
   if (publicHolidays.includes(dateStr)) return "public_holiday";
-  const day = new Date(dateStr).getDay();
+  const datePart = dateStr.includes("T") ? dateStr.split("T")[0] : dateStr;
+  const [y, m, d] = datePart.split("-").map(Number);
+  if (!y || !m || !d) {
+    // Defensive: malformed input falls back to native parsing so we don't
+    // silently mislabel — better to error visibly in the breakdown.
+    const fallback = new Date(dateStr).getDay();
+    if (fallback === 6) return "saturday";
+    if (fallback === 0) return "sunday";
+    return "weekday";
+  }
+  const day = new Date(y, m - 1, d).getDay();
   if (day === 6) return "saturday";
   if (day === 0) return "sunday";
   return "weekday";
 }
 
 /**
- * Determine time-of-day loading band from shift start/end times
+ * Determine the *primary* time-of-day loading band — used only for the
+ * breakdown text. For the actual pay calculation use computeLoadingMinutes
+ * below, which apportions each loading band by its overlap with the shift.
  */
 export function getTimeband(startTime: string, endTime: string): ShiftTimeband {
   const startHour = parseInt(startTime.split(":")[0], 10);
   const endHour = parseInt(endTime.split(":")[0], 10);
-  
+
   // Night: any hours between 00:00 and 06:00
   if (startHour < 6 || endHour <= 6) return "night";
   // Evening: any hours between 18:00 and 00:00
   if (startHour >= 18 || endHour > 20) return "evening";
   return "normal";
+}
+
+/**
+ * SCHADS loading windows (minutes from midnight, end-exclusive):
+ *   night    [00:00, 06:00)
+ *   day      [06:00, 18:00)  — no loading
+ *   evening  [18:00, 24:00)
+ *
+ * Returns the minute count of the worked period that falls inside each
+ * window. The shift's *clock* span is split; if workedHours is less than
+ * the span (unpaid breaks), the caller should scale the result back
+ * proportionally — see computeWindowedLoading().
+ *
+ * Handles shifts crossing midnight (end < start) by splitting into two
+ * intervals: [start, 24:00) and [00:00, end).
+ */
+function clockSpanMinutesInBand(
+  startMin: number,
+  endMin: number,
+  bandStart: number,
+  bandEnd: number,
+): number {
+  const a = Math.max(startMin, bandStart);
+  const b = Math.min(endMin, bandEnd);
+  return Math.max(0, b - a);
+}
+
+export interface LoadingBreakdown {
+  nightMinutes: number;
+  eveningMinutes: number;
+  normalMinutes: number;
+}
+
+export function computeLoadingMinutes(
+  startTime: string,
+  endTime: string,
+): LoadingBreakdown {
+  const toMin = (t: string): number => {
+    const [h, m] = t.split(":").map(Number);
+    return (h ?? 0) * 60 + (m ?? 0);
+  };
+  const sM = toMin(startTime);
+  const eM = toMin(endTime);
+
+  // Build the worked clock-spans. If end <= start treat as overnight.
+  const spans: Array<[number, number]> =
+    eM > sM ? [[sM, eM]] : [[sM, 24 * 60], [0, eM]];
+
+  let night = 0;
+  let evening = 0;
+  let normal = 0;
+  for (const [a, b] of spans) {
+    night   += clockSpanMinutesInBand(a, b, 0,        6 * 60);
+    normal  += clockSpanMinutesInBand(a, b, 6 * 60,  18 * 60);
+    evening += clockSpanMinutesInBand(a, b, 18 * 60, 24 * 60);
+  }
+  return { nightMinutes: night, eveningMinutes: evening, normalMinutes: normal };
 }
 
 /**
@@ -119,11 +198,27 @@ export function calculateSchadsPay(
     case "public_holiday": penaltyMultiplier = rate.public_holiday_multiplier; break;
   }
 
-  // Time-of-day loading
-  const timeband = getTimeband(startTime, endTime);
-  let loadingPct = 0;
-  if (timeband === "evening") loadingPct = rate.evening_loading;
-  if (timeband === "night") loadingPct = rate.night_loading;
+  // Time-of-day loading — windowed.
+  //
+  // SCHADS loadings apply only to the portion of the shift that falls
+  // INSIDE the loading window (00:00-06:00 night, 18:00-24:00 evening).
+  // Previously the code took whichever band the shift "starts in" and
+  // multiplied it across every normal hour. A 09:00-22:00 shift was
+  // billed at full evening loading for the 09:00-18:00 day portion as
+  // well, over-paying. A 22:00-06:00 night shift was paying night
+  // loading on the 22:00-24:00 evening segment, which is the wrong
+  // band.
+  //
+  // The fix: compute clock-time minutes in each band, scale by the
+  // worked-hour ratio (handles unpaid breaks), and load each portion
+  // at its own percentage.
+  const timeband = getTimeband(startTime, endTime); // for breakdown text only
+  const bands = computeLoadingMinutes(startTime, endTime);
+  const totalSpanMinutes = bands.nightMinutes + bands.eveningMinutes + bands.normalMinutes;
+  const workedRatio =
+    totalSpanMinutes > 0 ? (workedHours * 60) / totalSpanMinutes : 0;
+  const nightHours   = (bands.nightMinutes   * workedRatio) / 60;
+  const eveningHours = (bands.eveningMinutes * workedRatio) / 60;
 
   // Calculate normal vs overtime hours
   const normalHours = Math.min(workedHours, standardDayHours);
@@ -133,8 +228,15 @@ export function calculateSchadsPay(
   const effectiveRate = baseRate * penaltyMultiplier;
   const basePay = normalHours * effectiveRate;
 
-  // Loading on normal hours
-  const loadingAmount = normalHours * baseRate * loadingPct;
+  // Loading: apportion to normal hours only (OT has its own rate ladder).
+  // If overtime spans into a loading window, that's currently absorbed
+  // by the OT multiplier — SCHADS does not stack loadings on OT.
+  const normalRatio = normalHours > 0 ? normalHours / workedHours : 0;
+  const normalNightHours   = nightHours   * normalRatio;
+  const normalEveningHours = eveningHours * normalRatio;
+  const loadingAmount =
+    normalNightHours * baseRate * rate.night_loading +
+    normalEveningHours * baseRate * rate.evening_loading;
 
   // Overtime calculation
   let overtimeAmount = 0;

@@ -1,0 +1,100 @@
+import { useState, useCallback } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
+
+export type PrintableDocumentType =
+  // Server-rendered HTML branches (DB rows → A4 HTML)
+  | "invoice"
+  | "care_plan"
+  | "incident_report"
+  | "shift_report"
+  | "client_profile"
+  // Stored-PDF branches (already in storage, returns a signed URL)
+  | "client_document"
+  | "document_compliance";
+
+interface PrintResponse {
+  // HTML flows return a rendered document.
+  html?: string;
+  // Stored-PDF flows return a short-lived signed URL.
+  url?: string;
+  title: string;
+}
+
+/**
+ * Print any of the supported document types.
+ *
+ * Two response shapes from the edge function:
+ *   - HTML render (invoice, care_plan, incident_report, shift_report,
+ *     client_profile): { html, title }. The hook wraps it in a Blob URL
+ *     so the new window sees a sandboxed origin, then triggers print.
+ *   - Stored PDF (client_document, document_compliance): { url, title }.
+ *     The hook opens the signed URL in a new tab; the browser's native
+ *     PDF viewer handles the print preview. URL expires in 10 minutes
+ *     so a stale tab can't be re-shared.
+ *
+ * Either way, the edge function writes a print_jobs audit row before
+ * responding, so every print attempt is logged with tenant/user/type/id.
+ */
+export function usePrintDocument() {
+  const [isPrinting, setIsPrinting] = useState(false);
+
+  const print = useCallback(
+    async (type: PrintableDocumentType, id: string) => {
+      if (!id) {
+        toast.error("Cannot print: no record selected");
+        return;
+      }
+      setIsPrinting(true);
+      try {
+        const { data, error } = await supabase.functions.invoke<PrintResponse>(
+          "print-document",
+          { body: { type, id } },
+        );
+        if (error) throw error;
+        if (!data) throw new Error("Empty response");
+
+        // Branch on response shape.
+        if (typeof data.url === "string" && data.url) {
+          // Stored PDF: open the signed URL in a new tab. The browser's
+          // PDF viewer presents a Print button in its toolbar.
+          const w = window.open(data.url, "_blank", "noopener,noreferrer");
+          if (!w) {
+            toast.error("Pop-up blocked — allow pop-ups for this site to view & print.");
+          }
+          return;
+        }
+
+        if (typeof data.html === "string" && data.html) {
+          // HTML render: open via Blob URL (sandboxed origin) and fire print.
+          const blob = new Blob([data.html], { type: "text/html" });
+          const url = URL.createObjectURL(blob);
+          const w = window.open(url, "_blank", "noopener,noreferrer");
+          if (!w) {
+            toast.error("Pop-up blocked — allow pop-ups for this site to print.");
+            URL.revokeObjectURL(url);
+            return;
+          }
+          w.addEventListener("load", () => {
+            setTimeout(() => {
+              try { w.print(); } catch { /* user may close before load */ }
+              setTimeout(() => URL.revokeObjectURL(url), 60_000);
+            }, 200);
+          });
+          return;
+        }
+
+        throw new Error("Unexpected response shape");
+      } catch (e: any) {
+        toast.error("Print failed", {
+          description: e?.message ?? "Could not render document",
+        });
+      } finally {
+        setIsPrinting(false);
+      }
+    },
+    [],
+  );
+
+  return { print, isPrinting };
+}

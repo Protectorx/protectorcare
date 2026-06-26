@@ -1,12 +1,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
-Deno.serve(async (req) => {
+serveWithSentry("sales-agent", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
@@ -37,6 +38,47 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
     const { action, messages, data } = body;
+
+    // ── Input caps & redaction ────────────────────────────────────
+    // Hard caps prevent a buggy or malicious caller from draining the
+    // shared AI credit pool. `data` flows directly into the model
+    // prompt below via JSON.stringify; redact obvious PII columns
+    // before letting it leave the function so we don't ship NDIS
+    // numbers / DOBs / phone numbers to the AI gateway log surface.
+    const MAX_MESSAGES = 30;
+    const MAX_CONTENT_CHARS = 8000;
+    const MAX_DATA_CHARS = 12_000;
+    if (Array.isArray(messages)) {
+      if (messages.length > MAX_MESSAGES) {
+        return new Response(JSON.stringify({ error: "too_many_messages" }), {
+          status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      for (const m of messages) {
+        if (typeof m?.content === "string" && m.content.length > MAX_CONTENT_CHARS) {
+          return new Response(JSON.stringify({ error: "message_too_long" }), {
+            status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+      }
+    }
+
+    const REDACT_KEYS = new Set([
+      "ndis_number", "medicare_number", "aged_care_number", "tfn",
+      "date_of_birth", "dob", "phone", "mobile", "email",
+      "address", "bank_account", "bsb", "passport", "license_number",
+    ]);
+    const redactPii = (value: unknown): unknown => {
+      if (value == null || typeof value !== "object") return value;
+      if (Array.isArray(value)) return value.map(redactPii);
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = REDACT_KEYS.has(k.toLowerCase()) ? "[redacted]" : redactPii(v);
+      }
+      return out;
+    };
+    const safeData = redactPii(data ?? {});
+    const safeDataStr = JSON.stringify(safeData).slice(0, MAX_DATA_CHARS);
 
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
@@ -97,7 +139,9 @@ REFUSE: Compliance checks, invoicing, support tickets, end-client service recomm
 
     if (action === "qualify_lead") {
       // Use AI to qualify a lead with structured output
-      const leadData = data || {};
+      // Use the PII-redacted, length-capped string built at the top
+      // of this handler. Raw `data` MUST NOT be passed to the model.
+      const leadData = safeDataStr;
       const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -113,7 +157,7 @@ REFUSE: Compliance checks, invoicing, support tickets, end-client service recomm
             },
             {
               role: "user",
-              content: `Qualify this lead and suggest next actions:\n${JSON.stringify(leadData)}`,
+              content: `Qualify this lead and suggest next actions:\n${leadData}`,
             },
           ],
           tools: [

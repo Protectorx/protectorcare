@@ -12,9 +12,10 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, UserPlus } from "lucide-react";
+import { Plus, Pencil, Trash2, UserPlus, Printer } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
 import { validateClientForm } from "@/lib/validation/client-schema";
+import { usePrintDocument } from "@/hooks/use-print-document";
 import AssignWorkerDialog from "./AssignWorkerDialog";
 import { dbUntyped } from "@/integrations/supabase/db";
 
@@ -54,6 +55,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const { tenantId, user, hasRole } = useAuth();
   const canDelete = hasRole("platform_admin") || hasRole("company_admin");
   const qc = useQueryClient();
+  const { print, isPrinting } = usePrintDocument();
   const [open, setOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
@@ -317,6 +319,15 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                   <div className="flex gap-1">
                     <Button variant="ghost" size="icon" onClick={() => { setSelectedClientId(c.id); setAssignOpen(true); }}>
                       <UserPlus className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={isPrinting}
+                      title="Print client profile (signed copy, logs to print_jobs)"
+                      onClick={() => print("client_profile", c.id)}
+                    >
+                      <Printer className="h-4 w-4" />
                     </Button>
                     <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="h-4 w-4" /></Button>
                     {canDelete ? (

@@ -1,6 +1,6 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -9,7 +9,7 @@ const corsHeaders = {
 
 const RETRY_DELAYS = [60, 300, 900, 2700, 8100]; // 1m, 5m, 15m, 45m, 135m
 
-serve(async (req) => {
+serveWithSentry("dlq-processor", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -18,10 +18,36 @@ serve(async (req) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-    // Validate auth — only service role or cron allowed
-    const authHeader = req.headers.get("Authorization");
-    if (authHeader && !authHeader.includes(serviceKey) && !authHeader.includes("Bearer eyJ")) {
-      // Allow anon key (for cron) and service role key
+    // ── Auth ─────────────────────────────────────────────────────────
+    // The previous "auth check" was an empty `if` block with a comment.
+    // Anyone hitting /functions/v1/dlq-processor could trigger a replay
+    // storm under service-role privileges across every tenant.
+    //
+    // Now: require EITHER
+    //   * Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}    (server)
+    //   * X-Cron-Secret: ${DLQ_CRON_SECRET}                     (pg_cron)
+    // Both compared with constant-time equality.
+    const authHeader = req.headers.get("Authorization") ?? "";
+    const cronSecretHeader = req.headers.get("X-Cron-Secret") ?? "";
+    const expectedAuth = `Bearer ${serviceKey}`;
+    const expectedCronSecret = Deno.env.get("DLQ_CRON_SECRET") ?? "";
+
+    const constTimeEq = (a: string, b: string): boolean => {
+      if (a.length !== b.length) return false;
+      let diff = 0;
+      for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+      return diff === 0;
+    };
+
+    const isAuthed =
+      constTimeEq(authHeader, expectedAuth) ||
+      (expectedCronSecret.length > 0 && constTimeEq(cronSecretHeader, expectedCronSecret));
+
+    if (!isAuthed) {
+      return new Response(JSON.stringify({ error: "unauthorized" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     const supabase = createClient(supabaseUrl, serviceKey);
@@ -120,7 +146,7 @@ serve(async (req) => {
   } catch (e) {
     console.error("[DLQ] Fatal error:", e);
     return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }),
+      JSON.stringify({ error: "internal_error" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

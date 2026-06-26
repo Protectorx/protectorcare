@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { z } from 'npm:zod@3.23.8';
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -40,7 +41,7 @@ function emailKey(email: string) {
   return email.trim().toLowerCase();
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("compliance-business-profile", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   try {
     const body = await req.json().catch(() => ({}));

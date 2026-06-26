@@ -280,9 +280,23 @@ export default function CreateInvoiceDialog({
     setLineItems(updated);
   };
 
-  const subtotal = lineItems.reduce((s, li) => s + li.quantity * li.unit_price, 0);
-  const totalTax = lineItems.reduce((s, li) => s + li.quantity * li.unit_price * (li.tax_rate / 100), 0);
-  const amountDue = subtotal + totalTax;
+  // Money math: sum line totals in integer cents, then convert back to
+  // dollars exactly once. Previously we summed raw `qty * price` floats,
+  // which writes artefacts like `23.310000000000002` to the DB and breaks
+  // partial-payment / "fully paid" comparisons downstream.
+  const subtotalCents = lineItems.reduce(
+    (s, li) => s + Math.round(li.quantity * li.unit_price * 100),
+    0,
+  );
+  const totalTaxCents = lineItems.reduce(
+    (s, li) =>
+      s +
+      Math.round(li.quantity * li.unit_price * (li.tax_rate / 100) * 100),
+    0,
+  );
+  const subtotal = subtotalCents / 100;
+  const totalTax = totalTaxCents / 100;
+  const amountDue = (subtotalCents + totalTaxCents) / 100;
 
   // ── Save new reference on-the-fly ──
   const saveReferenceIfNew = async (ref: string) => {

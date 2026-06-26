@@ -1,9 +1,21 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
-import { corsHeaders } from "https://esm.sh/@supabase/supabase-js@2.98.0/cors";
+
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+
+// CORS — inlined. The previous `@supabase/supabase-js@2.98.0/cors` subpath
+// does not exist as a real export; resolving it at cold start would crash
+// every invocation. PUBLIC_SITE_ORIGIN is the env-driven allowlist.
+const corsHeaders = {
+  "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  Vary: "Origin",
+};
 
 const BASIQ_API_URL = "https://au-api.basiq.io";
 
-Deno.serve(async (req) => {
+serveWithSentry("basiq-sync", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -32,12 +44,59 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { tenantId, connectionId, syncType } = await req.json();
-    if (!tenantId || !connectionId) {
-      return new Response(JSON.stringify({ error: "tenantId and connectionId required" }), {
+    const { tenantId: bodyTenantId, connectionId, syncType } = await req.json();
+
+    // Resolve tenant from caller's profile, never trust the body.
+    const adminClientForProfile = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    );
+    const callerSub = claims.claims.sub as string;
+    const { data: profile } = await adminClientForProfile
+      .from("profiles")
+      .select("tenant_id")
+      .eq("id", callerSub)
+      .maybeSingle();
+    const tenantId = profile?.tenant_id as string | undefined;
+    if (!tenantId) {
+      return new Response(JSON.stringify({ error: "no_tenant" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (bodyTenantId && bodyTenantId !== tenantId) {
+      return new Response(JSON.stringify({ error: "tenant_mismatch" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (!connectionId) {
+      return new Response(JSON.stringify({ error: "connectionId required" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    // Per-tenant rate limit (10 syncs / 5 minutes). Best-effort.
+    try {
+      const fiveMinAgo = new Date(Date.now() - 5 * 60_000).toISOString();
+      const { count } = await adminClientForProfile
+        .from("rate_limit_log")
+        .select("id", { count: "exact", head: true })
+        .eq("identifier", `basiq-sync:${tenantId}`)
+        .gte("hit_at", fiveMinAgo);
+      if ((count ?? 0) >= 10) {
+        return new Response(JSON.stringify({ error: "rate_limited" }), {
+          status: 429,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      await adminClientForProfile.from("rate_limit_log").insert({
+        identifier: `basiq-sync:${tenantId}`,
+        endpoint: "basiq-sync",
+      });
+    } catch {
+      console.warn("basiq-sync: rate_limit_log unavailable");
     }
 
     const BASIQ_API_KEY = Deno.env.get("BASIQ_API_KEY");
@@ -179,8 +238,7 @@ Deno.serve(async (req) => {
     });
   } catch (err: unknown) {
     console.error("basiq-sync error:", err);
-    const msg = err instanceof Error ? err.message : "Unknown error";
-    return new Response(JSON.stringify({ error: msg }), {
+    return new Response(JSON.stringify({ error: "internal_error" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

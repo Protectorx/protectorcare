@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -39,7 +40,7 @@ setInterval(() => {
   }
 }, 5 * 60_000);
 
-Deno.serve(async (req) => {
+serveWithSentry("rate-limit", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }

@@ -1,73 +1,144 @@
-# Welcome to your Lovable project
+# ProtectorCare
 
-## Project info
+> All-in-one care operations platform for Australian NDIS, Aged Care, and Early Learning providers. Compliance-first shift management, rostering, invoicing, payroll, family/auditor portals, and an event-bus-driven automation layer.
 
-**URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
+Production URL: https://protectorcare.com.au
 
-## How can I edit this code?
+## Stack
 
-There are several ways of editing your application.
+- **Frontend**: React 18 + TypeScript + Vite + Tailwind + shadcn/ui, PWA via Workbox
+- **Backend**: Supabase (Postgres + Auth + Storage + Edge Functions in Deno)
+- **Realtime**: Supabase Realtime for shift updates and presence
+- **Offline**: Dexie (IndexedDB) with a custom sync engine (`src/lib/offline/`)
+- **Observability**: Sentry on both the SPA (`src/lib/sentry.ts`) and all 49 edge functions (`supabase/functions/_shared/sentry-edge.ts`)
+- **Tests**: Vitest with jsdom; ~28 unit/integration tests covering SCHADS/PAYG, RLS, auth flows, and regulatory rules
 
-**Use Lovable**
-
-Simply visit the [Lovable Project](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and start prompting.
-
-Changes made via Lovable will be committed automatically to this repo.
-
-**Use your preferred IDE**
-
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
-
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
-
-Follow these steps:
+## Quick start (development)
 
 ```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
-
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
-
-# Step 3: Install the necessary dependencies.
-npm i
-
-# Step 4: Start the development server with auto-reloading and an instant preview.
-npm run dev
+npm install                # installs deps + activates the husky pre-push hook
+cp .env.example .env       # fill in VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VITE_SUPABASE_PROJECT_ID
+supabase db push           # apply all migrations
+supabase functions deploy  # ship edge functions
+npm run dev                # http://localhost:8080
 ```
 
-**Edit a file directly in GitHub**
+## Scripts
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+| Command            | What it does                                            |
+| ------------------ | ------------------------------------------------------- |
+| `npm run dev`      | Vite dev server (port 8080)                             |
+| `npm run build`    | Production build (`dist/`)                              |
+| `npm test`         | Run Vitest once (CI mode)                               |
+| `npm run lint`     | ESLint                                                  |
+| `npm run typecheck`| `tsc --noEmit` against `tsconfig.app.json`              |
 
-**Use GitHub Codespaces**
+`.husky/pre-push` runs lint + typecheck + tests on every push. Bypass with `--no-verify` only in emergencies.
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+## Production launch checklist
 
-## What technologies are used for this project?
+These are infrastructure switches, not code changes — verify each in the Supabase dashboard before the first paying tenant goes live.
 
-This project is built with:
+### Auth (Authentication → Configuration)
 
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
+- [ ] Email confirmation: **ON**
+- [ ] Leaked-password (HaveIBeenPwned) check: **ON**
+- [ ] Minimum password length: 8+
 
-## How can I deploy this project?
+### URL configuration (Authentication → URL Configuration)
 
-Simply open [Lovable](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and click on Share -> Publish.
+- [ ] Site URL: `https://protectorcare.com.au`
+- [ ] Redirect URLs include `https://protectorcare.com.au/**`
 
-## Can I connect a custom domain to my Lovable project?
+### SMTP (Authentication → SMTP)
 
-Yes, you can!
+- [ ] Custom SMTP configured against a verified sender domain (not Supabase default in prod)
+- [ ] Send a test email and confirm it arrives, not in spam
 
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
+### Storage
 
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+- [ ] `avatars` bucket: `public = false` (migration enforces this; confirm)
+- [ ] `compliance-docs` bucket: `public = false`
+
+### Database
+
+- [ ] Point-in-time recovery enabled (Pro plan)
+- [ ] Run `SELECT * FROM v_system_health;` — every column should be healthy (see RUNBOOK.md §3)
+
+### Edge-function secrets (`supabase secrets set …`)
+
+| Secret                       | Purpose                                                      |
+| ---------------------------- | ------------------------------------------------------------ |
+| `SENTRY_DSN_EDGE`            | Server-side Sentry. Required for edge-function error capture |
+| `DLQ_CRON_SECRET`            | `X-Cron-Secret` for `dlq-processor` from pg_cron             |
+| `ALLOWED_ORIGINS`            | Comma-separated allowlist for PHI endpoints (family portal)  |
+| `ENVIRONMENT`                | Set to `production` to enable seed/preview guards            |
+| `PREVIEW_API_KEY`            | Dedicated key for `preview-transactional-email` (recommended)|
+| `INTERNAL_AGENT_SECRET`      | Reserved for future HMAC-signed inter-function calls         |
+| `LOG_LEVEL`                  | Default `info`; bump to `debug` during investigations        |
+
+### Environment (Vercel or whatever hosts the SPA)
+
+- [ ] `VITE_APP_URL=https://protectorcare.com.au`
+- [ ] `VITE_SENTRY_DSN=…` + `VITE_SENTRY_ENABLE=true`
+- [ ] `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_SUPABASE_PROJECT_ID` from the Supabase project page
+
+### Robots / SEO
+
+The repo ships `public/robots.txt` with a blanket `Disallow: /` for beta. Replace with the GA template (commented inline in that file) on launch day.
+
+## Smoke test (fresh-tenant end-to-end)
+
+Run this on a brand-new email before every release. Any failed step blocks the deploy.
+
+1. Sign up → confirm email → land on dashboard
+2. Onboarding wizard: enter company name → tenant provisioned via `atomic-onboard`
+3. HR → Add worker → send team invite → worker accepts → appears in HR
+4. Client Management → New client → enter NDIS number → budget allocated
+5. Upload care plan PDF → AI extraction runs → plan appears
+6. Rostering → Create shift → assign worker → save
+7. Worker Portal → Check in (geofence) → 7-step compliance wizard → check out
+8. Finance → Invoice auto-generated and linked to shift (`source_id` set)
+9. Payroll → Run payroll for period → SCHADS rates applied → payslip generated
+10. Client Management → NDIS Claims → claim appears in `proda_claim_queue`
+11. Family portal → verify with NDIS# + DOB → bearer token issued (one-time) → portal payload renders
+
+## Architecture
+
+```
+React SPA  ─►  Supabase JS SDK
+              │
+              ├─► Postgres (multi-tenant, RLS enforced on every table)
+              ├─► Auth (email/password + Google OAuth)
+              ├─► Storage (avatars, compliance-docs)
+              └─► Edge Functions (Deno) — 49 functions, all Sentry-wrapped
+                    │
+                    └─► AI gateway / Paddle / Twilio / Basiq / NDIA / Beam / Lovable Email
+
+Events:
+  emitEvent()  ─►  INSERT system_events  ─►  system_events_dispatch_agent
+                                              └─► trigger_agent_on_event()
+                                                    └─► agent-trigger (edge fn)
+                                                          └─► agent-engine
+                                                                └─► downstream actions / emitEvent
+                                                                      └─► dead_letter_events on failure
+                                                                            └─► dlq-processor retries (backoff)
+```
+
+## Operations
+
+- Runbook: [`RUNBOOK.md`](./RUNBOOK.md) — event-bus reset, DLQ drain, service-role key rotation, incident playbooks
+- Restore drill: [`docs/RESTORE-DRILL.md`](./docs/RESTORE-DRILL.md) — quarterly PITR rehearsal
+- Production hardening notes: [`LAUNCH_PUNCHLIST.md`](./LAUNCH_PUNCHLIST.md) — historical security/correctness audit + change log
+
+## Contributing
+
+1. Care-specific UI lives in `src/components/client-management/`, `src/components/compliance/`, `src/components/finance/`.
+2. Engine logic (SCHADS, PAYG, payroll, funding) lives in `src/lib/`.
+3. Edge functions are in `supabase/functions/` — every new one must use `serveWithSentry` and the `_shared/log.ts` helper.
+4. Every schema change is a migration in `supabase/migrations/` named `YYYYMMDDhhmmss_*.sql`.
+5. SCHADS/PAYG/super math changes must come with tests in `src/test/`.
+
+## License
+
+Private and proprietary. Not redistributable.

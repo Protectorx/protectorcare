@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 /**
  * Daily reminder cron for qualification expiries.
  *
@@ -15,7 +16,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("qualification-expiry-reminders", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
 
   const supabase = createClient(

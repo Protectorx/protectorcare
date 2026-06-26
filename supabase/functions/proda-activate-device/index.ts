@@ -18,6 +18,7 @@
 // must request a new DAC from the PRODA web app and try again.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import {
   activateDevice,
   generateRsaKeyPair,
@@ -50,7 +51,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("proda-activate-device", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 

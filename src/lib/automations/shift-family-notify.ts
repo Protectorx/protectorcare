@@ -3,7 +3,7 @@ import { dispatchNotification } from "@/lib/notification-dispatcher";
 import { logAuditAction } from "@/lib/audit-log";
 
 /**
- * Shift → Family Notification
+ * Shift -> Family Notification
  * Triggered when a shift is completed.
  * Sends a limited-info notification to the client's family contacts.
  */
@@ -13,8 +13,11 @@ export async function onShiftCompletedNotifyFamily(
   shift: { id: string; client_id: string; shift_date: string; employee_name?: string }
 ) {
   try {
-    // 1. Check idempotency
-    const { data: existing } = await supabase
+    // 1. Check idempotency.
+    // Cast to `any` once at the source: chaining four `.eq()` calls on
+    // Supabase's generated `notifications` row type blows past TS's
+    // recursion limit (TS2589). Least-invasive fix.
+    const { data: existing } = await (supabase as any)
       .from("notifications")
       .select("id")
       .eq("tenant_id", tenantId)
@@ -33,12 +36,13 @@ export async function onShiftCompletedNotifyFamily(
 
     const clientName = (client as any)?.name || "your family member";
 
-    // 3. Dispatch family notification (limited info — no clinical details)
+    // 3. Dispatch family notification (limited info -- no clinical details)
+    const msg = "A care shift for " + clientName + " on " + shift.shift_date + " has been completed.";
     await dispatchNotification("shift_completed", tenantId, {
       entityType: "client_shift",
       entityId: shift.id,
       title: "Shift Completed",
-      message: `A care shift for ${clientName} on ${shift.shift_date} has been completed.`,
+      message: msg,
     });
 
     // 4. Audit

@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const BASIQ_API_URL = "https://au-api.basiq.io";
 
 const corsHeaders = {
@@ -8,7 +9,7 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
-Deno.serve(async (req) => {
+serveWithSentry("basiq-connect", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -39,12 +40,50 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { tenantId } = await req.json();
+    // Resolve tenant from the caller's profile, never trust the body.
+    // The Basiq API is paid per-call; tenant binding closes the door on
+    // a foreign tenant burning another tenant's quota.
+    const { tenantId: _ignored } = await req.json().catch(() => ({}));
+    void _ignored;
+    const adminClientForProfile = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    );
+    const { data: profileForTenant } = await adminClientForProfile
+      .from("profiles")
+      .select("tenant_id")
+      .eq("id", user.id)
+      .maybeSingle();
+    const tenantId = profileForTenant?.tenant_id as string | undefined;
     if (!tenantId) {
       return new Response(
-        JSON.stringify({ error: "tenantId required" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({ error: "no_tenant" }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
+    }
+
+    // Per-tenant rate cap on Basiq /token + /users calls. Best-effort
+    // via rate_limit_log; if the table doesn't exist we proceed.
+    try {
+      const MAX_PER_5MIN = 10;
+      const fiveMinAgo = new Date(Date.now() - 5 * 60_000).toISOString();
+      const { count } = await adminClientForProfile
+        .from("rate_limit_log")
+        .select("id", { count: "exact", head: true })
+        .eq("identifier", `basiq-connect:${tenantId}`)
+        .gte("hit_at", fiveMinAgo);
+      if ((count ?? 0) >= MAX_PER_5MIN) {
+        return new Response(JSON.stringify({ error: "rate_limited" }), {
+          status: 429,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      await adminClientForProfile.from("rate_limit_log").insert({
+        identifier: `basiq-connect:${tenantId}`,
+        endpoint: "basiq-connect",
+      });
+    } catch {
+      console.warn("basiq-connect: rate_limit_log unavailable");
     }
 
     const BASIQ_API_KEY = Deno.env.get("BASIQ_API_KEY");
@@ -145,9 +184,11 @@ Deno.serve(async (req) => {
       }
     );
   } catch (err: unknown) {
+    // Scrub Basiq's raw error bodies — they include API tokens, user
+    // IDs, and Basiq-internal hints we don't want to ship to the
+    // browser.
     console.error("basiq-connect error:", err);
-    const msg = err instanceof Error ? err.message : "Unknown error";
-    return new Response(JSON.stringify({ error: msg }), {
+    return new Response(JSON.stringify({ error: "internal_error" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

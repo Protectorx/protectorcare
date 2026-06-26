@@ -10,12 +10,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Upload, Download, FileText } from "lucide-react";
+import { Upload, Download, FileText, Printer } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
+import { usePrintDocument } from "@/hooks/use-print-document";
 
 export default function DocumentsTab() {
   const { tenantId, user } = useAuth();
   const qc = useQueryClient();
+  const { print, isPrinting } = usePrintDocument();
   const [clientId, setClientId] = useState("");
   const [docType, setDocType] = useState("general");
 
@@ -145,9 +147,20 @@ export default function DocumentsTab() {
                 <TableCell className="text-sm text-muted-foreground">{new Date(d.created_at).toLocaleDateString()}</TableCell>
                 <TableCell>
                   {d.file_path && d.status === "uploaded" && (
-                    <Button variant="ghost" size="icon" onClick={() => downloadDoc(d.file_path, d.file_name)}>
-                      <Download className="h-4 w-4" />
-                    </Button>
+                    <div className="flex gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={isPrinting}
+                        title="Print document (opens in new tab, logs to print_jobs)"
+                        onClick={() => print("client_document", d.id)}
+                      >
+                        <Printer className="h-4 w-4" />
+                      </Button>
+                      <Button variant="ghost" size="icon" onClick={() => downloadDoc(d.file_path, d.file_name)}>
+                        <Download className="h-4 w-4" />
+                      </Button>
+                    </div>
                   )}
                 </TableCell>
               </TableRow>

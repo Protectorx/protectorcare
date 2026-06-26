@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Admin/auditor: get a 15-min signed URL for a qualification document.
 // Validates JWT, checks the user is either tenant admin/manager OR an active
 // auditor for the tenant that owns the document, then returns a signed URL.
@@ -15,7 +16,7 @@ function json(body: unknown, status = 200) {
   })
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("qualification-signed-url", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 

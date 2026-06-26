@@ -3,7 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useCoordinatorSession } from "@/hooks/use-coordinator-session";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -25,6 +25,8 @@ import ShiftOffersTab from "@/components/client-management/ShiftOffersTab";
 import FamilyPortalTab from "@/components/client-management/FamilyPortalTab";
 import HCPPriceGuide from "@/components/client-management/HCPPriceGuide";
 import CarePlanUpload from "@/components/client-management/CarePlanUpload";
+import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
+import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
 import ShiftAlertsManager from "@/components/ShiftAlertsManager";
 import BudgetReports from "@/components/BudgetReports";
 import MessagingCenter from "@/components/MessagingCenter";
@@ -68,6 +70,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "clients", label: "Clients", icon: Users },
       { id: "care_plans", label: "Care Plans", icon: Heart },
+      { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
       { id: "emar", label: "eMAR", icon: Pill },
       { id: "notes", label: "Notes", icon: FileText },
@@ -79,6 +82,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Settings,
     items: [
       { id: "pricing", label: "Price Guide", icon: BookOpen },
+      { id: "hcp_upload", label: "HCP Price Upload", icon: Upload },
       { id: "ndis_bookings", label: "Bookings", icon: FileText, ndisOnly: true },
       { id: "ndis_claims", label: "Claims", icon: Receipt, ndisOnly: true },
       { id: "budget_reports", label: "Budget Reports", icon: DollarSign },
@@ -152,6 +156,8 @@ export default function ClientManagement() {
       case "doc_compliance": return <DocumentComplianceManager />;
       case "clients": return <ClientsTab segment={legacySegment} />;
       case "care_plans": return <CarePlansTab />;
+      case "review_queue": return <ClientReviewQueue />;
+      case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
       case "incidents": return <IncidentsTab />;
       case "emar": return <EMARTab />;

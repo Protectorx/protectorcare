@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Plus, Loader2, DollarSign, FileText, AlertTriangle, CheckCircle, Receipt, Download, ArrowRight, Trash2, CreditCard, Send, Settings2, Package, Landmark, Ban, ShieldAlert, SplitSquareHorizontal, ClipboardList } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { InvoicePrintView } from "@/components/InvoicePrintView";
+import { usePrintDocument } from "@/hooks/use-print-document";
+import { Printer } from "lucide-react";
 import ShiftInvoiceGenerator from "@/components/finance/ShiftInvoiceGenerator";
 import CreateInvoiceDialog from "@/components/finance/CreateInvoiceDialog";
 import InvoiceSettingsDialog, { useInvoiceSettings } from "@/components/finance/InvoiceSettingsDialog";
@@ -62,6 +64,9 @@ const STATUS_FLOW: Record<string, string> = {
 };
 
 export default function Finance() {
+  // Server-rendered print path — writes a print_jobs audit row for
+  // every render, so signed copies always have a trail.
+  const { print, isPrinting } = usePrintDocument();
   const [isOpen, setIsOpen] = useState(false);
   const [isPayOpen, setIsPayOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -319,6 +324,17 @@ export default function Finance() {
                   {
                     key: "actions", label: "", render: (row: any) => demo ? null : (
                       <div className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs"
+                          disabled={isPrinting}
+                          title="Print signed copy (logs a print_jobs audit row)"
+                          onClick={() => print("invoice", row.id)}
+                        >
+                          <Printer className="h-3 w-3 mr-1" />
+                          Print
+                        </Button>
                         <InvoicePrintView invoice={{
                           invoice_number: row.invoice_number,
                           issued_date: row.issued_date,

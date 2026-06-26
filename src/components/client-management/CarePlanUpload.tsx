@@ -307,6 +307,12 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       if (!selectedClientId) throw new Error("Please select a client");
       if (!tenantId) throw new Error("No tenant");
 
+      // review_status: AI-extracted plans land in 'pending_review' so an
+      // admin reviews the extraction before downstream automations
+      // (NDIS claims, family-portal visibility, billing) treat the plan
+      // as live. Manual-entry plans skip the queue and go straight to
+      // active — the human IS the reviewer in that path.
+      const isAiExtracted = Boolean(extractedData) && mode === "upload";
       const payload: any = {
         client_id: selectedClientId,
         plan_type: segment,
@@ -316,6 +322,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         plan_manager: form.plan_manager || null,
         support_coordinator: form.support_coordinator || null,
         status: "active",
+        review_status: isAiExtracted ? "pending_review" : "active",
         total_budget: parseFloat(form.total_budget) || 0,
         notes: form.notes || null,
         tenant_id: tenantId,
@@ -434,19 +441,35 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         }
       }
 
-      // Trigger workflows
+      // Trigger workflows.
+      //
+      // For AI-extracted plans we DEFER care_plan_created until admin
+      // approves via the review queue (approve_pending_care_plan RPC
+      // emits that event itself). Firing it now would cascade the
+      // buyer-agent to suggest services from an un-reviewed plan,
+      // which defeats the whole "pending_review" gate.
       if (user?.id) {
         const clientName = clients.find(c => c.id === selectedClientId)?.name || autoMatchedClient || "";
-        
-        await triggerWorkflow("care_plan_created", tenantId, {
-          id: plan.id,
-          client_id: selectedClientId,
-          client_name: clientName,
-          total_budget: parseFloat(form.total_budget) || 0,
-          segment,
-          plan_start_date: form.plan_start_date,
-          plan_end_date: form.plan_end_date,
-        }, user.id);
+
+        if (!isAiExtracted) {
+          await triggerWorkflow("care_plan_created", tenantId, {
+            id: plan.id,
+            client_id: selectedClientId,
+            client_name: clientName,
+            total_budget: parseFloat(form.total_budget) || 0,
+            segment,
+            plan_start_date: form.plan_start_date,
+            plan_end_date: form.plan_end_date,
+          }, user.id);
+        } else {
+          await triggerWorkflow("care_plan_pending_review", tenantId, {
+            id: plan.id,
+            client_id: selectedClientId,
+            client_name: clientName,
+            segment,
+            requires_admin_approval: true,
+          }, user.id);
+        }
 
         if (shiftCount > 0) {
           await triggerWorkflow("shift_roster_created", tenantId, {
@@ -464,19 +487,21 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       qc.invalidateQueries({ queryKey: ["care_plans"] });
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
       qc.invalidateQueries({ queryKey: ["worker_shifts"] });
-      toast.success(
-        shiftCount > 0
+      qc.invalidateQueries({ queryKey: ["care_plans_pending_review"] });
+      const wasAiExtracted = Boolean(extractedData) && mode === "upload";
+      const baseMsg = wasAiExtracted
+        ? "Care plan drafted from AI extraction — awaiting admin approval."
+        : shiftCount > 0
           ? `Care plan created with ${shiftCount} generated shift${shiftCount === 1 ? "" : "s"}.`
-          : "Care plan created.",
-        {
-          description:
-            shiftCount === 0
-              ? "Add support categories or create shifts manually."
-              : assignedShiftCount === shiftCount
-                ? "All generated shifts were assigned and are ready for attendance."
-                : "Some generated shifts still need a worker assignment.",
-        }
-      );
+          : "Care plan created.";
+      const description = wasAiExtracted
+        ? `Review the extracted details in Client Management → Review Queue. ${shiftCount} draft shift${shiftCount === 1 ? "" : "s"} will activate on approval.`
+        : shiftCount === 0
+          ? "Add support categories or create shifts manually."
+          : assignedShiftCount === shiftCount
+            ? "All generated shifts were assigned and are ready for attendance."
+            : "Some generated shifts still need a worker assignment.";
+      toast.success(baseMsg, { description });
       setOpen(false);
       resetForm();
       onPlanCreated?.();

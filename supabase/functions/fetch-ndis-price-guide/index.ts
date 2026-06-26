@@ -1,10 +1,32 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
+
+/**
+ * Defang CSV cells against the "CSV injection" / "formula injection"
+ * class of attack: when a cell starts with `=`, `+`, `-`, `@`, TAB, or
+ * CR, Excel/Google Sheets/Numbers treat the value as a formula on
+ * import. A malicious row could exfiltrate data via WEBSERVICE() or
+ * launch a process via DDE. NDIA's public CSV is unlikely to contain
+ * such cells, but we cannot enforce that — and downstream operators
+ * routinely re-export this data to spreadsheets for their CFO.
+ *
+ * The fix is OWASP-recommended: prefix every offending cell with a
+ * single quote on ingest. The quote isn't displayed by Excel but
+ * disables formula evaluation.
+ */
+function defangCsvCell(raw: string): string {
+  if (!raw) return raw;
+  // Common formula triggers + Tab + CR (Excel treats CR-prefixed cells
+  // as formula too in some locales).
+  if (/^[=+\-@\t\r]/.test(raw)) return "'" + raw;
+  return raw;
+}
 
 function parseCSVLine(line: string): string[] {
   const result: string[] = [];
@@ -18,11 +40,11 @@ function parseCSVLine(line: string): string[] {
       else { current += ch; }
     } else {
       if (ch === '"') { inQuotes = true; }
-      else if (ch === ",") { result.push(current.trim()); current = ""; }
+      else if (ch === ",") { result.push(defangCsvCell(current.trim())); current = ""; }
       else { current += ch; }
     }
   }
-  result.push(current.trim());
+  result.push(defangCsvCell(current.trim()));
   return result;
 }
 
@@ -32,7 +54,7 @@ function parsePrice(val: string): number {
   return isNaN(n) ? 0 : n;
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("fetch-ndis-price-guide", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -79,8 +101,29 @@ Deno.serve(async (req) => {
 
     const csvText = body.csv_data;
 
+    // Size caps. NDIA's full guide is ~3 MB, ~5 000 rows. Anything
+    // wildly bigger is either a misconfigured upload or an attempt to
+    // pin the function's memory.
+    const MAX_CSV_BYTES = 5 * 1024 * 1024;
+    const MAX_CSV_ROWS = 50_000;
+    if (typeof csvText !== "string" || csvText.length === 0) {
+      return new Response(JSON.stringify({ error: "Invalid csv_data" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (csvText.length > MAX_CSV_BYTES) {
+      return new Response(JSON.stringify({ error: "csv_too_large", max_bytes: MAX_CSV_BYTES }), {
+        status: 413, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     // Parse CSV
     const lines = csvText.split(/\r?\n/).filter((l: string) => l.trim());
+    if (lines.length > MAX_CSV_ROWS) {
+      return new Response(JSON.stringify({ error: "csv_too_many_rows", max_rows: MAX_CSV_ROWS }), {
+        status: 413, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     if (lines.length < 2) {
       return new Response(JSON.stringify({ error: "CSV file appears empty or invalid" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },

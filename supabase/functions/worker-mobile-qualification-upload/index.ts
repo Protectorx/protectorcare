@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Worker mobile: upload a qualification document using a custom session token.
 // Body: multipart form-data with `session_token`, `qualification_id`, `file`.
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -19,7 +20,7 @@ function json(body: unknown, status = 200) {
   })
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("worker-mobile-qualification-upload", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 

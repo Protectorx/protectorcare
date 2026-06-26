@@ -5,7 +5,12 @@ import { getSchadsRate, getDayType, calculateSchadsPay, type SchadsPayResult } f
 import { calculatePAYGTax } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
-const DEFAULT_SUPER_RATE = 0.115; // 11.5% SG rate FY2024-25+
+// Australian Superannuation Guarantee rate.
+// FY2025-26 onwards: 12.0% (legislated final step of the SG schedule).
+// Tenants can override per-run via PayrollConfig.superRate; long-term this
+// should move to a tenant-scoped table with effective_from dates so future
+// SG changes don't require a code release.
+const DEFAULT_SUPER_RATE = 0.12;
 
 interface PayrollConfig {
   periodsPerYear?: number; // 26 fortnightly, 52 weekly, 12 monthly
@@ -86,12 +91,25 @@ export async function generateSchadsPayrollRun(
     let shiftCount = 0;
     const shiftBreakdowns: Record<string, unknown>[] = [];
 
+    // Per-employee weekly aggregation for the SCHADS 38h-span OT check.
+    // Daily 7.6h OT alone over-pays a worker doing four 10-hour shifts
+    // (40h total → daily logic gives 9.6h OT; correct weekly answer is
+    // 2h OT). We collect "hours worked by ISO week" here, then below the
+    // shift loop apply a correction: if weekly_total > 38h we move the
+    // excess into OT, capped by the daily-OT already booked so we never
+    // double-count.
+    const hoursByWeek: Record<string, number> = {};
+
     for (const att of emp.records) {
       const hours = Number(att.worked_hours || 0);
       if (hours <= 0) continue;
       shiftCount++;
 
       const checkInDate = att.check_in.split("T")[0];
+      // ISO week key (YYYY-Www) for the weekly-OT roll-up. Cheap inline
+      // computation — avoids pulling date-fns into a pure node file.
+      const weekKey = isoWeekKey(checkInDate);
+      hoursByWeek[weekKey] = (hoursByWeek[weekKey] ?? 0) + hours;
       const checkInTime = att.check_in.includes("T") ? att.check_in.split("T")[1].slice(0, 5) : "09:00";
       const checkOutTime = att.check_out?.includes("T") ? att.check_out.split("T")[1].slice(0, 5) : "17:00";
 
@@ -132,6 +150,32 @@ export async function generateSchadsPayrollRun(
         total: pay,
         method: "flat_rate",
       });
+    }
+
+    // ── Weekly OT correction (SCHADS 38h span) ──────────────────────
+    // Sum weekly excess hours; compare to OT already booked daily.
+    // Top-up only — never reduce — so we err on the side of the worker.
+    // Excess hours are paid at base_first_2h_multiplier (1.5x) of the
+    // employee's default rate; a more precise model would use the
+    // average effective rate of the OT hours.
+    let weeklyExcessHours = 0;
+    for (const w of Object.values(hoursByWeek)) {
+      weeklyExcessHours += Math.max(0, w - 38);
+    }
+    if (weeklyExcessHours > totalOT && emp.schadsLevel > 0) {
+      // Pull the rate again (cheap; cached server-side).
+      const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint);
+      if (rate) {
+        const missingOT = weeklyExcessHours - totalOT;
+        const topup = missingOT * rate.base_hourly_rate * rate.overtime_first_2h_multiplier;
+        totalGross += topup;
+        totalOT += missingOT;
+        shiftBreakdowns.push({
+          adjustment: "weekly_38h_ot_topup",
+          missing_ot_hours: missingOT,
+          topup_amount: Math.round(topup * 100) / 100,
+        });
+      }
     }
 
     totalGross = Math.round(totalGross * 100) / 100;
@@ -316,16 +360,31 @@ export async function processPayrollRun(
 }
 
 /**
+ * ISO-week key (YYYY-Www) for a YYYY-MM-DD date. Local time, no TZ math
+ * — used only to group hours into weeks; off-by-one at year boundaries
+ * is acceptable for OT aggregation.
+ */
+function isoWeekKey(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const date = new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${date.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+/**
  * Get next quarterly super due date per ATO rules.
- * Q1 (Jul-Sep) → 28 Oct, Q2 (Oct-Dec) → 28 Jan, Q3 (Jan-Mar) → 28 Apr, Q4 (Apr-Jun) → 28 Jul
+ * Q1 (Jul-Sep) -> 28 Oct, Q2 (Oct-Dec) -> 28 Jan, Q3 (Jan-Mar) -> 28 Apr, Q4 (Apr-Jun) -> 28 Jul
  */
 function getNextSuperDueDate(): string {
   const now = new Date();
-  const month = now.getMonth(); // 0-11
+  const month = now.getMonth();
   const year = now.getFullYear();
 
-  if (month <= 2) return `${year}-04-28`; // Q3 due
-  if (month <= 5) return `${year}-07-28`; // Q4 due
-  if (month <= 8) return `${year}-10-28`; // Q1 due
-  return `${year + 1}-01-28`; // Q2 due
+  if (month <= 2) return `${year}-04-28`;
+  if (month <= 5) return `${year}-07-28`;
+  if (month <= 8) return `${year}-10-28`;
+  return `${year + 1}-01-28`;
 }

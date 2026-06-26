@@ -1,28 +1,99 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
-// Allowlist of safe URL patterns for webhook calls
-const ALLOWED_WEBHOOK_PATTERNS = [
-  /^https:\/\//,  // Must be HTTPS
+// ─── SSRF guard ──────────────────────────────────────────────────────
+// Workflow webhook URLs are configured by tenant admins. A compromised
+// or hostile admin can otherwise direct fetch() at internal services:
+// localhost, cloud metadata endpoints, CGNAT, private RFC1918 ranges,
+// IPv6 link-local, IPv6-mapped IPv4, etc.
+//
+// The previous host-pattern regex missed:
+//   - bare-string IPv6 like ::1 or fe80::/10
+//   - dotless decimal/hex forms (0x7f.0.0.1, 2130706433)
+//   - IPv6-mapped IPv4 ([::ffff:127.0.0.1])
+//   - CGNAT 100.64/10
+//   - Embedded user-info: https://attacker@127.0.0.1
+//
+// This rewrite parses the URL, normalises the host, and rejects every
+// reserved or internal block at the *resolved* layer where possible.
+
+const PRIVATE_IPV4_BLOCKS: Array<{ base: number; mask: number }> = [
+  { base: ipToInt("10.0.0.0"),     mask: 8  },
+  { base: ipToInt("172.16.0.0"),   mask: 12 },
+  { base: ipToInt("192.168.0.0"),  mask: 16 },
+  { base: ipToInt("127.0.0.0"),    mask: 8  }, // loopback
+  { base: ipToInt("169.254.0.0"),  mask: 16 }, // link-local + cloud metadata
+  { base: ipToInt("100.64.0.0"),   mask: 10 }, // CGNAT
+  { base: ipToInt("0.0.0.0"),      mask: 8  }, // "this network"
+  { base: ipToInt("224.0.0.0"),    mask: 4  }, // multicast
+  { base: ipToInt("240.0.0.0"),    mask: 4  }, // reserved
 ];
 
-const BLOCKED_WEBHOOK_PATTERNS = [
-  /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+)/i,
-  /^https?:\/\/metadata\.google/i,
-  /^https?:\/\/169\.254\./,
-];
+function ipToInt(ip: string): number {
+  return ip.split(".").reduce((acc, p) => (acc << 8) + parseInt(p, 10), 0) >>> 0;
+}
 
-function isWebhookUrlSafe(url: string): boolean {
-  if (!ALLOWED_WEBHOOK_PATTERNS.some((p) => p.test(url))) return false;
-  if (BLOCKED_WEBHOOK_PATTERNS.some((p) => p.test(url))) return false;
+function isPrivateIpv4(ip: string): boolean {
+  if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) return false;
+  const n = ipToInt(ip);
+  return PRIVATE_IPV4_BLOCKS.some((b) => (n >>> (32 - b.mask)) === (b.base >>> (32 - b.mask)));
+}
+
+function isUnsafeIpv6(host: string): boolean {
+  // Strip the surrounding brackets a URL hostname will retain.
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!h.includes(":")) return false;
+  if (h === "::1" || h === "::") return true;                          // loopback / unspec
+  if (h.startsWith("fe80:") || h.startsWith("fe80::")) return true;     // link-local
+  if (h.startsWith("fc") || h.startsWith("fd")) return true;            // ULA
+  if (h.startsWith("ff")) return true;                                  // multicast
+  // IPv6-mapped IPv4: ::ffff:127.0.0.1
+  const mapped = h.match(/::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  if (mapped && isPrivateIpv4(mapped[1])) return true;
+  return false;
+}
+
+function isUnsafeHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true;
+  // Cloud metadata endpoints (most providers — IMDS, GCE, Azure, Alibaba, etc.).
+  if (h === "metadata.google.internal" || h.startsWith("metadata.google")) return true;
+  if (h === "metadata" || h.startsWith("metadata.")) return true;
+  return false;
+}
+
+function isWebhookUrlSafe(rawUrl: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:") return false;
+  // Reject embedded user-info: prevents `https://x@127.0.0.1`.
+  if (u.username || u.password) return false;
+  const host = u.hostname; // already lower-cased by URL spec
+
+  // Numeric IPv4 (dotted-quad and dotless).
+  if (/^\d+$/.test(host)) {
+    // dotless decimal, e.g. 2130706433 -> 127.0.0.1. Reject; tenant
+    // admins should not be entering this form.
+    return false;
+  }
+  if (isPrivateIpv4(host)) return false;
+  if (host.startsWith("[") || host.includes(":")) {
+    if (isUnsafeIpv6(host)) return false;
+  }
+  if (isUnsafeHostname(host)) return false;
   return true;
 }
 
-Deno.serve(async (req: Request) => {
+serveWithSentry("execute-workflow", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -60,7 +131,12 @@ Deno.serve(async (req: Request) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    const { trigger_type, tenant_id, record, user_id, _depth = 0 } = await req.json();
+    const body = await req.json();
+    const { trigger_type, tenant_id, record, user_id } = body;
+    // Caller-controlled depth was previously trusted as-is — a
+    // negative or non-numeric value bypassed the recursion guard.
+    // Clamp to a non-negative integer.
+    const _depth = Math.max(0, Math.floor(Number(body._depth) || 0));
 
     // Workflow loop protection: max 3 levels of recursion
     if (_depth > 3) {
@@ -141,9 +217,19 @@ Deno.serve(async (req: Request) => {
                 continue;
               }
               try {
+                // redirect: "manual" — a destination URL that passed
+                // isWebhookUrlSafe might 302 to a metadata endpoint or
+                // a private address. Manual mode treats redirects as
+                // an opaque 302 response so we never follow blindly.
+                // 5s timeout caps slow-loris and connection-keep-alive
+                // abuse.
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 5000);
                 await fetch(webhookUrl, {
                   method: config.method || "POST",
                   headers: { "Content-Type": "application/json" },
+                  redirect: "manual",
+                  signal: controller.signal,
                   body: JSON.stringify({
                     event: trigger_type,
                     workflow: wf.name,
@@ -152,6 +238,7 @@ Deno.serve(async (req: Request) => {
                     timestamp: new Date().toISOString(),
                   }),
                 });
+                clearTimeout(timeout);
               } catch (webhookErr: unknown) {
                 const msg = webhookErr instanceof Error ? webhookErr.message : "Unknown";
                 console.error(`Webhook call failed for ${webhookUrl}:`, msg);

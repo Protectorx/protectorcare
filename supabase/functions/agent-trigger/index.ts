@@ -1,5 +1,7 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -11,10 +13,38 @@ const MAX_EVENT_DEPTH = 3;
 
 const AGENT_EVENT_MAP: Record<string, string[]> = {
   sales: ["lead_created", "lead_updated", "deal_stage_changed", "enquiry_received", "contact_created"],
-  buyer: ["service_enquiry", "client_onboarded", "care_plan_created", "service_requested"],
-  compliance: ["document_uploaded", "document_expired", "shift_completed", "incident_created", "compliance_check_failed", "worker_onboarded"],
+  buyer: [
+    "service_enquiry",
+    "client_onboarded",
+    "care_plan_created",
+    "service_requested",
+    // care_plan_pending_review fires from CarePlanUpload when AI extraction
+    // succeeds; buyer-agent can summarise the extracted goals for the admin
+    // review queue (suggestion only, requires_approval=true).
+    "care_plan_pending_review",
+  ],
+  compliance: [
+    "document_uploaded",
+    "document_expired",
+    "shift_completed",
+    "incident_created",
+    "compliance_check_failed",
+    "worker_onboarded",
+  ],
   support: ["ticket_created", "ticket_updated", "ticket_escalated", "support_request", "feedback_received"],
-  billing: ["invoice_created", "payment_received", "invoice_overdue", "shift_completed", "service_delivered", "timesheet_logged"],
+  billing: [
+    "invoice_created",
+    "payment_received",
+    "invoice_overdue",
+    "shift_completed",
+    "service_delivered",
+    "timesheet_logged",
+    // Emitted by check-rate-updates daily cron when NDIA/Fair Work/CCS
+    // publish a new schedule. Billing agent should suggest "import these
+    // rates" as a pending_review action so admins don't have to remember
+    // to check the upstream pages.
+    "rate_update_available",
+  ],
 };
 
 async function sendToDLQ(
@@ -43,6 +73,11 @@ async function logSecurity(
       detail, execution_trace_id: traceId || null,
     });
   } catch (e) {
+    // SecurityLog is best-effort — never block the request on it.
+    // No `log` in scope here (helper is module-level); fall back to
+    // bare console.error so we still get *something* in the function
+    // logs. The structured logger replaces this when this helper is
+    // inlined into the handler in a future pass.
     console.error("[SecurityLog] Failed:", e);
   }
 }
@@ -59,7 +94,14 @@ async function updateEventStatus(supabase: any, eventId: string | undefined, sta
   } catch (_) { /* best effort */ }
 }
 
-serve(async (req) => {
+serveWithSentry("agent-trigger", async (req) => {
+  // Per-request correlation ID — flows into Sentry tags, every log line
+  // emitted below, and (via serveWithSentry) the X-Request-Id response
+  // header. A customer's "this fired at 10:42 PM" can be joined to
+  // exact log lines + Sentry events by ID.
+  const requestId = getOrCreateRequestId(req);
+  const log = logger({ fn: "agent-trigger", requestId });
+
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -69,10 +111,16 @@ serve(async (req) => {
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const lovableKey = Deno.env.get("LOVABLE_API_KEY");
 
-    // Fix #5: Validate Authorization — only service role key allowed
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader || authHeader !== `Bearer ${serviceKey}`) {
-      console.warn("[AgentTrigger] Unauthorized request rejected");
+    // Validate Authorization — only the service-role key.
+    // Constant-time compare so wrong-key attempts can't be timed.
+    const authHeader = req.headers.get("Authorization") ?? "";
+    const expectedAuth = `Bearer ${serviceKey}`;
+    let _diff = authHeader.length ^ expectedAuth.length;
+    for (let i = 0; i < Math.min(authHeader.length, expectedAuth.length); i++) {
+      _diff |= authHeader.charCodeAt(i) ^ expectedAuth.charCodeAt(i);
+    }
+    if (_diff !== 0) {
+      log.warn("unauthorized_request_rejected");
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -115,7 +163,7 @@ serve(async (req) => {
     // Billing hard limit check
     const { data: billingCheck } = await supabase.rpc("check_billing_limit", { _tenant_id: tenant_id });
     if (billingCheck && !billingCheck.allowed) {
-      console.log(`[AgentTrigger] Billing blocked for tenant ${tenant_id}: ${billingCheck.status}`);
+      log.info("billing_blocked", { tenant_id, status: billingCheck.status });
       await logSecurity(supabase, tenant_id, "billing_blocked", { status: billingCheck.status, usage: billingCheck.current_usage }, undefined, "system", traceId);
       await updateEventStatus(supabase, event_id, "completed");
       return new Response(JSON.stringify({ skipped: true, reason: "billing_blocked", billing: billingCheck }), {
@@ -221,7 +269,7 @@ serve(async (req) => {
 
         if (!engineResponse.ok) {
           const errText = await engineResponse.text();
-          console.error(`[AgentTrigger] Engine error for agent ${agent.id}:`, errText);
+          log.error("engine_error", { agent_id: agent.id, status: engineResponse.status, body: String(errText).slice(0, 500) });
           await supabase.rpc("agent_record_error", { _agent_id: agent.id });
           await sendToDLQ(supabase, tenant_id, event_name, { ...payload, _depth: depth }, `Engine HTTP ${engineResponse.status}: ${errText}`, agent.id, traceId);
           hasFailure = true;
@@ -274,7 +322,7 @@ serve(async (req) => {
                 // Unique violation — duplicate, skip
                 continue;
               }
-              console.error(`[AgentTrigger] Action insert error:`, insertErr);
+              log.error("action_insert_error", { agent_id: agent.id, code: (insertErr as any)?.code, message: (insertErr as any)?.message });
               continue;
             }
           }
@@ -352,7 +400,7 @@ serve(async (req) => {
 
         results[agent.id] = { decisions: decisions.length, trace_id: traceId };
       } catch (agentErr) {
-        console.error(`[AgentTrigger] Error executing agent ${agent.id}:`, agentErr);
+        log.error("agent_execution_failed", { agent_id: agent.id, error: agentErr instanceof Error ? agentErr.message : String(agentErr) });
         await supabase.rpc("agent_record_error", { _agent_id: agent.id });
         await sendToDLQ(supabase, tenant_id, event_name, { ...payload, _depth: depth }, String(agentErr), agent.id, traceId);
         hasFailure = true;
@@ -366,7 +414,7 @@ serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {
-    console.error("[AgentTrigger] Fatal error:", e);
+    log.error("fatal", { error: e instanceof Error ? e.message : String(e) });
     return new Response(
       JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

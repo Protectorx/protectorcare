@@ -31,6 +31,7 @@ export function GlobalSearch() {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
@@ -42,14 +43,26 @@ export function GlobalSearch() {
         return;
       }
       setIsLoading(true);
+      setError(null);
       try {
-        const { data } = await supabase.rpc("global_search", {
+        const { data, error: rpcError } = await supabase.rpc("global_search", {
           _tenant_id: tenant.id,
           _query: q.trim(),
           _limit: 10,
         });
-        setResults((data as SearchResult[]) || []);
-      } catch {
+        if (rpcError) {
+          // RPC error - most likely the function isn't deployed or the
+          // signature changed. Surface to the user so they don't see
+          // "No results" forever and assume search works.
+          console.error("global_search RPC failed:", rpcError);
+          setError("Search is temporarily unavailable.");
+          setResults([]);
+        } else {
+          setResults((data as SearchResult[]) || []);
+        }
+      } catch (e) {
+        console.error("global_search threw:", e);
+        setError("Search is temporarily unavailable.");
         setResults([]);
       } finally {
         setIsLoading(false);
@@ -130,6 +143,8 @@ export function GlobalSearch() {
             <div className="flex items-center justify-center py-6">
               <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
             </div>
+          ) : error ? (
+            <p className="text-sm text-destructive text-center py-6">{error}</p>
           ) : results.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">No results found</p>
           ) : (

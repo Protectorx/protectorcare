@@ -1,6 +1,7 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -90,7 +91,7 @@ async function fetchTenantContext(supabase: any, tenantId: string | null | undef
   }
 }
 
-serve(async (req) => {
+serveWithSentry("agent-engine", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -109,13 +110,24 @@ serve(async (req) => {
       });
     }
 
-    // Support both user auth (chat mode) and service role (server-side agent trigger)
-    const isServiceRole = authHeader?.includes(serviceKey);
+    // ── Auth ────────────────────────────────────────────────────────
+    // Previously this used `authHeader?.includes(serviceKey)`, which is a
+    // SUBSTRING match. A caller passing `Bearer xxx${serviceKey}yyy` was
+    // treated as service-role and then trusted body.tenant_id, giving
+    // any caller with the leaked key (or any string containing it)
+    // cross-tenant write access. Use strict equality.
+    const expectedServiceAuth = `Bearer ${serviceKey}`;
+    const isServiceRole =
+      typeof authHeader === "string" && authHeader === expectedServiceAuth;
+
     const supabase = createClient(supabaseUrl, isServiceRole ? serviceKey : supabaseKey, {
       global: { headers: { Authorization: authHeader || "" } },
     });
 
-    // For chat mode, require user auth. For orchestrate mode from agent-trigger, allow service role.
+    // For chat mode, require user auth. For orchestrate mode from
+    // agent-trigger, allow service role.
+    let callerUserId: string | null = null;
+    let callerProfileTenantId: string | null = null;
     if (!isServiceRole) {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
@@ -124,26 +136,57 @@ serve(async (req) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
+      callerUserId = user.id;
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("tenant_id")
+        .eq("id", user.id)
+        .single();
+      callerProfileTenantId = (profile?.tenant_id as string | null) ?? null;
     }
 
     const body = await req.json();
-    const { agent_type, trigger_event, event_payload, messages, mode, agent_id, agent_config, tenant_id: bodyTenantId } = body;
+    const { agent_type, trigger_event, event_payload, messages, mode, agent_id, agent_config } = body;
 
-    // Resolve tenant context
-    let tenantId: string | null = bodyTenantId ?? null;
-    if (!tenantId && !isServiceRole) {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          const { data: profile } = await supabase
-            .from("profiles")
-            .select("tenant_id")
-            .eq("id", user.id)
-            .single();
-          tenantId = profile?.tenant_id ?? null;
-        }
-      } catch { /* best-effort */ }
+    // ── Tenant resolution ──────────────────────────────────────────
+    // The previous code trusted body.tenant_id unconditionally when
+    // service-role. Now:
+    //   * Non-service-role: tenant_id ALWAYS comes from the caller's
+    //     profile. body.tenant_id is ignored.
+    //   * Service-role: resolve tenant_id from the supplied agent_id by
+    //     reading agents.tenant_id directly (service-role bypasses RLS,
+    //     but the row itself is the source of truth). Falls back to a
+    //     declared body.tenant_id ONLY if no agent_id was supplied
+    //     (e.g. chat mode invoked server-side), and even then the value
+    //     must match a real tenant row.
+    let tenantId: string | null = null;
+    if (!isServiceRole) {
+      tenantId = callerProfileTenantId;
+    } else if (agent_id) {
+      const admin = createClient(supabaseUrl, serviceKey);
+      const { data: agentRow } = await admin
+        .from("agents")
+        .select("tenant_id")
+        .eq("id", agent_id)
+        .maybeSingle();
+      tenantId = (agentRow?.tenant_id as string | null) ?? null;
+    } else if (typeof body.tenant_id === "string") {
+      const admin = createClient(supabaseUrl, serviceKey);
+      const { data: t } = await admin
+        .from("tenants")
+        .select("id")
+        .eq("id", body.tenant_id)
+        .maybeSingle();
+      tenantId = t?.id ?? null;
     }
+
+    if (!tenantId) {
+      return new Response(JSON.stringify({ error: "no_tenant" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    void callerUserId; // reserved for future audit logging
     const tenant = await fetchTenantContext(supabase, tenantId);
     const regionBlock = buildRegionBlock(tenant);
 
@@ -451,9 +494,12 @@ Respond with structured decisions using the provided tool.`;
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {
+    // Log full detail server-side; return a generic body. Previously we
+    // echoed err.message back to the client, which could leak DB column
+    // names, JWT contents, or upstream gateway internals.
     console.error("Agent engine error:", e);
     return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }),
+      JSON.stringify({ error: "internal_error" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

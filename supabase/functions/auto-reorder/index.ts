@@ -1,11 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-Deno.serve(async (req) => {
+serveWithSentry("auto-reorder", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -56,12 +57,21 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Get active reorder rules for this tenant only
+    // Get active reorder rules for THIS tenant.
+    //
+    // The previous query did `.eq("products.tenant_id", …)` which is a
+    // PostgREST filter on the EMBEDDED relation — it filters which
+    // `products` rows are returned next to each rule, NOT which
+    // `reorder_rules` rows match. A rule belonging to tenant B with a
+    // null/foreign product reference still came back here. The fix is
+    // to filter the parent `reorder_rules` table by `tenant_id` and
+    // re-check both `products.tenant_id` and `partners.tenant_id`
+    // defensively in the loop body.
     const { data: rules, error: rulesErr } = await supabase
       .from("reorder_rules")
-      .select("*, products(id, name, stock_qty, tenant_id, cost), partners(id, name)")
+      .select("*, products(id, name, stock_qty, tenant_id, cost), partners(id, name, tenant_id)")
       .eq("is_active", true)
-      .eq("products.tenant_id", profile.tenant_id);
+      .eq("tenant_id", profile.tenant_id);
 
     if (rulesErr) throw rulesErr;
 
@@ -69,7 +79,10 @@ Deno.serve(async (req) => {
 
     for (const rule of rules || []) {
       const product = rule.products;
+      const partner = rule.partners;
       if (!product || product.tenant_id !== profile.tenant_id) continue;
+      // partner is optional but, if set, must belong to the same tenant.
+      if (partner && partner.tenant_id !== profile.tenant_id) continue;
       if (product.stock_qty > rule.min_qty) continue;
 
       // Check if there's already a pending PO for this product
@@ -144,9 +157,8 @@ Deno.serve(async (req) => {
     );
   } catch (err) {
     console.error("Auto-reorder error:", err);
-    const errorMessage = err instanceof Error ? err.message : "Unknown error";
     return new Response(
-      JSON.stringify({ error: errorMessage }),
+      JSON.stringify({ error: "internal_error" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

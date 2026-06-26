@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Mobile setup: validate magic-link token + complete setup (PIN + session).
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -36,7 +37,7 @@ async function hashPin(pin: string, employeeId: string): Promise<string> {
   return `pbkdf2$200000$${Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')}`
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("worker-mobile-setup", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
 
   const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!

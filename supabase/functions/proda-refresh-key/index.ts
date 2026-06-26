@@ -21,6 +21,7 @@
 // (~6.5 days of buffer) so transient PRODA outages don't break tenants.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import {
   buildAssertion,
   exchangeForAccessToken,
@@ -74,7 +75,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("proda-refresh-key", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 

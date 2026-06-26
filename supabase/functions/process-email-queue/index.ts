@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { sendLovableEmail } from 'npm:@lovable.dev/email-js'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -78,7 +79,7 @@ async function moveToDlq(
   }
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("process-email-queue", async (req) => {
   const apiKey = Deno.env.get('LOVABLE_API_KEY')
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
   const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -99,12 +100,24 @@ Deno.serve(async (req) => {
     )
   }
 
-  // Defense in depth: verify_jwt=true already requires a valid JWT at the
-  // gateway layer. This adds an explicit role check so only service-role
-  // callers can trigger queue processing.
-  const token = authHeader.slice('Bearer '.length).trim()
-  const claims = parseJwtClaims(token)
-  if (claims?.role !== 'service_role') {
+  // Require the literal service-role key. parseJwtClaims (kept below
+  // for any other callsites that haven't migrated) only DECODES the
+  // JWT — it does not verify the signature. If `verify_jwt = true` is
+  // ever toggled off in config.toml, that decode-only check would let
+  // any caller forge `{ role: "service_role" }` and trigger the
+  // entire email queue.
+  //
+  // Compare in constant time against SUPABASE_SERVICE_ROLE_KEY. This
+  // function is invoked only by pg_cron and our own server code, so a
+  // shared-secret model is sufficient and forgery-proof.
+  const expectedAuth = `Bearer ${supabaseServiceKey}`
+  const a = authHeader
+  const b = expectedAuth
+  let diff = a.length ^ b.length
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  }
+  if (diff !== 0) {
     return new Response(
       JSON.stringify({ error: 'Forbidden' }),
       { status: 403, headers: { 'Content-Type': 'application/json' } }

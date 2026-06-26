@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { PDFDocument, StandardFonts, rgb } from 'npm:pdf-lib@1.17.1';
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -136,7 +137,7 @@ async function personalisePdf(pdfBytes: Uint8Array, p: BusinessProfile, logoByte
   return await pdf.save();
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("compliance-doc-download", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   try {
     const { documentId, email } = await req.json();

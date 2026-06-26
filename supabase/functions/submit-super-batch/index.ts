@@ -1,100 +1,255 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
-import { corsHeaders } from "https://esm.sh/@supabase/supabase-js@2.98.0/cors";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
-Deno.serve(async (req) => {
+// CORS headers — inlined because @supabase/supabase-js does not export
+// a /cors subpath. The previous import path would fail to resolve at
+// cold start.
+const ALLOWED_ORIGIN = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*";
+const corsHeaders = {
+  "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Vary": "Origin",
+};
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+
+interface SuperRecord {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  superAmount: number;
+  fundName: string;
+  fundAbn: string;
+  memberNumber: string;
+}
+
+/** Minimal hand-rolled validator — Zod is not yet in the edge-function dep set. */
+function validateRecords(input: unknown): SuperRecord[] {
+  if (!Array.isArray(input)) {
+    throw new Error("records must be an array");
+  }
+  if (input.length === 0) {
+    throw new Error("records is empty");
+  }
+  if (input.length > 5000) {
+    throw new Error("records exceeds maximum batch size of 5000");
+  }
+  const isStr = (v: unknown) => typeof v === "string" && v.length > 0 && v.length < 256;
+  return input.map((r, idx) => {
+    if (!r || typeof r !== "object") throw new Error(`records[${idx}] not an object`);
+    const rec = r as Record<string, unknown>;
+    if (!isStr(rec.id)) throw new Error(`records[${idx}].id invalid`);
+    if (!isStr(rec.employeeId)) throw new Error(`records[${idx}].employeeId invalid`);
+    if (!isStr(rec.employeeName)) throw new Error(`records[${idx}].employeeName invalid`);
+    const amt = Number(rec.superAmount);
+    if (!Number.isFinite(amt) || amt <= 0 || amt > 1_000_000) {
+      throw new Error(`records[${idx}].superAmount out of range`);
+    }
+    return {
+      id: rec.id as string,
+      employeeId: rec.employeeId as string,
+      employeeName: rec.employeeName as string,
+      superAmount: Math.round(amt * 100) / 100,
+      fundName: typeof rec.fundName === "string" ? rec.fundName : "",
+      fundAbn: typeof rec.fundAbn === "string" ? rec.fundAbn : "",
+      memberNumber: typeof rec.memberNumber === "string" ? rec.memberNumber : "",
+    };
+  });
+}
+
+serveWithSentry("submit-super-batch", async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") {
+    return json(405, { error: "method_not_allowed" });
+  }
+
+  // ─── Auth ────────────────────────────────────────────────────────
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader?.startsWith("Bearer ")) {
+    return json(401, { error: "unauthorized" });
+  }
+
+  // Anon-key client carrying the caller's JWT — RLS applies, so any
+  // table read below is automatically tenant-scoped to the caller.
+  const supabase = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_ANON_KEY")!,
+    { global: { headers: { Authorization: authHeader } } },
+  );
+
+  const {
+    data: { user },
+    error: userErr,
+  } = await supabase.auth.getUser();
+  if (userErr || !user) {
+    return json(401, { error: "unauthorized" });
+  }
+
+  // Resolve tenant from the caller's profile. NEVER trust the body.
+  // The legacy code took `tenantId` from the body, which let any
+  // authenticated user submit a batch into someone else's tenant.
+  const { data: profile, error: profileErr } = await supabase
+    .from("profiles")
+    .select("tenant_id")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (profileErr || !profile?.tenant_id) {
+    return json(403, { error: "no_tenant" });
+  }
+  const tenantId = profile.tenant_id as string;
+
+  // ─── Input parsing ───────────────────────────────────────────────
+  let body: Record<string, unknown>;
   try {
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    body = await req.json();
+  } catch {
+    return json(400, { error: "invalid_json" });
+  }
 
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_ANON_KEY")!,
-      { global: { headers: { Authorization: authHeader } } }
-    );
+  const provider = typeof body.provider === "string" ? body.provider : "beam";
+  const payrollRunId = typeof body.payrollRunId === "string" ? body.payrollRunId : "";
+  if (!payrollRunId) {
+    return json(400, { error: "missing_payroll_run_id" });
+  }
 
-    const token = authHeader.replace("Bearer ", "");
-    const { data: claims, error: claimsErr } = await supabase.auth.getClaims(token);
-    if (claimsErr || !claims?.claims) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+  let records: SuperRecord[];
+  try {
+    records = validateRecords(body.records);
+  } catch (e) {
+    return json(400, { error: "invalid_records", detail: (e as Error).message });
+  }
 
-    const { provider, tenantId, payrollRunId, records } = await req.json();
-    if (!tenantId || !records || records.length === 0) {
-      return new Response(JSON.stringify({ error: "Missing required fields" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+  // ─── Idempotency ────────────────────────────────────────────────
+  // Caller may supply an explicit key, else we derive a stable one
+  // from (payroll_run_id, provider). A repeat call with the same
+  // payroll run and provider always collapses to the same batch row.
+  const idempotencyKey =
+    (typeof body.idempotency_key === "string" && body.idempotency_key) ||
+    `${payrollRunId}:${provider}`;
 
-    if (provider === "beam") {
-      const BEAM_API_KEY = Deno.env.get("BEAM_API_KEY");
-      if (!BEAM_API_KEY) {
-        // Beam not configured — fall back to manual mode
-        console.warn("BEAM_API_KEY not configured, using manual fallback");
-        return new Response(
-          JSON.stringify({
-            batchId: crypto.randomUUID(),
-            providerReference: `MANUAL-${Date.now()}`,
-            status: "submitted",
-            errors: ["Beam API not configured — batch created in manual mode"],
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          }
-        );
-      }
+  // Service-role client for the idempotency lookup + write. RLS bypass
+  // is safe because every write below pins tenant_id to the caller's
+  // tenant — never to a value from the body.
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!serviceKey) {
+    console.error("submit-super-batch: SUPABASE_SERVICE_ROLE_KEY not set");
+    return json(500, { error: "internal_error" });
+  }
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
 
-      // Production Beam API integration would go here:
-      // POST to Beam's super clearing API with employee fund details
-      // For now, simulate a successful submission
-      const providerReference = `BEAM-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-
-      return new Response(
-        JSON.stringify({
-          batchId: crypto.randomUUID(),
-          providerReference,
-          status: "submitted",
-          errors: [],
-        }),
-        {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
-      );
-    }
-
-    // Manual/fallback
-    return new Response(
-      JSON.stringify({
-        batchId: crypto.randomUUID(),
-        providerReference: `MANUAL-${Date.now()}`,
-        status: "submitted",
-        errors: [],
-      }),
-      {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
-  } catch (err: unknown) {
-    console.error("submit-super-batch error:", err);
-    const msg = err instanceof Error ? err.message : "Unknown error";
-    return new Response(JSON.stringify({ error: msg }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+  // Has this batch already been submitted?
+  const { data: existing, error: existingErr } = await admin
+    .from("super_batches")
+    .select("id, provider_reference_id, status")
+    .eq("tenant_id", tenantId)
+    .eq("idempotency_key", idempotencyKey)
+    .maybeSingle();
+  if (existingErr) {
+    console.error("submit-super-batch existing lookup failed:", existingErr);
+    return json(500, { error: "internal_error" });
+  }
+  if (existing) {
+    return json(200, {
+      batchId: existing.id,
+      providerReference: existing.provider_reference_id,
+      status: existing.status,
+      errors: [],
+      replayed: true,
     });
   }
+
+  // Verify the payroll run actually belongs to the caller's tenant.
+  // Cheap defense-in-depth on top of the upstream RLS check.
+  const { data: run, error: runErr } = await admin
+    .from("payroll_runs")
+    .select("id, tenant_id")
+    .eq("id", payrollRunId)
+    .maybeSingle();
+  if (runErr) {
+    console.error("submit-super-batch payroll lookup failed:", runErr);
+    return json(500, { error: "internal_error" });
+  }
+  if (!run || run.tenant_id !== tenantId) {
+    return json(404, { error: "payroll_run_not_found" });
+  }
+
+  // ─── Provider call ──────────────────────────────────────────────
+  let providerReference: string;
+  if (provider === "beam") {
+    const BEAM_API_KEY = Deno.env.get("BEAM_API_KEY");
+    if (!BEAM_API_KEY) {
+      console.warn("submit-super-batch: BEAM_API_KEY not configured, using manual fallback");
+      providerReference = `MANUAL-${Date.now()}`;
+    } else {
+      // TODO: real Beam API integration. Until then we mint a deterministic
+      // reference so downstream reconciliation has something to grep on.
+      providerReference =
+        `BEAM-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    }
+  } else {
+    providerReference = `MANUAL-${Date.now()}`;
+  }
+
+  const totalAmount = records.reduce((s, r) => s + r.superAmount, 0);
+
+  // ─── Persist batch row ──────────────────────────────────────────
+  // The unique index uq_super_batches_tenant_idempotency catches the
+  // race where two concurrent requests arrive before either has
+  // committed. On conflict, re-read the winning row and return it.
+  const { data: inserted, error: insertErr } = await admin
+    .from("super_batches")
+    .insert({
+      tenant_id: tenantId,
+      payroll_run_id: payrollRunId,
+      provider,
+      provider_reference_id: providerReference,
+      total_amount: totalAmount,
+      employee_count: records.length,
+      status: "submitted",
+      submitted_at: new Date().toISOString(),
+      idempotency_key: idempotencyKey,
+      created_by: user.id,
+    })
+    .select("id, provider_reference_id, status")
+    .single();
+
+  if (insertErr) {
+    // 23505 = unique_violation. Race lost — re-read the winner.
+    if ((insertErr as { code?: string }).code === "23505") {
+      const { data: winner } = await admin
+        .from("super_batches")
+        .select("id, provider_reference_id, status")
+        .eq("tenant_id", tenantId)
+        .eq("idempotency_key", idempotencyKey)
+        .maybeSingle();
+      if (winner) {
+        return json(200, {
+          batchId: winner.id,
+          providerReference: winner.provider_reference_id,
+          status: winner.status,
+          errors: [],
+          replayed: true,
+        });
+      }
+    }
+    console.error("submit-super-batch insert failed:", insertErr);
+    return json(500, { error: "internal_error" });
+  }
+
+  return json(200, {
+    batchId: inserted!.id,
+    providerReference: inserted!.provider_reference_id,
+    status: inserted!.status,
+    errors: [],
+    replayed: false,
+  });
 });

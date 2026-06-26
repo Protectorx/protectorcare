@@ -1,3 +1,4 @@
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Verify a worker's PIN (re-auth flow). Accepts { employee_id | email, pin }.
 // On success, issues a fresh 30-day session token and returns it.
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -35,7 +36,7 @@ async function hashPin(pin: string, employeeId: string): Promise<string> {
   return `pbkdf2$200000$${Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')}`
 }
 
-Deno.serve(async (req) => {
+serveWithSentry("worker-mobile-pin-verify", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 

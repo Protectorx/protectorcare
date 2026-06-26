@@ -1,6 +1,8 @@
 // @ts-nocheck
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
@@ -30,7 +32,7 @@ const PLAN_DEFAULTS: Record<string, { modules: string[]; maxModules: number }> =
   },
 };
 
-Deno.serve(async (req: Request) => {
+serveWithSentry("atomic-onboard", async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -129,7 +131,8 @@ Deno.serve(async (req: Request) => {
       .single();
 
     if (tenantErr) {
-      return new Response(JSON.stringify({ error: "Failed to create tenant", detail: tenantErr.message }), {
+      console.error("[atomic-onboard] tenant insert failed:", tenantErr);
+      return new Response(JSON.stringify({ error: "Failed to create tenant" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -153,7 +156,8 @@ Deno.serve(async (req: Request) => {
         supabase.from("tenants").delete().eq("id", tenant.id),
       ]);
 
-      return new Response(JSON.stringify({ error: "Onboarding failed", details: errors.map(e => e?.message) }), {
+      console.error("[atomic-onboard] post-tenant inserts failed:", errors.map((e) => e?.message));
+      return new Response(JSON.stringify({ error: "Onboarding failed" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -200,7 +204,8 @@ Deno.serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (err) {
-    return new Response(JSON.stringify({ error: err.message }), {
+    console.error("[atomic-onboard] fatal:", err);
+    return new Response(JSON.stringify({ error: "internal_error" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

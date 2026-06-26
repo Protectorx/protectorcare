@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -16,10 +17,25 @@ const SEED_TABLES = [
   "knowledge_articles",
 ];
 
-Deno.serve(async (req: Request) => {
+serveWithSentry("seed-demo-data", async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
+    // ── Production gate ──────────────────────────────────────────────
+    // This function inserts (and, on action="clear", deletes) bulk rows
+    // marked is_demo_data=true across 20+ tables under service-role.
+    // It must not be reachable in a live production tenant.
+    //
+    // Two ways to enable:
+    //   * ENVIRONMENT != "production"  (dev/staging/preview)
+    //   * ALLOW_DEMO_SEED == "true"    (explicit override for a
+    //     controlled production demo tenant, set per-deploy)
+    const environment = Deno.env.get("ENVIRONMENT") ?? Deno.env.get("DENO_DEPLOYMENT_ENV") ?? "production";
+    const allowOverride = Deno.env.get("ALLOW_DEMO_SEED") === "true";
+    if (environment === "production" && !allowOverride) {
+      return json({ error: "not_found" }, 404);
+    }
+
     const authHeader = req.headers.get("Authorization");
     if (!authHeader?.startsWith("Bearer ")) {
       return json({ error: "Unauthorized" }, 401);
@@ -45,6 +61,17 @@ Deno.serve(async (req: Request) => {
     const tenantId = profile?.tenant_id;
     if (!tenantId) return json({ error: "No tenant" }, 400);
 
+    // Even in non-production, demo data load/clear is destructive enough
+    // to gate on a company_admin role. Returns 403 if the caller is a
+    // regular team member.
+    const { data: roleRow } = await supabase
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", userId)
+      .in("role", ["company_admin", "platform_admin"])
+      .maybeSingle();
+    if (!roleRow) return json({ error: "forbidden" }, 403);
+
     const { action = "load" } = await req.json().catch(() => ({}));
 
     if (action === "clear") {
@@ -63,7 +90,8 @@ Deno.serve(async (req: Request) => {
     await seedDemoData(supabase, tenantId, userId);
     return json({ success: true, demo_seeded: true });
   } catch (err) {
-    return json({ error: err.message }, 500);
+    console.error("[seed-demo-data] fatal:", err);
+    return json({ error: "internal_error" }, 500);
   }
 });
 
