@@ -7,8 +7,6 @@ import { VitePWA } from "vite-plugin-pwa";
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  // Bake a sane fallback for VITE_APP_URL so a missing hosting env var can
-  // never blank the production page. Real value still wins when set.
   const vercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
   const appUrlFallback =
     env.VITE_APP_URL ||
@@ -26,34 +24,13 @@ export default defineConfig(({ mode }) => {
     build: {
       target: "es2022",
       chunkSizeWarningLimit: 700,
-      rollupOptions: {
-        output: {
-          // Split heavy vendor libraries out of the entry chunk so first paint
-          // stays small and route-specific deps lazy-load with their features.
-          manualChunks(id) {
-            if (!id.includes("node_modules")) return undefined;
-            if (/[\\/]recharts[\\/]/.test(id)) return "vendor-charts";
-            if (/[\\/]xlsx[\\/]/.test(id)) return "vendor-xlsx";
-            if (/[\\/]pdfjs-dist[\\/]/.test(id)) return "vendor-pdf";
-            if (/[\\/]mammoth[\\/]/.test(id)) return "vendor-docx";
-            if (/[\\/]@supabase[\\/]/.test(id)) return "vendor-supabase";
-            if (/[\\/]@sentry[\\/]/.test(id)) return "vendor-sentry";
-            if (/[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) return "vendor-react";
-            if (/[\\/]@radix-ui[\\/]/.test(id)) return "vendor-radix";
-            if (/[\\/]lucide-react[\\/]/.test(id)) return "vendor-icons";
-            if (/[\\/]@tanstack[\\/]/.test(id)) return "vendor-query";
-            if (/[\\/]date-fns[\\/]/.test(id)) return "vendor-datefns";
-            if (/[\\/]tone[\\/]/.test(id)) return "vendor-audio";
-            if (/[\\/]@dnd-kit[\\/]/.test(id)) return "vendor-dnd";
-            if (/[\\/](react-markdown|remark|rehype|micromark|mdast|unist|hast|unified|vfile)[\\/]/.test(id)) return "vendor-markdown";
-            if (/[\\/]embla-carousel[\\/]/.test(id)) return "vendor-carousel";
-            if (/[\\/]dexie[\\/]/.test(id)) return "vendor-offline";
-            if (/[\\/]papaparse[\\/]/.test(id)) return "vendor-csv";
-            if (/[\\/](@hookform|react-hook-form)[\\/]/.test(id)) return "vendor-forms";
-            return "vendor-misc";
-          },
-        },
-      },
+      // NOTE: manualChunks intentionally removed. Aggressive vendor splitting
+      // created cross-chunk evaluation races where libraries reading React
+      // internals at module top level (forwardRef, createContext) crashed when
+      // their chunk evaluated before vendor-react. Affected libs included
+      // Radix UI, the markdown processor pipeline, and the catch-all
+      // vendor-misc chunk. Ship one vendor bundle for now (larger first paint,
+      // but reliable). Revisit chunk splitting with proper dependency analysis.
     },
     esbuild: {
       target: "es2022",
@@ -64,7 +41,6 @@ export default defineConfig(({ mode }) => {
       },
     },
     define: {
-      // Ensures import.meta.env.VITE_APP_URL is always defined at build time.
       "import.meta.env.VITE_APP_URL": JSON.stringify(appUrlFallback),
     },
     plugins: [
