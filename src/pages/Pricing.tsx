@@ -25,10 +25,10 @@ import { formatAud, type BillingCycle, type PlanCode } from "@/lib/plan-schemas"
 import { PricingComparisonMatrix } from "@/components/pricing/PricingComparisonMatrix";
 
 const PLAN_TAGLINES: Record<PlanCode, string> = {
-  starter: "For small providers getting started",
-  professional: "For mid-size providers — best value for 50–100 active clients",
-  multi_segment: "For providers running 2 or 3 care segments",
-  enterprise: "For multi-site or 100+ active per segment",
+  starter: "For solo and small providers getting started",
+  professional: "For established providers scaling past 30 active clients",
+  multi_segment: "For diversified providers running 2 or 3 care segments",
+  enterprise: "For multi-site providers or 150+ active per segment",
 };
 
 const ACTIVE_TOOLTIP =
@@ -41,7 +41,7 @@ const FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: "What if I exceed the active client limit?",
-    a: "We don't lock you out. You'll get an in-app prompt to upgrade tier when you cross your limit. There's also a $5/month per additional 10 clients overage option for short-term flex.",
+    a: "We don't lock you out. You'll get an in-app prompt to upgrade when you cross your limit. We also offer flex overage at $3.50 per additional active client per month, billed in arrears, so you can keep operating while you decide whether to upgrade tiers.",
   },
   {
     q: "Are PRODA and CCS submissions really included with no per-claim fee?",
@@ -52,8 +52,12 @@ const FAQS: Array<{ q: string; a: string }> = [
     a: "Yes. Go to Settings → Care Services and toggle any capability. Disabling preserves your data — you can re-enable any time and pick up where you left off.",
   },
   {
+    q: "Why is ProtectorCare priced higher than per-user tools like ShiftCare?",
+    a: "Per-user tools punish you for hiring. We charge per active participant or child instead, so staff growth is free. For a provider with 15 carers and 50 participants, ShiftCare's $9/user/mo seat model costs $135/mo for staff alone — before claiming, family portal, or compliance modules sold separately. ProtectorCare Growth at $549/mo includes everything for up to 120 active participants. Most providers find the per-active model cheaper at scale and far simpler to forecast.",
+  },
+  {
     q: "Is there a setup fee or contract minimum?",
-    a: "No setup fee. No contract minimum on monthly billing — cancel any time. Annual saves 17% but commits to 12 months.",
+    a: "No setup fee. No contract minimum on monthly billing — cancel any time. Annual saves 15% but commits to 12 months. Migration assistance is included on annual plans and on Enterprise; it's a $499 add-on on monthly Starter, Growth, and Multi-Segment.",
   },
   {
     q: "Do you offer discounts for charities or NFPs?",
@@ -61,7 +65,7 @@ const FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: "What does 'free during beta' mean?",
-    a: "All plans are free to use during our beta period. Founding customers who sign up now lock in their tier pricing for 12 months after we launch GA in Q2 2027. No credit card required to start.",
+    a: "All plans are free to use during our beta period through Q2 2027. Founding customers who sign up during beta lock in their tier pricing for 12 months after we launch GA. No credit card required to start.",
   },
 ];
 
@@ -70,7 +74,7 @@ export default function Pricing() {
   const navigate = useNavigate();
   const { data: plans = [], isLoading } = useSubscriptionPlans();
 
-  // Map by code for stable rendering order Starter → Pro → Multi → Enterprise.
+  // Map by code for stable rendering order Starter -> Growth -> Multi -> Enterprise.
   const ordered = useMemo(() => {
     const order: PlanCode[] = ["starter", "professional", "multi_segment", "enterprise"];
     return order
@@ -104,7 +108,7 @@ export default function Pricing() {
         <meta property="og:title" content="Pricing — ProtectorCare" />
         <meta
           property="og:description"
-          content="NDIS, Aged Care and Childcare operations software. Capability-bundle pricing from $149/month."
+          content="NDIS, Aged Care and Childcare operations software. Capability-bundle pricing from $199/month. Pay per active participant, not per staff seat."
         />
         <link rel="canonical" href="https://protectorcare.com.au/pricing" />
       </Helmet>
@@ -155,14 +159,14 @@ export default function Pricing() {
         <div className="mx-auto max-w-3xl text-center">
           <Badge variant="outline" className="mb-4">Pricing</Badge>
           <h1 className="text-4xl sm:text-5xl font-bold text-foreground tracking-tight">
-            Simple, transparent pricing.
+            Pay for participants, not seats.
           </h1>
           <p className="mt-5 text-lg text-muted-foreground">
-            Pay for active participants and children, not staff seats. Switch on
-            segments as you grow.
+            Unlimited staff. No per-claim fees. Switch on care segments as you grow.
+            Built for Australian NDIS, Aged Care and Childcare providers.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Free during beta</span>
+            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Free during beta — pricing locks in at GA Q2 2027</span>
             <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> No credit card</span>
             <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Cancel any time</span>
           </div>
@@ -194,7 +198,7 @@ export default function Pricing() {
               aria-pressed={cycle === "annual"}
             >
               Annual
-              <Badge variant="secondary" className="text-[10px] px-1.5">Save 17%</Badge>
+              <Badge variant="secondary" className="text-[10px] px-1.5">Save 15%</Badge>
             </button>
           </div>
         </div>
@@ -241,7 +245,19 @@ export default function Pricing() {
 
                         <div className="mt-6 min-h-[5rem]">
                           {isEnterprise ? (
-                            <p className="text-4xl font-bold text-foreground">Custom</p>
+                            <>
+                              <div className="flex items-baseline gap-1">
+                                <span className="text-sm text-muted-foreground">From</span>
+                                <span
+                                  className="text-4xl font-bold text-foreground"
+                                  data-testid={`plan-price-${plan.code}`}
+                                >
+                                  {formatAud(monthlyDisplayCents ?? 199900)}
+                                </span>
+                                <span className="text-sm text-muted-foreground">/month</span>
+                              </div>
+                              <p className="mt-1 text-xs text-muted-foreground">Custom annual contract</p>
+                            </>
                           ) : (
                             <>
                               <div className="flex items-baseline gap-1">
@@ -308,6 +324,11 @@ export default function Pricing() {
               </TooltipProvider>
             </div>
           )}
+
+          {/* OVERAGE NOTE — below the cards, above the matrix */}
+          <p className="mt-6 text-center text-xs text-muted-foreground max-w-2xl mx-auto">
+            Need more active clients than your plan allows? Flex overage is $3.50 per additional active per month, billed in arrears. No hard cap, no surprises — upgrade when it makes sense.
+          </p>
         </div>
       </section>
 
@@ -342,7 +363,7 @@ export default function Pricing() {
         <div className="mx-auto max-w-3xl text-center">
           <h2 className="text-3xl sm:text-4xl font-bold text-foreground">Free during beta. Lock in founding pricing.</h2>
           <p className="mt-3 text-muted-foreground">
-            Founding customers lock in their tier pricing for 12 months after we launch GA in Q2 2027. No credit card. Migration support included on annual plans.
+            Founding customers lock in their tier pricing for 12 months after we launch GA in Q2 2027. No credit card. Migration assistance included on annual and Enterprise.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button asChild size="lg" className="rounded-full">
