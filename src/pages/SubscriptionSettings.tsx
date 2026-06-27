@@ -14,6 +14,16 @@ import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
 import { formatAud, type PlanCode } from "@/lib/plan-schemas";
 import { dbUntyped } from "@/integrations/supabase/db";
 
+// Billing tiers (subscriptions.plan_code) map onto the three module tiers that
+// tenants.plan / module-tiers.ts understand. multi_segment shares Professional's
+// module set — its extra value is more care segments (capabilities), not modules.
+const PLAN_CODE_TO_TENANT_PLAN: Record<PlanCode, "free" | "professional" | "enterprise"> = {
+  starter: "free",
+  professional: "professional",
+  multi_segment: "professional",
+  enterprise: "enterprise",
+};
+
 // Billing during beta: plan changes here are recorded in the database but no
 // payment is processed automatically. We invoice beta customers monthly via
 // email. Stripe automation, trial-expiry enforcement, and per-active-client
@@ -55,14 +65,26 @@ export default function SubscriptionSettings() {
   const changePlan = useMutation({
     mutationFn: async (code: PlanCode) => {
       if (!sub?.id) throw new Error("No subscription record found");
-      const { error } = await dbUntyped
+      if (!tenantId) throw new Error("No tenant in context");
+      // 1. Record the billing tier on the subscription.
+      const { error: subErr } = await dbUntyped
         .from("subscriptions")
         .update({ plan_code: code, updated_at: new Date().toISOString() })
         .eq("id", sub.id);
-      if (error) throw error;
+      if (subErr) throw subErr;
+      // 2. Apply it to the tenant. tenants.plan is what module gating reads, and
+      //    the DB trigger on plan-change re-allocates tenant_modules + max_modules
+      //    for the new tier. Without this, an "upgrade" never unlocked any modules.
+      const { error: tenantErr } = await dbUntyped
+        .from("tenants")
+        .update({ plan: PLAN_CODE_TO_TENANT_PLAN[code] ?? "free", updated_at: new Date().toISOString() })
+        .eq("id", tenantId);
+      if (tenantErr) throw tenantErr;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["subscription"] });
+      qc.invalidateQueries({ queryKey: ["tenant"] });
+      qc.invalidateQueries({ queryKey: ["tenant_modules"] });
       toast.success("Plan updated");
     },
     onError: (e: Error) => toast.error(e.message),
