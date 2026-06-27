@@ -56,9 +56,11 @@ export function usePrintDocument() {
 
         // Branch on response shape.
         if (typeof data.url === "string" && data.url) {
-          // Stored PDF: open the signed URL in a new tab. The browser's
-          // PDF viewer presents a Print button in its toolbar.
-          const w = window.open(data.url, "_blank", "noopener,noreferrer");
+          // Stored PDF: open the signed URL in a new tab. The browser's PDF
+          // viewer presents a Print button in its toolbar. NOTE: no
+          // "noopener" — passing it makes window.open() return null, which we
+          // would misread as a blocked pop-up.
+          const w = window.open(data.url, "_blank");
           if (!w) {
             toast.error("Pop-up blocked — allow pop-ups for this site to view & print.");
           }
@@ -66,21 +68,23 @@ export function usePrintDocument() {
         }
 
         if (typeof data.html === "string" && data.html) {
-          // HTML render: open via Blob URL (sandboxed origin) and fire print.
-          const blob = new Blob([data.html], { type: "text/html" });
-          const url = URL.createObjectURL(blob);
-          const w = window.open(url, "_blank", "noopener,noreferrer");
+          // HTML render: open a blank tab, write the document in, and fire
+          // print once it has laid out. Matches the working pattern already
+          // used in Payroll.tsx and the childcare portal. We avoid "noopener"
+          // (it nulls the handle so print() can't fire) and a Blob URL (so
+          // there is nothing to revoke out from under the tab before it paints).
+          const w = window.open("", "_blank");
           if (!w) {
             toast.error("Pop-up blocked — allow pop-ups for this site to print.");
-            URL.revokeObjectURL(url);
             return;
           }
-          w.addEventListener("load", () => {
-            setTimeout(() => {
-              try { w.print(); } catch { /* user may close before load */ }
-              setTimeout(() => URL.revokeObjectURL(url), 60_000);
-            }, 200);
-          });
+          w.document.open();
+          w.document.write(data.html);
+          w.document.close();
+          w.focus();
+          setTimeout(() => {
+            try { w.print(); } catch { /* user may have closed the tab */ }
+          }, 250);
           return;
         }
 

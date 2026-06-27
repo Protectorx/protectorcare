@@ -621,7 +621,9 @@ function ReportBlock({ title, items }: { title: string; items: any[] }) {
 /* ─── Print-friendly PDF helpers (browser Save-as-PDF). ─────────────────── */
 
 function openPrintWindow(html: string) {
-  const w = window.open("", "_blank", "noopener,noreferrer,width=900,height=1000");
+  // No "noopener" — it makes window.open() return null, which we would misread
+  // as a blocked pop-up (and w.document.write below would throw on null).
+  const w = window.open("", "_blank", "width=900,height=1000");
   if (!w) { toast.error("Pop-ups blocked. Allow pop-ups to print."); return; }
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Statement</title>
     <style>
