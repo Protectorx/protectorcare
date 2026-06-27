@@ -48,10 +48,12 @@ WITH plan_modules(plan, module_id) AS (
     ('enterprise','approvals'),('enterprise','marketing-automation'),('enterprise','sms-marketing'),('enterprise','social-marketing'),
     ('enterprise','enterprise'),('enterprise','data-migration')
 )
+-- tenants.plan is the subscription_plan enum, so cast to text to compare with
+-- the text plan keys above.
 INSERT INTO public.tenant_modules (tenant_id, module_id, is_enabled)
 SELECT t.id, pm.module_id, true
 FROM public.tenants t
-JOIN plan_modules pm ON pm.plan = t.plan
+JOIN plan_modules pm ON pm.plan = t.plan::text
 ON CONFLICT (tenant_id, module_id) DO NOTHING;
 
 -- Correct the module cap for paid tiers. The 20260604120000 migration set the
@@ -59,8 +61,8 @@ ON CONFLICT (tenant_id, module_id) DO NOTHING;
 -- tenants provisioned before the fix may still be capped (e.g. at 3 or 4).
 UPDATE public.tenants
   SET max_modules = -1
-  WHERE plan IN ('professional', 'enterprise') AND max_modules <> -1;
+  WHERE plan::text IN ('professional', 'enterprise') AND max_modules <> -1;
 
 UPDATE public.tenants
   SET max_modules = 4
-  WHERE plan = 'free' AND max_modules IS DISTINCT FROM 4;
+  WHERE plan::text = 'free' AND max_modules IS DISTINCT FROM 4;

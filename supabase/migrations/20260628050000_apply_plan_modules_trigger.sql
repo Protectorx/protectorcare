@@ -64,8 +64,9 @@ $$;
 CREATE OR REPLACE FUNCTION public.tenant_plan_set_cap()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  -- tenants.plan is the subscription_plan enum; cast to the text-param helper.
   IF NEW.plan IS DISTINCT FROM OLD.plan THEN
-    NEW.max_modules := public.plan_max_modules(NEW.plan);
+    NEW.max_modules := public.plan_max_modules(NEW.plan::text);
   END IF;
   RETURN NEW;
 END;
@@ -92,7 +93,7 @@ BEGIN
   IF NEW.plan IS DISTINCT FROM OLD.plan THEN
     INSERT INTO public.tenant_modules (tenant_id, module_id, is_enabled)
     SELECT NEW.id, m, true
-    FROM (SELECT DISTINCT unnest(public.plan_default_modules(NEW.plan)) AS m) d
+    FROM (SELECT DISTINCT unnest(public.plan_default_modules(NEW.plan::text)) AS m) d
     ON CONFLICT (tenant_id, module_id) DO UPDATE SET is_enabled = true;
   END IF;
   RETURN NULL;
