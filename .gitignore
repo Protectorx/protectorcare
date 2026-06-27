@@ -31,3 +31,7 @@ dist-ssr
 supabase/.temp/
 
 .env.*.bak
+
+supabase/Supabase keys.docx
+
+gstack/
