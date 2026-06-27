@@ -30,6 +30,8 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { useNavigate } from "react-router-dom";
+import { CAPABILITY_LIMITS, type PlanCode } from "@/lib/plan-schemas";
 
 type Capability = "care.ndis" | "care.aged_care" | "care.childcare";
 
@@ -71,7 +73,28 @@ const CAPABILITY_META: CapabilityMeta[] = [
 export default function CareServices() {
   const { tenant, user, hasRole } = useAuth();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [pending, setPending] = useState<{ row: CapabilityMeta; nextEnabled: boolean } | null>(null);
+
+  // Per-plan care-segment limit comes from the billing tier (plan_code), NOT
+  // tenants.plan — the latter collapses multi_segment into professional. No
+  // subscription row yet => treat as the free/starter baseline (1 segment).
+  const { data: planCode } = useQuery({
+    queryKey: ["subscription_plan_code", tenant?.id],
+    queryFn: async () => {
+      if (!tenant?.id) return null;
+      const { data } = await dbUntyped
+        .from("subscriptions")
+        .select("plan_code")
+        .eq("tenant_id", tenant.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      return ((data?.plan_code as PlanCode | null) ?? null);
+    },
+    enabled: !!tenant?.id,
+  });
+  const maxCaps = CAPABILITY_LIMITS[(planCode ?? "starter") as PlanCode] ?? null;
 
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
 
@@ -163,6 +186,14 @@ export default function CareServices() {
     // Block disabling the last remaining capability
     if (!nextEnabled && enabledCount <= 1) {
       toast.error("At least one care segment must remain active.");
+      return;
+    }
+    // Enforce the plan's care-segment limit when enabling another segment.
+    if (nextEnabled && maxCaps != null && enabledCount >= maxCaps) {
+      toast.error(
+        `Your plan includes ${maxCaps} care segment${maxCaps === 1 ? "" : "s"}. Upgrade to run more.`,
+        { action: { label: "Upgrade", onClick: () => navigate("/settings/subscription") } },
+      );
       return;
     }
     setPending({ row, nextEnabled });

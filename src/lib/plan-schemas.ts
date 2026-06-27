@@ -8,6 +8,17 @@ export const planCodeSchema = z.enum([
 ]);
 export type PlanCode = z.infer<typeof planCodeSchema>;
 
+/**
+ * Care-segment (capability) cap per billing tier. `null` = unlimited.
+ * Mirrors subscription_plans.max_capabilities — keep in sync.
+ */
+export const CAPABILITY_LIMITS: Record<PlanCode, number | null> = {
+  starter: 1,
+  professional: 1,
+  multi_segment: 3,
+  enterprise: null,
+};
+
 export const billingCycleSchema = z.enum(["monthly", "annual"]);
 export type BillingCycle = z.infer<typeof billingCycleSchema>;
 

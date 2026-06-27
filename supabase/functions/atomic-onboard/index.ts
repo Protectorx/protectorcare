@@ -120,6 +120,15 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     const validPlan = PLAN_DEFAULTS[plan] ? plan : "free";
     const planConfig = PLAN_DEFAULTS[validPlan];
 
+    // Cap enabled care segments to the plan's capability limit so a new
+    // workspace is never born over-provisioned (free/professional = 1 segment,
+    // enterprise = unlimited). Mirrors subscription_plans.max_capabilities and
+    // CAPABILITY_LIMITS in src/lib/plan-schemas.ts. Excess selections are kept
+    // as disabled rows the admin can enable after upgrading.
+    const CAP_LIMIT: Record<string, number> = { free: 1, professional: 1 };
+    const capLimit = CAP_LIMIT[validPlan]; // undefined => unlimited (enterprise)
+    const enabledCaps = capLimit ? selectedCaps.slice(0, capLimit) : selectedCaps;
+
     // Check if user already has a tenant
     const { data: existingProfile } = await supabase
       .from("profiles")
@@ -186,9 +195,9 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     const capRows = ALL_CAPS.map((cap) => ({
       tenant_id: tenant.id,
       capability: cap,
-      enabled: selectedCaps.includes(cap),
-      enabled_at: selectedCaps.includes(cap) ? new Date().toISOString() : null,
-      enabled_by: selectedCaps.includes(cap) ? userId : null,
+      enabled: enabledCaps.includes(cap),
+      enabled_at: enabledCaps.includes(cap) ? new Date().toISOString() : null,
+      enabled_by: enabledCaps.includes(cap) ? userId : null,
     }));
     const { error: capsError } = await supabase
       .from("tenant_capabilities")
@@ -216,7 +225,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       slug,
       plan: validPlan,
       modules_enabled: [...new Set(planConfig.modules)].length,
-      capabilities_enabled: selectedCaps,
+      capabilities_enabled: enabledCaps,
       demo_seeded,
       seed_error,
     }), {

@@ -50,7 +50,10 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
     () => user?.user_metadata?.full_name || ""
   );
   const [loading, setLoading] = useState(false);
-  const [selectedCaps, setSelectedCaps] = useState<Capability[]>(["care.ndis", "care.aged_care"]);
+  // Signup creates a free workspace, which includes ONE care segment. Default
+  // to a single selection; more segments unlock after upgrading, in
+  // Settings -> Care Services.
+  const [selectedCaps, setSelectedCaps] = useState<Capability[]>(["care.ndis"]);
 
   const steps = [
     { title: isDemo ? "Welcome to your ProtectorCare demo" : "Welcome to ProtectorCare",
@@ -59,13 +62,13 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
         : "Let's set up your workspace in a few steps." },
     { title: "Your Company", description: "What's your company or organization name?" },
     { title: "Your Name", description: "How should we address you?" },
-    { title: "Which services do you provide?", description: "Pick one or more. You can change this later in Settings → Care Services." },
+    { title: "Which service do you provide?", description: "Pick your primary care segment. Your free workspace includes one — add more after upgrading, in Settings → Care Services." },
   ];
 
   const toggleCap = (cap: Capability) => {
-    setSelectedCaps((prev) =>
-      prev.includes(cap) ? prev.filter((c) => c !== cap) : [...prev, cap]
-    );
+    // Free signup = a single care segment, so this is single-select. Picking a
+    // segment replaces the current choice rather than adding to it.
+    setSelectedCaps([cap]);
   };
 
   // Auto-advance demo flow if metadata already has the values
