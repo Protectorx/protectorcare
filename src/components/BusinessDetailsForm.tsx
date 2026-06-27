@@ -25,13 +25,20 @@ const schema = z.object({
 });
 
 interface Props {
+  /** Verified email (for prefilling the contact field / display only). */
   email: string;
+  /** Guest flow: compliance session token. Omit when the user is signed in (JWT). */
+  token?: string;
   onSaved?: (profile: BusinessProfile) => void;
   submitLabel?: string;
 }
 
-export function BusinessDetailsForm({ email, onSaved, submitLabel = "Save details" }: Props) {
-  const { profile, isLoading, save, uploadLogo } = useBusinessProfile(email);
+export function BusinessDetailsForm({ email, token, onSaved, submitLabel = "Save details" }: Props) {
+  const { profile, isLoading, save, uploadLogo } = useBusinessProfile({
+    token,
+    emailHint: email,
+    enabled: !!token || !!email,
+  });
   const [form, setForm] = useState<Record<string, string>>({});
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -68,7 +75,8 @@ export function BusinessDetailsForm({ email, onSaved, submitLabel = "Save detail
       return;
     }
     try {
-      const saved = await save.mutateAsync({ email, prefill_enabled: true, ...(parsed.data as any) });
+      // email/identity is resolved server-side from token or JWT — not sent here.
+      const saved = await save.mutateAsync({ prefill_enabled: true, ...(parsed.data as any) });
       toast.success("Business details saved");
       onSaved?.(saved);
     } catch (e: any) {

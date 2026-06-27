@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { z } from 'npm:zod@3.23.8';
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { resolveComplianceEmail } from "../_shared/compliance-identity.ts";
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -37,10 +38,6 @@ function admin() {
   );
 }
 
-function emailKey(email: string) {
-  return email.trim().toLowerCase();
-}
-
 serveWithSentry("compliance-business-profile", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   try {
@@ -48,21 +45,27 @@ serveWithSentry("compliance-business-profile", async (req) => {
     const action = (body.action ?? 'get') as 'get' | 'upsert' | 'upload-logo' | 'logo-url';
     const sb = admin();
 
+    // Identity is the verified email (compliance session token or signed-in
+    // user JWT) — NEVER a body-supplied email (CSO #1). Every action below
+    // operates only on this email.
+    const emailLc = await resolveComplianceEmail(sb, req, body);
+    if (!emailLc) return json({ error: 'unauthorized' }, 401);
+
     if (action === 'get') {
-      const email = z.string().email().max(255).parse(body.email);
       const { data } = await sb
         .from('compliance_business_profiles')
         .select('*')
-        .eq('email', emailKey(email))
+        .eq('email', emailLc)
         .maybeSingle();
       return json({ profile: data ?? null });
     }
 
     if (action === 'upsert') {
-      const parsed = ProfileSchema.safeParse(body);
+      // Force identity from the verified session; ignore any body email.
+      const parsed = ProfileSchema.safeParse({ ...body, email: emailLc });
       if (!parsed.success) return json({ error: parsed.error.flatten() }, 400);
       const p = parsed.data;
-      const row = { ...p, email: emailKey(p.email) };
+      const row = { ...p, email: emailLc };
       const { data, error } = await sb
         .from('compliance_business_profiles')
         .upsert(row, { onConflict: 'email' })
@@ -73,23 +76,21 @@ serveWithSentry("compliance-business-profile", async (req) => {
     }
 
     if (action === 'upload-logo') {
-      const email = z.string().email().max(255).parse(body.email);
       const contentType = z.string().parse(body.contentType);
       const sizeBytes = z.number().int().positive().max(2 * 1024 * 1024).parse(body.sizeBytes);
       if (!ALLOWED_LOGO_MIME.includes(contentType)) return json({ error: 'Unsupported logo type' }, 400);
       const ext = contentType === 'image/png' ? 'png' : contentType === 'image/jpeg' ? 'jpg' : contentType === 'image/svg+xml' ? 'svg' : 'webp';
-      const path = `${emailKey(email).replace(/[^a-z0-9._-]+/g, '_')}/logo-${Date.now()}.${ext}`;
+      const path = `${emailLc.replace(/[^a-z0-9._-]+/g, '_')}/logo-${Date.now()}.${ext}`;
       const { data, error } = await sb.storage.from('compliance-logos').createSignedUploadUrl(path);
       if (error) throw error;
       return json({ path, token: data.token, signedUrl: data.signedUrl, sizeBytes });
     }
 
     if (action === 'logo-url') {
-      const email = z.string().email().max(255).parse(body.email);
       const { data: profile } = await sb
         .from('compliance_business_profiles')
         .select('logo_path')
-        .eq('email', emailKey(email))
+        .eq('email', emailLc)
         .maybeSingle();
       if (!profile?.logo_path) return json({ url: null });
       const { data: signed, error } = await sb.storage
@@ -100,12 +101,11 @@ serveWithSentry("compliance-business-profile", async (req) => {
     }
 
     if (action === 'attach-logo') {
-      const email = z.string().email().max(255).parse(body.email);
       const path = z.string().min(1).max(500).parse(body.path);
       const { error } = await sb
         .from('compliance_business_profiles')
         .update({ logo_path: path })
-        .eq('email', emailKey(email));
+        .eq('email', emailLc);
       if (error) throw error;
       return json({ ok: true });
     }

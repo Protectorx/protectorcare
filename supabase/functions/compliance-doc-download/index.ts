@@ -2,10 +2,16 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { PDFDocument, StandardFonts, rgb } from 'npm:pdf-lib@1.17.1';
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { resolveComplianceEmail, clientIp } from "../_shared/compliance-identity.ts";
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
+
+// Downloads are authorized by an entitlement, but we also IP rate-limit as a
+// backstop (mirrors family-verify). Tuned higher than verification's 5/hr
+// because a bundle purchase legitimately downloads many documents in a row.
+const MAX_DOWNLOADS_PER_HOUR = 60;
 
 function admin() {
   return createClient(
@@ -140,11 +146,30 @@ async function personalisePdf(pdfBytes: Uint8Array, p: BusinessProfile, logoByte
 serveWithSentry("compliance-doc-download", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   try {
-    const { documentId, email } = await req.json();
-    if (!documentId || !email) return json({ error: 'documentId and email required' }, 400);
+    const body = await req.json().catch(() => ({}));
+    const { documentId } = body;
+    if (!documentId) return json({ error: 'documentId required' }, 400);
 
     const sb = admin();
-    const emailLc = String(email).trim().toLowerCase();
+
+    // Identity comes from a verified compliance session token (guest flow) or a
+    // signed-in user JWT — never a body-supplied email (CSO #2).
+    const emailLc = await resolveComplianceEmail(sb, req, body);
+    if (!emailLc) return json({ error: 'unauthorized' }, 401);
+
+    // IP rate-limit backstop.
+    const ip = clientIp(req);
+    const oneHourAgo = new Date(Date.now() - 3600_000).toISOString();
+    const { count: recentDownloads } = await sb
+      .from('compliance_access_attempts')
+      .select('*', { count: 'exact', head: true })
+      .eq('ip_address', ip).eq('action', 'download').gte('attempted_at', oneHourAgo);
+    if ((recentDownloads ?? 0) >= MAX_DOWNLOADS_PER_HOUR) {
+      return json({ error: 'Too many downloads. Please try again later.' }, 429);
+    }
+    await sb.from('compliance_access_attempts').insert({
+      ip_address: ip, action: 'download', email: emailLc, success: true,
+    });
 
     const { data: hasAccess, error: accessErr } = await sb.rpc('has_compliance_doc_access', {
       _email: emailLc, _doc_id: documentId,

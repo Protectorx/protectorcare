@@ -7,73 +7,94 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { CheckCircle2, Download, Loader2, ArrowLeft, Building2 } from "lucide-react";
+import { CheckCircle2, Download, Loader2, ArrowLeft, Building2, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { BusinessDetailsForm } from "@/components/BusinessDetailsForm";
+
+interface AccessibleDoc { id: string; title: string; module: string; category: string }
+
+// Token lasts 24h server-side; keep it in sessionStorage so the profile dialog
+// and page refreshes don't force re-verification within the tab.
+const SS_KEY = "compliance_access";
 
 export default function ComplianceDocsSuccess() {
   const [params] = useSearchParams();
   const initialEmail = params.get("email") || "";
   const [email, setEmail] = useState(initialEmail);
-  const [loading, setLoading] = useState(false);
-  const [entitlements, setEntitlements] = useState<any[]>([]);
-  const [docs, setDocs] = useState<any[]>([]);
-  const [polled, setPolled] = useState(0);
+  const [code, setCode] = useState("");
+  const [step, setStep] = useState<"email" | "code" | "ready">("email");
+  const [token, setToken] = useState<string | null>(null);
+  const [docs, setDocs] = useState<AccessibleDoc[]>([]);
+  const [sending, setSending] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [needsProfile, setNeedsProfile] = useState(false);
 
-  const lookup = async (em: string) => {
-    if (!em) return;
-    setLoading(true);
+  useEffect(() => {
     try {
-      const { data: ents } = await supabase
-        .from("compliance_doc_entitlements")
-        .select("*")
-        .ilike("email", em)
-        .eq("status", "active")
-        .order("created_at", { ascending: false });
-      setEntitlements(ents || []);
+      const raw = sessionStorage.getItem(SS_KEY);
+      if (raw) {
+        const s = JSON.parse(raw);
+        if (s?.token) { setToken(s.token); setEmail(s.email || initialEmail); setDocs(s.docs || []); setStep("ready"); }
+      }
+    } catch { /* ignore */ }
+  }, []);
 
-      const { data: allDocs } = await supabase
-        .from("compliance_documents")
-        .select("id,title,module,category")
-        .eq("is_active", true)
-        .order("title");
-      setDocs(allDocs || []);
+  const requestCode = async () => {
+    if (!email || !/.+@.+\..+/.test(email)) { toast.error("Enter the email used at checkout"); return; }
+    setSending(true);
+    try {
+      const { error } = await supabase.functions.invoke("compliance-verify-email", {
+        body: { action: "request", email },
+      });
+      if (error) throw new Error(error.message);
+      // Response is identical whether or not a code was sent (anti-enumeration),
+      // so always advance to the code step.
+      setStep("code");
+      toast.success("If that email has purchases, a 6-digit code is on its way.");
+    } catch (e: any) {
+      toast.error(e.message || "Could not send code");
     } finally {
-      setLoading(false);
+      setSending(false);
     }
   };
 
-  useEffect(() => { if (initialEmail) lookup(initialEmail); }, []);
-
-  // Poll a few times after success in case webhook is still landing
-  useEffect(() => {
-    if (!initialEmail || entitlements.length > 0 || polled >= 6) return;
-    const t = setTimeout(() => { lookup(initialEmail); setPolled(p => p + 1); }, 2500);
-    return () => clearTimeout(t);
-  }, [polled, entitlements.length, initialEmail]);
-
-  const accessibleDocIds = (() => {
-    const set = new Set<string>();
-    const hasBoth = entitlements.some(e => e.scope === "bundle_both");
-    const hasCore = hasBoth || entitlements.some(e => e.scope === "bundle_core");
-    const hasSda  = hasBoth || entitlements.some(e => e.scope === "bundle_sda");
-    for (const d of docs) {
-      if (hasBoth) set.add(d.id);
-      else if (hasCore && (d.module === "core" || d.module === "both")) set.add(d.id);
-      else if (hasSda && (d.module === "sda" || d.module === "both")) set.add(d.id);
+  const verifyCode = async () => {
+    if (!/^\d{6}$/.test(code)) { toast.error("Enter the 6-digit code"); return; }
+    setVerifying(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("compliance-verify-email", {
+        body: { action: "verify", email, code },
+      });
+      if (error) throw new Error(error.message);
+      if (!data?.ok || !data?.token) {
+        const reason = data?.reason;
+        if (reason === "wrong_code") throw new Error(`Incorrect code. ${data.remaining_attempts ?? 0} attempts left.`);
+        if (reason === "locked") throw new Error("Too many attempts. Please try again later.");
+        if (reason === "expired" || reason === "no_code") throw new Error("That code expired — request a new one.");
+        throw new Error("Verification failed");
+      }
+      const accessibleDocs: AccessibleDoc[] = data.documents || [];
+      setToken(data.token);
+      setDocs(accessibleDocs);
+      setStep("ready");
+      try { sessionStorage.setItem(SS_KEY, JSON.stringify({ token: data.token, email, docs: accessibleDocs })); } catch { /* ignore */ }
+    } catch (e: any) {
+      toast.error(e.message || "Verification failed");
+    } finally {
+      setVerifying(false);
     }
-    for (const e of entitlements) if (e.scope === "document" && e.document_id) set.add(e.document_id);
-    return set;
-  })();
+  };
 
-  const accessibleDocs = docs.filter(d => accessibleDocIds.has(d.id));
-
-  const [needsProfile, setNeedsProfile] = useState(false);
+  const reset = () => {
+    setToken(null); setDocs([]); setCode(""); setStep("email");
+    try { sessionStorage.removeItem(SS_KEY); } catch { /* ignore */ }
+  };
 
   const download = async (docId: string, title: string) => {
+    if (!token) return;
     try {
       const { data, error } = await supabase.functions.invoke("compliance-doc-download", {
-        body: { documentId: docId, email },
+        body: { documentId: docId, token },
       });
       if (error) {
         const ctx: any = (error as any)?.context;
@@ -81,6 +102,7 @@ export default function ComplianceDocsSuccess() {
           try {
             const body = await ctx.json();
             if (body?.error === "profile_required") { setNeedsProfile(true); return; }
+            if (body?.error === "unauthorized") { toast.error("Your session expired — verify your email again."); reset(); return; }
             throw new Error(body?.error || error.message || "Download failed");
           } catch { throw new Error(error.message || "Download failed"); }
         }
@@ -122,50 +144,79 @@ export default function ComplianceDocsSuccess() {
               <CheckCircle2 className="h-6 w-6 text-primary" />
             </div>
             <h1 className="text-3xl font-bold">Thanks — your purchase is confirmed</h1>
-            <p className="text-muted-foreground mt-2">Enter the email used at checkout to access your documents.</p>
+            <p className="text-muted-foreground mt-2">Verify the email used at checkout to access your documents.</p>
           </div>
 
-          <Card className="mb-8">
-            <CardHeader>
-              <CardTitle>Find your documents</CardTitle>
-              <CardDescription>We've also emailed a copy of this access link.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={(e) => { e.preventDefault(); lookup(email); setPolled(0); }} className="flex gap-2">
-                <div className="flex-1">
-                  <Label htmlFor="email" className="sr-only">Email</Label>
-                  <Input id="email" type="email" required placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-                </div>
-                <Button type="submit" disabled={loading}>
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Find"}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          {entitlements.length === 0 && initialEmail && polled < 6 && (
-            <p className="text-center text-sm text-muted-foreground"><Loader2 className="inline h-4 w-4 animate-spin mr-2" />Confirming your purchase…</p>
-          )}
-
-          {accessibleDocs.length > 0 && (
-            <div className="space-y-2">
-              <h2 className="text-lg font-semibold mb-3">Your library ({accessibleDocs.length})</h2>
-              {accessibleDocs.map((d) => (
-                <div key={d.id} className="flex items-center justify-between p-3 rounded-lg border bg-card">
-                  <div>
-                    <p className="font-medium text-sm">{d.title}</p>
-                    <p className="text-xs text-muted-foreground uppercase">{d.module} · {d.category}</p>
+          {step !== "ready" && (
+            <Card className="mb-8 max-w-md mx-auto">
+              <CardHeader>
+                <CardTitle>{step === "email" ? "Verify your email" : "Enter your code"}</CardTitle>
+                <CardDescription>
+                  {step === "email"
+                    ? "We'll email a 6-digit code to confirm it's you."
+                    : <>We sent a 6-digit code to <strong>{email}</strong>. It expires in 10 minutes.</>}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {step === "email" ? (
+                  <form onSubmit={(e) => { e.preventDefault(); requestCode(); }} className="flex gap-2">
+                    <div className="flex-1">
+                      <Label htmlFor="email" className="sr-only">Email</Label>
+                      <Input id="email" type="email" required placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+                    </div>
+                    <Button type="submit" disabled={sending} className="gap-1.5">
+                      {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />} Send code
+                    </Button>
+                  </form>
+                ) : (
+                  <div className="space-y-3">
+                    <form onSubmit={(e) => { e.preventDefault(); verifyCode(); }} className="flex gap-2">
+                      <div className="flex-1">
+                        <Label htmlFor="code" className="sr-only">6-digit code</Label>
+                        <Input id="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+                          placeholder="123456" value={code}
+                          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+                      </div>
+                      <Button type="submit" disabled={verifying}>
+                        {verifying ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify"}
+                      </Button>
+                    </form>
+                    <div className="flex justify-between text-sm">
+                      <button type="button" className="text-muted-foreground hover:text-foreground" onClick={reset}>Use a different email</button>
+                      <button type="button" className="text-muted-foreground hover:text-foreground" onClick={requestCode} disabled={sending}>Resend code</button>
+                    </div>
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => download(d.id, d.title)} className="gap-1.5">
-                    <Download className="h-4 w-4" /> Download
-                  </Button>
-                </div>
-              ))}
-            </div>
+                )}
+              </CardContent>
+            </Card>
           )}
 
-          {entitlements.length > 0 && accessibleDocs.length === 0 && (
-            <p className="text-center text-sm text-muted-foreground">No documents matched your entitlement.</p>
+          {step === "ready" && (
+            <>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-lg font-semibold">Your library ({docs.length})</h2>
+                <button type="button" className="text-sm text-muted-foreground hover:text-foreground" onClick={reset}>
+                  Not {email}? Switch
+                </button>
+              </div>
+              {docs.length > 0 ? (
+                <div className="space-y-2">
+                  {docs.map((d) => (
+                    <div key={d.id} className="flex items-center justify-between p-3 rounded-lg border bg-card">
+                      <div>
+                        <p className="font-medium text-sm">{d.title}</p>
+                        <p className="text-xs text-muted-foreground uppercase">{d.module} · {d.category}</p>
+                      </div>
+                      <Button size="sm" variant="outline" onClick={() => download(d.id, d.title)} className="gap-1.5">
+                        <Download className="h-4 w-4" /> Download
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-center text-sm text-muted-foreground">No documents matched your entitlement yet. If you just paid, give it a minute and switch back in.</p>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -178,7 +229,7 @@ export default function ComplianceDocsSuccess() {
               You opted for pre-filled documents. Add your business details once and every download will be personalised automatically.
             </DialogDescription>
           </DialogHeader>
-          <BusinessDetailsForm email={email} submitLabel="Save details" onSaved={() => { setNeedsProfile(false); toast.success("Details saved — try the download again"); }} />
+          <BusinessDetailsForm email={email} token={token ?? undefined} submitLabel="Save details" onSaved={() => { setNeedsProfile(false); toast.success("Details saved — try the download again"); }} />
         </DialogContent>
       </Dialog>
     </>
