@@ -8,26 +8,43 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
+// MUST mirror getDefaultModulesForPlan() / TIER_CONFIGS in
+// src/lib/module-tiers.ts — that file is the single source of truth the
+// pricing matrix advertises and the in-app gating (useTenantModules) enforces.
+// This edge function can't import the frontend lib, so the care-module lists
+// below are duplicated by hand; keep them in sync when module-tiers.ts changes.
+const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];
+const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
+const PROFESSIONAL_MODULES = [
+  "client-management", "worker-portal", "manager-dashboard", "family-portal",
+  "compliance-docs", "planning", "timesheets", "attendances", "time-off",
+  "hr", "recruitment", "onboarding-approvals", "fleet",
+  "finance", "expenses", "documents", "reporting",
+  "crm", "contacts", "sales",
+  "projects", "helpdesk", "appointments",
+  "communications", "discuss", "knowledge", "elearning", "live-chat",
+  "workflows",
+];
+const PREMIUM_ADDON_IDS = [
+  "payroll", "auditor-portal", "field-service",
+  "ai", "agents", "sales-agent",
+  "subscriptions", "appraisals", "referrals", "purchase", "inventory",
+  "approvals", "marketing-automation", "sms-marketing", "social-marketing",
+  "elearning", "live-chat",
+  "enterprise", "data-migration",
+];
+
 const PLAN_DEFAULTS: Record<string, { modules: string[]; maxModules: number }> = {
   free: {
-    modules: ["dashboard", "crm", "contacts", "discuss", "settings", "app-store", "admin"],
+    modules: [...PLATFORM_MODULES, ...FREE_MODULES],
     maxModules: 4,
   },
   professional: {
-    modules: [
-      "dashboard", "crm", "contacts", "sales", "finance", "hr", "inventory",
-      "projects", "helpdesk", "discuss", "reporting", "workflows",
-      "settings", "app-store", "admin", "api-keys", "webhooks", "monitoring",
-    ],
-    maxModules: -1, // unlimited — matches module-tiers.ts (single source of truth)
+    modules: [...PLATFORM_MODULES, ...PROFESSIONAL_MODULES],
+    maxModules: -1, // unlimited
   },
   enterprise: {
-    modules: [
-      "dashboard", "crm", "contacts", "sales", "finance", "hr", "inventory",
-      "projects", "helpdesk", "discuss", "reporting", "workflows",
-      "settings", "app-store", "admin", "api-keys", "webhooks", "monitoring",
-      "enterprise",
-    ],
+    modules: [...PLATFORM_MODULES, ...PROFESSIONAL_MODULES, ...PREMIUM_ADDON_IDS],
     maxModules: -1, // unlimited
   },
 };
@@ -143,7 +160,9 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       supabase.from("profiles").update({ tenant_id: tenant.id, full_name: full_name || null }).eq("id", userId),
       supabase.from("user_roles").insert({ user_id: userId, role: "company_admin" }),
       supabase.from("tenant_modules").insert(
-        planConfig.modules.map((m) => ({ tenant_id: tenant.id, module_id: m, is_enabled: true }))
+        // Dedupe: the enterprise list unions Professional + Premium, which
+        // share elearning/live-chat — duplicates would trip UNIQUE(tenant_id, module_id).
+        [...new Set(planConfig.modules)].map((m) => ({ tenant_id: tenant.id, module_id: m, is_enabled: true }))
       ),
     ]);
 
@@ -196,7 +215,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       tenant_id: tenant.id,
       slug,
       plan: validPlan,
-      modules_enabled: planConfig.modules.length,
+      modules_enabled: [...new Set(planConfig.modules)].length,
       capabilities_enabled: selectedCaps,
       demo_seeded,
       seed_error,
