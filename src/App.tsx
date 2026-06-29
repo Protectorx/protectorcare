@@ -59,6 +59,7 @@ const ClientManagement = lazy(() => import("./pages/ClientManagement"));
 const WorkerPortal = lazy(() => import("./pages/WorkerPortal"));
 const ManagerDashboard = lazy(() => import("./pages/ManagerDashboard"));
 const FamilyPortal = lazy(() => import("./pages/FamilyPortal"));
+const ClientPortal = lazy(() => import("./pages/ClientPortal"));
 const AuditorPortal = lazy(() => import("./pages/AuditorPortal"));
 const Planning = lazy(() => import("./pages/Planning"));
 const FieldService = lazy(() => import("./pages/FieldService"));
@@ -227,6 +228,7 @@ const App = () => (
                   <Route path="/compliance-docs" element={<ComplianceDocs />} />
                   <Route path="/compliance-docs/success" element={<ComplianceDocsSuccess />} />
                   <Route path="/family" element={<LP><FamilyPortal /></LP>} />
+                  <Route path="/client" element={<LP><ClientPortal /></LP>} />
                   <Route path="/family-portal" element={<Navigate to="/family" replace />} />
 
                   {/* ── Core ── */}

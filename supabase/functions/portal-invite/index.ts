@@ -1,7 +1,8 @@
-// Staff-triggered invite for a family-portal user. Given an existing
-// family_portal_users record, creates (or links) a Supabase auth account via the
-// admin API, sends the set-password invite email, grants the 'family' role,
-// sets the profile tenant, and activates the record.
+// Staff-triggered portal invite. Given an existing record (a family_portal_users
+// row for kind="family", or a clients row for kind="client"), creates/links a
+// Supabase auth account via the admin API, emails the set-password invite, grants
+// the matching portal role, sets the profile tenant, and (family) activates the
+// record.
 //
 // Caller MUST be staff (manager / company_admin / platform_admin) in the same
 // tenant as the record.
@@ -14,6 +15,10 @@ const corsHeaders = {
 };
 
 const STAFF_ROLES = ["manager", "company_admin", "platform_admin"];
+const CONFIG: Record<string, { table: string; role: string }> = {
+  family: { table: "family_portal_users", role: "family" },
+  client: { table: "clients", role: "client" },
+};
 
 Deno.serve(async (req) => {
   const json = (status: number, obj: unknown) =>
@@ -27,7 +32,7 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
 
-    // 1. Identify the caller from their JWT (ignore the anon/publishable key).
+    // 1. Identify the caller from their JWT.
     const authHeader = req.headers.get("Authorization") || "";
     const jwt = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -40,52 +45,49 @@ Deno.serve(async (req) => {
     // 2. Caller must be staff in a tenant.
     const { data: roleRows } = await admin.from("user_roles").select("role").eq("user_id", callerId);
     const callerRoles = (roleRows || []).map((r: any) => r.role);
-    if (!callerRoles.some((r: string) => STAFF_ROLES.includes(r))) {
-      return json(403, { error: "Not authorised" });
-    }
+    if (!callerRoles.some((r: string) => STAFF_ROLES.includes(r))) return json(403, { error: "Not authorised" });
     const { data: callerProfile } = await admin.from("profiles").select("tenant_id").eq("id", callerId).maybeSingle();
     const callerTenant = callerProfile?.tenant_id;
     if (!callerTenant) return json(403, { error: "No tenant for caller" });
 
-    // 3. Load the record to invite; must be in the caller's tenant.
+    // 3. Load the record (family record or client record) in the caller's tenant.
     const body = await req.json().catch(() => ({} as any));
+    const kind = body?.kind === "client" ? "client" : "family";
+    const cfg = CONFIG[kind];
     const recordId: string | undefined = body?.record_id;
     if (!recordId) return json(400, { error: "record_id required" });
 
-    const { data: fpu } = await admin
-      .from("family_portal_users")
-      .select("id, tenant_id, client_id, email, name, user_id")
+    const { data: rec } = await admin.from(cfg.table)
+      .select("id, tenant_id, email, name, user_id")
       .eq("id", recordId).maybeSingle();
-    if (!fpu || fpu.tenant_id !== callerTenant) return json(404, { error: "Record not found" });
-    if (!fpu.email) return json(400, { error: "Record has no email" });
+    if (!rec || rec.tenant_id !== callerTenant) return json(404, { error: "Record not found" });
+    if (!rec.email) return json(400, { error: "Record has no email" });
 
     // 4. Invite (or find existing) auth account.
-    let invitedId: string | null = fpu.user_id ?? null;
+    let invitedId: string | null = rec.user_id ?? null;
     let invited = false;
     if (!invitedId) {
       const redirectTo = (Deno.env.get("APP_URL") ?? "https://protectorcare.com.au") + "/reset-password";
-      const { data: inv, error: invErr } = await admin.auth.admin.inviteUserByEmail(fpu.email, { redirectTo });
-      if (!invErr && inv?.user?.id) {
-        invitedId = inv.user.id;
-        invited = true;
-      } else {
+      const { data: inv, error: invErr } = await admin.auth.admin.inviteUserByEmail(rec.email, { redirectTo });
+      if (!invErr && inv?.user?.id) { invitedId = inv.user.id; invited = true; }
+      else {
         const { data: list } = await admin.auth.admin.listUsers();
-        const existing = list?.users?.find((x: any) => (x.email || "").toLowerCase() === fpu.email.toLowerCase());
+        const existing = list?.users?.find((x: any) => (x.email || "").toLowerCase() === rec.email.toLowerCase());
         if (existing?.id) invitedId = existing.id;
       }
     }
     if (!invitedId) return json(400, { error: "Could not invite or locate an account for this email" });
 
-    // 5. Provision: activate record + link, grant family role, profile tenant.
-    await admin.from("family_portal_users")
-      .update({ user_id: invitedId, is_active: true, verified_at: new Date().toISOString() })
-      .eq("id", fpu.id);
-    await admin.from("user_roles").upsert({ user_id: invitedId, role: "family" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    // 5. Provision: link, grant role, set profile tenant. Family records also activate.
+    const update: Record<string, unknown> = { user_id: invitedId };
+    if (kind === "family") { update.is_active = true; update.verified_at = new Date().toISOString(); }
+    await admin.from(cfg.table).update(update).eq("id", rec.id);
+    await admin.from("user_roles").upsert({ user_id: invitedId, role: cfg.role }, { onConflict: "user_id,role", ignoreDuplicates: true });
     await admin.from("profiles")
-      .update({ tenant_id: fpu.tenant_id, full_name: fpu.name, updated_at: new Date().toISOString() })
+      .update({ tenant_id: rec.tenant_id, full_name: rec.name, updated_at: new Date().toISOString() })
       .eq("id", invitedId);
 
-    return json(200, { ok: true, user_id: invitedId, email: fpu.email, invited });
+    return json(200, { ok: true, user_id: invitedId, email: rec.email, kind, invited });
   } catch (_err) {
     return json(500, { error: "Internal server error" });
   }
