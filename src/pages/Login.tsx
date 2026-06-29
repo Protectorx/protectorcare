@@ -22,7 +22,13 @@ function landingRouteForRoles(roles: string[]): string {
     roles.includes("platform_admin") ||
     roles.includes("company_admin") ||
     roles.includes("manager");
-  if (!isAdminish && roles.includes("employee")) return "/worker";
+  // Portal roles land on their own portal (checked before generic staff).
+  if (!isAdminish) {
+    if (roles.includes("family")) return "/family";
+    if (roles.includes("client")) return "/client";
+    if (roles.includes("auditor")) return "/auditor";
+    if (roles.includes("employee")) return "/worker";
+  }
   return "/dashboard";
 }
 
