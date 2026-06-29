@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, UserPlus, Printer } from "lucide-react";
+import { Plus, Pencil, Trash2, UserPlus, Printer, KeyRound, Loader2 } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
 import { validateClientForm } from "@/lib/validation/client-schema";
 import { usePrintDocument } from "@/hooks/use-print-document";
@@ -157,6 +157,21 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       qc.invalidateQueries({ queryKey: ["clients"] });
       toast.success("Client deleted");
     },
+  });
+
+  // Invite a client to the client portal: creates their login (admin API),
+  // grants the 'client' role, links the record. Requires the client to have an email.
+  const invite = useMutation({
+    mutationFn: async (clientId: string) => {
+      const { data, error } = await supabase.functions.invoke("portal-invite", { body: { kind: "client", record_id: clientId } });
+      if (error || (data as any)?.error) throw new Error((data as any)?.error || error?.message || "Invite failed");
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["clients"] });
+      toast.success("Portal invite sent — the client will get an email to set a password");
+    },
+    onError: (e: any) => toast.error(e.message),
   });
 
   const openEdit = (c: any) => {
@@ -320,6 +335,17 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                     <Button variant="ghost" size="icon" onClick={() => { setSelectedClientId(c.id); setAssignOpen(true); }}>
                       <UserPlus className="h-4 w-4" />
                     </Button>
+                    {c.user_id ? (
+                      <Button variant="ghost" size="icon" disabled title="Client portal login enabled">
+                        <KeyRound className="h-4 w-4 text-success" />
+                      </Button>
+                    ) : (
+                      <Button variant="ghost" size="icon" disabled={!c.email || invite.isPending}
+                        title={c.email ? "Invite client to the portal" : "Add an email to this client first"}
+                        onClick={() => invite.mutate(c.id)}>
+                        {invite.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
