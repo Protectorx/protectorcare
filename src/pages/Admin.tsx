@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Building2, Users, Package, Activity, Plus, UserPlus, Trash2, Loader2, ScrollText, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { AuditorAssignmentManager } from "@/components/admin/AuditorAssignmentManager";
 import { ProdaSetupPanel } from "@/components/admin/ProdaSetupPanel";
@@ -44,6 +45,10 @@ export default function Admin() {
   const isPlatformAdmin = hasRole("platform_admin");
   const queryClient = useQueryClient();
   const [upgradingPlan, setUpgradingPlan] = useState<PlanTier | null>(null);
+  // Deep-link support: /admin?tab=billing lands on the Plan tab (e.g. the
+  // App Store "Upgrade" buttons route here). Falls back to the Users tab.
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get("tab") || "users";
 
   const { data: tenants } = useQuery({
     queryKey: ["admin-tenants"],
@@ -219,7 +224,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
         <KpiCard title="Workflows" value={String(workflowCount || 0)} icon={Activity} />
       </div>
 
-      <Tabs defaultValue="users">
+      <Tabs defaultValue={initialTab}>
         <TabsList>
           {isPlatformAdmin && <TabsTrigger value="tenants">Tenants</TabsTrigger>}
           <TabsTrigger value="users">Users & Roles</TabsTrigger>

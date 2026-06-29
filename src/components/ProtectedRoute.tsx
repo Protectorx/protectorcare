@@ -10,7 +10,7 @@ import { Link } from "react-router-dom";
 
 interface ProtectedRouteProps {
   children: ReactNode;
-  requiredRoles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer")[];
+  requiredRoles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client")[];
   moduleId?: string;
 }
 

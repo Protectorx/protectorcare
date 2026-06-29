@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -27,6 +28,7 @@ export default function AppStore() {
   const { tenant, hasRole } = useAuth();
   const { canInstallMore, activeBusinessModules, maxModules, tenantPlan } = useTenantModules();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
 
   const { data: enabledModules = [] } = useQuery({
@@ -148,14 +150,14 @@ export default function AppStore() {
     }
     if (mod.isPaid && !canAccessPremium(tenantPlan as PlanTier)) {
       return (
-        <Button size={size} variant="outline" className={`${h}`} disabled>
+        <Button size={size} variant="outline" className={`${h}`} onClick={() => navigate("/admin?tab=billing")} title="View plans to unlock premium modules">
           <Crown className="h-3 w-3 mr-1" /> Upgrade to Pro
         </Button>
       );
     }
     if (!canInstallMore && !isPlatform) {
       return (
-        <Button size={size} variant="outline" className={`${h}`} disabled>
+        <Button size={size} variant="outline" className={`${h}`} onClick={() => navigate("/admin?tab=billing")} title={`All ${maxModules} module slots used on the ${tenantPlan} plan — upgrade for more`}>
           <Lock className="h-3 w-3 mr-1" /> Upgrade Plan
         </Button>
       );
