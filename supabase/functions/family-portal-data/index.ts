@@ -277,7 +277,7 @@ serveWithSentry("family-portal-data", async (req) => {
       } catch (_) { /* never block on audit */ }
 
       return new Response(JSON.stringify({
-        family_user: { family_name: familyUser.name, relationship: familyUser.relationship },
+        family_user: { family_name: familyUser.name, relationship: familyUser.relationship, tenant_id: tenantId, client_id: familyUser.client_id },
         kind: "childcare",
         enrolments,
         daily_reports: dailyReports,
@@ -349,7 +349,7 @@ serveWithSentry("family-portal-data", async (req) => {
       .limit(20);
 
     return new Response(JSON.stringify({
-      family_user: { family_name: familyUser.name, relationship: familyUser.relationship },
+      family_user: { family_name: familyUser.name, relationship: familyUser.relationship, tenant_id: tenantId, client_id: clientId },
       kind: "client",
       clients: clients || [],
       shifts: formattedShifts,
