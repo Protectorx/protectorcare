@@ -49,6 +49,7 @@ const Enterprise = lazy(() => import("./pages/Enterprise"));
 const ApiKeys = lazy(() => import("./pages/ApiKeys"));
 const Webhooks = lazy(() => import("./pages/Webhooks"));
 const Reporting = lazy(() => import("./pages/Reporting"));
+const Requests = lazy(() => import("./pages/Requests"));
 const Workflows = lazy(() => import("./pages/Workflows"));
 const DataMigration = lazy(() => import("./pages/DataMigration"));
 const Install = lazy(() => import("./pages/Install"));
@@ -133,6 +134,16 @@ function LP({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<PageLoader />}>{children}</Suspense>;
 }
 
+// Manager-and-up. Back-office / sensitive modules (finance, payroll, HR, CRM,
+// marketing, etc.) are restricted to this set so a logged-in worker (employee)
+// or viewer can't reach them by typing the URL. Care-delivery + self-service
+// modules stay open to all signed-in staff.
+const MANAGER_ROLES: ("platform_admin" | "company_admin" | "manager")[] = [
+  "platform_admin",
+  "company_admin",
+  "manager",
+];
+
 function ModuleRoute({
   moduleId,
   children,
@@ -140,7 +151,7 @@ function ModuleRoute({
 }: {
   moduleId?: string;
   children: React.ReactNode;
-  roles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer")[];
+  roles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client")[];
 }) {
   return (
     <ProtectedRoute requiredRoles={roles} moduleId={moduleId}>
@@ -226,8 +237,9 @@ const App = () => (
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
                   <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
                   <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStore /></ModuleRoute>} />
-                  <Route path="/reporting" element={<ModuleRoute moduleId="reporting"><Reporting /></ModuleRoute>} />
-                  <Route path="/workflows" element={<ModuleRoute moduleId="workflows"><Workflows /></ModuleRoute>} />
+                  <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />
+                  <Route path="/requests" element={<ModuleRoute roles={MANAGER_ROLES}><Requests /></ModuleRoute>} />
+                  <Route path="/workflows" element={<ModuleRoute moduleId="workflows" roles={MANAGER_ROLES}><Workflows /></ModuleRoute>} />
 
                   {/* ── Care Operations ── */}
                   <Route path="/client-management" element={<ModuleRoute moduleId="client-management"><ClientManagement /></ModuleRoute>} />
@@ -239,54 +251,54 @@ const App = () => (
                   <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
                   <Route path="/field-service" element={<ModuleRoute moduleId="field-service"><FieldService /></ModuleRoute>} />
                   <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />
-                  <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing"><ChildcareBilling /></ModuleRoute>} />
+                  <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing" roles={MANAGER_ROLES}><ChildcareBilling /></ModuleRoute>} />
                   <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />
                   <Route path="/regulatory-notifications" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
                   <Route path="/regulatory-notifications/:id" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
 
                   {/* ── Finance ── */}
-                  <Route path="/finance" element={<ModuleRoute moduleId="finance"><Finance /></ModuleRoute>} />
-                  <Route path="/payroll" element={<ModuleRoute moduleId="payroll"><Payroll /></ModuleRoute>} />
-                  <Route path="/expenses" element={<ModuleRoute moduleId="expenses"><Expenses /></ModuleRoute>} />
+                  <Route path="/finance" element={<ModuleRoute moduleId="finance" roles={MANAGER_ROLES}><Finance /></ModuleRoute>} />
+                  <Route path="/payroll" element={<ModuleRoute moduleId="payroll" roles={MANAGER_ROLES}><Payroll /></ModuleRoute>} />
+                  <Route path="/expenses" element={<ModuleRoute moduleId="expenses" roles={MANAGER_ROLES}><Expenses /></ModuleRoute>} />
                   <Route path="/documents" element={<ModuleRoute moduleId="documents"><Documents /></ModuleRoute>} />
-                  <Route path="/subscriptions" element={<ModuleRoute moduleId="subscriptions"><Subscriptions /></ModuleRoute>} />
+                  <Route path="/subscriptions" element={<ModuleRoute moduleId="subscriptions" roles={MANAGER_ROLES}><Subscriptions /></ModuleRoute>} />
 
                   {/* ── Human Resources ── */}
-                  <Route path="/hr" element={<ModuleRoute moduleId="hr"><HR /></ModuleRoute>} />
-                  <Route path="/hr/employees/:id" element={<ModuleRoute moduleId="hr"><EmployeeProfile /></ModuleRoute>} />
-                  <Route path="/recruitment" element={<ModuleRoute moduleId="recruitment"><Recruitment /></ModuleRoute>} />
+                  <Route path="/hr" element={<ModuleRoute moduleId="hr" roles={MANAGER_ROLES}><HR /></ModuleRoute>} />
+                  <Route path="/hr/employees/:id" element={<ModuleRoute moduleId="hr" roles={MANAGER_ROLES}><EmployeeProfile /></ModuleRoute>} />
+                  <Route path="/recruitment" element={<ModuleRoute moduleId="recruitment" roles={MANAGER_ROLES}><Recruitment /></ModuleRoute>} />
                   <Route path="/time-off" element={<ModuleRoute moduleId="time-off"><TimeOff /></ModuleRoute>} />
                   <Route path="/attendances" element={<ModuleRoute moduleId="attendances"><Attendances /></ModuleRoute>} />
-                  <Route path="/appraisals" element={<ModuleRoute moduleId="appraisals"><Appraisals /></ModuleRoute>} />
+                  <Route path="/appraisals" element={<ModuleRoute moduleId="appraisals" roles={MANAGER_ROLES}><Appraisals /></ModuleRoute>} />
                   <Route path="/timesheets" element={<ModuleRoute moduleId="timesheets"><Timesheets /></ModuleRoute>} />
-                  <Route path="/fleet" element={<ModuleRoute moduleId="fleet"><Fleet /></ModuleRoute>} />
-                  <Route path="/referrals" element={<ModuleRoute moduleId="referrals"><Referrals /></ModuleRoute>} />
+                  <Route path="/fleet" element={<ModuleRoute moduleId="fleet" roles={MANAGER_ROLES}><Fleet /></ModuleRoute>} />
+                  <Route path="/referrals" element={<ModuleRoute moduleId="referrals" roles={MANAGER_ROLES}><Referrals /></ModuleRoute>} />
 
                   {/* ── Sales & CRM ── */}
-                  <Route path="/crm" element={<ModuleRoute moduleId="crm"><CRM /></ModuleRoute>} />
-                  <Route path="/contacts" element={<ModuleRoute moduleId="contacts"><Contacts /></ModuleRoute>} />
-                  <Route path="/sales" element={<ModuleRoute moduleId="sales"><Sales /></ModuleRoute>} />
-                  <Route path="/email-marketing" element={<ModuleRoute moduleId="email-marketing"><EmailMarketing /></ModuleRoute>} />
-                  <Route path="/sms-marketing" element={<ModuleRoute moduleId="sms-marketing"><SmsMarketing /></ModuleRoute>} />
-                  <Route path="/social-marketing" element={<ModuleRoute moduleId="social-marketing"><SocialMarketing /></ModuleRoute>} />
-                  <Route path="/marketing-automation" element={<ModuleRoute moduleId="marketing-automation"><MarketingAutomation /></ModuleRoute>} />
+                  <Route path="/crm" element={<ModuleRoute moduleId="crm" roles={MANAGER_ROLES}><CRM /></ModuleRoute>} />
+                  <Route path="/contacts" element={<ModuleRoute moduleId="contacts" roles={MANAGER_ROLES}><Contacts /></ModuleRoute>} />
+                  <Route path="/sales" element={<ModuleRoute moduleId="sales" roles={MANAGER_ROLES}><Sales /></ModuleRoute>} />
+                  <Route path="/email-marketing" element={<ModuleRoute moduleId="email-marketing" roles={MANAGER_ROLES}><EmailMarketing /></ModuleRoute>} />
+                  <Route path="/sms-marketing" element={<ModuleRoute moduleId="sms-marketing" roles={MANAGER_ROLES}><SmsMarketing /></ModuleRoute>} />
+                  <Route path="/social-marketing" element={<ModuleRoute moduleId="social-marketing" roles={MANAGER_ROLES}><SocialMarketing /></ModuleRoute>} />
+                  <Route path="/marketing-automation" element={<ModuleRoute moduleId="marketing-automation" roles={MANAGER_ROLES}><MarketingAutomation /></ModuleRoute>} />
                   <Route path="/elearning" element={<ModuleRoute moduleId="elearning"><Elearning /></ModuleRoute>} />
                   <Route path="/live-chat" element={<ModuleRoute moduleId="live-chat"><LiveChat /></ModuleRoute>} />
-                  <Route path="/sales-agent" element={<ModuleRoute moduleId="sales-agent"><SalesAgent /></ModuleRoute>} />
+                  <Route path="/sales-agent" element={<ModuleRoute moduleId="sales-agent" roles={MANAGER_ROLES}><SalesAgent /></ModuleRoute>} />
 
                   {/* ── Operations ── */}
-                  <Route path="/projects" element={<ModuleRoute moduleId="projects"><Projects /></ModuleRoute>} />
+                  <Route path="/projects" element={<ModuleRoute moduleId="projects" roles={MANAGER_ROLES}><Projects /></ModuleRoute>} />
                   <Route path="/appointments" element={<ModuleRoute moduleId="appointments"><Appointments /></ModuleRoute>} />
-                  <Route path="/inventory" element={<ModuleRoute moduleId="inventory"><Inventory /></ModuleRoute>} />
-                  <Route path="/purchase" element={<ModuleRoute moduleId="purchase"><Purchase /></ModuleRoute>} />
-                  <Route path="/approvals" element={<ModuleRoute moduleId="approvals"><Approvals /></ModuleRoute>} />
+                  <Route path="/inventory" element={<ModuleRoute moduleId="inventory" roles={MANAGER_ROLES}><Inventory /></ModuleRoute>} />
+                  <Route path="/purchase" element={<ModuleRoute moduleId="purchase" roles={MANAGER_ROLES}><Purchase /></ModuleRoute>} />
+                  <Route path="/approvals" element={<ModuleRoute moduleId="approvals" roles={MANAGER_ROLES}><Approvals /></ModuleRoute>} />
 
                   {/* ── Communications ── */}
                   <Route path="/communications" element={<ModuleRoute moduleId="communications"><Communications /></ModuleRoute>} />
 
                   {/* ── AI & Agents ── */}
-                  <Route path="/ai" element={<ModuleRoute moduleId="ai"><AI /></ModuleRoute>} />
-                  <Route path="/agents" element={<ModuleRoute moduleId="agents"><AgentsApp /></ModuleRoute>} />
+                  <Route path="/ai" element={<ModuleRoute moduleId="ai" roles={MANAGER_ROLES}><AI /></ModuleRoute>} />
+                  <Route path="/agents" element={<ModuleRoute moduleId="agents" roles={MANAGER_ROLES}><AgentsApp /></ModuleRoute>} />
 
                   {/* ── Platform / Admin ── */}
                   <Route path="/admin" element={<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><Admin /></ModuleRoute>} />

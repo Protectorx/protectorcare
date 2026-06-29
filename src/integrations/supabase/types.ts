@@ -15726,6 +15726,9 @@ export type Database = {
         | "manager"
         | "employee"
         | "viewer"
+        | "auditor"
+        | "family"
+        | "client"
       deal_stage:
         | "new"
         | "qualified"
@@ -15967,6 +15970,9 @@ export const Constants = {
         "manager",
         "employee",
         "viewer",
+        "auditor",
+        "family",
+        "client",
       ],
       deal_stage: [
         "new",
