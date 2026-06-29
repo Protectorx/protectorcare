@@ -13,13 +13,20 @@ export function usePresence() {
   // Upsert presence
   const updatePresence = useCallback(async (status: PresenceStatus) => {
     if (!user || !tenant) return;
-    await migrateMutation("user_presence", "upsert", {
-      user_id: user.id,
-      tenant_id: tenant.id,
-      status,
-      last_seen_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    } as any);
+    try {
+      await migrateMutation("user_presence", "upsert", {
+        user_id: user.id,
+        tenant_id: tenant.id,
+        status,
+        last_seen_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      } as any);
+    } catch (err) {
+      // Presence is best-effort telemetry and is called fire-and-forget from
+      // mount, visibility/unload listeners and a 30s heartbeat. Never let a
+      // failed upsert surface as an unhandled rejection.
+      console.warn("presence update failed:", err);
+    }
   }, [user, tenant]);
 
   // Set online on mount, offline on unmount

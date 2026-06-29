@@ -402,15 +402,17 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                         onClick={async () => {
                           if (!tenant?.id) return;
                           setUpgradingPlan(planKey);
-                          const { error } = { error: null }; await updateMutation("tenants", tenant.id, { plan: planKey, updated_at: new Date().toISOString() });
-                          setUpgradingPlan(null);
-                          if (error) {
-                            toast.error("Failed to update plan");
-                          } else {
-                            toast.success(`Plan upgraded to ${cfg.name}!`);
-                            queryClient.invalidateQueries({ queryKey: ["tenant"] });
-                            window.location.reload();
+                          try {
+                            await updateMutation("tenants", tenant.id, { plan: planKey, updated_at: new Date().toISOString() });
+                          } catch (err: any) {
+                            toast.error(err?.message || "Failed to update plan");
+                            setUpgradingPlan(null);
+                            return;
                           }
+                          setUpgradingPlan(null);
+                          toast.success(`Plan upgraded to ${cfg.name}!`);
+                          queryClient.invalidateQueries({ queryKey: ["tenant"] });
+                          window.location.reload();
                         }}
                       >
                         {upgradingPlan === planKey ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}

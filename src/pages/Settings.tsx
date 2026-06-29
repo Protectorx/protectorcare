@@ -107,7 +107,13 @@ export default function SettingsPage() {
     if (uploadError) { toast.error("Upload failed"); setUploading(false); return; }
     const { data: { publicUrl } } = supabase.storage.from("avatars").getPublicUrl(path);
     const url = `${publicUrl}?t=${Date.now()}`;
-    await updateMutation("profiles", user.id, { avatar_url: url });
+    try {
+      await updateMutation("profiles", user.id, { avatar_url: url });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save avatar");
+      setUploading(false);
+      return;
+    }
     setAvatarUrl(url);
     setUploading(false);
     toast.success("Avatar updated");

@@ -49,14 +49,16 @@ export default function Appointments() {
       setBookingOpen(false);
       toast.success("Booking created");
 
-      // Appointments → CRM: auto-create lead from booking
+      // Appointments → CRM: auto-create lead from booking. Best-effort side
+      // effect — must not break booking creation, and onSuccess does not catch
+      // throws, so swallow/log instead of awaiting.
       if (tenantId && user && booking) {
-        await onBookingCreated(tenantId, user.id, {
+        onBookingCreated(tenantId, user.id, {
           id: booking.id,
           booker_name: booking.booker_name,
           booker_email: booking.booker_email,
           start_time: booking.start_time,
-        });
+        }).catch((err) => console.warn("booking→CRM automation failed:", err));
       }
     },
   });

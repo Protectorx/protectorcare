@@ -76,7 +76,7 @@ export default function Appraisals() {
             employee_id: (a as any).employee_id,
             employee_name: (a as any).employees?.full_name || "Unknown",
             rating: (a as any).rating || 0,
-          });
+          }).catch((err) => console.warn("appraisal→HR automation failed:", err));
         }
       }
     },
