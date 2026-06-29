@@ -15,6 +15,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
 
+// SAML Service Provider URLs are derived from the live Supabase project URL so
+// they always match the project that actually issues auth — never a hardcoded,
+// drift-prone project ref. VITE_SUPABASE_URL is the same value the supabase
+// client is built from (e.g. https://<project-ref>.supabase.co).
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
+const SAML_ACS_URL = `${SUPABASE_URL}/auth/v1/sso/saml/acs`;
+const SAML_ENTITY_ID = `${SUPABASE_URL}/auth/v1/sso/saml/metadata`;
+
 interface SSOConfig {
   id: string;
   tenant_id: string;
@@ -144,8 +152,8 @@ export function SSOConfigManager() {
         <CardContent className="space-y-4">
           <div className="rounded-md border p-3 bg-muted/50 text-sm space-y-1">
             <p className="font-medium">Service Provider Details (for your Identity Provider)</p>
-            <p><span className="text-muted-foreground">ACS URL:</span> <code className="text-xs">https://rbxlmtspemtkayagsdri.supabase.co/auth/v1/sso/saml/acs</code></p>
-            <p><span className="text-muted-foreground">Entity ID:</span> <code className="text-xs">https://rbxlmtspemtkayagsdri.supabase.co/auth/v1/sso/saml/metadata</code></p>
+            <p><span className="text-muted-foreground">ACS URL:</span> <code className="text-xs">{SAML_ACS_URL}</code></p>
+            <p><span className="text-muted-foreground">Entity ID:</span> <code className="text-xs">{SAML_ENTITY_ID}</code></p>
           </div>
 
           {isLoading ? (
