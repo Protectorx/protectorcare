@@ -49,7 +49,9 @@ export default function ComplianceDocs() {
   const [emailInput, setEmailInput] = useState(user?.email ?? "");
   const [wantPrefill, setWantPrefill] = useState(false);
   const [step, setStep] = useState<"intent" | "details">("intent");
-  const { profile: existingProfile } = useBusinessProfile(emailInput && /.+@.+\..+/.test(emailInput) ? emailInput : undefined);
+  // Profile identity is the signed-in user's JWT (resolved server-side). Only
+  // enabled when logged in; guests capture details post-purchase.
+  const { profile: existingProfile } = useBusinessProfile({ enabled: !!user, emailHint: user?.email });
   const { checkoutBundle, checkoutDocument, loading: checkingOut } = useComplianceDocCheckout();
 
   const { data: documents = [], isLoading } = useQuery({
@@ -107,7 +109,7 @@ export default function ComplianceDocs() {
   const handleDownload = async (doc: any) => {
     try {
       const { data, error } = await supabase.functions.invoke("compliance-doc-download", {
-        body: { documentId: doc.id, email: user?.email },
+        body: { documentId: doc.id }, // identity resolved from the signed-in user's JWT
       });
       if (error || !data?.url) throw new Error(data?.error || error?.message || "Download failed");
       window.open(data.url, "_blank");
@@ -141,12 +143,16 @@ export default function ComplianceDocs() {
     if (!pending) return;
     if (!emailInput || !/.+@.+\..+/.test(emailInput)) { toast.error("Valid email required"); return; }
     if (wantPrefill && step === "intent") {
-      // If profile already complete, skip details step
-      if (existingProfile?.business_name && existingProfile?.abn && existingProfile?.address_line1) {
-        await launchPaddle();
+      // Business-details capture requires a verified identity. Signed-in users
+      // save via their JWT in the details step; guests have no verifiable
+      // identity before payment, so they skip straight to checkout and complete
+      // details afterwards on the email-verified success page.
+      const profileComplete = existingProfile?.business_name && existingProfile?.abn && existingProfile?.address_line1;
+      if (user && !profileComplete) {
+        setStep("details");
         return;
       }
-      setStep("details");
+      await launchPaddle();
       return;
     }
     await launchPaddle();

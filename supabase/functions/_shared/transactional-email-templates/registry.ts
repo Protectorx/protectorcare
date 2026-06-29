@@ -12,11 +12,13 @@ export interface TemplateEntry {
 import { template as invoiceNotification } from './invoice-notification.tsx'
 import { template as demoInvitation } from './demo-invitation.tsx'
 import { template as compliancePurchaseReceipt } from './compliance-purchase-receipt.tsx'
+import { template as complianceAccessCode } from './compliance-access-code.tsx'
 import { template as workerMobileInvite } from './worker-mobile-invite.tsx'
 
 export const TEMPLATES: Record<string, TemplateEntry> = {
   'invoice-notification': invoiceNotification,
   'demo-invitation': demoInvitation,
   'compliance-purchase-receipt': compliancePurchaseReceipt,
+  'compliance-access-code': complianceAccessCode,
   'worker-mobile-invite': workerMobileInvite,
 }
