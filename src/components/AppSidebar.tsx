@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug } from "lucide-react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { NavLink } from "@/components/NavLink";
 import {
@@ -123,6 +123,14 @@ export function AppSidebar() {
     !roles.includes("platform_admin");
 
   const WORKER_ALLOWED_IDS = new Set(["worker-portal", "discuss", "settings"]);
+
+  // Managers/admins see the portal-requests queue (family/client requests).
+  // It is not a MODULE_REGISTRY entry, so it is wired in directly here.
+  const isManagerPlus =
+    devBypass ||
+    roles.includes("manager") ||
+    roles.includes("company_admin") ||
+    roles.includes("platform_admin");
 
   const renderGroup = (group: SidebarGroupDef) => {
     const modules = group.categories.flatMap((c) => getModulesByCategory(c));
@@ -272,6 +280,26 @@ export function AppSidebar() {
 
       <SidebarContent className="px-1.5">
         {SIDEBAR_GROUPS.map(renderGroup)}
+        {isManagerPlus && (
+          <SidebarGroup>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild>
+                    <NavLink
+                      to={devBypass ? "/requests?dev_bypass=true" : "/requests"}
+                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                    >
+                      <Inbox className="h-3.5 w-3.5 shrink-0" />
+                      {!collapsed && <span>Portal Requests</span>}
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
       </SidebarContent>
 
       <SidebarFooter className="p-1">
