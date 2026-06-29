@@ -12,10 +12,10 @@ dist
 dist-ssr
 *.local
 
-# Local environment files — never commit these
-.env
-.env.development
-.env.production
+# Local environment files — never commit these (except the .env.example template).
+# Broad glob so no env variant (.env.local, .env.tokyo, *.bak, etc.) can be staged.
+.env*
+!.env.example
 
 # Editor directories and files
 .vscode/*
@@ -30,9 +30,13 @@ dist-ssr
 
 supabase/.temp/
 
-.env.*.bak
-
 supabase/Supabase keys.docx
 
 gstack/
 .gstack/
+
+# graphify knowledge-graph output — regenerable, large; never commit
+graphify-out/
+
+# Local Claude project instructions — kept out of the repo for now
+CLAUDE.md

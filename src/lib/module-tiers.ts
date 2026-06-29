@@ -71,7 +71,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
     ctaLink: "/signup",
   },
   professional: {
-    name: "Professional",
+    name: "Growth",
     price: "A$49",
     period: "user/month",
     description: "For growing care organisations needing full workforce, billing, and compliance control",
@@ -100,7 +100,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
     description: "For large care organisations with complex compliance, multi-site, and SSO requirements",
     maxModules: -1,
     features: [
-      "Everything in Professional",
+      "Everything in Growth",
       "SSO & SAML integration",
       "IP allowlists",
       "Custom data retention policies",
