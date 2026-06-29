@@ -36,3 +36,6 @@ supabase/Supabase keys.docx
 
 gstack/
 .gstack/
+
+# Local Claude Code state (skill symlinks, scheduled-task locks) — not shareable
+.claude/
