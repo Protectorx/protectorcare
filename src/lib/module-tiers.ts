@@ -72,8 +72,8 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   },
   professional: {
     name: "Growth",
-    price: "A$49",
-    period: "user/month",
+    price: "A$549",
+    period: "month",
     description: "For growing care organisations needing full workforce, billing, and compliance control",
     maxModules: -1,
     highlighted: true,
@@ -95,8 +95,8 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   },
   enterprise: {
     name: "Enterprise",
-    price: "Contact us",
-    period: "",
+    price: "From A$1,999",
+    period: "month",
     description: "For large care organisations with complex compliance, multi-site, and SSO requirements",
     maxModules: -1,
     features: [
