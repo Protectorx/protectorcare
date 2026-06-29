@@ -177,13 +177,12 @@ export default function FamilyPortal() {
     retry: false,
   });
 
-  // Handle invalid token
+  // An invalid/expired token must not silently re-load on the next visit, so
+  // clear it from storage. Keep the in-memory token set, though, so we render an
+  // explicit error state (below) instead of flashing an empty portal and
+  // bouncing the user back to the landing screen.
   useEffect(() => {
-    if (error) {
-      toast.error("Invalid or expired token. Please verify again.");
-      localStorage.removeItem(TOKEN_KEY);
-      setAccessToken(null);
-    }
+    if (error) localStorage.removeItem(TOKEN_KEY);
   }, [error]);
 
   // Submit feedback
@@ -273,6 +272,47 @@ export default function FamilyPortal() {
               </div>
             </div>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  // Invalid/expired token — explicit error state instead of a silent flash of
+  // an empty portal followed by a bounce back to the landing screen.
+  if (error) {
+    return (
+      <div className="min-h-screen bg-background">
+        <Helmet>
+          <title>Family Portal — ProtectorCare</title>
+        </Helmet>
+        <header className="border-b bg-card">
+          <div className="mx-auto max-w-3xl px-4 py-4 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
+                <Shield className="h-4 w-4 text-primary-foreground" />
+              </div>
+              <span className="font-bold text-lg text-foreground">ProtectorCare</span>
+            </div>
+            <Badge variant="outline">Family Portal</Badge>
+          </div>
+        </header>
+        <div className="mx-auto max-w-md px-4 py-16">
+          <Card className="border-destructive/30">
+            <CardContent className="py-10 text-center">
+              <AlertTriangle className="h-10 w-10 text-destructive mx-auto mb-4" />
+              <h1 className="text-lg font-semibold text-foreground">Invalid or expired token</h1>
+              <p className="text-sm text-muted-foreground mt-2">
+                We couldn't verify your access token. It may have expired, been revoked, or
+                been entered incorrectly.
+              </p>
+              {(error as Error)?.message && (error as Error).message !== "Invalid token" && (
+                <p className="text-xs text-muted-foreground/80 mt-2">{(error as Error).message}</p>
+              )}
+              <Button className="mt-6" onClick={handleSignOut}>
+                Try a different token
+              </Button>
+            </CardContent>
+          </Card>
         </div>
       </div>
     );
