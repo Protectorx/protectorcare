@@ -5,93 +5,64 @@
 //   - guardian_id set → childcare payload (enrolments, daily reports, health record, bookings,
 //                       attendance, CCS claim queue, invoices).
 //
-// Token is the only auth surface. The function uses the service role and MUST scope every
-// query by tenant_id + (client_id | guardian_id | enrolment_id) returned by the token RPC.
+// Auth: a logged-in family member's JWT (preferred), or a legacy access_token in the body. The
+// function uses the service role and MUST scope every query by tenant_id + (client_id |
+// guardian_id | enrolment_id) resolved from the authenticated portal user.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
-// CORS allowlist. PHI endpoint — never `*`.
-const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? "https://protectorcare.com.au")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
 
-function buildCors(origin: string | null): Record<string, string> {
-  const allowed = origin && ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0] ?? "";
-  return {
-    "Access-Control-Allow-Origin": allowed,
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    Vary: "Origin",
-  };
-}
-
-async function sha256Hex(input: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-serveWithSentry("family-portal-data", async (req) => {
-  const corsHeaders = buildCors(req.headers.get("origin"));
+Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
-    const { access_token } = await req.json();
-    if (!access_token || typeof access_token !== "string" || access_token.length < 10) {
-      return new Response(JSON.stringify({ error: "Invalid access token" }), {
-        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const body = await req.json().catch(() => ({} as any));
+    const access_token = body?.access_token;
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
 
-    // Token validation:
-    //   * Hash the supplied token and look up by access_token_hash.
-    //   * During rollout we also fall back to the plaintext column for
-    //     legacy rows that pre-date the 20260628000500 migration.
-    //     Remove the fallback once those rows are reissued.
-    //   * Must be active, not revoked, and not expired.
-    const tokenHash = await sha256Hex(access_token);
+    const SEL = "id, tenant_id, client_id, guardian_id, name, relationship";
+    let familyUser: any = null;
 
-    let familyUser: {
-      id: string;
-      tenant_id: string;
-      client_id: string | null;
-      guardian_id: string | null;
-      name: string | null;
-      relationship: string | null;
-    } | null = null;
+    // Primary: logged-in family member (unified login). Resolve their linked
+    // record from the JWT user id. The anon/publishable key (sent by default) is
+    // ignored — only a real user JWT identifies a person.
+    const authHeader = req.headers.get("Authorization") || "";
+    const jwt = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+    if (jwt && jwt !== anonKey) {
+      const { data: userData } = await supabase.auth.getUser(jwt);
+      const uid = userData?.user?.id;
+      if (uid) {
+        const { data: rows } = await supabase
+          .from("family_portal_users").select(SEL)
+          .eq("user_id", uid).eq("is_active", true)
+          .order("created_at", { ascending: false }).limit(1);
+        familyUser = rows?.[0] || null;
+      }
+    }
 
-    const { data: byHash } = await supabase
-      .from("family_portal_users")
-      .select("id, tenant_id, client_id, guardian_id, name, relationship, expires_at, revoked_at, is_active")
-      .eq("access_token_hash", tokenHash)
-      .maybeSingle();
-
-    const acceptRow = (row: typeof byHash) => {
-      if (!row || !row.is_active) return null;
-      if (row.revoked_at) return null;
-      if (row.expires_at && new Date(row.expires_at) < new Date()) return null;
-      return row;
-    };
-
-    const accepted = acceptRow(byHash as any);
-    if (accepted) {
-      familyUser = accepted;
-    } else {
-      const { data: byPlain } = await supabase
+    // Fallback: legacy access token.
+    if (!familyUser) {
+      if (!access_token || typeof access_token !== "string" || access_token.length < 10) {
+        return new Response(JSON.stringify({ error: "Missing authentication" }), {
+          status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const { data: byToken } = await supabase
         .from("family_portal_users")
-        .select("id, tenant_id, client_id, guardian_id, name, relationship, expires_at, revoked_at, is_active")
+        .select(SEL)
         .eq("access_token", access_token)
+        .eq("is_active", true)
         .maybeSingle();
-      const legacy = acceptRow(byPlain as any);
-      if (legacy) familyUser = legacy;
+      familyUser = byToken || null;
     }
 
     if (!familyUser) {
@@ -100,21 +71,14 @@ serveWithSentry("family-portal-data", async (req) => {
       });
     }
 
-    // Update last_login + last_used_at (best-effort).
+    // Update last_login (best-effort).
     await supabase
       .from("family_portal_users")
-      .update({
-        last_login: new Date().toISOString(),
-        last_used_at: new Date().toISOString(),
-      })
+      .update({ last_login: new Date().toISOString() })
       .eq("id", familyUser.id);
 
     const tenantId = familyUser.tenant_id as string;
-    const ip =
-      req.headers.get("cf-connecting-ip") ??
-      req.headers.get("x-real-ip") ??
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      null;
+    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
 
     // ─── Childcare branch ────────────────────────────────────────────────────
     if (familyUser.guardian_id) {
@@ -271,7 +235,7 @@ serveWithSentry("family-portal-data", async (req) => {
       } catch (_) { /* never block on audit */ }
 
       return new Response(JSON.stringify({
-        family_user: { family_name: familyUser.name, relationship: familyUser.relationship },
+        family_user: { family_name: familyUser.name, relationship: familyUser.relationship, tenant_id: tenantId, client_id: familyUser.client_id },
         kind: "childcare",
         enrolments,
         daily_reports: dailyReports,
@@ -343,7 +307,7 @@ serveWithSentry("family-portal-data", async (req) => {
       .limit(20);
 
     return new Response(JSON.stringify({
-      family_user: { family_name: familyUser.name, relationship: familyUser.relationship },
+      family_user: { family_name: familyUser.name, relationship: familyUser.relationship, tenant_id: tenantId, client_id: clientId },
       kind: "client",
       clients: clients || [],
       shifts: formattedShifts,

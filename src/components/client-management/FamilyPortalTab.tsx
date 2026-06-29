@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
-import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt } from "lucide-react";
+import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt, KeyRound, Loader2 } from "lucide-react";
 import { format, addDays } from "date-fns";
 import FamilyVerificationForm from "./FamilyVerificationForm";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -147,6 +147,22 @@ export default function FamilyPortalTab() {
     },
   });
 
+  // Send a login invite: creates the auth account (admin API), grants the family
+  // role, links the record, and activates it. Works for staff-created records and
+  // for approving self-requested (pending) ones.
+  const invite = useMutation({
+    mutationFn: async (recordId: string) => {
+      const { data, error } = await supabase.functions.invoke("portal-invite", { body: { record_id: recordId } });
+      if (error || (data as any)?.error) throw new Error((data as any)?.error || error?.message || "Invite failed");
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["family-portal-users"] });
+      toast.success("Login invite sent — they'll get an email to set a password");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
   const submitFeedback = useMutation({
     mutationFn: async ({ shiftId, rating, comments }: { shiftId: string; rating: string; comments: string }) => {
       await insertMutation("family_portal_feedback", {
@@ -262,6 +278,13 @@ export default function FamilyPortalTab() {
                     </div>
                     <div className="flex items-center gap-3">
                       {u.last_login && <span className="text-xs text-muted-foreground">Last login: {format(new Date(u.last_login), "dd MMM")}</span>}
+                      {u.user_id ? (
+                        <Badge variant="outline" className="text-[10px] gap-1"><KeyRound className="h-3 w-3" /> Login enabled</Badge>
+                      ) : (
+                        <Button size="sm" variant="outline" className="h-7 text-xs" disabled={invite.isPending} onClick={() => invite.mutate(u.id)}>
+                          {invite.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <><Mail className="h-3 w-3 mr-1" /> Invite to log in</>}
+                        </Button>
+                      )}
                       <Badge variant={u.is_active ? "default" : "secondary"}>{u.is_active ? "Active" : "Disabled"}</Badge>
                       <Switch checked={u.is_active} onCheckedChange={v => toggleActive.mutate({ id: u.id, active: v })} />
                     </div>

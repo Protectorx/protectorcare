@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { submitPortalRequest } from "@/lib/portal-requests";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +16,7 @@ import { Helmet } from "react-helmet-async";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Shield, Heart, CalendarDays, Clock, FileText, MessageSquare,
-  LogOut, Eye, CheckCircle2, AlertTriangle, User, Star, Users,
+  LogOut, Eye, CheckCircle2, AlertTriangle, User, Star, Users, Send,
 } from "lucide-react";
 import FamilyVerificationForm from "@/components/client-management/FamilyVerificationForm";
 import ChildcarePortalSection from "@/components/family-portal/ChildcarePortalSection";
@@ -56,28 +58,21 @@ function FamilyReferralsTab({ accessToken, familyUser }: { accessToken: string |
   const submitReferral = useMutation({
     mutationFn: async () => {
       if (!form.name.trim()) throw new Error("Full name is required");
-      const projectId = import.meta.env.VITE_SUPABASE_PROJECT_ID;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/family-portal-feedback`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            access_token: accessToken,
-            action: "referral",
-            referral: {
-              name: form.name.trim(),
-              phone: form.phone || null,
-              address: form.address || null,
-              notes: form.notes || null,
-              care_type: form.care_type,
-            },
-          }),
-        }
-      );
-      const json = await res.json();
-      if (!res.ok || json.error) throw new Error(json.error || "Failed to submit");
-      return json;
+      const { data, error: invErr } = await supabase.functions.invoke("family-portal-feedback", {
+        body: {
+          ...(accessToken ? { access_token: accessToken } : {}),
+          action: "referral",
+          referral: {
+            name: form.name.trim(),
+            phone: form.phone || null,
+            address: form.address || null,
+            notes: form.notes || null,
+            care_type: form.care_type,
+          },
+        },
+      });
+      if (invErr || (data as any)?.error) throw new Error((data as any)?.error || invErr?.message || "Failed to submit");
+      return data;
     },
     onSuccess: () => {
       toast.success("Referral submitted! The team will follow up.");
@@ -135,11 +130,13 @@ function FamilyReferralsTab({ accessToken, familyUser }: { accessToken: string |
 
 /* ─── Main Family Portal ─── */
 export default function FamilyPortal() {
+  const { user, signOut } = useAuth();
+  const loggedIn = !!user;
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [view, setView] = useState<"landing" | "token" | "verify">("landing");
   const [tab, setTab] = useState("overview");
 
-  // Load token from localStorage
+  // Legacy / not-logged-in token flow: load token from localStorage.
   useEffect(() => {
     const saved = localStorage.getItem(TOKEN_KEY);
     if (saved) setAccessToken(saved);
@@ -150,56 +147,48 @@ export default function FamilyPortal() {
     setAccessToken(t);
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
     localStorage.removeItem(TOKEN_KEY);
     setAccessToken(null);
     setView("landing");
+    if (loggedIn) await signOut();
   };
 
-  // Fetch portal data via edge function
+  // Fetch portal data. Logged-in family members authenticate by JWT (the edge
+  // function resolves their linked client); legacy users pass access_token.
   const { data: portalData, isLoading, error } = useQuery({
-    queryKey: ["family_portal_data", accessToken],
+    queryKey: ["family_portal_data", loggedIn ? user?.id : accessToken],
     queryFn: async () => {
-      const projectId = import.meta.env.VITE_SUPABASE_PROJECT_ID;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/family-portal-data`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ access_token: accessToken }),
-        }
-      );
-      const json = await res.json();
-      if (!res.ok || json.error) throw new Error(json.error || "Invalid token");
-      return json;
+      if (loggedIn) {
+        // Ensure this account is linked to its family record (idempotent).
+        await (supabase as any).rpc("claim_family_access");
+      }
+      const { data, error: invErr } = await supabase.functions.invoke("family-portal-data", {
+        body: loggedIn ? {} : { access_token: accessToken },
+      });
+      if (invErr || (data as any)?.error) {
+        throw new Error((data as any)?.error || invErr?.message || "Unable to load your portal");
+      }
+      return data;
     },
-    enabled: !!accessToken,
+    enabled: loggedIn || !!accessToken,
     retry: false,
   });
 
-  // An invalid/expired token must not silently re-load on the next visit, so
-  // clear it from storage. Keep the in-memory token set, though, so we render an
-  // explicit error state (below) instead of flashing an empty portal and
-  // bouncing the user back to the landing screen.
+  // A bad legacy token must not silently reload next visit; clear it. Logged-in
+  // users keep their session and see the explicit error state below.
   useEffect(() => {
-    if (error) localStorage.removeItem(TOKEN_KEY);
-  }, [error]);
+    if (error && !loggedIn) localStorage.removeItem(TOKEN_KEY);
+  }, [error, loggedIn]);
 
   // Submit feedback
   const submitFeedback = useMutation({
     mutationFn: async ({ shiftId, rating, comment }: { shiftId: string; rating: string; comment: string }) => {
-      const projectId = import.meta.env.VITE_SUPABASE_PROJECT_ID;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/family-portal-feedback`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ access_token: accessToken, shift_id: shiftId, rating, comment }),
-        }
-      );
-      const json = await res.json();
-      if (!res.ok || json.error) throw new Error(json.error || "Failed to submit");
-      return json;
+      const { data, error: invErr } = await supabase.functions.invoke("family-portal-feedback", {
+        body: { ...(loggedIn ? {} : { access_token: accessToken }), shift_id: shiftId, rating, comment },
+      });
+      if (invErr || (data as any)?.error) throw new Error((data as any)?.error || invErr?.message || "Failed to submit");
+      return data;
     },
     onSuccess: () => toast.success("Feedback submitted. Thank you!"),
     onError: (e: Error) => toast.error(e.message),
@@ -207,8 +196,38 @@ export default function FamilyPortal() {
 
   const [feedbackForm, setFeedbackForm] = useState({ shiftId: "", rating: "positive", comment: "" });
 
-  // Landing (no token)
-  if (!accessToken) {
+  // Read-only portal: families don't edit data — they file a request the care
+  // team reviews. Only available once logged in (needs an authenticated tenant).
+  const [requestForm, setRequestForm] = useState<{ type: "update_details" | "service" | "additional_hours"; details: string; hours: string }>(
+    { type: "update_details", details: "", hours: "" }
+  );
+  const submitRequest = useMutation({
+    mutationFn: async () => {
+      const fu = (portalData as any)?.family_user;
+      if (!fu?.tenant_id) throw new Error("We couldn't identify your client record");
+      if (!requestForm.details.trim() && requestForm.type !== "additional_hours") throw new Error("Please describe your request");
+      const payload: Record<string, unknown> =
+        requestForm.type === "additional_hours" ? { hours: requestForm.hours }
+        : requestForm.type === "service" ? { service: requestForm.details }
+        : { fields: { note: requestForm.details } };
+      await submitPortalRequest({
+        tenantId: fu.tenant_id,
+        clientId: fu.client_id ?? null,
+        requesterRole: "family",
+        requestType: requestForm.type,
+        payload,
+        message: requestForm.details || `Requested ${requestForm.hours} additional hours/week`,
+      });
+    },
+    onSuccess: () => {
+      toast.success("Request submitted — the care team will review it.");
+      setRequestForm({ type: "update_details", details: "", hours: "" });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Landing (not logged in and no token)
+  if (!loggedIn && !accessToken) {
     return (
       <div className="min-h-screen bg-background">
         <Helmet>
@@ -414,6 +433,11 @@ export default function FamilyPortal() {
                 <TabsTrigger value="referrals" className="gap-1.5 text-xs">
                   <Users className="h-3.5 w-3.5" /> Referrals
                 </TabsTrigger>
+                {loggedIn && (
+                  <TabsTrigger value="requests" className="gap-1.5 text-xs">
+                    <Send className="h-3.5 w-3.5" /> Requests
+                  </TabsTrigger>
+                )}
               </TabsList>
 
               {/* Overview */}
@@ -671,6 +695,52 @@ export default function FamilyPortal() {
               <TabsContent value="referrals">
                 <FamilyReferralsTab accessToken={accessToken} familyUser={familyUser} />
               </TabsContent>
+
+              {loggedIn && (
+                <TabsContent value="requests">
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="text-sm flex items-center gap-2"><Send className="h-4 w-4" /> Submit a Request</CardTitle>
+                      <CardDescription>
+                        This portal is read-only. To change details or ask for a service, send a request — the care team reviews and actions it.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      <div>
+                        <Label className="text-xs">Request type</Label>
+                        <Select value={requestForm.type} onValueChange={(v) => setRequestForm((p) => ({ ...p, type: v as any }))}>
+                          <SelectTrigger><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="update_details">Update a detail</SelectItem>
+                            <SelectItem value="service">Request a service</SelectItem>
+                            <SelectItem value="additional_hours">Request additional hours</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      {requestForm.type === "additional_hours" && (
+                        <div>
+                          <Label className="text-xs">Hours per week</Label>
+                          <Input type="number" min="1" value={requestForm.hours} onChange={(e) => setRequestForm((p) => ({ ...p, hours: e.target.value }))} placeholder="e.g. 4" />
+                        </div>
+                      )}
+                      <div>
+                        <Label className="text-xs">
+                          {requestForm.type === "update_details" ? "What should be updated?" : requestForm.type === "service" ? "What service do you need?" : "Notes (optional)"}
+                        </Label>
+                        <Textarea
+                          value={requestForm.details}
+                          onChange={(e) => setRequestForm((p) => ({ ...p, details: e.target.value }))}
+                          placeholder={requestForm.type === "update_details" ? "e.g. Update the contact phone number to…" : requestForm.type === "service" ? "e.g. Physiotherapy on Tuesdays" : "Any extra context for the team"}
+                          rows={3}
+                        />
+                      </div>
+                      <Button className="w-full" disabled={submitRequest.isPending} onClick={() => submitRequest.mutate()}>
+                        {submitRequest.isPending ? "Submitting…" : "Submit Request"}
+                      </Button>
+                    </CardContent>
+                  </Card>
+                </TabsContent>
+              )}
             </Tabs>
           </>
         )}

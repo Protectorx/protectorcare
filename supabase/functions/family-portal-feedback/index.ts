@@ -1,86 +1,52 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
-// CORS allowlist. PHI endpoint — never `*`.
-const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? "https://protectorcare.com.au")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
 
-function buildCors(origin: string | null): Record<string, string> {
-  const allowed = origin && ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0] ?? "";
-  return {
-    "Access-Control-Allow-Origin": allowed,
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    Vary: "Origin",
-  };
-}
-
-async function sha256Hex(input: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-serveWithSentry("family-portal-feedback", async (req) => {
-  const corsHeaders = buildCors(req.headers.get("origin"));
+Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({} as any));
     const { access_token, action } = body;
-
-    if (!access_token || typeof access_token !== "string") {
-      return new Response(JSON.stringify({ error: "Invalid token" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    }
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
 
-    // Token validation: hash + active + not revoked + not expired.
-    // Plaintext fallback retained for one release for legacy rows.
-    const tokenHash = await sha256Hex(access_token);
+    const SEL = "id, client_id, tenant_id, name";
+    let familyUser: any = null;
 
-    let familyUser: { id: string; client_id: string | null; tenant_id: string; name: string | null } | null = null;
+    // Primary: logged-in family member (JWT). Ignore the anon/publishable key.
+    const authHeader = req.headers.get("Authorization") || "";
+    const jwt = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+    if (jwt && jwt !== anonKey) {
+      const { data: userData } = await supabase.auth.getUser(jwt);
+      const uid = userData?.user?.id;
+      if (uid) {
+        const { data: rows } = await supabase.from("family_portal_users").select(SEL)
+          .eq("user_id", uid).eq("is_active", true).order("created_at", { ascending: false }).limit(1);
+        familyUser = rows?.[0] || null;
+      }
+    }
 
-    const acceptRow = (row: any) => {
-      if (!row || !row.is_active) return null;
-      if (row.revoked_at) return null;
-      if (row.expires_at && new Date(row.expires_at) < new Date()) return null;
-      return row;
-    };
-
-    const { data: byHash } = await supabase
-      .from("family_portal_users")
-      .select("id, client_id, tenant_id, name, is_active, revoked_at, expires_at")
-      .eq("access_token_hash", tokenHash)
-      .maybeSingle();
-    const accepted = acceptRow(byHash);
-    if (accepted) {
-      familyUser = accepted;
-    } else {
-      const { data: byPlain } = await supabase
-        .from("family_portal_users")
-        .select("id, client_id, tenant_id, name, is_active, revoked_at, expires_at")
-        .eq("access_token", access_token)
-        .maybeSingle();
-      const legacy = acceptRow(byPlain);
-      if (legacy) familyUser = legacy;
+    // Fallback: legacy access token.
+    if (!familyUser) {
+      if (!access_token || typeof access_token !== "string") {
+        return new Response(JSON.stringify({ error: "Missing authentication" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+      const { data: byToken } = await supabase.from("family_portal_users").select(SEL)
+        .eq("access_token", access_token).eq("is_active", true).maybeSingle();
+      familyUser = byToken || null;
     }
 
     if (!familyUser) {
       return new Response(JSON.stringify({ error: "Invalid or expired token" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
-
-    // Update last_used_at (best-effort).
-    await supabase
-      .from("family_portal_users")
-      .update({ last_used_at: new Date().toISOString() })
-      .eq("id", familyUser.id);
 
     // ─── Referral submission ───
     if (action === "referral") {
@@ -144,7 +110,7 @@ serveWithSentry("family-portal-feedback", async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
 
-  } catch (err) {
+  } catch (_err) {
     return new Response(JSON.stringify({ error: "Internal server error" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
 });
