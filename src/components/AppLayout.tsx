@@ -1,6 +1,6 @@
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Eye } from "lucide-react";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { CommandPalette } from "@/components/CommandPalette";
 import { PresenceIndicator } from "@/components/PresenceIndicator";
@@ -21,7 +21,7 @@ interface AppLayoutProps {
 
 export function AppLayout({ children }: AppLayoutProps) {
   usePresence();
-  const { profile } = useAuth();
+  const { profile, isReadOnly } = useAuth();
   const { staleCacheWarning, isOnline } = useNetworkStatus();
 
   return (
@@ -55,6 +55,12 @@ export function AppLayout({ children }: AppLayoutProps) {
                 )}
               </div>
             </header>
+            {isReadOnly && (
+              <div className="flex items-center gap-2 px-4 py-2 bg-info/10 border-b border-info/20 text-xs text-info font-medium">
+                <Eye className="h-3.5 w-3.5" />
+                Read-only access (auditor) — you can view everything, but changes are disabled.
+              </div>
+            )}
             <DeletionRecoveryBanner />
             <DemoModeBanner />
             <BetaIntegrationsBanner />

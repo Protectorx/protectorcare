@@ -48,7 +48,7 @@ function isDevBypass(): boolean {
 export function AppSidebar() {
   const { state, setOpen } = useSidebar();
   const collapsed = state === "collapsed";
-  const { profile, tenant, roles, signOut } = useAuth();
+  const { profile, tenant, roles, signOut, isReadOnly } = useAuth();
   const { isModuleEnabled } = useTenantModules();
   const devBypass = isDevBypass();
   const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
@@ -135,7 +135,9 @@ export function AppSidebar() {
   const renderGroup = (group: SidebarGroupDef) => {
     const modules = group.categories.flatMap((c) => getModulesByCategory(c));
     const visible = modules
-      .filter((m) => m.status === "installed" && isModuleEnabled(m.id))
+      // Auditors (read-only) see every installed module regardless of whether the
+      // tenant has it enabled, so they can review everything.
+      .filter((m) => m.status === "installed" && (isReadOnly || isModuleEnabled(m.id)))
       .filter((m) => !TENANT_MENU_IDS.includes(m.id))
       .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id));
     if (visible.length === 0) return null;

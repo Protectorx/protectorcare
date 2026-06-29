@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { executeModuleAction } from "@/lib/module-action";
+import { isReadOnlyMode, READ_ONLY_MESSAGE } from "@/lib/readonly-mode";
 
 /**
  * Table-to-module mapping for automatic module inference.
@@ -141,6 +142,11 @@ export async function migrateMutation<T = any>(
     userId?: string;
   }
 ): Promise<T> {
+  // Global read-only (auditor) guard: block every write that flows through the
+  // mutation chokepoint, regardless of which screen triggered it.
+  if (isReadOnlyMode()) {
+    throw new Error(READ_ONLY_MESSAGE);
+  }
   const module = inferModule(table);
   const standardAction = standardizeAction(action);
   const entityType = table;
