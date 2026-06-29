@@ -249,10 +249,16 @@ export default function Projects() {
                   <Card key={p.id}><CardContent className="pt-6"><div className="flex items-start justify-between mb-2"><h3 className="font-semibold">{p.name}</h3><Badge className={projectStatusColors[p.status] || ""}>{p.status.replace("_", " ")}</Badge></div>{p.description && <p className="text-sm text-muted-foreground mb-3 line-clamp-2">{p.description}</p>}<div className="flex items-center gap-4 text-xs text-muted-foreground">{p.deadline && <span>Due: {new Date(p.deadline).toLocaleDateString()}</span>}</div>
                   {p.status === "active" && (
                     <Button size="sm" variant="outline" className="mt-3" onClick={async () => {
-                      await updateMutation("projects", p.id, { status: "completed" as any });
+                      try {
+                        await updateMutation("projects", p.id, { status: "completed" as any });
+                      } catch (err: any) {
+                        toast.error(err?.message || "Failed to complete project");
+                        return;
+                      }
                       queryClient.invalidateQueries({ queryKey: ["projects"] });
                       if (tenant && user) {
-                        onProjectCompleted(tenant.id, user.id, { id: p.id, name: p.name, partnerId: undefined, unbilledHours: 0, hourlyRate: 100, unbilledExpenses: 0 });
+                        onProjectCompleted(tenant.id, user.id, { id: p.id, name: p.name, partnerId: undefined, unbilledHours: 0, hourlyRate: 100, unbilledExpenses: 0 })
+                          .catch((err) => console.warn("project→finance automation failed:", err));
                         logAuditAction(tenant.id, user.id, "completed", "project", p.id, null, { name: p.name });
                       }
                       toast.success("Project marked complete");

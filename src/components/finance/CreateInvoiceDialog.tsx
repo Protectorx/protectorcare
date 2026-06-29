@@ -155,7 +155,12 @@ function ReferencePicker({
 
   const addRef = async () => {
     if (!newRef.trim()) return;
-    await insertMutation("invoice_references", { tenant_id: tenantId, label: newRef.trim() });
+    try {
+      await insertMutation("invoice_references", { tenant_id: tenantId, label: newRef.trim() });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to add reference");
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ["invoice_references"] });
     onSelect(newRef.trim());
     setNewRef("");
@@ -362,6 +367,9 @@ export default function CreateInvoiceDialog({
         issued_date: data.issuedDate,
         notes: data.description || null,
         reference: data.reference || null,
+        // Manual invoices have no upstream source row. enforce_invoice_source_integrity
+        // requires source_type to be set; mark it explicitly as 'manual'.
+        source_type: "manual",
         created_by: user.id,
       }, { select: "id", single: true }) as any;
 

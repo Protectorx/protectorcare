@@ -76,7 +76,14 @@ export function NotificationCenter() {
   }, [user]);
 
   const markAsRead = async (id: string) => {
-    await updateMutation("notifications", id, { is_read: true });
+    // Called fire-and-forget from handleClick; swallow failures so a read-marker
+    // error never becomes an unhandled rejection. Only update UI on success.
+    try {
+      await updateMutation("notifications", id, { is_read: true });
+    } catch (err) {
+      console.warn("markAsRead failed:", err);
+      return;
+    }
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
     );

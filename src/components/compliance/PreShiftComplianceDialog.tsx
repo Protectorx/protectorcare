@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Shield, AlertTriangle, CheckCircle2, FileText, User, Clock, MapPin } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { toast } from "sonner";
 
 interface PreShiftComplianceDialogProps {
   open: boolean;
@@ -79,11 +80,17 @@ export default function PreShiftComplianceDialog({
   const allChecked = workerVerified && clientVerified && carePlanReviewed && risksChecked && shiftConfirmed;
 
   const handleProceed = async () => {
-    // Record pre-shift timestamp on the shift
+    // Record pre-shift timestamp on the shift. If this write fails, do NOT
+    // proceed past the compliance gate — surface the error and stop.
     if (shift?.id) {
-      await updateMutation("client_shifts", shift.id, {
-        pre_shift_completed_at: new Date().toISOString(),
-      } as any);
+      try {
+        await updateMutation("client_shifts", shift.id, {
+          pre_shift_completed_at: new Date().toISOString(),
+        } as any);
+      } catch (err: any) {
+        toast.error(err?.message || "Failed to record pre-shift check");
+        return;
+      }
     }
     onConfirm();
     onOpenChange(false);

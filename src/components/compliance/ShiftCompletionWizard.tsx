@@ -862,10 +862,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
               message: `Shift notes submitted ${delayMinutes} minutes after completion (limit: 120 min). Client: ${shift.clients?.name}`,
               type: "warning",
               link: "/client-management",
-            }, { tenantId: tenantId!, userId: user!.id });
+            }, { tenantId: tenantId!, userId: user!.id }).catch((e) => console.warn("SLA breach notification failed:", e));
             triggerWorkflow("sla_breach", tenantId!, { shift_id: shiftId, delay_minutes: delayMinutes, client_name: shift.clients?.name }, user!.id);
           }
-        });
+        }).catch((e) => console.warn("SLA tracking update failed:", e));
       }
 
       // SCHADS pay
@@ -908,7 +908,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
           }, { tenantId: tenantId!, userId: user?.id });
         }).then(() => {}).catch(e => console.warn("SCHADS pay calc failed:", e));
 
-        updateMutation("client_shifts", shiftId, { is_locked: true, locked_at: now }).then(() => {});
+        updateMutation("client_shifts", shiftId, { is_locked: true, locked_at: now }).then(() => {}).catch((e) => console.warn("shift lock failed:", e));
       }
 
       // Invoice generation already handled in mutationFn — just do notifications here

@@ -102,9 +102,15 @@ export default function Subscriptions() {
                   {s.status === "active" && (
                     <Button size="sm" variant="outline" onClick={async () => {
                       if (!tenantId || !user) return;
-                      await updateMutation("subscriptions", s.id, { status: "cancelled" }, { tenantId, userId: user.id });
+                      try {
+                        await updateMutation("subscriptions", s.id, { status: "cancelled" }, { tenantId, userId: user.id });
+                      } catch (err: any) {
+                        toast.error(err?.message || "Failed to cancel subscription");
+                        return;
+                      }
                       qc.invalidateQueries({ queryKey: ["subscriptions"] });
-                      await onSubscriptionChurnRisk(tenantId, user.id, { id: s.id, customerName: s.name, reason: "cancellation", value: s.recurring_amount });
+                      onSubscriptionChurnRisk(tenantId, user.id, { id: s.id, customerName: s.name, reason: "cancellation", value: s.recurring_amount })
+                        .catch((err) => console.warn("subscription churn-risk automation failed:", err));
                       toast.success("Subscription cancelled");
                     }}>Cancel</Button>
                   )}

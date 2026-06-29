@@ -64,10 +64,16 @@ export default function FieldService() {
               <TableCell>
                 {t.status !== "done" && (
                   <Button size="sm" variant="outline" onClick={async () => {
-                    await updateMutation("field_tasks", t.id, { status: "done" as any });
+                    try {
+                      await updateMutation("field_tasks", t.id, { status: "done" as any });
+                    } catch (err: any) {
+                      toast.error(err?.message || "Failed to complete task");
+                      return;
+                    }
                     qc.invalidateQueries({ queryKey: ["field_tasks"] });
                     if (tenantId && user) {
-                      await onFieldTaskCompleted(tenantId, user.id, { id: t.id, title: t.title, billable_amount: t.billable_amount, partner_id: t.partner_id });
+                      onFieldTaskCompleted(tenantId, user.id, { id: t.id, title: t.title, billable_amount: t.billable_amount, partner_id: t.partner_id })
+                        .catch((err) => console.warn("field task→finance automation failed:", err));
                     }
                     toast.success("Task completed");
                   }}>Complete</Button>

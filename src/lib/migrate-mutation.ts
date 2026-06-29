@@ -183,6 +183,10 @@ export async function migrateMutation<T = any>(
       if (options?.single) query = query.single();
 
       const { data, error } = await query;
+      // Surface DB errors instead of silently returning null. Swallowing them
+      // turned failures (e.g. a rejected insert) into confusing downstream
+      // null-dereferences and let writes appear to succeed when they hadn't.
+      if (error) throw error;
       return data as T;
     },
     {

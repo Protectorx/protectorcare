@@ -90,7 +90,7 @@ export default function TimeOff() {
             type: (leave as any).type,
             start_date: (leave as any).start_date,
             end_date: (leave as any).end_date,
-          });
+          }).catch((err) => console.warn("leave→attendance automation failed:", err));
         }
       }
     },

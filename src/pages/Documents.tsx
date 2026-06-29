@@ -25,7 +25,8 @@ export default function Documents() {
       if (currentFolder) q = q.eq("parent_id", currentFolder);
       else q = q.is("parent_id", null);
       const { data, error } = await q;
-      return data;
+      if (error) throw error;
+      return data ?? [];
     },
     enabled: !!tenantId,
   });
@@ -33,8 +34,19 @@ export default function Documents() {
   const { data: files = [] } = useQuery({
     queryKey: ["file_attachments_docs", tenantId, currentFolder],
     queryFn: async () => {
-      const { data, error } = await supabase.from("file_attachments").select("*").eq("entity_type", "document").eq("entity_id", currentFolder || "root").order("created_at", { ascending: false });
-      return data;
+      // file_attachments.entity_id is a uuid. At the root level there is no
+      // folder id to filter by, and the old "root" sentinel was an invalid
+      // uuid that made the query error -> data was null -> files.map crashed.
+      // Root has folders only; files live inside a folder.
+      if (!currentFolder) return [];
+      const { data, error } = await supabase
+        .from("file_attachments")
+        .select("*")
+        .eq("entity_type", "document")
+        .eq("entity_id", currentFolder)
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data ?? [];
     },
     enabled: !!tenantId,
   });
