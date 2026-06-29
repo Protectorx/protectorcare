@@ -75,6 +75,13 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
+  // Auditors get read-only access to everything: skip onboarding, role, and
+  // module gating so they can navigate the whole app. Every write is blocked
+  // globally by read-only mode (see migrate-mutation + readonly-mode).
+  if (roles.includes("auditor")) {
+    return <>{children}</>;
+  }
+
   // Show onboarding whenever a logged-in user has no tenant.
   // We gate on `!tenant` alone (not on `profile`): a brand-new, tenant-less
   // user often cannot read their own profile row yet (the tenant-scoped RLS

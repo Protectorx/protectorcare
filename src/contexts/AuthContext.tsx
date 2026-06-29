@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, ReactNode } fro
 import { User, Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { setSentryUser } from "@/lib/sentry";
+import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
 
@@ -38,6 +39,7 @@ interface AuthContextType {
   tenantId: string | null;
   roles: AppRole[];
   isLoading: boolean;
+  isReadOnly: boolean;
   signOut: () => Promise<void>;
   hasRole: (role: AppRole) => boolean;
 }
@@ -184,6 +186,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      // Auditors: provision the 'auditor' role + tenant from their assignment
+      // (no-op for everyone else — a single indexed lookup that returns null).
+      try { await (supabase as any).rpc("claim_auditor_access"); } catch (_) { /* best-effort */ }
+
       // Fetch user roles
       const { data: rolesData } = await supabase
         .from("user_roles")
@@ -194,6 +200,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (rolesData) {
         setRoles(userRoles);
       }
+      // Global read-only mode for auditors (the mutation chokepoint reads this).
+      setReadOnlyMode(userRoles.includes("auditor" as AppRole));
 
       // Identify user to Sentry (no PII — just IDs and tags).
       if (profileData?.tenant_id) {
@@ -217,12 +225,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(null);
     setTenant(null);
     setRoles([]);
+    setReadOnlyMode(false);
     setSentryUser(null);
   };
 
   const hasRole = (role: AppRole): boolean => {
     return roles.includes(role);
   };
+
+  const isReadOnly = roles.includes("auditor" as AppRole);
 
   return (
     <AuthContext.Provider
@@ -234,6 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         tenantId: tenant?.id ?? profile?.tenant_id ?? null,
         roles,
         isLoading,
+        isReadOnly,
         signOut,
         hasRole,
       }}
