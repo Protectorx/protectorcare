@@ -82,6 +82,18 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
     return <>{children}</>;
   }
 
+  // Portal-only users (family/client) intentionally have NO staff tenant. If one
+  // lands on a staff route, send them to their own portal — NOT into the
+  // onboarding wizard below. Without this, the `!tenant` branch would offer a
+  // portal user the onboarding flow, letting them create a tenant and
+  // self-promote to company_admin, escaping portal-only status.
+  if (roles.includes("family")) {
+    return <Navigate to="/family" replace />;
+  }
+  if (roles.includes("client")) {
+    return <Navigate to="/client" replace />;
+  }
+
   // Show onboarding whenever a logged-in user has no tenant.
   // We gate on `!tenant` alone (not on `profile`): a brand-new, tenant-less
   // user often cannot read their own profile row yet (the tenant-scoped RLS

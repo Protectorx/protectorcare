@@ -130,11 +130,13 @@ export default function EMARTab() {
       const { error } = await dbUntyped.from("medications")
         .update({ is_active: false, end_date: new Date().toISOString().split("T")[0], updated_at: new Date().toISOString() })
         .eq("id", id);
+      if (error) throw error;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["medications"] });
       toast.success("Medication discontinued");
     },
+    onError: (e: any) => toast.error(e.message),
   });
 
   return (

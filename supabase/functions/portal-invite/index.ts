@@ -1,8 +1,8 @@
 // Staff-triggered portal invite. Given an existing record (a family_portal_users
 // row for kind="family", or a clients row for kind="client"), creates/links a
 // Supabase auth account via the admin API, emails the set-password invite, grants
-// the matching portal role, sets the profile tenant, and (family) activates the
-// record.
+// the matching portal role, and (family) activates the record. Portal users are
+// intentionally left tenant-less (no profiles.tenant_id) for RLS isolation.
 //
 // Caller MUST be staff (manager / company_admin / platform_admin) in the same
 // tenant as the record.
@@ -78,13 +78,18 @@ Deno.serve(async (req) => {
     }
     if (!invitedId) return json(400, { error: "Could not invite or locate an account for this email" });
 
-    // 5. Provision: link, grant role, set profile tenant. Family records also activate.
+    // 5. Provision: link, grant role. Family records also activate.
     const update: Record<string, unknown> = { user_id: invitedId };
     if (kind === "family") { update.is_active = true; update.verified_at = new Date().toISOString(); }
     await admin.from(cfg.table).update(update).eq("id", rec.id);
     await admin.from("user_roles").upsert({ user_id: invitedId, role: cfg.role }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    // Do NOT set profiles.tenant_id for portal users. Migration 20260630000200
+    // deliberately keeps portal users tenant-less: a profile tenant would make
+    // them satisfy broad tenant-scoped RLS and read ALL of the tenant's data.
+    // Their tenant is resolved on demand via portal_user_tenant(). Only set the
+    // display name.
     await admin.from("profiles")
-      .update({ tenant_id: rec.tenant_id, full_name: rec.name, updated_at: new Date().toISOString() })
+      .update({ full_name: rec.name, updated_at: new Date().toISOString() })
       .eq("id", invitedId);
 
     return json(200, { ok: true, user_id: invitedId, email: rec.email, kind, invited });

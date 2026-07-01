@@ -244,11 +244,11 @@ const App = () => (
                   <Route path="/workflows" element={<ModuleRoute moduleId="workflows" roles={MANAGER_ROLES}><Workflows /></ModuleRoute>} />
 
                   {/* ── Care Operations ── */}
-                  <Route path="/client-management" element={<ModuleRoute moduleId="client-management"><ClientManagement /></ModuleRoute>} />
+                  <Route path="/client-management" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ClientManagement /></ModuleRoute>} />
                   <Route path="/worker" element={<ProtectedRoute requiredRoles={["employee", "company_admin", "platform_admin"]} moduleId="client-management"><LP><WorkerPortal /></LP></ProtectedRoute>} />
                   <Route path="/worker-portal" element={<Navigate to="/worker" replace />} />
                   <Route path="/manager-dashboard" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><ManagerDashboard /></ModuleRoute>} />
-                  <Route path="/auditor" element={<ProtectedRoute><LP><AuditorPortal /></LP></ProtectedRoute>} />
+                  <Route path="/auditor" element={<ProtectedRoute requiredRoles={["auditor", "company_admin", "platform_admin"]}><LP><AuditorPortal /></LP></ProtectedRoute>} />
                   <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
                   <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
                   <Route path="/field-service" element={<ModuleRoute moduleId="field-service"><FieldService /></ModuleRoute>} />

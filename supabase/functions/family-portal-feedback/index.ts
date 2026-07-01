@@ -83,13 +83,15 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: "Rating must be 'positive' or 'issue'" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
+    // Column names must match the family_portal_feedback schema: portal_user_id
+    // (FK to family_portal_users.id) and comments (not family_user_id/comment).
     const { error: insertErr } = await supabase.from("family_portal_feedback").insert({
       tenant_id: familyUser.tenant_id,
-      family_user_id: familyUser.id,
+      portal_user_id: familyUser.id,
       client_id: familyUser.client_id,
       shift_id: shift_id || null,
       rating,
-      comment: comment || null,
+      comments: comment || null,
     });
 
     if (insertErr) {

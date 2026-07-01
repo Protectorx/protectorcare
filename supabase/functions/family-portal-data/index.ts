@@ -299,12 +299,18 @@ Deno.serve(async (req) => {
       .order("plan_start_date", { ascending: false })
       .limit(5);
 
+    // Schema columns are portal_user_id + comments. Filter/select on those, then
+    // alias comments -> comment so the portal UI (which reads f.comment) is unchanged.
     const { data: feedback } = await supabase
       .from("family_portal_feedback")
-      .select("id, rating, comment, created_at")
-      .eq("family_user_id", familyUser.id)
+      .select("id, rating, comments, created_at")
+      .eq("portal_user_id", familyUser.id)
       .order("created_at", { ascending: false })
       .limit(20);
+
+    const formattedFeedback = (feedback || []).map((f: any) => ({
+      id: f.id, rating: f.rating, comment: f.comments, created_at: f.created_at,
+    }));
 
     return new Response(JSON.stringify({
       family_user: { family_name: familyUser.name, relationship: familyUser.relationship, tenant_id: tenantId, client_id: clientId },
@@ -313,7 +319,7 @@ Deno.serve(async (req) => {
       shifts: formattedShifts,
       schedule: formattedSchedule,
       care_plans: carePlans || [],
-      feedback: feedback || [],
+      feedback: formattedFeedback,
     }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
   } catch (_err) {

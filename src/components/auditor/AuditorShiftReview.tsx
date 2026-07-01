@@ -149,6 +149,7 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
         } as any)
         .select("id")
         .single();
+      if (resultErr) throw resultErr;
       // 2. Insert section reviews
       const sectionInserts = AUDIT_SECTIONS.map(s => ({
         audit_result_id: result.id,
@@ -161,13 +162,14 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
       const { error: secErr } = await supabase
         .from("audit_section_reviews")
         .insert(sectionInserts as any);
-      // 3. Mark assignment as completed
-      await supabase
-        .from("auditor_assignments")
-        .update({ status: "completed" } as any)
-        .eq("id", assignmentId);
+      if (secErr) throw secErr;
+      // NOTE: We intentionally do NOT complete the auditor_assignments row here.
+      // The assignment covers the whole engagement (many shifts); the portal
+      // only loads status='active' assignments, so completing it per-shift would
+      // lock the auditor out after auditing a single shift. Completing the
+      // engagement is a separate, explicit action.
 
-      // 4. Audit log
+      // 3. Audit log
       logAuditAction(tenantId, auditorUserId, "audit_completed", "audit_result", result.id, null, {
         result: computedResult,
         shift_id: shiftId,
@@ -177,7 +179,7 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
       return result;
     },
     onSuccess: () => {
-      toast.success(`Audit ${computedResult === "pass" ? "PASSED" : "FAILED"} — assignment completed`);
+      toast.success(`Shift audit recorded — ${computedResult === "pass" ? "PASSED" : "FAILED"}`);
       onComplete();
     },
     onError: (err: any) => {

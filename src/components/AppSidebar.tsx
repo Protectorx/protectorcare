@@ -132,7 +132,16 @@ export function AppSidebar() {
     roles.includes("company_admin") ||
     roles.includes("platform_admin");
 
+  // Groups whose routes are all gated to MANAGER_ROLES. Hide them entirely from
+  // non-manager staff (e.g. viewers) so they don't see links that would just
+  // redirect back to '/'. Managers/admins (isManagerPlus, incl. dev bypass) and
+  // auditors (read-only, review everything) still see them.
+  const MANAGER_ONLY_GROUPS = new Set(["finance", "hr", "platform"]);
+
   const renderGroup = (group: SidebarGroupDef) => {
+    if (MANAGER_ONLY_GROUPS.has(group.key) && !isManagerPlus && !isReadOnly) {
+      return null;
+    }
     const modules = group.categories.flatMap((c) => getModulesByCategory(c));
     const visible = modules
       // Auditors (read-only) see every installed module regardless of whether the
