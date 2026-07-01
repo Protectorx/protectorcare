@@ -23,8 +23,9 @@
         - style-src            — Tailwind injects inline <style>, so we
           need 'unsafe-inline'. Google Fonts CSS is permitted.
         - font-src             — Google Fonts files.
-        - frame-ancestors      — refuse to be embedded anywhere we
-          don't own (clickjacking protection).
+        - clickjacking protection is enforced by the X-Frame-Options: DENY
+          response header (see vercel.json). frame-ancestors is intentionally
+          NOT set here: browsers ignore it in a <meta> CSP and only warn.
         - object-src 'none'    — block <object>/<embed>/<applet>.
         - base-uri 'self'      — <base> can't be hijacked to rewrite
           relative URLs at runtime.
@@ -37,7 +38,6 @@
       img-src 'self' data: blob: https://*.supabase.co https://protectorcare.com.au;
       style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
       font-src 'self' data: https://fonts.gstatic.com;
-      frame-ancestors 'self';
       frame-src 'self' https://*.paddle.com https://*.paddle.io;
       object-src 'none';
       base-uri 'self';

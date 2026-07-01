@@ -199,7 +199,7 @@ const App = () => (
           <TooltipProvider>
             <Toaster />
             <Sonner />
-            <BrowserRouter>
+            <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
               <AuthProvider>
                 <WorkerSessionProvider>
                 <MobileRedirector />
@@ -251,7 +251,7 @@ const App = () => (
                   <Route path="/auditor" element={<ProtectedRoute requiredRoles={["auditor", "company_admin", "platform_admin"]}><LP><AuditorPortal /></LP></ProtectedRoute>} />
                   <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
                   <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
-                  <Route path="/field-service" element={<ModuleRoute moduleId="field-service"><FieldService /></ModuleRoute>} />
+                  <Route path="/field-service" element={<ModuleRoute roles={MANAGER_ROLES}><FieldService /></ModuleRoute>} />
                   <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />
                   <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing" roles={MANAGER_ROLES}><ChildcareBilling /></ModuleRoute>} />
                   <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />

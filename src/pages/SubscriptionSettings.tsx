@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AlertCircle, Check } from "lucide-react";
 import { toast } from "sonner";
 import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
@@ -35,6 +36,7 @@ export default function SubscriptionSettings() {
   const qc = useQueryClient();
   const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
   const { data: plans = [] } = useSubscriptionPlans();
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   const { data: sub } = useQuery({
     queryKey: ["subscription", tenantId],
@@ -212,16 +214,25 @@ export default function SubscriptionSettings() {
 
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm("Cancel subscription? You'll keep access until the end of your current period.")) {
-                    cancel.mutate();
-                  }
-                }}
+                onClick={() => setCancelOpen(true)}
                 className="text-xs text-muted-foreground underline underline-offset-2 hover:text-destructive"
                 disabled={sub.status === "cancelled" || cancel.isPending}
               >
                 Cancel subscription
               </button>
+
+              <AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Cancel subscription?</AlertDialogTitle>
+                    <AlertDialogDescription>You'll keep access until the end of your current period.</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Keep subscription</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => cancel.mutate()}>Cancel subscription</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </>
           )}
         </CardContent>

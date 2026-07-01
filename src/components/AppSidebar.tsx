@@ -38,6 +38,10 @@ const TENANT_QUICK_LINKS = [
   { id: "app-store", label: "App Store", icon: Store, route: "/app-store" },
 ];
 
+// Quick links whose routes are gated to company_admin/platform_admin. Hidden
+// from non-admins so they don't dead-end with a redirect to '/'.
+const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations"]);
+
 function isDevBypass(): boolean {
   if (typeof window === "undefined") return false;
   if (import.meta.env.PROD) return false;
@@ -131,6 +135,9 @@ export function AppSidebar() {
     roles.includes("manager") ||
     roles.includes("company_admin") ||
     roles.includes("platform_admin");
+
+  const isAdmin =
+    devBypass || roles.includes("company_admin") || roles.includes("platform_admin");
 
   // Groups whose routes are all gated to MANAGER_ROLES. Hide them entirely from
   // non-manager staff (e.g. viewers) so they don't see links that would just
@@ -254,7 +261,7 @@ export function AppSidebar() {
                   <Separator className="bg-sidebar-muted/30" />
                   {/* Quick links */}
                   <SidebarMenu>
-                    {TENANT_QUICK_LINKS.map((item) => {
+                    {TENANT_QUICK_LINKS.filter((item) => isAdmin || !ADMIN_ONLY_QUICK_LINKS.has(item.id)).map((item) => {
                       const to = devBypass ? `${item.route}?dev_bypass=true` : item.route;
                       return (
                         <SidebarMenuItem key={item.id}>

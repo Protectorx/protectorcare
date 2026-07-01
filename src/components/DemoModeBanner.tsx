@@ -3,6 +3,7 @@ import { Sparkles, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
 
 export function DemoModeBanner() {
@@ -10,6 +11,7 @@ export function DemoModeBanner() {
   const [counts, setCounts] = useState<{ clients: number; shifts: number; invoices: number } | null>(null);
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem("demo_banner_dismissed") === "1");
   const [clearing, setClearing] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!profile?.tenant_id) return;
@@ -29,7 +31,6 @@ export function DemoModeBanner() {
   if (dismissed || total === 0) return null;
 
   const handleClear = async () => {
-    if (!confirm("Remove all demo data from your workspace? Real data is not affected.")) return;
     setClearing(true);
     const { data, error } = await supabase.functions.invoke("seed-demo-data", { body: { action: "clear" } });
     setClearing(false);
@@ -50,9 +51,21 @@ export function DemoModeBanner() {
         </span>
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={handleClear} disabled={clearing}>
+        <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => setConfirmOpen(true)} disabled={clearing}>
           {clearing ? "Clearing…" : "Clear demo data"}
         </Button>
+        <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Clear demo data?</AlertDialogTitle>
+              <AlertDialogDescription>Remove all demo data from your workspace? Real data is not affected.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={handleClear}>Clear demo data</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <button
           onClick={() => { sessionStorage.setItem("demo_banner_dismissed", "1"); setDismissed(true); }}
           className="text-purple-600 hover:text-purple-800 dark:text-purple-400"

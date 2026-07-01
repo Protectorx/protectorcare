@@ -455,7 +455,7 @@ export default function FamilyPortalTab() {
                           <p className="text-xs text-muted-foreground">{s.start_time} – {s.end_time}</p>
                         </div>
                         <div className="flex gap-2">
-                          <Button size="sm" variant="outline" onClick={() => submitFeedback.mutate({ shiftId: s.id, rating: "yes", comments: "" })}>
+                          <Button size="sm" variant="outline" onClick={() => submitFeedback.mutate({ shiftId: s.id, rating: "positive", comments: "" })}>
                             ✓ Yes
                           </Button>
                           <Button size="sm" variant="destructive" onClick={() => setFeedbackForm({ shiftId: s.id, rating: "issue", comments: "" })}>
@@ -506,8 +506,8 @@ export default function FamilyPortalTab() {
                           <span className="text-muted-foreground ml-2">{f.client_shifts?.employees?.full_name || ""}</span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Badge variant={f.rating === "yes" ? "default" : "destructive"}>
-                            {f.rating === "yes" ? "✓ Satisfied" : "⚠ Issue"}
+                          <Badge variant={f.rating === "positive" || f.rating === "yes" ? "default" : "destructive"}>
+                            {f.rating === "positive" || f.rating === "yes" ? "✓ Satisfied" : "⚠ Issue"}
                           </Badge>
                           {f.comments && <span className="text-xs text-muted-foreground max-w-[150px] truncate">{f.comments}</span>}
                         </div>

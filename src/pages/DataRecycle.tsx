@@ -5,7 +5,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Recycle, Trash2, RotateCcw, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -38,6 +39,7 @@ export default function DataRecycle() {
   const { tenantId } = useAuth();
   const queryClient = useQueryClient();
   const [actionId, setActionId] = useState<string | null>(null);
+  const [pendingPurge, setPendingPurge] = useState<{ table: string; id: string } | null>(null);
 
   const { data: deletedRecords = [], isLoading } = useQuery({
     queryKey: ["data_recycle", tenantId],
@@ -176,11 +178,7 @@ export default function DataRecycle() {
                           size="sm"
                           className="text-destructive hover:text-destructive"
                           disabled={actionId === r.id}
-                          onClick={() => {
-                            if (confirm("Permanently delete this record? This cannot be undone.")) {
-                              purgeMutation.mutate({ table: r.table, id: r.id });
-                            }
-                          }}
+                          onClick={() => setPendingPurge({ table: r.table, id: r.id })}
                         >
                           <Trash2 className="h-3 w-3 mr-1" />
                           Purge
@@ -194,6 +192,24 @@ export default function DataRecycle() {
           </Table>
         </CardContent>
       </Card>
+
+      <AlertDialog open={!!pendingPurge} onOpenChange={(open) => !open && setPendingPurge(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Permanently delete this record?</AlertDialogTitle>
+            <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className={buttonVariants({ variant: "destructive" })}
+              onClick={() => pendingPurge && purgeMutation.mutate(pendingPurge)}
+            >
+              Purge
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

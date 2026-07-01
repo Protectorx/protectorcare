@@ -71,9 +71,18 @@ Deno.serve(async (req) => {
       const { data: inv, error: invErr } = await admin.auth.admin.inviteUserByEmail(rec.email, { redirectTo });
       if (!invErr && inv?.user?.id) { invitedId = inv.user.id; invited = true; }
       else {
-        const { data: list } = await admin.auth.admin.listUsers();
-        const existing = list?.users?.find((x: any) => (x.email || "").toLowerCase() === rec.email.toLowerCase());
-        if (existing?.id) invitedId = existing.id;
+        // Invite failed (usually: email already registered). listUsers has no
+        // server-side email filter, so page through (bounded) to find the id
+        // instead of only checking the default first page.
+        const target = rec.email.toLowerCase();
+        const perPage = 1000;
+        for (let page = 1; page <= 50 && !invitedId; page++) {
+          const { data: list } = await admin.auth.admin.listUsers({ page, perPage });
+          const users = list?.users ?? [];
+          const existing = users.find((x: any) => (x.email || "").toLowerCase() === target);
+          if (existing?.id) { invitedId = existing.id; break; }
+          if (users.length < perPage) break;
+        }
       }
     }
     if (!invitedId) return json(400, { error: "Could not invite or locate an account for this email" });
