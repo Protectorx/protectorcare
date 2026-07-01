@@ -29,9 +29,9 @@ export default function WorkerSupportTickets({ tenantId, userId, employeeId }: P
     queryKey: ["worker_tickets", userId],
     queryFn: async () => {
       const { data, error } = await dbUntyped
-        .from("helpdesk_tickets")
+        .from("worker_support_tickets")
         .select("*")
-        .eq("created_by", userId!)
+        .eq("submitted_by", userId!)
         .order("created_at", { ascending: false })
         .limit(50);
       return data || [];
@@ -43,14 +43,14 @@ export default function WorkerSupportTickets({ tenantId, userId, employeeId }: P
     mutationFn: async () => {
       if (!tenantId || !userId) throw new Error("Missing data");
       if (!form.title.trim()) throw new Error("Title is required");
-      const { error } = await dbUntyped.from("helpdesk_tickets").insert({
+      const { error } = await dbUntyped.from("worker_support_tickets").insert({
         tenant_id: tenantId,
-        title: form.title.trim(),
+        subject: form.title.trim(),
         description: form.description.trim() || null,
         category: form.category,
         priority: form.priority,
         status: "open",
-        created_by: userId,
+        submitted_by: userId,
       });
       if (error) throw error;
     },
@@ -160,7 +160,7 @@ export default function WorkerSupportTickets({ tenantId, userId, employeeId }: P
                     <span className="text-xs capitalize">{t.status?.replace("_", " ")}</span>
                   </div>
                 </TableCell>
-                <TableCell className="font-medium text-sm">{t.title}</TableCell>
+                <TableCell className="font-medium text-sm">{t.subject}</TableCell>
                 <TableCell><Badge variant="outline" className="text-[10px] capitalize">{t.category}</Badge></TableCell>
                 <TableCell>
                   <Badge variant={t.priority === "urgent" ? "destructive" : t.priority === "high" ? "default" : "secondary"} className="text-[10px]">

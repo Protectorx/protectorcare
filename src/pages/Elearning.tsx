@@ -70,7 +70,7 @@ export default function Elearning() {
   const { data: enrollments = [] } = useQuery({
     queryKey: ["course_enrollments", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("course_enrollments")
+      const { data } = await dbUntyped.from("enrollments")
         .select("*, profiles(full_name)").order("enrolled_at", { ascending: false }).limit(100);
       return data ?? [];
     },
@@ -121,9 +121,11 @@ export default function Elearning() {
         course_id: courseId, user_id: uid, tenant_id: tenantId!,
         status: "not_started", progress: 0,
       }));
-      await dbUntyped.from("course_enrollments").upsert(rows, { onConflict: "course_id,user_id" });
+      const { error } = await dbUntyped.from("enrollments").upsert(rows, { onConflict: "course_id,user_id" });
+      if (error) throw error;
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["course_enrollments"] }); setInviteOpen(false); toast.success("Workers invited to complete course"); },
+    onError: (e: any) => toast.error(e?.message ?? "Failed to invite workers"),
   });
 
   const [selectedWorkers, setSelectedWorkers] = useState<string[]>([]);

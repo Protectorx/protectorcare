@@ -117,7 +117,7 @@ export default function CareServices() {
   const { data: childcareInstalled = false } = useQuery({
     queryKey: ["childcare_module_installed"],
     queryFn: async () => {
-      const { error } = await dbUntyped.from("centres").select("id").limit(1);
+      const { error } = await dbUntyped.from("childcare_centres").select("id").limit(1);
       // PGRST205 / 42P01 = relation does not exist → not installed
       if (error && (error.code === "42P01" || error.code === "PGRST205")) return false;
       return true;
