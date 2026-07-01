@@ -54,6 +54,7 @@ export default function ShiftAlertsManager() {
           updated_at: new Date().toISOString(),
         })
         .eq("id", alertId);
+      if (error) throw error;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["shift_alerts"] });

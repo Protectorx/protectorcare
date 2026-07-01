@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { logAuditAction } from "@/lib/audit-log";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { toast } from "sonner";
 
 /**
  * Simple XOR-based obfuscation for message content.
@@ -115,6 +116,7 @@ export function useSecureMessaging(threadId: string | null) {
           encrypted_content: encrypted,
           content_type: "text",
         });
+      if (error) throw error;
       // Update thread timestamp
       await dbUntyped
         .from("message_threads")
@@ -130,6 +132,7 @@ export function useSecureMessaging(threadId: string | null) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["secure_messages", threadId] });
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   // Mark messages as read

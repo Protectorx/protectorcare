@@ -52,6 +52,7 @@ export default function WorkerSupportTickets({ tenantId, userId, employeeId }: P
         status: "open",
         created_by: userId,
       });
+      if (error) throw error;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["worker_tickets"] });

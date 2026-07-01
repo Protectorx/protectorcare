@@ -917,6 +917,7 @@ export default function WorkerPortal() {
       qc.invalidateQueries({ queryKey: ["attendances"] });
       toast.success(navigator.onLine ? "Checked out" : "Check-out queued offline");
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const segmentBadge = (segment: string) => (

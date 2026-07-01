@@ -61,6 +61,7 @@ export default function Appointments() {
         }).catch((err) => console.warn("booking→CRM automation failed:", err));
       }
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   return (

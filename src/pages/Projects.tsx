@@ -130,7 +130,12 @@ export default function Projects() {
         triggerWorkflow("task_completed", tenant.id, { id: taskId, title: task?.title }, user.id);
       }
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      const stageName = taskStages.find((s) => s.value === variables.newStatus)?.name ?? variables.newStatus;
+      toast.success(`Moved to ${stageName}`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -145,7 +150,6 @@ export default function Projects() {
       const task = tasks.find((t) => t.id === taskId);
       if (task && task.status !== targetStage.value) {
         updateStatusMutation.mutate({ taskId, newStatus: targetStage.value });
-        toast.success(`Moved to ${targetStage.name}`);
       }
       return;
     }
@@ -154,9 +158,7 @@ export default function Projects() {
     if (targetTask) {
       const task = tasks.find((t) => t.id === taskId);
       if (task && task.status !== targetTask.status) {
-        const stageName = taskStages.find(s => s.value === targetTask.status)?.name || targetTask.status;
         updateStatusMutation.mutate({ taskId, newStatus: targetTask.status });
-        toast.success(`Moved to ${stageName}`);
       }
     }
   };

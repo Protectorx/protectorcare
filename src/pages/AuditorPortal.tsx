@@ -103,9 +103,13 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
         .order("shift_date", { ascending: false })
         .limit(200);
       if (dateFilter) q = q.gte("shift_date", dateFilter);
-      if (clientFilter) q = q.ilike("clients.name" as any, `%${clientFilter}%`);
       const { data, error } = await q;
+      if (error) throw error;
+      // Filter by client/worker name client-side. A PostgREST .ilike on an
+      // embedded resource (clients.name) does NOT filter the parent shift rows
+      // (it only nulls the embed), so the client filter never worked server-side.
       return (data || []).filter((s: any) => {
+        if (clientFilter && !(s as any).clients?.name?.toLowerCase().includes(clientFilter.toLowerCase())) return false;
         if (workerFilter && !(s as any).employees?.full_name?.toLowerCase().includes(workerFilter.toLowerCase())) return false;
         return true;
       });

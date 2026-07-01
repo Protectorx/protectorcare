@@ -157,6 +157,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       qc.invalidateQueries({ queryKey: ["clients"] });
       toast.success("Client deleted");
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   // Invite a client to the client portal: creates their login (admin API),

@@ -59,6 +59,7 @@ export default function Approvals() {
         }
       }
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const statusIcon: Record<string, any> = { pending: Clock, approved: CheckCircle, rejected: XCircle };

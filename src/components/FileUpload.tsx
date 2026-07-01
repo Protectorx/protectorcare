@@ -58,6 +58,7 @@ export function FileUpload({ entityType, entityId, maxSizeMB = 10 }: FileUploadP
     try {
       const filePath = `${tenant.id}/${entityType}/${entityId}/${Date.now()}-${file.name}`;
       const { error: uploadErr } = await supabase.storage.from("files").upload(filePath, file);
+      if (uploadErr) throw uploadErr;
       await insertMutation("file_attachments", {
         tenant_id: tenant.id,
         entity_type: entityType,

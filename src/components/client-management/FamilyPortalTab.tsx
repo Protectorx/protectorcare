@@ -84,12 +84,21 @@ export default function FamilyPortalTab() {
   const { data: clientInvoices = [] } = useQuery({
     queryKey: ["family-invoices", selectedClient],
     queryFn: async () => {
-      const { data } = await supabase.from("invoices")
+      // invoices have no client_id column; a client_shift invoice links to the
+      // client via source_id -> client_shifts.id. Resolve this client's shift ids
+      // first, then scope — otherwise this showed every client's invoices.
+      const { data: shiftRows } = await supabase.from("client_shifts")
+        .select("id").eq("client_id", selectedClient);
+      const shiftIds = (shiftRows || []).map((s: any) => s.id);
+      if (shiftIds.length === 0) return [];
+      const { data, error } = await supabase.from("invoices")
         .select("id, invoice_number, total, status, due_date, created_at")
         .eq("source_type", "client_shift")
+        .in("source_id", shiftIds)
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!selectedClient,
@@ -140,11 +149,13 @@ export default function FamilyPortalTab() {
       const { error } = await dbUntyped.from("family_portal_users")
         .update({ is_active: active, updated_at: new Date().toISOString() })
         .eq("id", id);
+      if (error) throw error;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["family-portal-users"] });
       toast.success("Updated");
     },
+    onError: (e: any) => toast.error(e.message),
   });
 
   // Send a login invite: creates the auth account (admin API), grants the family

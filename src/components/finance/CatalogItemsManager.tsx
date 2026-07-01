@@ -88,6 +88,7 @@ export default function CatalogItemsManager({
           updated_at: new Date().toISOString(),
         } as any)
         .eq("id", id);
+      if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["catalog_items"] });
@@ -103,11 +104,13 @@ export default function CatalogItemsManager({
         .from("catalog_items")
         .update({ is_active: false } as any)
         .eq("id", id);
+      if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["catalog_items"] });
       toast.success("Item removed");
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const startEdit = (item: any) => {

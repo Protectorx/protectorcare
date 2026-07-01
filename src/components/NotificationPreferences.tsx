@@ -44,14 +44,16 @@ export function NotificationPreferences() {
       if (!user) return;
       const existing = prefs.find((p) => p.event_type === event_type && p.channel === channel);
       if (existing) {
-        await dbUntyped
+        const { error } = await dbUntyped
           .from("notification_preferences")
           .update({ is_enabled: enabled })
           .eq("id", existing.id);
+        if (error) throw error;
       } else {
-        await dbUntyped
+        const { error } = await dbUntyped
           .from("notification_preferences")
           .insert({ user_id: user.id, event_type, channel, is_enabled: enabled });
+        if (error) throw error;
       }
     },
     onSuccess: () => {

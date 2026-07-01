@@ -27,12 +27,14 @@ export default function ShiftOffersTab() {
       const { error } = await dbUntyped.from("shift_offers")
         .update({ status, responded_at: new Date().toISOString() })
         .eq("id", id);
+      if (error) throw error;
       if (status === "accepted") {
         const offer = offers?.find((o: any) => o.id === id);
         if (offer) {
-          await dbUntyped.from("client_shifts")
+          const { error: shiftError } = await dbUntyped.from("client_shifts")
             .update({ employee_id: offer.offered_to_employee_id, status: "scheduled" })
             .eq("id", offer.shift_id);
+          if (shiftError) throw shiftError;
         }
       }
     },
@@ -40,6 +42,7 @@ export default function ShiftOffersTab() {
       qc.invalidateQueries({ queryKey: ["shift-offers"] });
       toast.success("Response recorded");
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const statusColor: Record<string, string> = {

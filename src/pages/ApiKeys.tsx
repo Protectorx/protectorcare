@@ -78,6 +78,7 @@ export default function ApiKeys() {
       queryClient.invalidateQueries({ queryKey: ["api_keys"] });
       toast.success("API key revoked");
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   return (

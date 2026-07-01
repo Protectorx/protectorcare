@@ -108,9 +108,11 @@ export default function Elearning() {
 
   const publishCourse = useMutation({
     mutationFn: async (id: string) => {
-      await dbUntyped.from("courses").update({ status: "published" }).eq("id", id);
+      const { error } = await dbUntyped.from("courses").update({ status: "published" }).eq("id", id);
+      if (error) throw error;
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["courses"] }); toast.success("Course published — workers can now be enrolled"); },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const inviteWorkers = useMutation({

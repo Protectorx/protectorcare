@@ -381,7 +381,7 @@ export default function FamilyPortal() {
           </div>
         ) : portalData?.kind === "childcare" || (portalData?.enrolments && portalData.enrolments.length > 0) ? (
           <ChildcarePortalSection
-            accessToken={accessToken!}
+            accessToken={accessToken}
             enrolments={portalData.enrolments || []}
             dailyReports={portalData.daily_reports || []}
             healthRecords={portalData.health_records || []}

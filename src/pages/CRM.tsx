@@ -191,7 +191,12 @@ export default function CRM() {
         }
       }
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["crm_deals"] }),
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["crm_deals"] });
+      const stageName = stages.find((s) => s.value === variables.newStage)?.name ?? variables.newStage;
+      toast.success(`Moved to ${stageName}`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -205,7 +210,6 @@ export default function CRM() {
       const deal = deals?.find((d) => d.id === dealId);
       if (deal && deal.stage !== targetStage.value) {
         updateStageMutation.mutate({ dealId, newStage: targetStage.value });
-        toast.success(`Moved to ${targetStage.name}`);
       }
       return;
     }
@@ -214,9 +218,7 @@ export default function CRM() {
     if (targetDeal) {
       const deal = deals?.find((d) => d.id === dealId);
       if (deal && deal.stage !== targetDeal.stage) {
-        const stageName = stages.find(s => s.value === targetDeal.stage)?.name || targetDeal.stage;
         updateStageMutation.mutate({ dealId, newStage: targetDeal.stage });
-        toast.success(`Moved to ${stageName}`);
       }
     }
   };

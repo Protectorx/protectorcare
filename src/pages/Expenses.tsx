@@ -129,6 +129,7 @@ export default function Expenses() {
         }
       }
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const deleteMutation = useMutation({

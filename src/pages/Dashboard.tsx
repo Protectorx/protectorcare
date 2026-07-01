@@ -167,12 +167,14 @@ export default function Dashboard() {
   const { data: shiftsToday = [], isLoading: shiftsLoading } = useQuery({
     queryKey: ["dashboard_shifts_today", tenantId, today],
     queryFn: async () => {
-      const { data } = await supabase
+      // client_shifts.start_time is a time-of-day column; filter the day on
+      // shift_date (a date). Filtering start_time with a full timestamp 400s.
+      const { data, error } = await supabase
         .from("client_shifts")
         .select("id, status, compliance_status, client_id, employee_id")
         .eq("tenant_id", tenantId!)
-        .gte("start_time", today + "T00:00:00")
-        .lte("start_time", today + "T23:59:59");
+        .eq("shift_date", today);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId && !isDemo,

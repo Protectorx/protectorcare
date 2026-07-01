@@ -140,6 +140,7 @@ export async function migrateMutation<T = any>(
     single?: boolean;
     tenantId?: string;
     userId?: string;
+    onConflict?: string;
   }
 ): Promise<T> {
   // Global read-only (auditor) guard: block every write that flows through the
@@ -181,7 +182,10 @@ export async function migrateMutation<T = any>(
           }
           break;
         case "upsert":
-          query = supabase.from(table as any).upsert(payload as any);
+          query = supabase.from(table as any).upsert(
+            payload as any,
+            options?.onConflict ? { onConflict: options.onConflict } : undefined,
+          );
           break;
       }
 

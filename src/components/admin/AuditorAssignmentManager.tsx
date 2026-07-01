@@ -65,6 +65,7 @@ export function AuditorAssignmentManager() {
           status: "active",
           expires_at: expiresAt || null,
         });
+      if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });

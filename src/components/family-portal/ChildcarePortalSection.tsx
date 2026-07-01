@@ -116,7 +116,9 @@ type Invoice = {
 };
 
 type Props = {
-  accessToken: string;
+  // null for logged-in (JWT) families; the health-update RPC resolves them via
+  // auth.uid() when the token is absent.
+  accessToken: string | null;
   enrolments: Enrolment[];
   dailyReports: DailyReport[];
   healthRecords: HealthRecord[];
@@ -187,7 +189,10 @@ export default function ChildcarePortalSection(props: Props) {
     onSuccess: () => {
       toast.success("Saved. Centre staff will be notified.");
       setEditForm(null);
-      qc.invalidateQueries({ queryKey: ["family_portal_data", accessToken] });
+      // Invalidate the whole family_portal_data prefix: the query is keyed by
+      // the user id for logged-in (JWT) families and by access token for the
+      // legacy flow, so match on the prefix rather than a specific suffix.
+      qc.invalidateQueries({ queryKey: ["family_portal_data"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });

@@ -180,6 +180,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
       toast.success("Shift updated");
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const clientName = (id: string) => clients.find((c: any) => c.id === id)?.name || "Unknown";

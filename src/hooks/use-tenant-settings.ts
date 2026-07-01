@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { isDemo } from "@/lib/demo-data";
+import { toast } from "sonner";
 
 export interface TenantSettings {
   // Number format preferences
@@ -70,11 +71,13 @@ export function useTenantSettings() {
       const { error } = await supabase
         .from("tenant_settings")
         .upsert({ tenant_id: tenant.id, settings: merged, updated_at: new Date().toISOString() } as any, { onConflict: "tenant_id" });
+      if (error) throw error;
       return merged;
     },
     onSuccess: (merged) => {
       queryClient.setQueryData(["tenant_settings", tenant?.id], merged);
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const resolved = demo ? DEMO_SETTINGS : settings;

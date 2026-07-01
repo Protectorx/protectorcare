@@ -19,6 +19,7 @@ export default function Subscriptions() {
   const { tenantId, user } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [form, setForm] = useState({ name: "", recurring_interval: "monthly", recurring_amount: "0", start_date: new Date().toISOString().split("T")[0] });
 
   const { data: subs = [], isLoading } = useQuery({
@@ -42,6 +43,7 @@ export default function Subscriptions() {
       }, { tenantId, userId: user.id });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["subscriptions"] }); setOpen(false); toast.success("Subscription created"); },
+    onError: (e: any) => toast.error(e?.message ?? "Failed to create subscription"),
   });
 
   const mrr = subs.filter((s: any) => s.status === "active").reduce((a: number, s: any) => {
@@ -56,12 +58,21 @@ export default function Subscriptions() {
       <div className="flex items-center justify-between">
         <div><h1 className="text-2xl font-bold">Subscriptions</h1><p className="text-muted-foreground">Recurring invoices & renewals</p></div>
         <div className="flex gap-2">
-          <Button variant="outline" disabled={!tenantId || !user || subs.filter((s: any) => s.status === "active").length === 0}
+          <Button variant="outline" disabled={!tenantId || !user || generating || subs.filter((s: any) => s.status === "active").length === 0}
             onClick={async () => {
-              if (!tenantId || !user) return;
-              await generateSubscriptionInvoices(tenantId, user.id);
+              if (!tenantId || !user || generating) return;
+              setGenerating(true);
+              try {
+                await generateSubscriptionInvoices(tenantId, user.id);
+                qc.invalidateQueries({ queryKey: ["subscriptions"] });
+                toast.success("Recurring invoices generated");
+              } catch (e: any) {
+                toast.error(e?.message ?? "Failed to generate invoices");
+              } finally {
+                setGenerating(false);
+              }
             }}>
-            <FileText className="h-4 w-4 mr-2" />Generate Invoices
+            <FileText className="h-4 w-4 mr-2" />{generating ? "Generating…" : "Generate Invoices"}
           </Button>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Subscription</Button></DialogTrigger>

@@ -245,7 +245,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
     }
     setLoading(true);
     try {
-      await dbUntyped.from("client_shifts").insert({
+      const { error } = await dbUntyped.from("client_shifts").insert({
         tenant_id: tenant.id,
         client_id: createdClientId,
         employee_id: createdWorkerId,
@@ -254,6 +254,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
         end_time: `${shiftDate}T${shiftEnd}:00`,
         status: "scheduled",
       });
+      if (error) throw error;
       toast.success("Shift assigned!");
       const done = markDone(6);
       setStep(7);

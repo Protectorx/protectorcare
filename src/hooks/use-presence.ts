@@ -20,7 +20,11 @@ export function usePresence() {
         status,
         last_seen_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
-      } as any);
+      } as any, {
+        // user_presence has a UNIQUE(user_id); without this the upsert defaults
+        // to the primary key and inserts, hitting user_presence_user_id_key (409).
+        onConflict: "user_id",
+      });
     } catch (err) {
       // Presence is best-effort telemetry and is called fire-and-forget from
       // mount, visibility/unload listeners and a 30s heartbeat. Never let a

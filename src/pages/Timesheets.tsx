@@ -37,6 +37,7 @@ type FormData = z.infer<typeof schema>;
 export default function Timesheets() {
   const [isOpen, setIsOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [invoicing, setInvoicing] = useState(false);
   const { tenant, user } = useAuth();
   const queryClient = useQueryClient();
   const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<FormData>({
@@ -144,15 +145,23 @@ export default function Timesheets() {
           <p className="text-muted-foreground">Track time spent on projects & tasks</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" disabled={billableHours === 0}
+          <Button variant="outline" size="sm" disabled={billableHours === 0 || invoicing}
             onClick={async () => {
-              if (!tenant || !user) return;
+              if (!tenant || !user || invoicing) return;
               const billableIds = entries.filter((e: any) => e.is_billable).map((e: any) => e.id);
               if (billableIds.length === 0) { toast.info("No billable entries"); return; }
-              await generateInvoicesFromTimesheets(tenant.id, user.id, billableIds);
-              queryClient.invalidateQueries({ queryKey: ["timesheets"] });
+              setInvoicing(true);
+              try {
+                await generateInvoicesFromTimesheets(tenant.id, user.id, billableIds);
+                queryClient.invalidateQueries({ queryKey: ["timesheets"] });
+                toast.success("Invoices generated from billable time");
+              } catch (e: any) {
+                toast.error(e?.message ?? "Failed to generate invoices");
+              } finally {
+                setInvoicing(false);
+              }
             }}>
-            <FileText className="mr-2 h-4 w-4" /> Invoice Billable
+            <FileText className="mr-2 h-4 w-4" /> {invoicing ? "Invoicing…" : "Invoice Billable"}
           </Button>
           <Button variant="outline" size="sm" onClick={handleExport}>
             <Download className="mr-2 h-4 w-4" /> Export

@@ -77,6 +77,7 @@ export default function AppStore() {
         .update({ is_enabled: false })
         .eq("tenant_id", tenant.id)
         .eq("module_id", moduleId);
+      if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["tenant_modules"] });

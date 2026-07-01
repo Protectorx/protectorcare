@@ -101,11 +101,13 @@ export default function GoalsTracker({ carePlanId }: { carePlanId: string }) {
         .from("care_plan_goals")
         .update({ status, updated_at: new Date().toISOString() })
         .eq("id", id);
+      if (error) throw error;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["care_plan_goals", carePlanId] });
       toast.success("Goal status updated");
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const openEdit = (g: any) => {

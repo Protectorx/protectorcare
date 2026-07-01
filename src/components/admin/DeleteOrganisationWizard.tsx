@@ -55,7 +55,7 @@ export function DeleteOrganisationWizard() {
   };
 
   const handleExportAndReturn = () => {
-    navigate("/data-exchange?tab=export");
+    navigate("/data-migration?tab=export");
   };
 
   const handleSkipExport = () => {

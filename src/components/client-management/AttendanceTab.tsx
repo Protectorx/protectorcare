@@ -156,6 +156,7 @@ export default function AttendanceTab() {
       qc.invalidateQueries({ queryKey: ["attendances"] });
       toast.success(navigator.onLine ? "Checked out" : "Check-out queued — will sync when connected");
     },
+    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
   const handleRetry = async (tempId: string) => {

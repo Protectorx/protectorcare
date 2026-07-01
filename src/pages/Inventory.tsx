@@ -124,6 +124,7 @@ export default function Inventory() {
         _reference: data.reference || null,
         _created_by: user.id,
       });
+      if (error) throw error;
       logAuditAction(tenant.id, user.id, "created", "stock_movement", undefined, null, { product_id: data.productId, type: data.type, quantity: data.quantity });
     },
     onSuccess: () => {

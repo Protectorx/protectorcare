@@ -74,6 +74,7 @@ export default function DataRecycle() {
         .from(table as any)
         .update({ deleted_at: null } as any)
         .eq("id", id);
+      if (error) throw error;
     },
     onSuccess: () => {
       toast.success("Record restored");

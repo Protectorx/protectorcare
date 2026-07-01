@@ -87,7 +87,7 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
                 ))}
               </SelectContent>
             </Select>
-            <Button onClick={() => assign.mutate()} disabled={!selectedEmployee}>Assign</Button>
+            <Button onClick={() => assign.mutate()} disabled={!selectedEmployee || assign.isPending}>Assign</Button>
           </div>
 
           {currentAssignments.length > 0 && (
