@@ -27,17 +27,10 @@ export interface SuperBatchResult {
   errors: string[];
 }
 
-export interface SuperStatusResult {
-  providerReference: string;
-  status: "processing" | "completed" | "failed";
-  employeeStatuses: { employeeId: string; status: string; error?: string }[];
-}
-
 // ─── Adapter interface ────────────────────────────────
 export interface SuperProviderAdapter {
   readonly name: string;
   submitBatch(batch: SuperBatchInput): Promise<SuperBatchResult>;
-  getStatus(providerReference: string): Promise<SuperStatusResult>;
 }
 
 // ─── Beam adapter (stub — requires BEAM_API_KEY) ──────
@@ -86,12 +79,6 @@ export class BeamAdapter implements SuperProviderAdapter {
     }
   }
 
-  async getStatus(providerReference: string): Promise<SuperStatusResult> {
-    const { data, error } = await supabase.functions.invoke("check-super-status", {
-      body: { provider: "beam", providerReference },
-    });
-    return data as SuperStatusResult;
-  }
 }
 
 // ─── Fallback adapter (manual/CSV export) ─────────────
@@ -108,13 +95,6 @@ export class FallbackAdapter implements SuperProviderAdapter {
     };
   }
 
-  async getStatus(): Promise<SuperStatusResult> {
-    return {
-      providerReference: "",
-      status: "processing",
-      employeeStatuses: [],
-    };
-  }
 }
 
 // ─── Factory ──────────────────────────────────────────
