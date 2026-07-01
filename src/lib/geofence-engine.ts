@@ -140,7 +140,7 @@ export async function detectMissedCheckins(
   for (const shift of shifts) {
     // Check if attendance exists
     const { count } = await dbUntyped
-      .from("client_attendances")
+      .from("client_attendance")
       .select("id", { count: "exact", head: true })
       .eq("shift_id", shift.id);
 

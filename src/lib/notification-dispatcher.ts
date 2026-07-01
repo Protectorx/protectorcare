@@ -57,8 +57,11 @@ export async function dispatchNotification(
           title: context.title,
           message: context.message,
           type: event,
-          entity_type: context.entityType,
-          entity_id: context.entityId || null,
+          // notifications has no entity_type/entity_id columns; a deep link goes
+          // in `link`. Build one from the entity context when available.
+          link: context.entityType && context.entityId
+            ? `/${context.entityType}/${context.entityId}`
+            : null,
         }).then(() => {})
       );
     }

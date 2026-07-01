@@ -46,7 +46,7 @@ export default function LiveChat() {
     queryKey: ["chat_messages", selectedSessionId],
     queryFn: async () => {
       const { data } = await dbUntyped.from("chat_messages")
-        .select("*").eq("session_id", selectedSessionId!).order("sent_at", { ascending: true });
+        .select("*").eq("session_id", selectedSessionId!).order("created_at", { ascending: true });
       return data ?? [];
     },
     enabled: !!selectedSessionId,
@@ -64,9 +64,8 @@ export default function LiveChat() {
       if (!reply.trim() || !selectedSessionId) return;
       await insertMutation("chat_messages", {
         session_id: selectedSessionId,
-        sender_id: user!.id,
         sender_type: "staff",
-        content: reply.trim(),
+        body: reply.trim(),
         tenant_id: tenantId!,
       });
     },
@@ -222,8 +221,8 @@ export default function LiveChat() {
                             ? "bg-primary text-primary-foreground rounded-br-sm"
                             : "bg-muted rounded-bl-sm"
                         )}>
-                          <p>{m.content}</p>
-                          <p className={cn("text-xs mt-1 opacity-70")}>{new Date(m.sent_at).toLocaleTimeString()}</p>
+                          <p>{m.body}</p>
+                          <p className={cn("text-xs mt-1 opacity-70")}>{new Date(m.created_at).toLocaleTimeString()}</p>
                         </div>
                       </div>
                     ))}

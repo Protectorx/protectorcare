@@ -66,32 +66,41 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
   const [createdClientId, setCreatedClientId] = useState<string | null>(null);
   const [createdWorkerId, setCreatedWorkerId] = useState<string | null>(null);
 
+  // tenant_settings is one row per tenant with a `settings` jsonb column (there
+  // is no key/value model). Merge a patch into settings without clobbering other
+  // keys: read current settings, merge, upsert on tenant_id.
+  const mergeTenantSetting = async (patch: Record<string, unknown>) => {
+    if (!tenant) return;
+    const { data: existing } = await dbUntyped
+      .from("tenant_settings")
+      .select("settings")
+      .eq("tenant_id", tenant.id)
+      .maybeSingle();
+    const settings = { ...((existing?.settings as Record<string, unknown>) ?? {}), ...patch };
+    await dbUntyped
+      .from("tenant_settings")
+      .upsert({ tenant_id: tenant.id, settings }, { onConflict: "tenant_id" });
+  };
+
   // Load saved progress
   useEffect(() => {
     if (!tenant) return;
     dbUntyped
       .from("tenant_settings")
-      .select("value")
+      .select("settings")
       .eq("tenant_id", tenant.id)
-      .eq("key", "onboarding_progress")
       .maybeSingle()
       .then(({ data }: any) => {
-        if (data?.value) {
-          try {
-            const progress = JSON.parse(data.value);
-            if (progress.step) setStep(progress.step);
-            if (progress.completed) setCompletedSteps(new Set(progress.completed));
-          } catch {}
+        const progress = data?.settings?.onboarding_progress;
+        if (progress) {
+          if (progress.step) setStep(progress.step);
+          if (progress.completed) setCompletedSteps(new Set(progress.completed));
         }
       });
   }, [tenant]);
 
   const saveProgress = async (currentStep: number, completed: Set<number>) => {
-    if (!tenant) return;
-    const value = JSON.stringify({ step: currentStep, completed: Array.from(completed) });
-    await dbUntyped
-      .from("tenant_settings")
-      .upsert({ tenant_id: tenant.id, key: "onboarding_progress", value }, { onConflict: "tenant_id,key" });
+    await mergeTenantSetting({ onboarding_progress: { step: currentStep, completed: Array.from(completed) } });
   };
 
   const markDone = (stepIdx: number) => {
@@ -198,9 +207,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
     if (!tenant) return;
     setLoading(true);
     try {
-      await dbUntyped
-        .from("tenant_settings")
-        .upsert({ tenant_id: tenant.id, key: "funding_model", value: fundingModel }, { onConflict: "tenant_id,key" });
+      await mergeTenantSetting({ funding_model: fundingModel });
       toast.success("Pricing configured!");
       const done = markDone(4);
       setStep(5);
@@ -267,11 +274,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
   };
 
   const handleFinish = async () => {
-    if (tenant) {
-      await dbUntyped
-        .from("tenant_settings")
-        .upsert({ tenant_id: tenant.id, key: "onboarding_completed", value: "true" }, { onConflict: "tenant_id,key" });
-    }
+    await mergeTenantSetting({ onboarding_completed: true });
     toast.success("Onboarding complete! Welcome to ProtectorCare.");
     onComplete();
   };

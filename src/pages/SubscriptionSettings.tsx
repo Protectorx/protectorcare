@@ -43,7 +43,7 @@ export default function SubscriptionSettings() {
     queryFn: async () => {
       const { data } = await dbUntyped
         .from("subscriptions")
-        .select("id, plan_code, billing_cycle, status, trial_ends_at, current_period_ends_at, created_at")
+        .select("id, plan_code, billing_cycle, status, trial_ends_at, next_invoice_date, created_at")
         .eq("tenant_id", tenantId)
         .order("created_at", { ascending: false })
         .limit(1)

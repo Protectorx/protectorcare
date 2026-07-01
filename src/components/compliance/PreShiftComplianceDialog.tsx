@@ -53,9 +53,9 @@ export default function PreShiftComplianceDialog({
     queryKey: ["client_recent_incidents", clientId],
     queryFn: async () => {
       const { data } = await dbUntyped.from("incidents")
-        .select("id, title, severity, reported_date")
+        .select("id, incident_type, description, severity, reported_at")
         .eq("client_id", clientId)
-        .order("reported_date", { ascending: false })
+        .order("reported_at", { ascending: false })
         .limit(5);
       return data || [];
     },
@@ -67,7 +67,7 @@ export default function PreShiftComplianceDialog({
     queryKey: ["client_emar_alerts", clientId],
     queryFn: async () => {
       const { data } = await dbUntyped.from("emar_records")
-        .select("id, medication_name, status, scheduled_time")
+        .select("id, status, scheduled_time, medications(medication_name)")
         .eq("client_id", clientId)
         .in("status", ["missed", "refused"])
         .order("scheduled_time", { ascending: false })
@@ -158,14 +158,14 @@ export default function PreShiftComplianceDialog({
                 {recentIncidents.map((inc: any) => (
                   <div key={inc.id} className="flex items-center gap-2">
                     <Badge variant="destructive" className="text-[9px]">{inc.severity}</Badge>
-                    <span>{inc.title}</span>
-                    <span className="text-muted-foreground ml-auto">{inc.reported_date}</span>
+                    <span>{inc.incident_type}{inc.description ? ` — ${inc.description}` : ""}</span>
+                    <span className="text-muted-foreground ml-auto">{inc.reported_at ? new Date(inc.reported_at).toLocaleDateString() : ""}</span>
                   </div>
                 ))}
                 {emarAlerts.map((med: any) => (
                   <div key={med.id} className="flex items-center gap-2">
                     <Badge variant="secondary" className="text-[9px]">Med</Badge>
-                    <span>{med.medication_name} — {med.status}</span>
+                    <span>{med.medications?.medication_name ?? "Medication"} — {med.status}</span>
                   </div>
                 ))}
               </CardContent>

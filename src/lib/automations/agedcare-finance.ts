@@ -37,11 +37,11 @@ export async function onAgedCareShiftCompleted(
   let effectiveRate = shift.hourlyRate;
   if (shiftRecord?.hcp_level) {
     const { data: hcpRate } = await dbUntyped.from("hcp_price_guide")
-      .select("government_subsidy, client_contribution")
-      .eq("level", shiftRecord.hcp_level)
+      .select("government_subsidy_rate, client_contribution")
+      .eq("hcp_level", shiftRecord.hcp_level)
       .maybeSingle();
     if (hcpRate) {
-      effectiveRate = Number(hcpRate.government_subsidy) + Number(hcpRate.client_contribution || 0);
+      effectiveRate = Number(hcpRate.government_subsidy_rate) + Number(hcpRate.client_contribution || 0);
     }
   }
 

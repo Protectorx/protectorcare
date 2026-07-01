@@ -353,7 +353,7 @@ function DailyReportsPanel({ centreId }: { centreId: string | null }) {
         enrolment_id: enrolmentId,
         report_date: date,
         mood: mood || null,
-        notes: notes || null,
+        educator_notes: notes || null,
       } as any);
       if (error) throw error;
     },
