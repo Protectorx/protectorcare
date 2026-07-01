@@ -23,12 +23,31 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type, x-internal-trigger",
 };
 
-type ServiceType = "ldc" | "oshc" | "fdc" | "ihc";
+// CCS rate code as stored in childcare_ccs_rate_table.service_type
+// (e.g. "CBC_BELOW_SCHOOL"). Free-form string, not the old ldc/oshc enum.
+type ServiceType = string;
 type ActivityBand = "0-8" | "8-16" | "16-48" | "48+";
 
 const ACTIVITY_BAND_HOURS: Record<ActivityBand, number> = {
   "0-8": 0, "8-16": 36, "16-48": 72, "48+": 100,
 };
+
+// A booking's CCS service type is derived from its session_type. Every session
+// type currently offered (full/half day, casual) is centre-based care for
+// below-school-age children, so all map to CBC_BELOW_SCHOOL — the only rate set
+// seeded today. Extend this map (and the rate table) when school-age / OSHC /
+// FDC / IHC bands are introduced.
+const DEFAULT_SERVICE_TYPE: ServiceType = "CBC_BELOW_SCHOOL";
+const SESSION_TYPE_TO_SERVICE: Record<string, ServiceType> = {
+  full_day: "CBC_BELOW_SCHOOL",
+  half_day_am: "CBC_BELOW_SCHOOL",
+  half_day_pm: "CBC_BELOW_SCHOOL",
+  casual: "CBC_BELOW_SCHOOL",
+};
+
+function serviceTypeForSession(sessionType: string | null): ServiceType {
+  return (sessionType && SESSION_TYPE_TO_SERVICE[sessionType]) || DEFAULT_SERVICE_TYPE;
+}
 
 interface RateBand {
   income_lower_cents: number;
@@ -48,7 +67,7 @@ interface BookingRow {
   end_time: string;
   fee_cents: number | null;
   fee_amount: number | null;
-  service_type: ServiceType | null;
+  session_type: string | null;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -132,7 +151,7 @@ async function processBookings(
     const feeCents = b.fee_cents ?? Math.round((Number(b.fee_amount ?? 0)) * 100);
     if (feeCents <= 0) { skipped.push({ booking_id: b.id, reason: "no_fee" }); continue; }
 
-    const serviceType = b.service_type ?? "ldc";
+    const serviceType = serviceTypeForSession(b.session_type);
     const band = lookupBand(bands, serviceType, profile.income);
     if (!band) { skipped.push({ booking_id: b.id, reason: "no_rate_band" }); continue; }
 
@@ -200,7 +219,7 @@ serveWithSentry("enqueue-ccs-claims", async (req) => {
   if (body.mode === "single_booking" && body.booking_id) {
     const { data: booking, error: bookErr } = await adminClient
       .from("childcare_bookings")
-      .select("id, tenant_id, centre_id, enrolment_id, booking_date, start_time, end_time, fee_cents, fee_amount, service_type")
+      .select("id, tenant_id, centre_id, enrolment_id, booking_date, start_time, end_time, fee_cents, fee_amount, session_type")
       .eq("id", body.booking_id)
       .maybeSingle();
     if (bookErr) return jsonResponse({ error: bookErr.message }, 500);
@@ -269,7 +288,7 @@ serveWithSentry("enqueue-ccs-claims", async (req) => {
 
   const { data: bookings, error: bookErr } = await adminClient
     .from("childcare_bookings")
-    .select("id, tenant_id, centre_id, enrolment_id, booking_date, start_time, end_time, fee_cents, fee_amount, service_type")
+    .select("id, tenant_id, centre_id, enrolment_id, booking_date, start_time, end_time, fee_cents, fee_amount, session_type")
     .eq("tenant_id", tenantId)
     .eq("centre_id", body.centre_id)
     .gte("booking_date", weekStart)
