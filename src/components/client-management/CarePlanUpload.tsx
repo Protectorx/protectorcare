@@ -345,6 +345,41 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       let shiftCount = 0;
       let assignedShiftCount = 0;
 
+      // Persist extracted goals + support line items (P2-16). Previously these
+      // only landed in client_shifts + the ai_extracted_data JSON blob, leaving
+      // care_plan_goals / care_plan_supports empty — GoalsTracker had nothing to
+      // show and approve_pending_care_plan's goal/support review branches were
+      // dead. Best-effort: never fail the upload over this.
+      try {
+        if (plan?.id && extractedData?.goals?.length) {
+          await dbUntyped.from("care_plan_goals").insert(
+            extractedData.goals.map((g) => ({
+              tenant_id: tenantId,
+              care_plan_id: plan.id,
+              goal_text: g,
+              category: "general",
+              status: "active",
+            }))
+          );
+        }
+        if (plan?.id && extractedData?.support_categories?.length) {
+          await dbUntyped.from("care_plan_supports").insert(
+            extractedData.support_categories.map((cat) => ({
+              tenant_id: tenantId,
+              care_plan_id: plan.id,
+              support_category: cat.category || cat.support_item_name || "support",
+              item_code: cat.support_item_number || null,
+              description: cat.support_item_name || null,
+              allocated_amount: cat.allocated_amount || 0,
+              allocated_hours: cat.allocated_hours ?? null,
+              unit_price: cat.unit_price ?? null,
+            }))
+          );
+        }
+      } catch (e) {
+        console.warn("Persisting care plan goals/supports failed (non-fatal):", e);
+      }
+
       const { data: assignedWorkers = [] } = await dbUntyped.from("client_assignments")
         .select("employee_id, employees(user_id, full_name)")
         .eq("tenant_id", tenantId)
