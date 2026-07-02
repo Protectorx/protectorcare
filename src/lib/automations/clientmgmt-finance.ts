@@ -65,11 +65,22 @@ export async function onClientShiftCompleted(
     .eq("id", shift.id)
     .single();
 
-  // Use NDIS price guide rate if available, otherwise fall back to provided hourlyRate
-  const effectiveRate = (shiftRecord && Number(shiftRecord.unit_price) > 0)
-    ? Number(shiftRecord.unit_price)
-    : shift.hourlyRate;
-
+  // NDIS pricing MUST come from the shift's snapshotted unit_price (sourced
+  // from the NDIS price guide at shift creation). We do NOT fall back to a
+  // fabricated hourly rate: billing/claiming an unpriced shift at a made-up
+  // rate is a claim-integrity risk. Fail loudly instead.
+  const unitPrice = shiftRecord ? Number(shiftRecord.unit_price) : 0;
+  if (!(unitPrice > 0)) {
+    console.error(`[clientmgmt-finance] No NDIS unit_price on shift ${shift.id}; invoice skipped (needs pricing).`);
+    toast.error(`Invoice not created for ${shift.clientName}: no price set for this shift.`, {
+      description: "Load the NDIS price guide / set the support-item price, then re-generate.",
+    });
+    logAuditAction(tenantId, userId, "invoice_skipped_no_rate", "client_shift", shift.id, null, {
+      reason: "no_ndis_unit_price", client: shift.clientName,
+    });
+    return;
+  }
+  const effectiveRate = unitPrice;
   const total = shift.workedHours * effectiveRate;
 
   if (total <= 0) return;

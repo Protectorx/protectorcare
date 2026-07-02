@@ -30,7 +30,7 @@ export async function createSystemTask(params: CreateTaskParams): Promise<string
         due_date: params.dueDate || null,
         status: "todo",
         project_id: params.projectId || null,
-        tags: [params.entityType, params.entityId].filter(Boolean),
+        // (tasks has no `tags` column; entity linkage was write-only and unused)
       } as any)
       .select("id")
       .single();

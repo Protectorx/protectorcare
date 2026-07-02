@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -158,9 +158,9 @@ export default function HcpPriceUploader() {
 
   const approve = useMutation({
     mutationFn: async (ids: string[]) => {
-      const { data, error } = await supabase.rpc("approve_pending_hcp_prices", { _ids: ids });
-      if (error) throw error;
-      return data as number;
+      const { data, error } = await dbRpc<number>("approve_pending_hcp_prices", { _ids: ids });
+      if (error) throw new Error(error.message);
+      return (data ?? 0) as number;
     },
     onSuccess: (n) => {
       toast.success(`Approved ${n ?? 0} prices.`);
@@ -172,9 +172,9 @@ export default function HcpPriceUploader() {
 
   const reject = useMutation({
     mutationFn: async ({ ids, notes }: { ids: string[]; notes: string }) => {
-      const { data, error } = await supabase.rpc("reject_pending_hcp_prices", { _ids: ids, _notes: notes });
-      if (error) throw error;
-      return data as number;
+      const { data, error } = await dbRpc<number>("reject_pending_hcp_prices", { _ids: ids, _notes: notes });
+      if (error) throw new Error(error.message);
+      return (data ?? 0) as number;
     },
     onSuccess: (n) => {
       toast.success(`Rejected ${n ?? 0} prices — feedback saved for next extraction.`);

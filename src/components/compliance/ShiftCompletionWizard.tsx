@@ -806,7 +806,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
         const shiftPayload = {
           id: shiftId, clientId: shift.client_id, clientName: shift.clients?.name || "Client",
-          employeeId: shift.employee_id, workedHours: workedHrs, hourlyRate: Number(shift.unit_price) || 50, shiftDate: shift.shift_date,
+          employeeId: shift.employee_id, workedHours: workedHrs, hourlyRate: Number(shift.unit_price) || 0, shiftDate: shift.shift_date,
         };
 
         const shiftSegment = shift.segment || shift.clients?.segment || "ndis";
@@ -878,7 +878,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
           workedHours = Math.max(0.5, (endParts[0] + (endParts[1] || 0) / 60) - (startParts[0] + (startParts[1] || 0) / 60));
         }
 
-        const billableRate = Number(shift.unit_price) || 50;
+        // No fabricated fallback: an unpriced shift bills 0 (surfaced as
+        // "needs pricing"), never a $50 placeholder that would produce
+        // incorrect NDIS/aged-care claims.
+        const billableRate = Number(shift.unit_price) || 0;
         const schadsLevel = shift.schads_level || 2;
         const payPoint = 1;
         const shiftDate = shift.shift_date || new Date().toISOString().split("T")[0];

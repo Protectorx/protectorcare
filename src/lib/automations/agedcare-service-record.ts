@@ -32,27 +32,46 @@ export async function createAgedCareServiceRecord(
 
   if (existing) return existing;
 
-  // Get shift details for rate
+  // Get shift details (client_shifts has segment + notes; it has no
+  // unit_price/hcp_level — HCP level lives on the care plan below).
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("segment, unit_price, hcp_level, notes")
+    .select("segment, notes")
     .eq("id", shift.id)
     .single();
 
   if (shiftRecord?.segment && shiftRecord.segment !== "aged_care") return null;
 
-  // Get effective rate
-  let effectiveRate = shift.hourlyRate;
-  if (shiftRecord?.hcp_level) {
+  // HCP level comes from the client's active aged-care care plan.
+  const { data: hcpPlan } = await dbUntyped.from("care_plans")
+    .select("hcp_level")
+    .eq("tenant_id", tenantId)
+    .eq("client_id", shift.clientId)
+    .eq("segment", "aged_care")
+    .eq("status", "active")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const hcpLevel = hcpPlan?.hcp_level ?? null;
+
+  // Aged-care rate MUST come from the subsidy rate table (HCP legacy / Support
+  // at Home). No fabricated hourly fallback — skip loudly if unpriced.
+  let effectiveRate = 0;
+  if (hcpLevel) {
     const { data: hcpRate } = await dbUntyped.from("hcp_price_guide")
       .select("government_subsidy_rate, client_contribution")
-      .eq("hcp_level", shiftRecord.hcp_level)
+      .eq("hcp_level", hcpLevel)
       .maybeSingle();
     if (hcpRate) {
       effectiveRate = Number(hcpRate.government_subsidy_rate) + Number(hcpRate.client_contribution || 0);
     }
   }
-  if (shiftRecord && Number(shiftRecord.unit_price) > 0) {
-    effectiveRate = Number(shiftRecord.unit_price);
+
+  if (!(effectiveRate > 0)) {
+    console.error(`[agedcare-service-record] No aged-care rate for shift ${shift.id} (hcp_level=${hcpLevel}); service record skipped (needs pricing).`);
+    toast.error(`Service record not created for ${shift.clientName}: no aged-care rate configured.`, {
+      description: "Support at Home / HCP subsidy rates are not loaded for this care level.",
+    });
+    return null;
   }
 
   const total = shift.workedHours * effectiveRate;
@@ -126,7 +145,7 @@ export async function createAgedCareServiceRecord(
       hours: shift.workedHours,
       rate: effectiveRate,
       total,
-      package_level: shiftRecord?.hcp_level || null,
+      package_level: hcpLevel,
       budget_before: budgetBefore,
       budget_after: budgetAfter,
       status: "draft",

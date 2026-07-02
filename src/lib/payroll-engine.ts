@@ -50,7 +50,7 @@ export async function generateSchadsPayrollRun(
   // 1. Fetch attendance records
   const { data: attendances, error: attErr } = await supabase
     .from("attendances")
-    .select("*, employees(full_name, department, schads_level, schads_pay_point)")
+    .select("*, employees(full_name, department, schads_level, schads_pay_point, schads_employment_type)")
     .eq("tenant_id", tenantId)
     .gte("check_in", periodStart)
     .lte("check_in", periodEnd + "T23:59:59")
@@ -63,6 +63,7 @@ export async function generateSchadsPayrollRun(
     name: string;
     schadsLevel: number;
     schadsPayPoint: number;
+    isCasual: boolean;
     records: typeof attendances;
   }>();
 
@@ -75,6 +76,7 @@ export async function generateSchadsPayrollRun(
         name: emp?.full_name || "Unknown",
         schadsLevel: emp?.schads_level || 0,
         schadsPayPoint: emp?.schads_pay_point || 1,
+        isCasual: String(emp?.schads_employment_type || "").toLowerCase() === "casual",
         records: [],
       });
     }
@@ -117,7 +119,7 @@ export async function generateSchadsPayrollRun(
         const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint);
         if (rate) {
           const dayType = getDayType(checkInDate);
-          const result = calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime);
+          const result = calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, false, false, emp.isCasual);
           totalGross += result.totalPay;
           totalNormal += result.normalHours;
           totalOT += result.overtimeHours;

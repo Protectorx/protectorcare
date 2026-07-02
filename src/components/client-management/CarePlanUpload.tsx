@@ -16,6 +16,7 @@ import { Upload, FileText, Loader2, Sparkles, Plus } from "lucide-react";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { autoAssignShift } from "@/lib/worker-allocation-engine";
 
 interface CarePlanUploadProps {
   segment: "ndis" | "aged_care";
@@ -394,6 +395,23 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         
         shiftCount = insertedShifts?.length || shifts.length;
         assignedShiftCount = (insertedShifts || shifts).filter((shift: any) => !!shift.employee_id).length;
+
+        // Wire the allocation engine: shifts with no worker from the client's
+        // rotation (e.g. a brand-new client with no client_assignments) are
+        // auto-assigned to the best-ranked available worker and flipped to
+        // "scheduled". Previously the engine was never called, so these stayed
+        // draft/unassigned forever — the flagship AI path's first broken link.
+        if (insertedShifts?.length && user?.id) {
+          for (const s of insertedShifts as any[]) {
+            if (s.employee_id) continue;
+            try {
+              const res = await autoAssignShift(tenantId, s.id, user.id);
+              if (res.assigned) assignedShiftCount++;
+            } catch (e) {
+              console.warn("Auto-assign failed for shift", s.id, e);
+            }
+          }
+        }
 
         // Notify assigned workers for each shift that has an employee
         if (insertedShifts?.length) {

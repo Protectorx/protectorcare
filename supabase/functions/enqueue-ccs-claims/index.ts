@@ -37,7 +37,6 @@ const ACTIVITY_BAND_HOURS: Record<ActivityBand, number> = {
 // below-school-age children, so all map to CBC_BELOW_SCHOOL — the only rate set
 // seeded today. Extend this map (and the rate table) when school-age / OSHC /
 // FDC / IHC bands are introduced.
-const DEFAULT_SERVICE_TYPE: ServiceType = "CBC_BELOW_SCHOOL";
 const SESSION_TYPE_TO_SERVICE: Record<string, ServiceType> = {
   full_day: "CBC_BELOW_SCHOOL",
   half_day_am: "CBC_BELOW_SCHOOL",
@@ -46,7 +45,12 @@ const SESSION_TYPE_TO_SERVICE: Record<string, ServiceType> = {
 };
 
 function serviceTypeForSession(sessionType: string | null): ServiceType {
-  return (sessionType && SESSION_TYPE_TO_SERVICE[sessionType]) || DEFAULT_SERVICE_TYPE;
+  const mapped = sessionType ? SESSION_TYPE_TO_SERVICE[sessionType] : undefined;
+  // An UNMAPPED session type must NOT silently default to below-school CBC
+  // rates — that would mis-bill OSHC/FDC/school-age care. Return a
+  // non-matching sentinel so lookupBand yields `no_rate_band` (fail loud)
+  // until the real service type + rate rows are added.
+  return mapped ?? `UNMAPPED:${sessionType ?? "null"}`;
 }
 
 interface RateBand {
@@ -55,6 +59,7 @@ interface RateBand {
   ccs_percent: number;
   hourly_cap_cents: number;
   service_type: ServiceType;
+  effective_from: string | null;
 }
 
 interface BookingRow {
@@ -81,14 +86,21 @@ function lookupBand(
   table: RateBand[],
   serviceType: ServiceType,
   incomeCents: number,
+  onDate: string, // booking date (YYYY-MM-DD) — rates must be in effect
 ): RateBand | null {
+  // Pick the income band whose rate version is the most recent one already in
+  // effect on the booking date. Rows dated in the future (effective_from >
+  // onDate) are ignored so we never apply not-yet-legal rates; if several
+  // versions apply, the latest effective_from wins.
+  let best: RateBand | null = null;
   for (const b of table) {
     if (b.service_type !== serviceType) continue;
     if (incomeCents < b.income_lower_cents) continue;
     if (b.income_upper_cents != null && incomeCents >= b.income_upper_cents) continue;
-    return b;
+    if (b.effective_from && b.effective_from > onDate) continue; // not yet effective
+    if (!best || (b.effective_from ?? "") > (best.effective_from ?? "")) best = b;
   }
-  return null;
+  return best;
 }
 
 function sessionHours(b: BookingRow): number {
@@ -152,7 +164,7 @@ async function processBookings(
     if (feeCents <= 0) { skipped.push({ booking_id: b.id, reason: "no_fee" }); continue; }
 
     const serviceType = serviceTypeForSession(b.session_type);
-    const band = lookupBand(bands, serviceType, profile.income);
+    const band = lookupBand(bands, serviceType, profile.income, b.booking_date);
     if (!band) { skipped.push({ booking_id: b.id, reason: "no_rate_band" }); continue; }
 
     const used = fortnightHoursUsed.get(b.enrolment_id) ?? 0;
@@ -210,7 +222,7 @@ serveWithSentry("enqueue-ccs-claims", async (req) => {
   // Pull rate table once.
   const { data: rateTable, error: rateErr } = await adminClient
     .from("childcare_ccs_rate_table")
-    .select("income_lower_cents, income_upper_cents, ccs_percent, hourly_cap_cents, service_type")
+    .select("income_lower_cents, income_upper_cents, ccs_percent, hourly_cap_cents, service_type, effective_from")
     .order("service_type").order("income_lower_cents");
   if (rateErr) return jsonResponse({ error: rateErr.message }, 500);
   const bands = (rateTable ?? []) as RateBand[];

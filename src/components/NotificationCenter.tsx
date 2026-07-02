@@ -110,11 +110,12 @@ export function NotificationCenter() {
   const clearAll = async () => {
     const ids = notifications.map((n) => n.id);
     if (ids.length === 0) return;
-    // Same bulk pattern. Uses the soft-delete column directly so we
-    // get one round trip instead of N.
+    // "Clear all" removes the user's notifications. The notifications table
+    // has no soft-delete column, so delete the rows (RLS scopes to this user).
+    // One bulk round trip instead of N.
     const { error } = await (supabase as any)
       .from("notifications")
-      .update({ deleted_at: new Date().toISOString() })
+      .delete()
       .in("id", ids);
     if (error) {
       console.error("clearAll failed:", error);

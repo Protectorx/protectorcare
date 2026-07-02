@@ -604,8 +604,22 @@ function SignInPanel({ tenantId, centreId, enrolments, attendance }: { tenantId:
 
   const signIn = useMutation({
     mutationFn: async (enrolment: Enrolment) => {
+      // Link this attendance to today's booking for the enrolment (if one
+      // exists). The sign-out billing trigger no-ops when booking_id IS NULL,
+      // so without this link real-time CCS never fires and billing falls to
+      // the weekly batch only. If no booking is pre-created, booking_id stays
+      // null and the weekly batch still covers it.
+      const { data: booking } = await dbUntyped.from("childcare_bookings")
+        .select("id")
+        .eq("tenant_id", tenantId)
+        .eq("enrolment_id", enrolment.id)
+        .eq("booking_date", TODAY())
+        .limit(1)
+        .maybeSingle();
+
       const { error } = await dbUntyped.from("childcare_attendance").insert({
         tenant_id: tenantId, centre_id: centreId, enrolment_id: enrolment.id, room_id: enrolment.room_id,
+        booking_id: booking?.id ?? null,
         attendance_date: TODAY(), sign_in_at: new Date().toISOString(), sign_in_by_name: signerName || "Front desk",
       });
       if (error) throw error;

@@ -116,8 +116,20 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       });
     }
 
-    // Validate plan
-    const validPlan = PLAN_DEFAULTS[plan] ? plan : "free";
+    // Map the billing tier code (subscription_plans.code: starter / professional
+    // / multi_segment / enterprise) onto the entitlement plan that tenants.plan
+    // and module-tiers.ts understand — tenants.plan only has free / professional
+    // / enterprise. Mirrors PLAN_CODE_TO_TENANT_PLAN in
+    // src/pages/SubscriptionSettings.tsx. Without this, a paying starter/
+    // multi_segment (and any unpassed plan) silently fell through to "free".
+    // NOTE (product): starter maps to the free module set today — revisit if
+    // Starter should include more than the free tier.
+    const PLAN_CODE_TO_TENANT_PLAN: Record<string, string> = {
+      free: "free", starter: "free", professional: "professional",
+      multi_segment: "professional", enterprise: "enterprise",
+    };
+    const requestedPlan = PLAN_CODE_TO_TENANT_PLAN[plan] ?? plan;
+    const validPlan = PLAN_DEFAULTS[requestedPlan] ? requestedPlan : "free";
     const planConfig = PLAN_DEFAULTS[validPlan];
 
     // Cap enabled care segments to the plan's capability limit so a new
@@ -125,8 +137,13 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     // enterprise = unlimited). Mirrors subscription_plans.max_capabilities and
     // CAPABILITY_LIMITS in src/lib/plan-schemas.ts. Excess selections are kept
     // as disabled rows the admin can enable after upgrading.
-    const CAP_LIMIT: Record<string, number> = { free: 1, professional: 1 };
-    const capLimit = CAP_LIMIT[validPlan]; // undefined => unlimited (enterprise)
+    // Capability (care-segment) limit is derived from the BILLING code, not the
+    // entitlement plan: multi_segment maps to Professional modules but is
+    // entitled to 3 care segments. undefined => unlimited (enterprise).
+    const CAP_LIMIT_BY_CODE: Record<string, number> = {
+      free: 1, starter: 1, professional: 1, multi_segment: 3,
+    };
+    const capLimit = CAP_LIMIT_BY_CODE[plan];
     const enabledCaps = capLimit ? selectedCaps.slice(0, capLimit) : selectedCaps;
 
     // Check if user already has a tenant

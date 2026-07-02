@@ -22,7 +22,9 @@ export async function generatePayrollRun(
   periodEnd: string,
   hourlyRate: number = 30,
   periodsPerYear: number = 26,
-  superRate: number = 0.115
+  // Australian Superannuation Guarantee: 12.0% from FY2025-26 (legislated
+  // final step). Was 0.115 here — a 0.5% SG shortfall on this legacy path.
+  superRate: number = 0.12
 ) {
   const chainName = "attendance_to_payroll";
 

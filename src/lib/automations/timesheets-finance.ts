@@ -17,7 +17,7 @@ export async function generateInvoicesFromTimesheets(
     // Fetch selected billable timesheet entries
     const { data: entries, error } = await supabase
       .from("timesheets")
-      .select("*, projects(name, partner_id)")
+      .select("*, projects(name)")
       .in("id", entryIds)
       .eq("is_billable", true);
     if (!entries || entries.length === 0) {
@@ -33,7 +33,8 @@ export async function generateInvoicesFromTimesheets(
       if (!byProject[projectId]) {
         byProject[projectId] = {
           projectName: (e as any).projects?.name || "Unbilled Time",
-          partnerId: (e as any).projects?.partner_id || null,
+          // projects has no partner_id column; no partner linkage from a project.
+          partnerId: null as string | null,
           totalHours: 0,
           entries: [],
         };
@@ -79,10 +80,11 @@ export async function generateInvoicesFromTimesheets(
         continue;
       }
 
-      // Mark timesheet entries as invoiced
+      // Mark timesheet entries as invoiced (timesheets has an `invoiced`
+      // boolean; there is no `notes` column — that was the wiring bug).
       await supabase
         .from("timesheets")
-        .update({ notes: `Invoiced: ${invoice.invoice_number}` } as any)
+        .update({ invoiced: true } as any)
         .in("id", group.entries.map((e: any) => e.id));
 
       logAuditAction(tenantId, userId, "created", "invoice", invoice.id, null, {

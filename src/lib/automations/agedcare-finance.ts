@@ -24,30 +24,53 @@ export async function onAgedCareShiftCompleted(
     shiftDate: string;
   }
 ) {
-  // Look up the shift to determine segment and HCP pricing
+  // Look up the shift to determine segment (client_shifts has segment + notes;
+  // it has no unit_price/hcp_level columns — HCP level lives on the care plan).
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("segment, unit_price, hcp_level, notes")
+    .select("segment, notes")
     .eq("id", shift.id)
     .single();
 
   // Only process aged care / HCP shifts
   if (shiftRecord?.segment && shiftRecord.segment !== "aged_care") return;
 
-  // Try to get HCP rate for the client's care plan level
-  let effectiveRate = shift.hourlyRate;
-  if (shiftRecord?.hcp_level) {
+  // HCP level comes from the client's active aged-care care plan.
+  const { data: carePlan } = await dbUntyped.from("care_plans")
+    .select("hcp_level")
+    .eq("tenant_id", tenantId)
+    .eq("client_id", shift.clientId)
+    .eq("segment", "aged_care")
+    .eq("status", "active")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const hcpLevel = carePlan?.hcp_level ?? null;
+
+  // Aged-care pricing MUST come from the published subsidy rate table, never
+  // from a fabricated hourly rate. ⚠️ Support at Home (SaH) replaced HCP on
+  // 2025-11-01: `hcp_price_guide` is the legacy source (empty in prod) and a
+  // SaH rate model still needs to be built/loaded. Until a valid rate exists,
+  // skip billing loudly rather than claim a placeholder amount.
+  let effectiveRate = 0;
+  if (hcpLevel) {
     const { data: hcpRate } = await dbUntyped.from("hcp_price_guide")
       .select("government_subsidy_rate, client_contribution")
-      .eq("hcp_level", shiftRecord.hcp_level)
+      .eq("hcp_level", hcpLevel)
       .maybeSingle();
     if (hcpRate) {
       effectiveRate = Number(hcpRate.government_subsidy_rate) + Number(hcpRate.client_contribution || 0);
     }
   }
 
-  // Fall back to shift-level unit_price if set
-  if (shiftRecord && Number(shiftRecord.unit_price) > 0) {
-    effectiveRate = Number(shiftRecord.unit_price);
+  if (!(effectiveRate > 0)) {
+    console.error(`[agedcare-finance] No aged-care rate for shift ${shift.id} (hcp_level=${hcpLevel}); invoice skipped (needs pricing / Support at Home model).`);
+    toast.error(`Invoice not created for ${shift.clientName}: no aged-care rate configured.`, {
+      description: "Support at Home / HCP subsidy rates are not loaded for this care level.",
+    });
+    logAuditAction(tenantId, userId, "invoice_skipped_no_rate", "client_shift", shift.id, null, {
+      reason: "no_agedcare_rate", hcp_level: hcpLevel, client: shift.clientName,
+    });
+    return;
   }
 
   const total = shift.workedHours * effectiveRate;
@@ -70,7 +93,7 @@ export async function onAgedCareShiftCompleted(
     .select("id", { count: "exact", head: true })
     .eq("tenant_id", tenantId);
 
-  const hcpLabel = shiftRecord?.hcp_level ? ` [HCP L${shiftRecord.hcp_level}]` : "";
+  const hcpLabel = hcpLevel ? ` [HCP L${hcpLevel}]` : "";
   const invoiceNumber = `INV-HCP-${String(((count as unknown as number) || 0) + 1).padStart(4, "0")}`;
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
@@ -125,7 +148,7 @@ export async function onAgedCareShiftCompleted(
     invoice_number: invoiceNumber,
     source: "client_shift_hcp",
     shift_id: shift.id,
-    hcp_level: shiftRecord?.hcp_level || null,
+    hcp_level: hcpLevel,
     rate_source: "hcp_price_guide",
   });
 

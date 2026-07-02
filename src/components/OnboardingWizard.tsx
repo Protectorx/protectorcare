@@ -82,10 +82,19 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
     if (!user) return;
     setLoading(true);
     try {
+      // Plan chosen on /pricing (stashed under the same key Pricing writes).
+      // Passing it lets atomic-onboard set tenants.plan + entitlements at
+      // creation — previously this was omitted, so every paid signup landed
+      // on the free tier.
+      const pendingPlan = (() => {
+        try { return sessionStorage.getItem("protectorcare:pending_plan"); } catch { return null; }
+      })();
+
       const { data, error } = await supabase.functions.invoke("atomic-onboard", {
         body: {
           company_name: companyName,
           full_name: fullName,
+          plan: pendingPlan || "free",
           seed_demo_data: isDemo,
           selected_capabilities: selectedCaps,
         },
@@ -112,19 +121,12 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
         return;
       }
 
-      // Persist the plan picked on /pricing (if any) onto the new tenant's subscription.
+      // Plan is now applied by atomic-onboard at tenant creation (see body.plan
+      // above). Clear the stash so a later signup doesn't inherit it.
       try {
-        const planCode = window.sessionStorage.getItem("protectorcare:selected_plan");
-        const tenantId = data?.tenant_id;
-        if (planCode && tenantId) {
-          await supabase
-            .from("subscriptions")
-            .update({ plan_code: planCode })
-            .eq("tenant_id", tenantId);
-          window.sessionStorage.removeItem("protectorcare:selected_plan");
-        }
+        window.sessionStorage.removeItem("protectorcare:pending_plan");
       } catch {
-        // Non-fatal — user can change plan later from /settings/subscription.
+        /* non-fatal */
       }
 
       toast.success(isDemo ? "Demo workspace ready! Loading sample data…" : "Workspace created! Reloading…");

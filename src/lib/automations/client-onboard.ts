@@ -23,16 +23,21 @@ export async function onClientCreated(
 
     if (existing && existing.length > 0) return;
 
-    // 2. Create initial assessment note placeholder
+    // 2. Create initial assessment note placeholder.
+    // client_notes uses `author_id` (there is no created_by column).
     await insertMutation("client_notes", {
       tenant_id: tenantId,
       client_id: client.id,
       note_type: "assessment",
       content: `Initial assessment pending for ${client.name}. Please complete intake assessment within 7 days.`,
-      created_by: userId,
+      author_id: userId,
     });
 
-    // 3. Create default compliance checklist items if the table exists
+    // 3. Create default compliance checklist templates.
+    // compliance_checklists columns are {name, description, is_default,
+    // is_active, created_by} — it is a tenant-level template table with no
+    // client_id/title/category/is_mandatory columns, so map onto `name` and
+    // fold the category/mandatory flag into `description`.
     const defaultItems = [
       { title: "Verify identity documents", category: "intake", is_mandatory: true },
       { title: "Obtain signed consent forms", category: "intake", is_mandatory: true },
@@ -44,8 +49,9 @@ export async function onClientCreated(
     for (const item of defaultItems) {
       await insertMutation("compliance_checklists", {
         tenant_id: tenantId,
-        client_id: client.id,
-        ...item,
+        name: item.title,
+        description: `${item.category}${item.is_mandatory ? " — mandatory" : ""}`,
+        is_default: false,
         is_active: true,
         created_by: userId,
       }).then(() => {});  // swallow errors for tables that may not exist

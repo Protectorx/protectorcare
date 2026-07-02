@@ -186,10 +186,12 @@ export function calculateSchadsPay(
   endTime: string = "17:00",
   standardDayHours: number = 7.6,
   isSleepover: boolean = false,
-  isBrokenShift: boolean = false
+  isBrokenShift: boolean = false,
+  isCasual: boolean = false,
+  casualLoading: number = 0.25
 ): SchadsPayResult {
   const baseRate = rate.base_hourly_rate;
-  
+
   // Penalty multiplier based on day type
   let penaltyMultiplier = 1.0;
   switch (dayType) {
@@ -197,6 +199,16 @@ export function calculateSchadsPay(
     case "sunday": penaltyMultiplier = rate.sunday_multiplier; break;
     case "public_holiday": penaltyMultiplier = rate.public_holiday_multiplier; break;
   }
+
+  // Casual loading (SCHADS): casual employees receive a 25% loading. SCHADS
+  // applies it ADDITIVELY to the day penalty on ordinary hours
+  // (casual weekday = base +25% = 125%; casual Saturday = base +50% +25% =
+  // 175%), NOT multiplicatively. Previously absent entirely, so every casual
+  // was underpaid 25% on ordinary hours.
+  // NOTE: the exact casual OT treatment and per-day casual schedule must be
+  // validated against the current Fair Work SCHADS determination before relying
+  // on this for pay runs. OT below is left on the base rate (not compounded).
+  const casualComponent = isCasual ? casualLoading : 0;
 
   // Time-of-day loading — windowed.
   //
@@ -224,8 +236,8 @@ export function calculateSchadsPay(
   const normalHours = Math.min(workedHours, standardDayHours);
   const overtimeHours = Math.max(0, workedHours - standardDayHours);
 
-  // Base pay with penalty
-  const effectiveRate = baseRate * penaltyMultiplier;
+  // Base pay with penalty (+ casual loading, additive)
+  const effectiveRate = baseRate * (penaltyMultiplier + casualComponent);
   const basePay = normalHours * effectiveRate;
 
   // Loading: apportion to normal hours only (OT has its own rate ladder).
@@ -258,6 +270,7 @@ export function calculateSchadsPay(
   const parts: string[] = [];
   parts.push(`L${rate.classification_level}.${rate.pay_point}: ${normalHours.toFixed(1)}h × $${effectiveRate.toFixed(2)}`);
   if (dayType !== "weekday") parts.push(`${dayType} penalty ×${penaltyMultiplier}`);
+  if (isCasual) parts.push(`casual +${(casualLoading * 100).toFixed(0)}%`);
   if (loadingAmount > 0) parts.push(`${timeband} loading +$${loadingAmount.toFixed(2)}`);
   if (overtimeHours > 0) parts.push(`OT ${overtimeHours.toFixed(1)}h +$${overtimeAmount.toFixed(2)}`);
   if (allowanceAmount > 0) parts.push(`Allowances +$${allowanceAmount.toFixed(2)}`);
@@ -292,13 +305,14 @@ export async function calculateShiftSchadsPay(
   endTime: string,
   publicHolidays: string[] = [],
   isSleepover: boolean = false,
-  isBrokenShift: boolean = false
+  isBrokenShift: boolean = false,
+  isCasual: boolean = false
 ): Promise<SchadsPayResult | null> {
   const rate = await getSchadsRate(tenantId, schadsLevel, payPoint);
   if (!rate) return null;
 
   const dayType = getDayType(shiftDate, publicHolidays);
-  return calculateSchadsPay(rate, workedHours, dayType, startTime, endTime, 7.6, isSleepover, isBrokenShift);
+  return calculateSchadsPay(rate, workedHours, dayType, startTime, endTime, 7.6, isSleepover, isBrokenShift, isCasual);
 }
 
 /**

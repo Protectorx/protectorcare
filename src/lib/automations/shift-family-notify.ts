@@ -14,15 +14,16 @@ export async function onShiftCompletedNotifyFamily(
 ) {
   try {
     // 1. Check idempotency.
-    // Cast to `any` once at the source: chaining four `.eq()` calls on
-    // Supabase's generated `notifications` row type blows past TS's
-    // recursion limit (TS2589). Least-invasive fix.
+    // notifications has no entity_type/entity_id columns; the dispatcher encodes
+    // the entity as a deep link (`/client_shift/<id>`) and sets type=event. Dedup
+    // on that same (type, link) pair. Cast to `any` once at the source: chaining
+    // `.eq()` calls on the generated row type blows past TS's recursion limit.
     const { data: existing } = await (supabase as any)
       .from("notifications")
       .select("id")
       .eq("tenant_id", tenantId)
-      .eq("entity_type", "shift_family_notify")
-      .eq("entity_id", shift.id)
+      .eq("type", "shift_completed")
+      .eq("link", `/client_shift/${shift.id}`)
       .limit(1);
 
     if (existing && existing.length > 0) return;

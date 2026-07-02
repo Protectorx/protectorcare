@@ -47,10 +47,9 @@ export async function onApplicantHired(
         email: applicant.email || null,
         phone: applicant.phone || null,
         department: department,
-        job_title: jobTitle,
+        position: jobTitle,
         hire_date: new Date().toISOString().split("T")[0],
         is_active: true,
-        created_by: userId,
       })
       .select("id, full_name, email")
       .single();

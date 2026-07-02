@@ -54,13 +54,13 @@ const ENTITY_SCHEMAS: Record<EntityType, { label: string; requiredFields: string
   clients: {
     label: "Clients / Participants",
     requiredFields: ["name"],
-    optionalFields: ["email", "phone", "address", "ndis_number", "plan_manager", "status", "external_id"],
+    optionalFields: ["email", "phone", "address", "ndis_number", "plan_manager_name", "status", "external_id"],
     dbTable: "clients",
   },
   workers: {
     label: "Workers / Employees",
     requiredFields: ["full_name"],
-    optionalFields: ["email", "phone", "department", "classification_level", "external_id"],
+    optionalFields: ["email", "phone", "department", "external_id"],
     dbTable: "employees",
   },
   shifts: {

@@ -46,7 +46,7 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
   // 1. Fetch all active employees
   const { data: employees } = await supabase
     .from("employees")
-    .select("id, full_name, schads_level, address")
+    .select("id, full_name, schads_level")
     .eq("tenant_id", tenantId)
     .eq("is_active", true)
     .is("deleted_at", null);

@@ -115,8 +115,13 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
     setLoading(true);
     setErrorState(null);
     try {
+      // Pass the plan chosen on /pricing so the tenant is created on the paid
+      // tier (not silently free).
+      const pendingPlan = (() => {
+        try { return sessionStorage.getItem("protectorcare:pending_plan"); } catch { return null; }
+      })();
       const { data, error } = await supabase.functions.invoke("atomic-onboard", {
-        body: { company_name: companyName, full_name: fullName },
+        body: { company_name: companyName, full_name: fullName, plan: pendingPlan || "free" },
       });
       if (error) {
         const msg = error.message ?? "Setup issue";

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -94,10 +94,10 @@ export default function ClientReviewQueue() {
 
   const approve = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.rpc("approve_pending_care_plan", {
+      const { error } = await dbRpc("approve_pending_care_plan", {
         _care_plan_id: id,
       });
-      if (error) throw error;
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
       toast.success("Care plan approved — downstream automations notified.");
@@ -110,11 +110,11 @@ export default function ClientReviewQueue() {
 
   const reject = useMutation({
     mutationFn: async ({ id, notes }: { id: string; notes: string }) => {
-      const { error } = await supabase.rpc("reject_pending_care_plan", {
+      const { error } = await dbRpc("reject_pending_care_plan", {
         _care_plan_id: id,
         _notes: notes,
       });
-      if (error) throw error;
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
       toast.success("Rejected — feedback saved so the next extraction can learn.");

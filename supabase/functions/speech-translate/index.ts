@@ -61,7 +61,7 @@ serveWithSentry("speech-translate", async (req) => {
 
     if (needsTranslation) {
       // Use Lovable AI Gateway for translation
-      const translationResponse = await fetch("https://ai-gateway.lovable.dev/chat/completions", {
+      const translationResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -90,7 +90,7 @@ serveWithSentry("speech-translate", async (req) => {
       }
     } else if (!source_language) {
       // Auto-detect language
-      const detectResponse = await fetch("https://ai-gateway.lovable.dev/chat/completions", {
+      const detectResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -117,7 +117,7 @@ serveWithSentry("speech-translate", async (req) => {
 
       // Translate if not English
       if (detectedLanguage !== "en") {
-        const translationResponse = await fetch("https://ai-gateway.lovable.dev/chat/completions", {
+        const translationResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

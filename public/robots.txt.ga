@@ -1,0 +1,16 @@
+# ProtectorCare — GA robots.txt.
+# At launch: `mv public/robots.txt.ga public/robots.txt` (replacing the BETA
+# Disallow-all file), then redeploy. Only lists routes that actually exist —
+# the old GA draft referenced /features and /about, which are not routes.
+
+User-agent: *
+Allow: /$
+Allow: /pricing
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auditor
+Disallow: /api/
+Disallow: /worker
+Disallow: /family
+
+Sitemap: https://protectorcare.com.au/sitemap.xml

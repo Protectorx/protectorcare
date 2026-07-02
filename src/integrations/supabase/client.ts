@@ -21,13 +21,23 @@ const getRedirectUrl = () => {
 };
 
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: {
-    storage: localStorage,
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
-    flowType: 'pkce', // More secure than implicit flow for SPAs
-  },
+  auth: isTest
+    ? {
+        // In tests: no session persistence or background token refresh. The
+        // auto-refresh timer fires after test teardown and rejects with
+        // "storage.getItem is not a function", which makes vitest exit non-zero
+        // even when every test passes — breaking the CI + pre-push gate.
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      }
+    : {
+        storage: localStorage,
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        flowType: 'pkce', // More secure than implicit flow for SPAs
+      },
 });
 
 // Export the redirect URL helper for use in auth flows

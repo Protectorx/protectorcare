@@ -51,7 +51,11 @@ export default function AppStore() {
         module_id: id,
         is_enabled: true,
       }));
-      await migrateMutation("tenant_modules", "upsert", rows);
+      // onConflict on the UNIQUE(tenant_id, module_id) index: without it the
+      // upsert defaults to the PK (id), so re-installing a previously
+      // uninstalled module (row still present with is_enabled=false) threw a
+      // 23505 unique violation instead of re-enabling it.
+      await migrateMutation("tenant_modules", "upsert", rows, { onConflict: "tenant_id,module_id" });
     },
     onSuccess: (_, moduleIds) => {
       queryClient.invalidateQueries({ queryKey: ["tenant_modules"] });
@@ -60,6 +64,7 @@ export default function AppStore() {
         : "Module installed — it's now available in the sidebar"
       );
     },
+    onError: (e: Error) => toast.error(e.message || "Failed to install module"),
   });
 
   const uninstallMutation = useMutation({

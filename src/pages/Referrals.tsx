@@ -126,7 +126,9 @@ export default function Referrals() {
         candidateName: ref.name,
         candidatePhone: ref.phone || ref.contact || undefined,
         referrerName: ref.source === "family" ? "Family Portal" : "Worker Portal",
-        notes: [ref.notes, ref.care_type ? `Care type: ${ref.care_type}` : "", ref.address ? `Address: ${ref.address}` : ""].filter(Boolean).join(" | "),
+        // Preserve the real submitter identity — previously dropped, losing
+        // referral attribution when a portal referral was promoted.
+        notes: [ref.notes, ref.care_type ? `Care type: ${ref.care_type}` : "", ref.address ? `Address: ${ref.address}` : "", ref.submitted_by ? `Referred by (portal user id): ${ref.submitted_by}` : ""].filter(Boolean).join(" | "),
       });
       await updateMutation("worker_referrals", ref.id, { status: "in_progress" });
     },
