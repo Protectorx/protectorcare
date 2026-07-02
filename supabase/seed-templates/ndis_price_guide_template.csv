@@ -1,0 +1,17 @@
+Support Item Number,Support Item Name,Registration Group Name,Unit,Price National,Price Remote,Price Very Remote
+# NDIS loader — how to use:
+#   The BEST source is the official "NDIS Support Catalogue" CSV from
+#   https://www.ndis.gov.au/providers/pricing-arrangements (download the current
+#   FY catalogue). Upload it via the app: Finance > NDIS Price Guide > Upload CSV
+#   (this calls the fetch-ndis-price-guide edge function, which fuzzy-matches the
+#   NDIA column names automatically — you do NOT need to reshape it to this template).
+#
+#   This template is only for a hand-built import. Required columns:
+#     Support Item Number, Support Item Name.
+#   Optional: Registration Group Name, Unit, Price National (or ACT/NSW),
+#             Price Remote, Price Very Remote.
+#   Rows starting with '#' are ignored. DELETE the example rows below and the
+#   comment lines before importing. The example figures are NOT real NDIS prices.
+01_011_0107_1_1,Assistance With Self-Care Activities - Standard - Weekday Daytime,Assistance with daily life,Hour,0.00,0.00,0.00
+01_002_0107_1_1,Assistance With Self-Care Activities - Standard - Weekday Evening,Assistance with daily life,Hour,0.00,0.00,0.00
+04_104_0125_6_1,Access Community Social And Rec Activities - Standard - Weekday Daytime,Assistance with social and community participation,Hour,0.00,0.00,0.00
