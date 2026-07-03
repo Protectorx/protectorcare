@@ -128,7 +128,17 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       free: "free", starter: "free", professional: "professional",
       multi_segment: "professional", enterprise: "enterprise",
     };
-    const requestedPlan = PLAN_CODE_TO_TENANT_PLAN[plan] ?? plan;
+    const requestedTenantPlan = PLAN_CODE_TO_TENANT_PLAN[plan] ?? plan;
+    // Enterprise (and its premium add-on modules: payroll, ai, agents,
+    // field-service, ...) is sales-gated — Pricing.tsx routes Enterprise to a
+    // contact-sales mailto, never self-serve checkout. Refuse to self-provision
+    // it from the request body so a direct API caller can't mint a free
+    // Enterprise workspace with every premium module enabled (client-chosen plan
+    // → premium entitlements, no payment). Premium tiers must be granted by the
+    // post-sale billing/upgrade path, not by unauthenticated-choice onboarding.
+    const enterpriseBlocked = requestedTenantPlan === "enterprise";
+    const effectivePlanCode = enterpriseBlocked ? "professional" : plan;
+    const requestedPlan = enterpriseBlocked ? "professional" : requestedTenantPlan;
     const validPlan = PLAN_DEFAULTS[requestedPlan] ? requestedPlan : "free";
     const planConfig = PLAN_DEFAULTS[validPlan];
 
@@ -143,7 +153,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     const CAP_LIMIT_BY_CODE: Record<string, number> = {
       free: 1, starter: 1, professional: 1, multi_segment: 3,
     };
-    const capLimit = CAP_LIMIT_BY_CODE[plan];
+    const capLimit = CAP_LIMIT_BY_CODE[effectivePlanCode];
     const enabledCaps = capLimit ? selectedCaps.slice(0, capLimit) : selectedCaps;
 
     // Check if user already has a tenant
@@ -241,6 +251,10 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       tenant_id: tenant.id,
       slug,
       plan: validPlan,
+      // Signal to the client when a requested Enterprise plan was clamped, so it
+      // can route the admin to contact-sales / billing instead of silently
+      // showing a Professional workspace.
+      plan_downgraded_from: enterpriseBlocked ? "enterprise" : null,
       modules_enabled: [...new Set(planConfig.modules)].length,
       capabilities_enabled: enabledCaps,
       demo_seeded,

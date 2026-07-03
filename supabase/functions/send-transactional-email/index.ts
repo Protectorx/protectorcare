@@ -123,6 +123,24 @@ serveWithSentry("send-transactional-email", async (req) => {
     )
   }
 
+  // Public (anon-key) callers may invoke ONLY explicitly public templates. The
+  // gateway's verify_jwt=true is satisfied by the frontend-embedded anon key, so
+  // it is authentication, not authorization: without this check anyone with that
+  // key could relay high-trust mail (invoices, compliance access codes, worker
+  // invites) to arbitrary recipients for phishing/brand-spoofing. Authenticated
+  // flows send a real user JWT; the public demo form legitimately sends anon.
+  const PUBLIC_TEMPLATES = new Set(['demo-invitation'])
+  const authHeader = req.headers.get('Authorization') || ''
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : ''
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || ''
+  const isAnonCaller = !bearer || bearer === anonKey
+  if (isAnonCaller && !PUBLIC_TEMPLATES.has(templateName)) {
+    return new Response(
+      JSON.stringify({ error: 'Authentication required for this template' }),
+      { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+    )
+  }
+
   // Resolve effective recipient: template-level `to` takes precedence over
   // the caller-provided recipientEmail. This allows notification templates
   // to always send to a fixed address (e.g., site owner from env var).

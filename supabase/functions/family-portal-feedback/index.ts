@@ -34,14 +34,21 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Fallback: legacy access token.
+    // Fallback: legacy access token. Resolve via family_portal_user_from_token,
+    // which hash-matches the token AND enforces revoked_at/expires_at — the inline
+    // is_active-only query let revoked/expired tokens keep writing feedback/
+    // referrals (CSO #6 / P1-13, fixed in 20260703000100).
     if (!familyUser) {
       if (!access_token || typeof access_token !== "string") {
         return new Response(JSON.stringify({ error: "Missing authentication" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
-      const { data: byToken } = await supabase.from("family_portal_users").select(SEL)
-        .eq("access_token", access_token).eq("is_active", true).maybeSingle();
-      familyUser = byToken || null;
+      const { data: resolved } = await supabase.rpc("family_portal_user_from_token", { _token: access_token });
+      const tokenUser = Array.isArray(resolved) ? resolved[0] : resolved;
+      if (tokenUser?.user_id) {
+        const { data: fu } = await supabase.from("family_portal_users").select(SEL)
+          .eq("id", tokenUser.user_id).maybeSingle();
+        familyUser = fu || null;
+      }
     }
 
     if (!familyUser) {

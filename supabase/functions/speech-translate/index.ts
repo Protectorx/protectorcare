@@ -46,6 +46,23 @@ serveWithSentry("speech-translate", async (req) => {
       });
     }
 
+    // Resolve the caller's tenant server-side. The body tenant_id is
+    // attacker-controlled and was previously only presence-checked, so the
+    // service-role update below could overwrite ANY tenant's voice_notes row
+    // (cross-tenant IDOR write). Refuse if it doesn't match the caller.
+    const { data: callerProfile } = await supabase
+      .from("profiles")
+      .select("tenant_id")
+      .eq("id", user.id)
+      .single();
+    const callerTenantId = callerProfile?.tenant_id ?? null;
+    if (!callerTenantId || callerTenantId !== tenant_id) {
+      return new Response(JSON.stringify({ error: "Forbidden" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     if (!LOVABLE_API_KEY) {
       return new Response(JSON.stringify({ error: "LOVABLE_API_KEY not configured" }), {
         status: 500,
@@ -155,7 +172,8 @@ serveWithSentry("speech-translate", async (req) => {
           translation_language: target_language,
           status: "completed",
         })
-        .eq("id", voice_note_id);
+        .eq("id", voice_note_id)
+        .eq("tenant_id", callerTenantId);
     }
 
     return new Response(

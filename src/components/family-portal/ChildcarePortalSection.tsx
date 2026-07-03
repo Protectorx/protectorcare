@@ -625,6 +625,19 @@ function ReportBlock({ title, items }: { title: string; items: any[] }) {
 
 /* ─── Print-friendly PDF helpers (browser Save-as-PDF). ─────────────────── */
 
+// Escape every DB/free-text value before it is interpolated into the
+// document.write() HTML below. Without this, a child name or invoice reference
+// like `<img src=x onerror=...>` executes JS in the same-origin print popup and
+// can read the Supabase session tokens from localStorage (account takeover).
+function esc(s: unknown): string {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function openPrintWindow(html: string) {
   // No "noopener" — it makes window.open() return null, which we would misread
   // as a blocked pop-up (and w.document.write below would throw on null).
@@ -646,13 +659,13 @@ function openPrintWindow(html: string) {
 
 function printInvoice(inv: Invoice) {
   openPrintWindow(`
-    <h1>Invoice ${inv.invoice_number}</h1>
-    <p class="muted">Issued ${inv.issued_date || "—"} • Due ${inv.due_date || "—"} • Status: ${inv.status}</p>
+    <h1>Invoice ${esc(inv.invoice_number)}</h1>
+    <p class="muted">Issued ${esc(inv.issued_date || "—")} • Due ${esc(inv.due_date || "—")} • Status: ${esc(inv.status)}</p>
     <table>
       <tr><th>Subtotal</th><td>$${Number(inv.subtotal ?? 0).toFixed(2)}</td></tr>
       <tr><th>Tax</th><td>$${Number(inv.tax_amount ?? 0).toFixed(2)}</td></tr>
       <tr><th>Total</th><td>$${Number(inv.total ?? 0).toFixed(2)}</td></tr>
-      ${inv.reference ? `<tr><th>Reference</th><td>${inv.reference}</td></tr>` : ""}
+      ${inv.reference ? `<tr><th>Reference</th><td>${esc(inv.reference)}</td></tr>` : ""}
     </table>
   `);
 }
@@ -660,16 +673,16 @@ function printInvoice(inv: Invoice) {
 function printCcs(enrolment: Enrolment, rows: CcsClaim[]) {
   const body = rows.map((c) => `
     <tr>
-      <td>${c.week_start}</td>
+      <td>${esc(c.week_start)}</td>
       <td>${Number(c.hours_attended).toFixed(1)}</td>
       <td>${(c.ccs_percent).toFixed(0)}%</td>
       <td>$${(c.ccs_subsidy_cents / 100).toFixed(2)}</td>
       <td>$${(c.parent_gap_cents / 100).toFixed(2)}</td>
-      <td>${c.status}</td>
+      <td>${esc(c.status)}</td>
     </tr>`).join("");
   openPrintWindow(`
     <h1>CCS Subsidy Statement</h1>
-    <p class="muted">${enrolment.child_first_name} ${enrolment.child_last_name} — last 90 days</p>
+    <p class="muted">${esc(enrolment.child_first_name)} ${esc(enrolment.child_last_name)} — last 90 days</p>
     <table>
       <thead><tr><th>Week</th><th>Hours</th><th>CCS%</th><th>Subsidy</th><th>Gap</th><th>Status</th></tr></thead>
       <tbody>${body}</tbody>

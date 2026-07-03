@@ -49,20 +49,30 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Fallback: legacy access token.
+    // Fallback: legacy access token. Resolve via family_portal_user_from_token,
+    // which hash-matches the token AND enforces revoked_at/expires_at (the inline
+    // is_active-only query here let revoked/expired tokens keep reading PII —
+    // CSO #6 / P1-13, fixed in 20260703000100 but never adopted by this fn).
     if (!familyUser) {
       if (!access_token || typeof access_token !== "string" || access_token.length < 10) {
         return new Response(JSON.stringify({ error: "Missing authentication" }), {
           status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      const { data: byToken } = await supabase
-        .from("family_portal_users")
-        .select(SEL)
-        .eq("access_token", access_token)
-        .eq("is_active", true)
-        .maybeSingle();
-      familyUser = byToken || null;
+      const { data: resolved } = await supabase.rpc("family_portal_user_from_token", {
+        _token: access_token,
+      });
+      const tokenUser = Array.isArray(resolved) ? resolved[0] : resolved;
+      if (tokenUser?.user_id) {
+        // The resolver already validated the token; fetch the display fields
+        // (name/relationship) by the validated id.
+        const { data: fu } = await supabase
+          .from("family_portal_users")
+          .select(SEL)
+          .eq("id", tokenUser.user_id)
+          .maybeSingle();
+        familyUser = fu || null;
+      }
     }
 
     if (!familyUser) {

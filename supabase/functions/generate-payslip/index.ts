@@ -100,6 +100,33 @@ serveWithSentry("generate-payslip", async (req: Request) => {
       });
     }
 
+    // Payroll data is sensitive. Same-tenant membership is NOT enough — without
+    // this gate any authenticated tenant member (e.g. a support worker) could
+    // enumerate payroll_entry_id and read colleagues' gross/net pay, tax, super
+    // and SCHADS level (BOLA/IDOR). Allow only an admin/manager role in the
+    // entry's tenant, or the employee whose own payslip this is.
+    const [{ data: roles }, { data: selfEmp }] = await Promise.all([
+      supabase.from("user_roles").select("role, tenant_id").eq("user_id", user.id),
+      supabase
+        .from("employees")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("tenant_id", entry.tenant_id)
+        .maybeSingle(),
+    ]);
+    const isPayrollAdmin = (roles ?? []).some(
+      (r: { role: string; tenant_id: string | null }) =>
+        (r.tenant_id === entry.tenant_id || r.tenant_id == null) &&
+        ["platform_admin", "company_admin", "manager"].includes(r.role),
+    );
+    const isOwnPayslip = !!selfEmp && selfEmp.id === entry.employee_id;
+    if (!isPayrollAdmin && !isOwnPayslip) {
+      return new Response(JSON.stringify({ error: "Access denied" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     const { data: tenantData } = await supabase
       .from("tenants")
       .select("name")
