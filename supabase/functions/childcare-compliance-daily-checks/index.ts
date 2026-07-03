@@ -6,8 +6,16 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
+    "authorization, x-client-info, apikey, content-type, x-cron-secret",
 };
+
+// Constant-time string compare (avoids timing oracles on secret checks).
+function constEq(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
 
 interface Tenant { id: string }
 
@@ -161,6 +169,25 @@ async function runForTenant(supa: any, tenantId: string, dailyRunId: string) {
 
 serveWithSentry("childcare-compliance-daily-checks", async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+
+  // Auth (L3): this runs the global childcare compliance sweep under the service
+  // role over ALL tenants (bulk-expires qualifications, fans out system_events).
+  // It is a cron job, not a user action — require the service-role key or the
+  // cron secret so any logged-in user can't trigger the sweep on demand.
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const cronSecret = Deno.env.get("DLQ_CRON_SECRET") ?? ""; // shared cron secret
+  const authHeader = req.headers.get("Authorization") ?? "";
+  const cronSecretHeader = req.headers.get("X-Cron-Secret") ?? "";
+  const isAuthed =
+    (serviceKey.length > 0 && constEq(authHeader, `Bearer ${serviceKey}`)) ||
+    (cronSecret.length > 0 && constEq(cronSecretHeader, cronSecret));
+  if (!isAuthed) {
+    return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), {
+      status: 401,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
   try {
     const supa = createClient(
       Deno.env.get("SUPABASE_URL")!,

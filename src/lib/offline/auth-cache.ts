@@ -21,7 +21,12 @@ export async function cacheSession(session: {
     user_id: session.user_id,
     tenant_id: session.tenant_id,
     access_token: session.access_token,
-    refresh_token: session.refresh_token,
+    // Do NOT persist the long-lived refresh token in IndexedDB (I1). Nothing
+    // reads it from the cache — refreshes go through supabase.auth (localStorage
+    // session) — and storing it here only widened the blast radius of any XSS
+    // (a stolen refresh token stays valid for days offline). Keep the short-lived
+    // access_token for the offline UX; drop the refresh token.
+    refresh_token: "",
     expires_at: session.expires_at,
     cached_at: new Date().toISOString(),
     offline_session_start: existing?.offline_session_start,

@@ -4,7 +4,10 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const BASIQ_API_URL = "https://au-api.basiq.io";
 
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
+  // L6: restrict to the app origin when PUBLIC_SITE_ORIGIN is set (falls back to
+  // "*" if unset, so no behaviour change until configured). Mirrors generate-payslip.
+  "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
+  "Vary": "Origin",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
 };

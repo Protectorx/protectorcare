@@ -53,6 +53,23 @@ serveWithSentry("worker-mobile-pin-verify", async (req) => {
 
   if (!/^\d{4}$/.test(pin)) return json({ error: 'pin must be 4 digits' }, 400)
 
+  // Per-IP throttle (L2/L5). The DB verify_pin already locks a single employee
+  // after 5 tries, but without an IP ceiling a caller with employee UUIDs could
+  // distribute brute force across employees or deliberately lock workers out
+  // (DoS). Cap verification attempts per source IP over a rolling window.
+  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const IP_WINDOW_MS = 15 * 60 * 1000
+  const IP_MAX_ATTEMPTS = 20
+  const ipSince = new Date(Date.now() - IP_WINDOW_MS).toISOString()
+  const { count: ipAttempts } = await admin
+    .from('worker_mobile_pin_ip_attempts')
+    .select('*', { count: 'exact', head: true })
+    .eq('ip_address', ip)
+    .gte('attempted_at', ipSince)
+  if ((ipAttempts ?? 0) >= IP_MAX_ATTEMPTS) {
+    return json({ ok: false, reason: 'rate_limited', remaining_attempts: 0, locked_until: null }, 429)
+  }
+
   if (!employeeId && email) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
       return json({ error: 'invalid email' }, 400)
@@ -84,6 +101,12 @@ serveWithSentry("worker-mobile-pin-verify", async (req) => {
   }
   const row = Array.isArray(data) ? data[0] : data
   const ok = !!row?.ok
+
+  // Record the attempt for the per-IP throttle (best-effort; never block on it).
+  admin
+    .from('worker_mobile_pin_ip_attempts')
+    .insert({ ip_address: ip, employee_id: employeeId || null, success: ok })
+    .then(() => {}, () => {})
 
   let session: { token: string; expires_at: string; employee_id: string } | null = null
   if (ok) {
