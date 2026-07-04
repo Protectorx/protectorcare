@@ -34,8 +34,9 @@ export default function LiveChat() {
   const { data: sessions = [], isLoading } = useQuery({
     queryKey: ["chat_sessions", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("chat_sessions")
+      const { data, error } = await dbUntyped.from("chat_sessions")
         .select("*").order("started_at", { ascending: false });
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenantId,
@@ -45,8 +46,9 @@ export default function LiveChat() {
   const { data: messages = [] } = useQuery({
     queryKey: ["chat_messages", selectedSessionId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("chat_messages")
+      const { data, error } = await dbUntyped.from("chat_messages")
         .select("*").eq("session_id", selectedSessionId!).order("created_at", { ascending: true });
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!selectedSessionId,
