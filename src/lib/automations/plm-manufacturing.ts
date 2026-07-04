@@ -65,7 +65,7 @@ export async function onEngineeringChangeApproved(
 
   triggerWorkflow("eco_applied", tenantId, { eco_id: eco.id, product_id: eco.productId }, userId);
 
-  toast.success(`Engineering change applied to ${boms.length} BOM(s)`, {
-    action: { label: "View Manufacturing", onClick: () => window.location.assign("/manufacturing") },
-  });
+  // No "/manufacturing" route exists in this care platform — drop the dead-end
+  // toast action rather than navigate to a 404.
+  toast.success(`Engineering change applied to ${boms.length} BOM(s)`);
 }
