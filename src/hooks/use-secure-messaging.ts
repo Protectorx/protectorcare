@@ -57,12 +57,13 @@ export function useSecureMessaging(threadId: string | null) {
     queryKey: ["secure_messages", threadId],
     queryFn: async () => {
       if (!threadId) return [];
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("secure_messages")
         .select("*")
         .eq("thread_id", threadId)
         .order("created_at", { ascending: true })
         .limit(200);
+      if (error) throw error;
 
       return (data || []).map((msg: any) => ({
         id: msg.id,
@@ -169,20 +170,22 @@ export function useMessageThreads() {
       if (!tenantId || !user?.id) return [];
 
       // Get threads the user participates in
-      const { data: participations } = await dbUntyped
+      const { data: participations, error: partErr } = await dbUntyped
         .from("thread_participants")
         .select("thread_id")
         .eq("user_id", user.id);
+      if (partErr) throw partErr;
 
       if (!participations?.length) return [];
 
       const threadIds = participations.map((p: any) => p.thread_id);
 
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("message_threads")
         .select("*")
         .in("id", threadIds)
         .order("updated_at", { ascending: false });
+      if (error) throw error;
 
       return data || [];
     },
@@ -218,19 +221,22 @@ export function useMessageThreads() {
         })
         .select("id")
         .single();
-      // Add all participants including self
-      const allParticipants = new Set([user.id, ...participantIds]);
-      for (const pId of allParticipants) {
-        await dbUntyped.from("thread_participants").insert({
+      if (error || !thread) throw error ?? new Error("Failed to create conversation");
+      // Add all participants including self (creator may add others via the
+      // "Thread creator can add participants" RLS policy). Surface failures.
+      const allParticipants = [...new Set([user.id, ...participantIds])];
+      const { error: partErr } = await dbUntyped.from("thread_participants").insert(
+        allParticipants.map((pId) => ({
           thread_id: thread.id,
           user_id: pId,
           role: pId === user.id ? "owner" : "member",
-        });
-      }
+        })),
+      );
+      if (partErr) throw partErr;
 
       logAuditAction(tenantId, user.id, "thread_created", "message_threads", thread.id, null, {
         thread_type: threadType,
-        participant_count: allParticipants.size,
+        participant_count: allParticipants.length,
       });
 
       return thread;
