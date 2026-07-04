@@ -76,9 +76,11 @@ export default function CareServices() {
   const navigate = useNavigate();
   const [pending, setPending] = useState<{ row: CapabilityMeta; nextEnabled: boolean } | null>(null);
 
-  // Per-plan care-segment limit comes from the billing tier (plan_code), NOT
-  // tenants.plan — the latter collapses multi_segment into professional. No
-  // subscription row yet => treat as the free/starter baseline (1 segment).
+  // Per-plan care-segment limit. Prefer the billing tier (subscriptions.plan_code)
+  // because it distinguishes multi_segment (3) from professional (1). But when
+  // there is NO subscription row, fall back to tenants.plan instead of assuming
+  // starter — otherwise an enterprise tenant with no subscription row was wrongly
+  // capped at 1 segment and could not enable Aged Care / Childcare.
   const { data: planCode } = useQuery({
     queryKey: ["subscription_plan_code", tenant?.id],
     queryFn: async () => {
@@ -94,7 +96,15 @@ export default function CareServices() {
     },
     enabled: !!tenant?.id,
   });
-  const maxCaps = CAPABILITY_LIMITS[(planCode ?? "starter") as PlanCode] ?? null;
+  // tenants.plan is free | professional | enterprise → map to a billing PlanCode.
+  const TENANT_PLAN_TO_CODE: Record<string, PlanCode> = {
+    free: "starter",
+    professional: "professional",
+    enterprise: "enterprise",
+  };
+  const tenantPlanCode = TENANT_PLAN_TO_CODE[((tenant as any)?.plan as string) ?? "free"] ?? "starter";
+  const effectivePlanCode = (planCode ?? tenantPlanCode) as PlanCode;
+  const maxCaps = CAPABILITY_LIMITS[effectivePlanCode] ?? null;
 
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
 
