@@ -412,6 +412,15 @@ export async function processPayrollRun(
     .update({ status: "paid", updated_at: new Date().toISOString() } as any)
     .eq("id", runId);
   logAuditAction(tenantId, userId, "processed", "payroll_run", runId);
+
+  // On pay day, deliver each worker their payslip by email. Best-effort — a
+  // delivery hiccup must not undo "marked paid". (Delivery depends on the
+  // transactional email pipeline being configured.)
+  try {
+    await supabase.functions.invoke("deliver-payslips", { body: { run_id: runId } });
+  } catch (e) {
+    console.warn("payslip delivery failed to enqueue:", e);
+  }
 }
 
 /**
