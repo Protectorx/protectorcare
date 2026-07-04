@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { MessageCircle } from "lucide-react";
 import MessagingCenter from "@/components/MessagingCenter";
+import { useAuth } from "@/contexts/AuthContext";
 
 /**
  * Floating in-app messaging launcher for authenticated users (staff across the
@@ -13,6 +14,10 @@ import MessagingCenter from "@/components/MessagingCenter";
  */
 export default function MessagingLauncher() {
   const [open, setOpen] = useState(false);
+  const { isReadOnly } = useAuth();
+  // Read-only auditors view compliance data but don't operate the business —
+  // don't surface an outbound messaging control to them.
+  if (isReadOnly) return null;
   return (
     <>
       <Button
