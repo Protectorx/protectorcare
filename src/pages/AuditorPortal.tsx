@@ -75,19 +75,22 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
   const [clientFilter, setClientFilter] = useState("");
   const [workerFilter, setWorkerFilter] = useState("");
 
-  // Fetch active auditor assignment
+  // Fetch active auditor assignment. auditor_begin_session() stamps first sign-in
+  // and enforces the 48h-from-first-signin window (auto-expiring past it).
   const { data: assignment, isLoading: assignmentLoading } = useQuery({
     queryKey: ["auditor-assignment", user?.id],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("auditor_assignments")
-        .select("*")
-        .eq("auditor_user_id", user!.id)
-        .eq("status", "active")
-        .maybeSingle();
-      return data;
+      const { data: sess } = await supabase.rpc("auditor_begin_session" as any);
+      const s: any = Array.isArray(sess) ? sess[0] : sess;
+      if (!s?.assignment_id) return null;                    // no assignment
+      if (s.expired) return { __expired: true } as any;       // past the 48h window
+      const { data } = await supabase
+        .from("auditor_assignments").select("*").eq("id", s.assignment_id).maybeSingle();
+      if (!data) return { __expired: true } as any;
+      return { ...data, effective_expires_at: s.effective_expires_at };
     },
     enabled: !!user?.id,
+    refetchInterval: 60_000, // re-check the window each minute
   });
 
   const tenantId = assignment?.tenant_id;
@@ -211,6 +214,22 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     );
   }
 
+  if ((assignment as any)?.__expired) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
+        <Clock className="h-16 w-16 text-destructive mb-4" />
+        <h2 className="text-xl font-bold mb-2">Audit access expired</h2>
+        <p className="text-muted-foreground max-w-md mb-4">
+          Auditor access expires 48 hours after your first sign-in. This window has passed —
+          contact a platform administrator if you need a new assignment.
+        </p>
+        <Button variant="outline" onClick={() => signOut()}>
+          <LogOut className="h-4 w-4 mr-1" />Sign out
+        </Button>
+      </div>
+    );
+  }
+
   if (!assignment) {
     return (
       <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
@@ -269,7 +288,9 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
             </h1>
             <p className="text-sm text-muted-foreground">
               Assignment active since {new Date(assignment.assigned_at).toLocaleDateString()}
-              {assignment.expires_at && ` • Expires ${new Date(assignment.expires_at).toLocaleDateString()}`}
+              {(assignment as any).effective_expires_at
+                ? ` • Access expires ${new Date((assignment as any).effective_expires_at).toLocaleString()} (48h from first sign-in)`
+                : assignment.expires_at && ` • Expires ${new Date(assignment.expires_at).toLocaleDateString()}`}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => signOut()}>
