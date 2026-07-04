@@ -7,7 +7,7 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.compliance-verify-email]
     verify_jwt = false
-  [functions.get-paddle-price]
+  [functions.stripe-checkout]
     verify_jwt = false
   [functions.handle-email-suppression]
     verify_jwt = false

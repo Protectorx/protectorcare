@@ -1,17 +1,17 @@
-import { getPaddleEnvironment } from "@/lib/paddle";
+import { getStripeEnvironment } from "@/lib/stripe";
 
 export function PaymentTestModeBanner() {
-  if (getPaddleEnvironment() !== "sandbox") return null;
+  if (getStripeEnvironment() !== "sandbox") return null;
   return (
     <div className="w-full bg-orange-100 border-b border-orange-300 px-4 py-2 text-center text-sm text-orange-800">
-      All payments made in the preview are in test mode.{" "}
+      Payments are in Stripe test mode — no real charges are made.{" "}
       <a
-        href="https://docs.lovable.dev/features/payments#test-and-live-environments"
+        href="https://stripe.com/docs/testing"
         target="_blank"
         rel="noopener noreferrer"
         className="underline font-medium"
       >
-        Read more
+        Test cards
       </a>
     </div>
   );

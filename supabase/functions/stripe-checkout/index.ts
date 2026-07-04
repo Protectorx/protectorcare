@@ -1,0 +1,164 @@
+// Create a Stripe Checkout Session. Replaces Paddle Checkout.open + get-paddle-price.
+//   kind:"doc"          → mode=payment, one-off compliance-doc / bundle purchase
+//                         (guest allowed — "no account required"). Dynamic price.
+//   kind:"subscription" → mode=subscription for a plan tier (auth required).
+// verify_jwt=false: doc purchases are a public store flow; subscription requests
+// self-authenticate below.
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { getStripe } from "../_shared/stripe.ts";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
+  "Vary": "Origin",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+// Fixed bundle prices (AUD cents) — mirror ComplianceDocs.tsx. Single documents
+// are priced dynamically from compliance_documents.price_aud.
+const BUNDLE_CENTS: Record<string, number> = {
+  bundle_core: 439950,
+  bundle_sda: 439950,
+  bundle_both: 879900,
+};
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+serveWithSentry("stripe-checkout", async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  const admin = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  );
+  const stripe = getStripe();
+  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ||
+    req.headers.get("origin") || "https://protectorcare.com.au";
+
+  let body: any;
+  try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+  const kind = body?.kind;
+
+  // ───────────────────────── Subscriptions (auth required) ─────────────────
+  if (kind === "subscription") {
+    const authHeader = req.headers.get("Authorization") || "";
+    const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+    if (!bearer || bearer === anonKey) return json({ error: "Authentication required" }, 401);
+
+    const { data: { user }, error: authErr } = await admin.auth.getUser(bearer);
+    if (authErr || !user) return json({ error: "Unauthorized" }, 401);
+
+    const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
+    if (!tenantId) return json({ error: "No tenant" }, 403);
+
+    const planCode = String(body.plan_code || "");
+    const interval = body.interval === "year" ? "year" : "month";
+    const { data: plan } = await admin
+      .from("subscription_plans")
+      .select("code, stripe_price_monthly_id, stripe_price_annual_id")
+      .eq("code", planCode)
+      .maybeSingle();
+    const priceId = interval === "year"
+      ? plan?.stripe_price_annual_id
+      : plan?.stripe_price_monthly_id;
+    if (!plan || !priceId) return json({ error: "plan_not_purchasable" }, 400);
+
+    // Reuse a Stripe customer per tenant if we already have one.
+    const { data: existingSub } = await admin
+      .from("subscriptions")
+      .select("stripe_customer_id")
+      .eq("tenant_id", tenantId)
+      .not("stripe_customer_id", "is", null)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription",
+      line_items: [{ price: priceId, quantity: 1 }],
+      ...(existingSub?.stripe_customer_id
+        ? { customer: existingSub.stripe_customer_id }
+        : { customer_email: user.email ?? undefined }),
+      client_reference_id: String(tenantId),
+      metadata: { kind: "subscription", tenant_id: String(tenantId), plan_code: planCode, user_id: user.id },
+      subscription_data: {
+        metadata: { tenant_id: String(tenantId), plan_code: planCode, user_id: user.id },
+      },
+      allow_promotion_codes: true,
+      success_url: `${origin}/settings/subscription?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin}/settings/subscription?checkout=cancelled`,
+    });
+    return json({ url: session.url });
+  }
+
+  // ───────────────────────── Compliance docs (guest allowed) ───────────────
+  if (kind === "doc") {
+    const scope = String(body.scope || "");
+    const email = String(body.email || "").trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) return json({ error: "valid email required" }, 400);
+
+    let unitAmount: number;
+    let productName: string;
+    const documentIds: string[] = [];
+
+    if (scope === "document") {
+      const documentId = String(body.documentId || "");
+      if (!documentId) return json({ error: "documentId required" }, 400);
+      const { data: doc } = await admin
+        .from("compliance_documents")
+        .select("title, price_aud, is_active")
+        .eq("id", documentId)
+        .maybeSingle();
+      if (!doc || !doc.is_active) return json({ error: "document_not_found" }, 404);
+      unitAmount = Math.round(Number(doc.price_aud) * 100);
+      productName = `Compliance document: ${doc.title}`;
+      documentIds.push(documentId);
+    } else if (BUNDLE_CENTS[scope] != null) {
+      unitAmount = BUNDLE_CENTS[scope];
+      productName = `Compliance bundle: ${scope.replace("bundle_", "").toUpperCase()}`;
+    } else {
+      return json({ error: "invalid scope" }, 400);
+    }
+    if (!Number.isFinite(unitAmount) || unitAmount <= 0) {
+      return json({ error: "invalid price" }, 400);
+    }
+
+    const session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      line_items: [{
+        quantity: 1,
+        price_data: {
+          currency: "aud",
+          unit_amount: unitAmount,
+          product_data: { name: productName },
+        },
+      }],
+      customer_email: email,
+      metadata: {
+        kind: "doc",
+        scope,
+        document_ids: documentIds.join(","),
+        email,
+        user_id: String(body.userId || ""),
+        tenant_id: String(body.tenantId || ""),
+        prefill: body.prefill ? "1" : "",
+        invoice_email: String(body.invoiceEmail || email),
+      },
+      success_url: `${origin}/compliance-docs/success?session_id={CHECKOUT_SESSION_ID}&email=${encodeURIComponent(email)}`,
+      cancel_url: `${origin}/compliance-docs`,
+    });
+    return json({ url: session.url });
+  }
+
+  return json({ error: "invalid kind" }, 400);
+});

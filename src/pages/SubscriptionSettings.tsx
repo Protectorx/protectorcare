@@ -14,22 +14,11 @@ import { toast } from "sonner";
 import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
 import { formatAud, type PlanCode } from "@/lib/plan-schemas";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { startStripeCheckout } from "@/lib/stripe";
 
-// Billing tiers (subscriptions.plan_code) map onto the three module tiers that
-// tenants.plan / module-tiers.ts understand. multi_segment shares Professional's
-// module set — its extra value is more care segments (capabilities), not modules.
-const PLAN_CODE_TO_TENANT_PLAN: Record<PlanCode, "free" | "professional" | "enterprise"> = {
-  starter: "free",
-  professional: "professional",
-  multi_segment: "professional",
-  enterprise: "enterprise",
-};
-
-// Billing during beta: plan changes here are recorded in the database but no
-// payment is processed automatically. We invoice beta customers monthly via
-// email. Stripe automation, trial-expiry enforcement, and per-active-client
-// overage billing are tracked on the v2 roadmap. See
-// /settings/integrations for the canonical status surface.
+// Billing tiers (subscriptions.plan_code) map onto the three module tiers via the
+// server-side plan_code → tenants.plan mapping in payments-webhook. multi_segment
+// shares Professional's module set; its extra value is more care segments.
 
 export default function SubscriptionSettings() {
   const { tenantId, roles } = useAuth();
@@ -64,46 +53,28 @@ export default function SubscriptionSettings() {
     return Math.ceil(ms / (1000 * 60 * 60 * 24));
   }, [sub?.trial_ends_at]);
 
+  // Plan changes go through Stripe Checkout. On payment the payments-webhook sets
+  // subscriptions.plan_code + tenants.plan, and the DB trigger re-allocates the
+  // tenant's modules. Enterprise stays contact-sales.
   const changePlan = useMutation({
     mutationFn: async (code: PlanCode) => {
-      if (!sub?.id) throw new Error("No subscription record found");
-      if (!tenantId) throw new Error("No tenant in context");
-      // 1. Record the billing tier on the subscription.
-      const { error: subErr } = await dbUntyped
-        .from("subscriptions")
-        .update({ plan_code: code, updated_at: new Date().toISOString() })
-        .eq("id", sub.id);
-      if (subErr) throw subErr;
-      // 2. Apply it to the tenant. tenants.plan is what module gating reads, and
-      //    the DB trigger on plan-change re-allocates tenant_modules + max_modules
-      //    for the new tier. Without this, an "upgrade" never unlocked any modules.
-      const { error: tenantErr } = await dbUntyped
-        .from("tenants")
-        .update({ plan: PLAN_CODE_TO_TENANT_PLAN[code] ?? "free", updated_at: new Date().toISOString() })
-        .eq("id", tenantId);
-      if (tenantErr) throw tenantErr;
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["subscription"] });
-      qc.invalidateQueries({ queryKey: ["tenant"] });
-      qc.invalidateQueries({ queryKey: ["tenant_modules"] });
-      toast.success("Plan updated");
+      if (code === "enterprise") {
+        window.location.href = "mailto:hello@protectorcare.com.au?subject=Enterprise%20plan%20enquiry";
+        return;
+      }
+      const interval = sub?.billing_cycle === "annual" ? "year" : "month";
+      await startStripeCheckout({ kind: "subscription", plan_code: code, interval });
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const cancel = useMutation({
+  // Update payment method, switch, or cancel via the Stripe billing portal. The
+  // resulting Stripe webhooks sync status/plan back automatically.
+  const manageBilling = useMutation({
     mutationFn: async () => {
-      if (!sub?.id) throw new Error("No subscription record found");
-      const { error } = await dbUntyped
-        .from("subscriptions")
-        .update({ status: "cancelled", updated_at: new Date().toISOString() })
-        .eq("id", sub.id);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["subscription"] });
-      toast.success("Subscription cancelled");
+      const { data, error } = await supabase.functions.invoke("stripe-portal", {});
+      if (error || !data?.url) throw new Error(error?.message || "Could not open the billing portal");
+      window.location.assign(data.url as string);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -130,11 +101,10 @@ export default function SubscriptionSettings() {
 
       <Alert>
         <AlertCircle className="h-4 w-4" />
-        <AlertTitle>Billing during beta</AlertTitle>
+        <AlertTitle>Secure billing by Stripe</AlertTitle>
         <AlertDescription>
-          Plan changes here are recorded but no payment is processed automatically.
-          We invoice beta customers monthly by email — reply to your invoice to update
-          or cancel. Stripe automation is on the v2 roadmap.{" "}
+          Plan changes go through Stripe Checkout. Update your payment method, switch
+          plans, or cancel any time from the Stripe billing portal.{" "}
           <a href="/settings/integrations" className="underline font-medium">
             See integration status
           </a>
@@ -215,21 +185,21 @@ export default function SubscriptionSettings() {
               <button
                 type="button"
                 onClick={() => setCancelOpen(true)}
-                className="text-xs text-muted-foreground underline underline-offset-2 hover:text-destructive"
-                disabled={sub.status === "cancelled" || cancel.isPending}
+                className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                disabled={manageBilling.isPending}
               >
-                Cancel subscription
+                Manage billing &amp; cancel
               </button>
 
               <AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Cancel subscription?</AlertDialogTitle>
-                    <AlertDialogDescription>You'll keep access until the end of your current period.</AlertDialogDescription>
+                    <AlertDialogTitle>Manage your subscription</AlertDialogTitle>
+                    <AlertDialogDescription>You'll be taken to Stripe's secure billing portal to update your payment method, switch plans, or cancel. Cancelling keeps access until the end of your current period.</AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Keep subscription</AlertDialogCancel>
-                    <AlertDialogAction onClick={() => cancel.mutate()}>Cancel subscription</AlertDialogAction>
+                    <AlertDialogCancel>Back</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => manageBilling.mutate()}>Open billing portal</AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
