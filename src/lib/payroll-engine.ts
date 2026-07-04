@@ -47,15 +47,33 @@ export async function generateSchadsPayrollRun(
   const superRate = config.superRate ?? DEFAULT_SUPER_RATE;
   const defaultRate = config.defaultHourlyRate ?? 30;
 
-  // 1. Fetch attendance records
-  const { data: attendances, error: attErr } = await supabase
-    .from("attendances")
-    .select("*, employees(full_name, department, schads_level, schads_pay_point, schads_employment_type)")
-    .eq("tenant_id", tenantId)
-    .gte("check_in", periodStart)
-    .lte("check_in", periodEnd + "T23:59:59")
-    .not("check_out", "is", null);
-  if (!attendances || attendances.length === 0) throw new Error("No attendance records found for this period");
+  // 1. Fetch attendance records. Care work (NDIS + aged care) records worked
+  //    hours in `client_attendance` (geofenced shift check-in/out), while the
+  //    HR clock-in path uses `attendances`. Payroll must aggregate BOTH, or a
+  //    completed care shift's hours never reach the pay run. Both tables carry
+  //    employee_id/check_in/check_out/worked_hours, so we normalise to one shape.
+  const empSelect = "employees(full_name, department, schads_level, schads_pay_point, schads_employment_type)";
+  const [attRes, careRes] = await Promise.all([
+    supabase
+      .from("attendances")
+      .select(`*, ${empSelect}`)
+      .eq("tenant_id", tenantId)
+      .gte("check_in", periodStart)
+      .lte("check_in", periodEnd + "T23:59:59")
+      .not("check_out", "is", null),
+    supabase
+      .from("client_attendance")
+      .select(`employee_id, check_in, check_out, worked_hours, is_demo_data, ${empSelect}`)
+      .eq("tenant_id", tenantId)
+      .gte("check_in", periodStart)
+      .lte("check_in", periodEnd + "T23:59:59")
+      .not("check_out", "is", null)
+      .not("is_demo_data", "is", true), // never pay demo/seeded attendance
+  ]);
+  if (attRes.error) throw new Error(`Failed to load attendances: ${attRes.error.message}`);
+  if (careRes.error) throw new Error(`Failed to load care attendance: ${careRes.error.message}`);
+  const attendances = [...(attRes.data ?? []), ...(careRes.data ?? [])];
+  if (attendances.length === 0) throw new Error("No attendance records found for this period");
 
   // 2. Group by employee
   const byEmployee = new Map<string, {
