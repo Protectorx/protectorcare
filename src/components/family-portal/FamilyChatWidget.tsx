@@ -57,11 +57,13 @@ export default function FamilyChatWidget({ loggedIn, accessToken }: { loggedIn: 
 
   const send = async () => {
     const text = input.trim();
-    if (!text || !sessionId) return;
+    if (!text) return;
     setInput("");
     setBusy(true);
     try {
-      const d = await call("send", { session_id: sessionId, message: text });
+      // No session yet → the first message creates it (returns the new session_id).
+      const d = await call("send", { ...(sessionId ? { session_id: sessionId } : {}), message: text });
+      if (d.session_id) setSessionId(d.session_id);
       setMessages(d.messages ?? []);
     } catch (e: any) {
       toast.error(e.message || "Could not send");
@@ -83,7 +85,11 @@ export default function FamilyChatWidget({ loggedIn, accessToken }: { loggedIn: 
           </div>
           <div className="flex-1 overflow-auto p-3 space-y-2">
             {messages.length === 0 && !busy && (
-              <p className="text-xs text-muted-foreground text-center py-6">Send a message and our team will reply here.</p>
+              <div className="text-center py-6 px-3">
+                <MessageCircle className="h-8 w-8 mx-auto mb-2 opacity-30" />
+                <p className="text-sm font-medium">Start a conversation</p>
+                <p className="text-xs text-muted-foreground mt-1">Type your message below — our team will reply here.</p>
+              </div>
             )}
             {messages.map((m) => {
               const own = m.sender_type === "family";

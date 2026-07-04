@@ -71,35 +71,40 @@ serveWithSentry("family-portal-chat", async (req) => {
     return data;
   };
 
-  // ── open: get-or-create this family user's active session, return messages ──
+  // ── open: return this family user's existing (non-ended) session, if any.
+  //    A session is NOT created here — it's created lazily on the first message,
+  //    so simply opening the widget never spams empty "waiting" sessions. ──
   if (action === "open") {
     const { data: existing } = await supabase.from("chat_sessions")
       .select("id, status").eq("family_user_id", familyUser.id).neq("status", "ended")
       .order("started_at", { ascending: false }).limit(1).maybeSingle();
-    let sid = existing?.id as string | undefined;
-    if (!sid) {
-      const nowIso = new Date().toISOString();
+    if (!existing?.id) return json({ session_id: null, messages: [] });
+    return json({ session_id: existing.id, messages: await loadMessages(existing.id) });
+  }
+
+  // ── send: post a family message; create the session on the FIRST message ──
+  if (action === "send") {
+    const text = String(message || "").trim();
+    if (!text) return json({ error: "Message required" }, 400);
+    if (text.length > MAX_MSG_LEN) return json({ error: "Message too long" }, 400);
+
+    let session: any = null;
+    if (session_id) {
+      session = await ownSession(String(session_id));
+      if (!session) return json({ error: "Session not found" }, 404);
+      if (session.status === "ended") return json({ error: "This chat has ended" }, 409);
+    } else {
       const { data: created, error: cErr } = await supabase.from("chat_sessions").insert({
         tenant_id: familyUser.tenant_id,
         family_user_id: familyUser.id,
         visitor_name: familyUser.name || "Family member",
         status: "waiting",
-        started_at: nowIso,
-      }).select("id").single();
+        started_at: new Date().toISOString(),
+      }).select("id, tenant_id").single();
       if (cErr || !created) return json({ error: "Could not start chat" }, 500);
-      sid = created.id;
+      session = { id: created.id, tenant_id: created.tenant_id };
     }
-    return json({ session_id: sid, messages: await loadMessages(sid) });
-  }
 
-  // ── send: post a family message to an owned session ──
-  if (action === "send") {
-    const text = String(message || "").trim();
-    if (!session_id || !text) return json({ error: "Message required" }, 400);
-    if (text.length > MAX_MSG_LEN) return json({ error: "Message too long" }, 400);
-    const session = await ownSession(String(session_id));
-    if (!session) return json({ error: "Session not found" }, 404);
-    if (session.status === "ended") return json({ error: "This chat has ended" }, 409);
     const { error: mErr } = await supabase.from("chat_messages").insert({
       session_id: session.id,
       tenant_id: session.tenant_id,
@@ -107,7 +112,7 @@ serveWithSentry("family-portal-chat", async (req) => {
       body: text,
     });
     if (mErr) return json({ error: "Could not send message" }, 500);
-    return json({ ok: true, messages: await loadMessages(session.id) });
+    return json({ ok: true, session_id: session.id, messages: await loadMessages(session.id) });
   }
 
   // ── poll: return messages for an owned session ──

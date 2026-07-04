@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Download, Check, Smartphone, Monitor, Wifi, ArrowLeft, Bell, Share, MoreVertical, CheckCircle2 } from "lucide-react";
+import { Download, Check, Smartphone, Monitor, Wifi, ArrowLeft, Bell, Share, MoreVertical, CheckCircle2, Copy, QrCode } from "lucide-react";
 import { Link } from "react-router-dom";
+import { QRCodeSVG } from "qrcode.react";
+import { toast } from "sonner";
 
 type Platform = "ios" | "android" | "desktop";
 
@@ -73,6 +75,11 @@ export default function InstallPage() {
 
   const manual = MANUAL_STEPS[platform];
   const PlatformIcon = manual.icon;
+  const installUrl = typeof window !== "undefined" ? `${window.location.origin}/install` : "/install";
+  const copyLink = async () => {
+    try { await navigator.clipboard.writeText(installUrl); toast.success("Link copied"); }
+    catch { toast.error("Couldn't copy — long-press the link to copy"); }
+  };
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
@@ -136,6 +143,29 @@ export default function InstallPage() {
                 </div>
               )}
             </>
+          )}
+
+          {/* Open on your phone: QR (scan to open /install on mobile) + shareable link */}
+          {!standalone && !installed && (
+            <div className="rounded-lg border p-4">
+              <div className="flex items-center gap-2 text-sm font-medium mb-3">
+                <QrCode className="h-4 w-4 text-primary" /> Open on your phone
+              </div>
+              <div className="flex items-center gap-4">
+                <div className="bg-white p-2 rounded-md shrink-0">
+                  <QRCodeSVG value={installUrl} size={96} />
+                </div>
+                <div className="min-w-0 space-y-2">
+                  <p className="text-xs text-muted-foreground">Scan to open the install page on your device, or share the link:</p>
+                  <div className="flex items-center gap-1">
+                    <code className="text-xs bg-muted rounded px-2 py-1 truncate flex-1">{installUrl}</code>
+                    <Button size="icon" variant="outline" className="h-7 w-7 shrink-0" onClick={copyLink} aria-label="Copy link">
+                      <Copy className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
 
           {/* This page renders outside the sidebar — always give a way back. */}

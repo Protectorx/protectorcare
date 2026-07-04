@@ -142,7 +142,8 @@ export default function LiveChat() {
             ) : sessions.length === 0 ? (
               <div className="text-center py-8 text-muted-foreground text-sm px-4">
                 <MessageCircle className="h-8 w-8 mx-auto mb-2 opacity-30" />
-                No chat sessions yet
+                <p className="font-medium">No chat sessions yet</p>
+                <p className="text-xs mt-1">Conversations are started by families and participants from the chat button in their portal. New chats appear here for you to answer.</p>
               </div>
             ) : (
               <ScrollArea className="h-96">
