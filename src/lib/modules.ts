@@ -160,7 +160,7 @@ export const APP_BUNDLES: AppBundle[] = [
     name: "Operations Pack",
     description: "Project management, workflows, reporting, and team collaboration",
     icon: FolderKanban,
-    moduleIds: ["projects", "workflows", "reporting", "timesheets", "discuss", "approvals"],
+    moduleIds: ["projects", "workflows", "reporting", "timesheets", "approvals"],
     pricing: "Free with Professional",
   },
   {

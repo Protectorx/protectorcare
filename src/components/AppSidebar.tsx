@@ -126,7 +126,8 @@ export function AppSidebar() {
     !roles.includes("company_admin") &&
     !roles.includes("platform_admin");
 
-  const WORKER_ALLOWED_IDS = new Set(["worker-portal", "discuss", "settings"]);
+  // 'discuss' (Team Chat) is coming_soon — don't show workers a dead-end link.
+  const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings"]);
 
   // Managers/admins see the portal-requests queue (family/client requests).
   // It is not a MODULE_REGISTRY entry, so it is wired in directly here.

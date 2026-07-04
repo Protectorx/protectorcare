@@ -46,14 +46,16 @@ export function calculateAnnualTax(annualIncome: number): number {
 /**
  * Calculate Medicare Levy for an annual income.
  *
- * FY2025-26: 2 % of taxable income.  Low-income threshold is $26 000 —
- * incomes below this are exempt.  There is a 10 % shade-in between $26 000
- * and $32 500, but for V1 we use the hard threshold.
- *
- * TODO (V1.1): Implement the 10 % shade-in phase between $26 000 – $32 500.
+ * FY2025-26 (single, no dependants): 2 % of taxable income above the upper
+ * threshold. Below the low-income threshold ($26,000) the levy is nil; between
+ * $26,000 and $32,500 it shades in at 10 % of the amount over $26,000 (this meets
+ * the 2 % line exactly at $32,500 = 26,000 / 0.8). Review thresholds each FY.
  */
 function calculateMedicareLevy(annualIncome: number): number {
-  if (annualIncome <= 26_000) return 0;
+  const LOWER = 26_000;
+  const UPPER = 32_500; // = LOWER / 0.8, where 10% shade-in equals the full 2%
+  if (annualIncome <= LOWER) return 0;
+  if (annualIncome < UPPER) return (annualIncome - LOWER) * 0.10;
   return annualIncome * 0.02;
 }
 
