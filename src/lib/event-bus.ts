@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { getUserContext } from "@/lib/user-context";
 import { runAutomations } from "@/lib/automation-registry";
+import { captureError, captureMessage } from "@/lib/error-logger";
 
 // Bootstrap: import registrations so all automations are wired on load
 import "@/lib/automation-registrations";
@@ -50,8 +51,10 @@ export async function emitEvent(
     const traceId = (payload._execution_trace_id as string) || crypto.randomUUID();
     const tracedPayload = { ...enrichedPayload, _execution_trace_id: traceId };
 
-    // Persist event (triggers server-side agent execution via DB trigger)
-    await dbUntyped.from("system_events").insert({
+    // Persist event (triggers server-side agent execution via DB trigger).
+    // This is the critical leg: if it fails, the server-side agent trigger never
+    // fires. Surface it to Sentry rather than dropping it silently.
+    const { error: insertErr } = await dbUntyped.from("system_events").insert({
       tenant_id: ctx.tenantId,
       event_name: eventName,
       payload: tracedPayload,
@@ -59,11 +62,21 @@ export async function emitEvent(
       source_user_id: ctx.userId,
       execution_trace_id: traceId,
     });
+    if (insertErr) {
+      captureMessage(`event-bus: system_events insert failed for ${eventName}`, "error", {
+        component: "event-bus", tenantId: ctx.tenantId, metadata: { eventName, error: insertErr.message },
+      });
+    }
 
     // ── RUN ALL REGISTERED AUTOMATIONS ──
-    // This is the core of the event-driven operating system:
-    // every emitted event automatically triggers all matching automations.
-    await runAutomations(eventName, ctx.tenantId, ctx.userId, tracedPayload);
+    // runAutomations never throws — it collects per-handler failures. Surface any
+    // so a broken automation isn't invisible (previously the return was ignored).
+    const autoResult = await runAutomations(eventName, ctx.tenantId, ctx.userId, tracedPayload);
+    if (autoResult.errors.length > 0) {
+      captureMessage(`event-bus: ${autoResult.errors.length} automation(s) failed for ${eventName}`, "error", {
+        component: "event-bus", tenantId: ctx.tenantId, metadata: { eventName, errors: autoResult.errors },
+      });
+    }
 
     // Fire in-memory UI handlers
     const eventHandlers = handlers[eventName] || [];
@@ -71,14 +84,19 @@ export async function emitEvent(
       try {
         await handler(tracedPayload);
       } catch (e) {
-        console.error(`[EventBus] handler error for ${eventName}:`, e);
+        captureError(e instanceof Error ? e : new Error(String(e)), {
+          component: "event-bus", tenantId: ctx.tenantId, action: `handler:${eventName}`,
+        });
       }
     }
 
-    // Trigger workflow engine
-    triggerWorkflow(eventName, ctx.tenantId, tracedPayload, ctx.userId);
+    // Trigger workflow engine. Await so a failure is captured, not lost — the
+    // caller doesn't await emitEvent, so this doesn't block the UI.
+    await triggerWorkflow(eventName, ctx.tenantId, tracedPayload, ctx.userId);
   } catch (err) {
-    console.error("[EventBus] emitEvent failed:", err);
+    captureError(err instanceof Error ? err : new Error(String(err)), {
+      component: "event-bus", action: `emitEvent:${eventName}`,
+    });
   }
 }
 

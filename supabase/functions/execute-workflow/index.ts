@@ -178,7 +178,10 @@ serveWithSentry("execute-workflow", async (req: Request) => {
     for (const wf of workflows) {
       try {
         const actions = wf.workflow_actions || [];
-        
+        // Track per-action failures so a webhook/notification/task error is not
+        // silently reported as a successful run.
+        const actionErrors: string[] = [];
+
         for (const action of actions) {
           if (action.action_type === "send_notification") {
             const targetUserId = record?.assigned_to || record?.created_by || user_id;
@@ -214,6 +217,7 @@ serveWithSentry("execute-workflow", async (req: Request) => {
             if (webhookUrl) {
               if (!isWebhookUrlSafe(webhookUrl)) {
                 console.error(`Blocked unsafe webhook URL: ${webhookUrl}`);
+                actionErrors.push(`webhook blocked (unsafe URL): ${webhookUrl}`);
                 continue;
               }
               try {
@@ -242,19 +246,23 @@ serveWithSentry("execute-workflow", async (req: Request) => {
               } catch (webhookErr: unknown) {
                 const msg = webhookErr instanceof Error ? webhookErr.message : "Unknown";
                 console.error(`Webhook call failed for ${webhookUrl}:`, msg);
+                actionErrors.push(`webhook failed (${webhookUrl}): ${msg}`);
               }
             }
           }
         }
 
+        // Mark the run honestly: partial when some actions failed, success when
+        // all completed. Previously every run was logged as "success".
         await supabase.from("workflow_logs").insert({
           workflow_id: wf.id,
           tenant_id,
-          status: "success",
+          status: actionErrors.length > 0 ? "partial" : "success",
+          error_message: actionErrors.length > 0 ? actionErrors.join("; ") : null,
           trigger_data: { trigger_type, record_id: record?.id },
         });
 
-        executed++;
+        if (actionErrors.length === 0) executed++;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unknown error";
         await supabase.from("workflow_logs").insert({

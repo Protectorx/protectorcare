@@ -19,20 +19,46 @@ interface WorkflowStep {
   config: Record<string, string>;
 }
 
+// These are the trigger_type values actually emitted to the workflow engine
+// (via triggerWorkflow / the event bus). Only list triggers that really fire —
+// the previous list advertised events like deal_won / invoice_overdue / low_stock
+// that are never emitted, so tenants built workflows that silently never ran.
 const TRIGGERS = [
+  // Care
+  { value: "care_plan_created", label: "Care Plan Created", module: "Care" },
+  { value: "care_plan_pending_review", label: "Care Plan Pending Review", module: "Care" },
+  { value: "shift_roster_created", label: "Shift Rostered", module: "Care" },
+  { value: "shift_completed_notify", label: "Shift Completed", module: "Care" },
+  { value: "service_record_created", label: "Service Record Created", module: "Care" },
+  { value: "sla_breach", label: "SLA Breach", module: "Care" },
+  // CRM & Sales
+  { value: "contact_created", label: "Contact Created", module: "CRM" },
   { value: "deal_created", label: "Deal Created", module: "CRM" },
-  { value: "deal_stage_changed", label: "Deal Stage Changed", module: "CRM" },
-  { value: "deal_won", label: "Deal Won", module: "CRM" },
-  { value: "invoice_created", label: "Invoice Created", module: "Finance" },
-  { value: "invoice_overdue", label: "Invoice Overdue", module: "Finance" },
+  { value: "lead_captured", label: "Lead Captured", module: "CRM" },
   { value: "order_created", label: "Order Created", module: "Sales" },
-  { value: "order_confirmed", label: "Order Confirmed", module: "Sales" },
+  { value: "sales_order_created", label: "Sales Order Created", module: "Sales" },
+  // Finance
+  { value: "invoice_created", label: "Invoice Created", module: "Finance" },
+  { value: "expense_created", label: "Expense Created", module: "Finance" },
+  { value: "budget_warning", label: "Budget Warning", module: "Finance" },
+  { value: "purchase_order_created", label: "Purchase Order Created", module: "Purchase" },
+  // HR & Payroll
+  { value: "employee_added", label: "Employee Added", module: "HR" },
+  { value: "applicant_created", label: "Applicant Created", module: "HR" },
+  { value: "leave_approved", label: "Leave Approved", module: "HR" },
+  { value: "appraisal_completed", label: "Appraisal Completed", module: "HR" },
+  { value: "training_completed", label: "Training Completed", module: "HR" },
+  { value: "payroll_run_created", label: "Payroll Run Created", module: "Payroll" },
+  { value: "payroll_approved", label: "Payroll Approved", module: "Payroll" },
+  // Projects & Ops
   { value: "task_created", label: "Task Created", module: "Projects" },
   { value: "task_completed", label: "Task Completed", module: "Projects" },
-  { value: "employee_added", label: "Employee Added", module: "HR" },
-  { value: "ticket_created", label: "Ticket Created", module: "Helpdesk" },
-  { value: "low_stock", label: "Low Stock Alert", module: "Inventory" },
-  { value: "leave_request", label: "Leave Request", module: "HR" },
+  { value: "maintenance_request_created", label: "Maintenance Requested", module: "Maintenance" },
+  { value: "maintenance_completed", label: "Maintenance Completed", module: "Maintenance" },
+  // Inventory & Marketing
+  { value: "stock_moved", label: "Stock Moved", module: "Inventory" },
+  { value: "campaign_engagement", label: "Campaign Engagement", module: "Marketing" },
+  { value: "survey_response_received", label: "Survey Response", module: "Marketing" },
 ];
 
 const CONDITIONS = [

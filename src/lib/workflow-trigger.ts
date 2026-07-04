@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { captureMessage, captureError } from "@/lib/error-logger";
 
 export async function triggerWorkflow(
   triggerType: string,
@@ -15,9 +16,15 @@ export async function triggerWorkflow(
         user_id: userId,
       },
     });
-    if (error) console.error("Workflow trigger error:", error);
+    if (error) {
+      captureMessage(`workflow trigger failed for ${triggerType}`, "error", {
+        component: "workflow-trigger", tenantId, metadata: { triggerType, error: error.message },
+      });
+    }
     return data;
   } catch (err) {
-    console.error("Workflow trigger failed:", err);
+    captureError(err instanceof Error ? err : new Error(String(err)), {
+      component: "workflow-trigger", tenantId, action: triggerType,
+    });
   }
 }
