@@ -84,10 +84,29 @@ export default function IncidentsTab() {
 
   const createMut = useMutation({
     mutationFn: async () => {
-      await insertMutation("incidents", {
+      const inserted = await insertMutation<any>("incidents", {
         tenant_id: tenantId!,
         ...form,
-      }, { tenantId: tenantId!, userId: user?.id });
+      }, { tenantId: tenantId!, userId: user?.id, single: true });
+      // Fire the app-level incident escalation chain directly. The mutation
+      // pipeline only emits `client_management.created`, which never matched the
+      // `incident_logged` automation — so escalation (system_escalations,
+      // follow-up, manager notify) was dead code. Best-effort: a failed
+      // escalation must not roll back the recorded incident.
+      if (inserted?.id) {
+        try {
+          const { onIncidentLogged } = await import("@/lib/automations/incident-lifecycle");
+          await onIncidentLogged(tenantId!, user?.id || "", {
+            id: inserted.id,
+            title: inserted.title || form.description || form.incident_type || "Incident",
+            severity: inserted.severity || form.severity || "medium",
+            client_id: inserted.client_id || form.client_id || "",
+            shift_id: inserted.shift_id,
+          });
+        } catch (e) {
+          console.error("[IncidentsTab] incident escalation failed", e);
+        }
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["incidents"] });

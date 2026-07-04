@@ -1,14 +1,21 @@
 import { registerAutomation } from "@/lib/automation-registry";
 
 /**
- * ALL AUTOMATION REGISTRATIONS
- * 
- * This file wires every existing automation handler into the central
- * event-driven registry. Each automation is triggered automatically
- * when its trigger_event is emitted via the event bus.
- * 
- * No manual invocation needed — everything flows through:
- *   event → runAutomations() → handler → downstream effects
+ * AUTOMATION REGISTRATIONS — intended cross-module chains.
+ *
+ * Each fires when its exact `trigger_event` is emitted and dispatched via
+ * runAutomations(). IMPORTANT — the current wiring reality:
+ *
+ *  • The mutation pipeline (module-action.ts) emits `${module}.${action}`
+ *    (e.g. `client_management.created`), NOT the semantic names below. A
+ *    registration therefore only fires if something explicitly emits its exact
+ *    trigger_event — most ERP chains here are DORMANT until wired at their site.
+ *  • Care-critical chains are wired via DIRECT calls at their mutation sites so
+ *    they reliably run, and are intentionally NOT registered here (to avoid
+ *    double-firing): shift → invoice/service (ShiftCompletionWizard), deal →
+ *    sales order (CRM), incident → escalation (IncidentsTab).
+ *  • Do NOT bridge `${module}.${action}` → these semantic names blindly: module
+ *    actions are coarse (fire for any table in the module) and would misfire.
  */
 
 // ═══════════════════════════════════════════════════════════════
@@ -30,49 +37,12 @@ registerAutomation({
   },
 });
 
-registerAutomation({
-  key: "shift_to_ndis_invoice",
-  trigger_event: "shift_completed",
-  module_source: "client_management",
-  module_target: "finance",
-  description: "Auto-create NDIS invoice from completed care shift",
-  handler: async (tenantId, userId, payload) => {
-    const segment = payload.segment as string;
-    if (segment === "aged_care") return; // handled by aged_care chain
-    const { onClientShiftCompleted } = await import("@/lib/automations/clientmgmt-finance");
-    await onClientShiftCompleted(tenantId, userId, {
-      id: payload.id as string || payload.shift_id as string,
-      clientId: payload.client_id as string || payload.clientId as string,
-      clientName: payload.client_name as string || payload.clientName as string || "",
-      employeeId: payload.employee_id as string || payload.employeeId as string || "",
-      workedHours: Number(payload.worked_hours || payload.workedHours || 0),
-      hourlyRate: Number(payload.hourly_rate || payload.hourlyRate || 0),
-      shiftDate: payload.shift_date as string || payload.shiftDate as string || "",
-    });
-  },
-});
-
-registerAutomation({
-  key: "shift_to_hcp_invoice",
-  trigger_event: "shift_completed",
-  module_source: "client_management",
-  module_target: "finance",
-  description: "Auto-create HCP invoice from completed aged care shift",
-  handler: async (tenantId, userId, payload) => {
-    const segment = payload.segment as string;
-    if (segment && segment !== "aged_care") return; // only aged_care
-    const { onAgedCareShiftCompleted } = await import("@/lib/automations/agedcare-finance");
-    await onAgedCareShiftCompleted(tenantId, userId, {
-      id: payload.id as string || payload.shift_id as string,
-      clientId: payload.client_id as string || payload.clientId as string,
-      clientName: payload.client_name as string || payload.clientName as string || "",
-      employeeId: payload.employee_id as string || payload.employeeId as string || "",
-      workedHours: Number(payload.worked_hours || payload.workedHours || 0),
-      hourlyRate: Number(payload.hourly_rate || payload.hourlyRate || 0),
-      shiftDate: payload.shift_date as string || payload.shiftDate as string || "",
-    });
-  },
-});
+// NOTE: shift → NDIS/HCP invoice is invoked DIRECTLY from ShiftCompletionWizard
+// (onClientShiftCompleted / onAgedCareShiftCompleted). It is NOT registered here:
+// the mutation pipeline emits `client_management.updated`, not `shift_completed`,
+// so a registration would never fire — and if the event were ever bridged it
+// would double-invoice alongside the direct call. Keep the direct call as the
+// single source of truth.
 
 registerAutomation({
   key: "shift_family_notify",
@@ -109,27 +79,9 @@ registerAutomation({
   },
 });
 
-registerAutomation({
-  key: "agedcare_service_record_create",
-  trigger_event: "shift_completed",
-  module_source: "client_management",
-  module_target: "aged_care",
-  description: "Auto-create aged care service record from completed shift",
-  handler: async (tenantId, userId, payload) => {
-    const segment = payload.segment as string;
-    if (segment && segment !== "aged_care") return;
-    const { createAgedCareServiceRecord } = await import("@/lib/automations/agedcare-service-record");
-    await createAgedCareServiceRecord(tenantId, userId, {
-      id: payload.id as string || payload.shift_id as string,
-      clientId: payload.client_id as string || payload.clientId as string,
-      clientName: payload.client_name as string || "",
-      employeeId: payload.employee_id as string || "",
-      workedHours: Number(payload.worked_hours || payload.workedHours || 0),
-      hourlyRate: Number(payload.hourly_rate || payload.hourlyRate || 0),
-      shiftDate: payload.shift_date as string || payload.shiftDate as string || "",
-    });
-  },
-});
+// NOTE: aged-care service record on shift completion is also invoked DIRECTLY
+// from ShiftCompletionWizard (createAgedCareServiceRecord). Not registered here
+// to avoid a duplicate/double-write if `shift_completed` is ever bridged.
 
 // ═══════════════════════════════════════════════════════════════
 // HR & WORKFORCE CHAINS
@@ -302,22 +254,9 @@ registerAutomation({
 // SALES & CRM CHAINS
 // ═══════════════════════════════════════════════════════════════
 
-registerAutomation({
-  key: "deal_won_to_sales_order",
-  trigger_event: "deal_won",
-  module_source: "crm",
-  module_target: "sales",
-  description: "Auto-create sales order when a deal is won",
-  handler: async (tenantId, userId, payload) => {
-    const { onDealWon } = await import("@/lib/cross-module-automation");
-    await onDealWon(tenantId, userId, {
-      id: payload.id as string,
-      title: payload.title as string || "",
-      value: Number(payload.value || 0),
-      partner_id: payload.partner_id as string | null,
-    });
-  },
-});
+// NOTE: deal → sales order is invoked DIRECTLY from CRM.tsx (onDealWon). Not
+// registered here: `deal_won` is never emitted, and registering it would
+// double-create the sales order alongside the direct call.
 
 registerAutomation({
   key: "sales_order_confirmed",
