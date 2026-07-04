@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { calculateShiftSchadsPay, getDayType } from "@/lib/schads-engine";
+import { recordKmReimbursement, getKmRateForDate } from "@/lib/km-reimbursement";
 import { enqueueWrite, hasShiftPendingCompletion } from "@/lib/offline/sync-queue";
 import { onClientShiftCompleted } from "@/lib/automations/clientmgmt-finance";
 import { onAgedCareShiftCompleted } from "@/lib/automations/agedcare-finance";
@@ -910,6 +911,17 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
             overtime_amount: schadsResult?.overtimeAmount || 0,
           }, { tenantId: tenantId!, userId: user?.id });
         }).then(() => {}).catch(e => console.warn("SCHADS pay calc failed:", e));
+
+        // Capture worker travel reimbursement (ATO cents/km) when the shift
+        // recorded mileage. Idempotent per shift; folded into the next pay run's
+        // NET pay by generateSchadsPayrollRun. Best-effort.
+        const mileageKm = Number(shift.mileage_km) || 0;
+        if (mileageKm > 0 && shift.employee_id) {
+          recordKmReimbursement(
+            tenantId!, user?.id || "", shiftId, shift.employee_id, shift.client_id,
+            mileageKm, getKmRateForDate(shiftDate),
+          ).then(() => {}).catch((e) => console.warn("KM reimbursement failed:", e));
+        }
 
         updateMutation("client_shifts", shiftId, { is_locked: true, locked_at: now }).then(() => {}).catch((e) => console.warn("shift lock failed:", e));
       }

@@ -4,6 +4,7 @@ import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { getSchadsRate, getDayType, calculateSchadsPay, type SchadsPayResult } from "@/lib/schads-engine";
 import { calculatePAYGTax } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { addKmToPayroll } from "@/lib/km-reimbursement";
 
 // Australian Superannuation Guarantee rate.
 // FY2025-26 onwards: 12.0% (legislated final step of the SG schedule).
@@ -280,6 +281,39 @@ export async function generateSchadsPayrollRun(
     .from("payroll_entries")
     .insert(entryRows as any)
     .select("id, employee_id");
+
+  // 5b. Fold in worker KM/travel reimbursements. These are ATO cents-per-km
+  //     reimbursements — NOT taxed and NOT supered — so they add to NET pay only,
+  //     never to gross. addKmToPayroll marks the pending reimbursements consumed
+  //     and links them to this run (safe: there is no delete-run flow, so they
+  //     can't be double-consumed). Best-effort per employee.
+  let reimbursementTotal = 0;
+  for (const e of entries) {
+    const entryId = (insertedEntries || []).find((ie: any) => ie.employee_id === e.employeeId)?.id;
+    if (!entryId) continue;
+    try {
+      const km = await addKmToPayroll(tenantId, run.id, e.employeeId);
+      if (km > 0) {
+        reimbursementTotal += km;
+        await supabase
+          .from("payroll_entries")
+          .update({
+            net_pay: Math.round((e.netPay + km) * 100) / 100,
+            breakdown_json: { ...e.breakdownJson, reimbursements: { km_travel: Math.round(km * 100) / 100 } },
+          } as any)
+          .eq("id", entryId);
+      }
+    } catch (kmErr) {
+      console.warn("KM reimbursement fold failed for employee", e.employeeId, kmErr);
+    }
+  }
+  if (reimbursementTotal > 0) {
+    await supabase
+      .from("payroll_runs")
+      .update({ total_net: Math.round((totals.net + reimbursementTotal) * 100) / 100 } as any)
+      .eq("id", run.id);
+  }
+
   // 6. Create super records. Super accrues weekly, on the same date workers are
   //    paid (the pay-period end), rather than the quarterly ATO deadline.
   const superDueDate = periodEnd;
