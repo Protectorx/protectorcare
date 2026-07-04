@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { TrendingUp, FileDown, DollarSign, ShoppingCart, Briefcase, CalendarIcon, Wrench } from "lucide-react";
 import { KpiCard } from "@/components/KpiCard";
-import { ReportBuilder } from "@/components/ReportBuilder";
+import { ReportBuilder, type ReportConfig } from "@/components/ReportBuilder";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -54,6 +54,8 @@ export default function Reporting() {
   const tenantId = tenant?.id;
   const [from, setFrom] = useState<Date | undefined>(subDays(new Date(), 30));
   const [to, setTo] = useState<Date | undefined>(new Date());
+  const [reportTab, setReportTab] = useState("pipeline");
+  const [loadedConfig, setLoadedConfig] = useState<ReportConfig | undefined>(undefined);
 
   const { data: rawDeals = [] } = useQuery({
     queryKey: ["report-deals-raw", tenantId],
@@ -194,7 +196,7 @@ export default function Reporting() {
         <KpiCard title="Tasks Tracked" value={String(totalTasks)} icon={Briefcase} />
       </div>
 
-      <Tabs defaultValue="pipeline">
+      <Tabs value={reportTab} onValueChange={setReportTab}>
         <TabsList>
           <TabsTrigger value="pipeline">Pipeline</TabsTrigger>
           <TabsTrigger value="invoices">Invoices</TabsTrigger>
@@ -293,11 +295,11 @@ export default function Reporting() {
         </TabsContent>
 
         <TabsContent value="builder" className="mt-4">
-          <ReportBuilder />
+          <ReportBuilder initialConfig={loadedConfig} />
         </TabsContent>
 
         <TabsContent value="saved" className="mt-4">
-          <SavedReportsTab tenantId={tenantId} />
+          <SavedReportsTab tenantId={tenantId} onRun={(cfg) => { setLoadedConfig(cfg); setReportTab("builder"); }} />
         </TabsContent>
       </Tabs>
     </div>
@@ -309,14 +311,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Loader2 as Loader2Icon, Plus, Trash2, Save } from "lucide-react";
+import { Loader2 as Loader2Icon, Trash2, Play as PlayIcon } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
-function SavedReportsTab({ tenantId }: { tenantId?: string }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [desc, setDesc] = useState("");
+function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: ReportConfig) => void }) {
   const queryClient = useQueryClient();
 
   const { data: reports = [], isLoading } = useQuery({
@@ -327,21 +326,6 @@ function SavedReportsTab({ tenantId }: { tenantId?: string }) {
       return data;
     },
     enabled: !!tenantId,
-  });
-
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      if (!tenantId) throw new Error("No tenant");
-      await insertMutation("report_definitions", {
-        tenant_id: tenantId, name, description: desc || null, query_config: {},
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["report_definitions"] });
-      setIsOpen(false); setName(""); setDesc("");
-      toast({ title: "Report definition saved" });
-    },
-    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
 
   const deleteMutation = useMutation({
@@ -355,28 +339,8 @@ function SavedReportsTab({ tenantId }: { tenantId?: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button size="sm" onClick={() => setIsOpen(true)}><Plus className="h-4 w-4 mr-1" /> Save Report</Button>
-      </div>
-
-      <Dialog open={isOpen} onOpenChange={setIsOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader><DialogTitle>Save Report Definition</DialogTitle></DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2"><Label>Name</Label><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Monthly Revenue" /></div>
-            <div className="space-y-2"><Label>Description</Label><Input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Optional" /></div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setIsOpen(false)}>Cancel</Button>
-              <Button onClick={() => createMutation.mutate()} disabled={!name || createMutation.isPending}>
-                <Save className="h-4 w-4 mr-1" /> Save
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
       {reports.length === 0 ? (
-        <Card><CardContent className="py-8 text-center text-muted-foreground text-sm">No saved reports yet. Create report definitions to reuse later.</CardContent></Card>
+        <Card><CardContent className="py-8 text-center text-muted-foreground text-sm">No saved reports yet. Build a report in the Report Builder tab and click Save to reuse it here.</CardContent></Card>
       ) : (
         <Card>
           <Table>
@@ -387,10 +351,15 @@ function SavedReportsTab({ tenantId }: { tenantId?: string }) {
                   <TableCell className="font-medium">{r.name}</TableCell>
                   <TableCell className="text-muted-foreground text-sm">{r.description || "—"}</TableCell>
                   <TableCell className="text-muted-foreground text-sm">{new Date(r.created_at).toLocaleDateString()}</TableCell>
-                  <TableCell>
-                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteMutation.mutate(r.id)}>
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
+                  <TableCell className="text-right">
+                    <div className="flex items-center justify-end gap-1">
+                      <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => onRun((r.query_config || {}) as ReportConfig)}>
+                        <PlayIcon className="h-3 w-3 mr-1" /> Run
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteMutation.mutate(r.id)}>
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

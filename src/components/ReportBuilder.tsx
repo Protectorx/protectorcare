@@ -1,5 +1,5 @@
-import { useState, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState, useMemo, useEffect } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,8 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { FileDown, Play, Plus, X, BarChart3 } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FileDown, Play, Plus, X, BarChart3, Save } from "lucide-react";
 import { toast } from "sonner";
+import { insertMutation } from "@/lib/migrate-mutation";
 
 interface DataSourceConfig {
   label: string;
@@ -119,9 +121,19 @@ const DATA_SOURCES: DataSourceConfig[] = [
 type AggType = "none" | "count" | "sum" | "avg";
 interface FilterDef { column: string; operator: string; value: string }
 
-export function ReportBuilder() {
+export interface ReportConfig {
+  sourceIdx: number;
+  selectedCols: string[];
+  groupBy: string;
+  aggType: AggType;
+  aggColumn: string;
+  filters: FilterDef[];
+}
+
+export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig } = {}) {
   const { tenant } = useAuth();
   const tenantId = tenant?.id;
+  const qc = useQueryClient();
 
   const [sourceIdx, setSourceIdx] = useState(0);
   const [selectedCols, setSelectedCols] = useState<string[]>([]);
@@ -130,8 +142,40 @@ export function ReportBuilder() {
   const [aggColumn, setAggColumn] = useState<string>("");
   const [filters, setFilters] = useState<FilterDef[]>([]);
   const [executed, setExecuted] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [reportName, setReportName] = useState("");
+
+  // Load a saved report definition and run it. The parent passes a new object
+  // only on "Run", so this doesn't clobber in-progress edits.
+  useEffect(() => {
+    if (!initialConfig) return;
+    setSourceIdx(initialConfig.sourceIdx ?? 0);
+    setSelectedCols(initialConfig.selectedCols ?? []);
+    setGroupBy(initialConfig.groupBy ?? "");
+    setAggType(initialConfig.aggType ?? "none");
+    setAggColumn(initialConfig.aggColumn ?? "");
+    setFilters(initialConfig.filters ?? []);
+    setExecuted(true);
+  }, [initialConfig]);
 
   const source = DATA_SOURCES[sourceIdx];
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!tenantId) throw new Error("No tenant");
+      await insertMutation("report_definitions", {
+        tenant_id: tenantId,
+        name: reportName,
+        query_config: { sourceIdx, selectedCols, groupBy, aggType, aggColumn, filters },
+      });
+    },
+    onSuccess: () => {
+      setSaveOpen(false); setReportName("");
+      qc.invalidateQueries({ queryKey: ["report_definitions"] });
+      toast.success("Report saved — reuse it from Saved Reports");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
 
   const toggleColumn = (key: string) => {
     setSelectedCols((prev) => prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]);
@@ -315,12 +359,33 @@ export function ReportBuilder() {
 
           <div className="flex gap-2">
             <Button onClick={() => { setExecuted(true); setTimeout(() => refetch(), 100); }}><Play className="h-4 w-4 mr-1" /> Run Report</Button>
+            <Button variant="outline" onClick={() => setSaveOpen(true)}><Save className="h-4 w-4 mr-1" /> Save</Button>
             {displayData.length > 0 && (
               <Button variant="outline" onClick={exportCSV}><FileDown className="h-4 w-4 mr-1" /> Export CSV</Button>
             )}
           </div>
         </CardContent>
       </Card>
+
+      {/* Save this configuration as a reusable report definition */}
+      <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Save report</DialogTitle></DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Name</Label>
+              <Input value={reportName} onChange={(e) => setReportName(e.target.value)} placeholder="e.g. Overdue invoices" />
+            </div>
+            <p className="text-xs text-muted-foreground">Saves the current data source, columns, filters, grouping and aggregation. Run it later from Saved Reports.</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setSaveOpen(false)}>Cancel</Button>
+              <Button onClick={() => saveMutation.mutate()} disabled={!reportName || saveMutation.isPending}>
+                <Save className="h-4 w-4 mr-1" /> Save
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Results */}
       {executed && (

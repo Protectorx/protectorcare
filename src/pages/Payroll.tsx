@@ -87,6 +87,21 @@ export default function Payroll() {
     enabled: !!selectedRunId,
   });
 
+  // Payslips (manual + generated)
+  const { data: payslips = [] } = useQuery({
+    queryKey: ["payslips", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("payslips")
+        .select("*, employees(full_name)")
+        .eq("tenant_id", tenantId!)
+        .order("created_at", { ascending: false })
+        .limit(200);
+      if (error) throw error;
+      return data || [];
+    },
+    enabled: !!tenantId,
+  });
+
   // Super records
   const { data: superRecords = [] } = useQuery({
     queryKey: ["super_records", tenantId],
@@ -279,6 +294,7 @@ export default function Payroll() {
           <TabsTrigger value="payroll-runs">Payroll Runs</TabsTrigger>
           <TabsTrigger value="shift-pay">Shift Pay (SCHADS)</TabsTrigger>
           <TabsTrigger value="super">Superannuation</TabsTrigger>
+          <TabsTrigger value="payslips">Payslips</TabsTrigger>
           <TabsTrigger value="bank-payments">Bank Payments</TabsTrigger>
           <TabsTrigger value="schads-rates">SCHADS Rates</TabsTrigger>
         </TabsList>
@@ -526,6 +542,39 @@ export default function Payroll() {
           <div className="mt-6">
             <SuperBatchManager />
           </div>
+        </TabsContent>
+
+        <TabsContent value="payslips">
+          <Card className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Employee</TableHead>
+                  <TableHead>Period</TableHead>
+                  <TableHead className="text-right">Gross</TableHead>
+                  <TableHead className="text-right">Deductions</TableHead>
+                  <TableHead className="text-right">Net</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Created</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {payslips.length === 0 ? (
+                  <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No payslips yet. Create one manually, or generate a payroll run and mark it paid.</TableCell></TableRow>
+                ) : payslips.map((p: any) => (
+                  <TableRow key={p.id}>
+                    <TableCell className="font-medium">{p.employees?.full_name || "—"}</TableCell>
+                    <TableCell className="text-xs">{p.period_start} → {p.period_end}</TableCell>
+                    <TableCell className="text-right">${Number(p.gross_salary || 0).toFixed(2)}</TableCell>
+                    <TableCell className="text-right">${Number(p.deductions || 0).toFixed(2)}</TableCell>
+                    <TableCell className="text-right font-semibold">${Number(p.net_salary || 0).toFixed(2)}</TableCell>
+                    <TableCell><Badge variant={p.status === "paid" ? "default" : "secondary"}>{p.status || "draft"}</Badge></TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{p.created_at ? new Date(p.created_at).toLocaleDateString() : "—"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
         </TabsContent>
 
         <TabsContent value="bank-payments">
