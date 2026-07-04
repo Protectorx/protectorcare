@@ -169,7 +169,16 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
       // lock the auditor out after auditing a single shift. Completing the
       // engagement is a separate, explicit action.
 
-      // 3. Audit log
+      // 3. Notify managers + admins immediately (auditor is read-only, so this
+      //    goes through a SECURITY DEFINER RPC that pushes an in-app notification
+      //    to every manager/admin in the tenant). Best-effort.
+      try {
+        await supabase.rpc("notify_managers_of_audit" as any, { _audit_result_id: result.id });
+      } catch (e) {
+        console.warn("audit completion notify failed", e);
+      }
+
+      // 4. Audit log
       logAuditAction(tenantId, auditorUserId, "audit_completed", "audit_result", result.id, null, {
         result: computedResult,
         shift_id: shiftId,
@@ -179,7 +188,7 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
       return result;
     },
     onSuccess: () => {
-      toast.success(`Shift audit recorded — ${computedResult === "pass" ? "PASSED" : "FAILED"}`);
+      toast.success(`Shift audit recorded — ${computedResult === "pass" ? "PASSED" : "FAILED"} — manager & admin notified`);
       onComplete();
     },
     onError: (err: any) => {

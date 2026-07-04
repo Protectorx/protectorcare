@@ -62,6 +62,7 @@ const Install = lazy(() => import("./pages/Install"));
 const ClientManagement = lazy(() => import("./pages/ClientManagement"));
 const WorkerPortal = lazy(() => import("./pages/WorkerPortal"));
 const ManagerDashboard = lazy(() => import("./pages/ManagerDashboard"));
+const AuditReports = lazy(() => import("./pages/AuditReports"));
 const FamilyPortal = lazy(() => import("./pages/FamilyPortal"));
 const ClientPortal = lazy(() => import("./pages/ClientPortal"));
 const AuditorPortal = lazy(() => import("./pages/AuditorPortal"));
@@ -270,6 +271,7 @@ const App = () => (
                   <Route path="/worker" element={<ProtectedRoute requiredRoles={["employee", "company_admin", "platform_admin"]} moduleId="client-management"><LP><WorkerPortal /></LP></ProtectedRoute>} />
                   <Route path="/worker-portal" element={<Navigate to="/worker" replace />} />
                   <Route path="/manager-dashboard" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><ManagerDashboard /></ModuleRoute>} />
+                  <Route path="/audit-reports" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><AuditReports /></ModuleRoute>} />
                   <Route path="/auditor" element={<ProtectedRoute requiredRoles={["auditor", "company_admin", "platform_admin"]}><LP><AuditorPortal /></LP></ProtectedRoute>} />
                   <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
                   <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
