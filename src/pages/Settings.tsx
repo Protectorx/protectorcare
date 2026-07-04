@@ -1,7 +1,9 @@
 import { useState, useRef } from "react";
 import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationWizard";
 import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
-import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield } from "lucide-react";
+import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useI18n, SUPPORTED_LOCALES } from "@/lib/i18n";
 import { NotificationPreferences } from "@/components/NotificationPreferences";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -554,6 +556,10 @@ export default function SettingsPage() {
 // ─── Subscription & Billing Tab ───
 function SubscriptionBillingTab() {
   const { tenant, tenantId } = useAuth();
+  const navigate = useNavigate();
+  const { isModuleEnabled, tenantPlan } = useTenantModules();
+  // AI/agents ship with Enterprise (and any tenant where the ai module is on).
+  const aiIncluded = isModuleEnabled("ai");
 
   const { data: subscription } = useQuery({
     queryKey: ["my-subscription", tenantId],
@@ -711,9 +717,15 @@ function SubscriptionBillingTab() {
             </div>
           </div>
           <p className="text-xs text-muted-foreground italic">Fair usage included on all plans — no hidden surprise costs.</p>
-          <Button size="sm" onClick={() => toast.info("Our team will be in touch to activate your add-ons. Contact support@protectorcare.com.au")}>
-            Subscribe to Add-Ons
-          </Button>
+          {aiIncluded ? (
+            <Button size="sm" variant="secondary" disabled className="gap-1.5">
+              <Check className="h-4 w-4" /> AI &amp; agents included in your {tenantPlan} plan
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => navigate("/settings/subscription")}>
+              Upgrade to add AI &amp; agents
+            </Button>
+          )}
         </CardContent>
       </Card>
 
