@@ -15432,6 +15432,7 @@ export type Database = {
         Args: { _qualification_id: string }
         Returns: undefined
       }
+      email_queue_dispatch: { Args: never; Returns: undefined }
       enqueue_email: {
         Args: { payload: Json; queue_name: string }
         Returns: number
@@ -15726,9 +15727,6 @@ export type Database = {
         | "manager"
         | "employee"
         | "viewer"
-        | "auditor"
-        | "family"
-        | "client"
       deal_stage:
         | "new"
         | "qualified"
@@ -15970,9 +15968,6 @@ export const Constants = {
         "manager",
         "employee",
         "viewer",
-        "auditor",
-        "family",
-        "client",
       ],
       deal_stage: [
         "new",
