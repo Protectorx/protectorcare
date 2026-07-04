@@ -80,6 +80,28 @@ serveWithSentry("record-dd-authorisation", async (req) => {
   if (!validateBsb(body.bsb)) return jsonResponse({ error: "Invalid BSB format" }, 400);
   if (!validateLast4(body.account_last4)) return jsonResponse({ error: "account_last4 must be 4 digits" }, 400);
 
+  const { data: isManager } = await adminClient.rpc("is_childcare_manager", { _user_id: userId });
+  if (!isManager) return jsonResponse({ error: "Not authorised" }, 403);
+
+  if (body.enrolment_id) {
+    const { data: enrolment } = await adminClient
+      .from("childcare_enrolments")
+      .select("id")
+      .eq("id", body.enrolment_id)
+      .eq("tenant_id", tenantId)
+      .maybeSingle();
+    if (!enrolment) return jsonResponse({ error: "Enrolment not found" }, 404);
+  }
+  if (body.guardian_id) {
+    const { data: guardian } = await adminClient
+      .from("childcare_guardians")
+      .select("id")
+      .eq("id", body.guardian_id)
+      .eq("tenant_id", tenantId)
+      .maybeSingle();
+    if (!guardian) return jsonResponse({ error: "Guardian not found" }, 404);
+  }
+
   // Capture consent metadata
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
   const userAgent = req.headers.get("user-agent") || null;

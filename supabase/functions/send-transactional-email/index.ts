@@ -31,10 +31,6 @@ function generateToken(): string {
     .join('')
 }
 
-// Auth note: this function uses verify_jwt = true in config.toml, so Supabase's
-// gateway validates the caller's JWT (anon or service_role) before the request
-// reaches this code. No in-function auth check is needed.
-
 serveWithSentry("send-transactional-email", async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
@@ -139,6 +135,31 @@ serveWithSentry("send-transactional-email", async (req) => {
       JSON.stringify({ error: 'Authentication required for this template' }),
       { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     )
+  }
+
+  // Non-public templates also require a real authenticated staff caller. Service-
+  // role invocations (payments-webhook, worker invites) bypass this gate.
+  const STAFF_ROLES = new Set(['platform_admin', 'company_admin', 'manager'])
+  if (!PUBLIC_TEMPLATES.has(templateName) && bearer !== supabaseServiceKey) {
+    const authAdmin = createClient(supabaseUrl, supabaseServiceKey)
+    const { data: { user: callerUser }, error: callerErr } = await authAdmin.auth.getUser(bearer)
+    if (callerErr || !callerUser) {
+      return new Response(
+        JSON.stringify({ error: 'Authentication required for this template' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
+    const { data: roleRows } = await authAdmin
+      .from('user_roles')
+      .select('role')
+      .eq('user_id', callerUser.id)
+    const isStaff = (roleRows ?? []).some((r: { role: string }) => STAFF_ROLES.has(r.role))
+    if (!isStaff) {
+      return new Response(
+        JSON.stringify({ error: 'Not authorised to send this template' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
   }
 
   // Resolve effective recipient: template-level `to` takes precedence over

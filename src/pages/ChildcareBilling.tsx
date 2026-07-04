@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
+import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Receipt, FileText, Settings as SettingsIcon, Send, RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
@@ -147,8 +148,46 @@ export default function ChildcareBilling() {
 // ───────────────────────────────────────────────────────────────────
 
 function CcsClaimsPanel({ centreId }: { centreId: string | null }) {
+  const { tenantId } = useAuth();
   const qc = useQueryClient();
   const [weekStart, setWeekStart] = useState(mondayOf(TODAY()));
+
+  const ccssBlockedQ = useQuery({
+    queryKey: ["ccss_submit_blocked", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase.functions.invoke("submit-ccs-claims", {
+        body: { status_check: true },
+      });
+      if (!error) return { blocked: false as const };
+      const payload = data as { integration_status_key?: string; message?: string } | null;
+      if (payload?.integration_status_key) {
+        return {
+          blocked: true as const,
+          integration_status_key: payload.integration_status_key,
+          message: payload.message,
+        };
+      }
+      return { blocked: true as const, integration_status_key: "ccss", message: error.message };
+    },
+    enabled: !!tenantId,
+    retry: false,
+  });
+
+  const ccssIntegrationQ = useQuery({
+    queryKey: ["integration_status", "ccss"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("integration_status")
+        .select("integration_key, display_name, status_message, user_action, state")
+        .eq("integration_key", "ccss")
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    enabled: ccssBlockedQ.data?.blocked === true,
+  });
+
+  const submitBlocked = ccssBlockedQ.data?.blocked === true;
 
   const claimsQ = useQuery({
     queryKey: ["cc_claims", centreId, weekStart],
@@ -223,6 +262,28 @@ function CcsClaimsPanel({ centreId }: { centreId: string | null }) {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {submitBlocked && (
+            <Alert>
+              <ShieldCheck className="h-4 w-4" />
+              <AlertTitle>
+                CCSS submission unavailable
+                {ccssBlockedQ.data?.integration_status_key && (
+                  <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
+                    ({ccssBlockedQ.data.integration_status_key})
+                  </span>
+                )}
+              </AlertTitle>
+              <AlertDescription className="space-y-1">
+                <p>{ccssBlockedQ.data?.message ?? ccssIntegrationQ.data?.status_message ?? "CCSS live submission is not available yet."}</p>
+                {ccssIntegrationQ.data?.user_action && (
+                  <p className="text-sm">{ccssIntegrationQ.data.user_action}</p>
+                )}
+                <Link to="/settings/integrations" className="text-sm font-medium underline">
+                  View Integrations Status
+                </Link>
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="flex flex-wrap items-end gap-3">
             <div>
               <Label htmlFor="weekStart" className="text-xs text-muted-foreground">Week starting (Monday)</Label>
@@ -232,7 +293,11 @@ function CcsClaimsPanel({ centreId }: { centreId: string | null }) {
               <RefreshCw className={`mr-2 h-4 w-4 ${enqueueM.isPending ? "animate-spin" : ""}`} />
               Enqueue Week
             </Button>
-            <Button onClick={() => submitM.mutate()} disabled={submitM.isPending || totals.pending === 0}>
+            <Button
+              onClick={() => submitM.mutate()}
+              disabled={submitM.isPending || totals.pending === 0 || submitBlocked}
+              title={submitBlocked ? "CCSS submission is not available — see Integrations Status" : undefined}
+            >
               <Send className="mr-2 h-4 w-4" />
               Submit {totals.pending} Pending
             </Button>

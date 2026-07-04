@@ -63,6 +63,14 @@ serveWithSentry("submit-ccs-claims", async (req) => {
   if (userErr || !userData?.user) return jsonResponse({ error: "Unauthenticated" }, 401);
   const userId = userData.user.id;
 
+  let body: Record<string, unknown> = {};
+  try {
+    body = await req.json();
+  } catch {
+    /* empty body */
+  }
+  const statusCheck = body.status_check === true;
+
   const adminClient = createClient(supabaseUrl, serviceKey);
 
   const { data: tenantId } = await adminClient.rpc("get_user_tenant_id", { _user_id: userId });
@@ -84,6 +92,7 @@ serveWithSentry("submit-ccs-claims", async (req) => {
     return jsonResponse({
       error: "no_ccss_credential",
       message: "No CCSS credential configured. Set one up in Admin → Childcare → CCSS Setup.",
+      integration_status_key: "ccss",
     }, 412);
   }
   const cred = credData as CredRow;
@@ -94,7 +103,22 @@ serveWithSentry("submit-ccs-claims", async (req) => {
         ? "CCSS credential has been revoked. Generate a new key pair and re-register with CCSS."
         : "CCSS signing key has expired. Rotate it from Admin → Childcare → CCSS Setup.",
       credential_id: cred.id,
+      integration_status_key: "ccss",
     }, 412);
+  }
+
+  if (statusCheck) {
+    return jsonResponse(
+      {
+        ok: false,
+        blocked: true,
+        error: "vendor_registration_required",
+        message:
+          "CCSS live submission requires Services Australia vendor registration. Your claims remain queued and will be submitted manually until this is complete. See Settings → Integrations Status for current status.",
+        integration_status_key: "ccss",
+      },
+      412,
+    );
   }
 
   // ── Pull pending claims.

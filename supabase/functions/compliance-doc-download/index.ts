@@ -170,15 +170,16 @@ serveWithSentry("compliance-doc-download", async (req) => {
     if ((recentDownloads ?? 0) >= MAX_DOWNLOADS_PER_HOUR) {
       return json({ error: 'Too many downloads. Please try again later.' }, 429);
     }
-    await sb.from('compliance_access_attempts').insert({
-      ip_address: ip, action: 'download', email: emailLc, success: true,
-    });
 
     const { data: hasAccess, error: accessErr } = await sb.rpc('has_compliance_doc_access', {
       _email: emailLc, _doc_id: documentId,
     });
     if (accessErr) throw accessErr;
     if (!hasAccess) return json({ error: 'No access. Purchase required.' }, 403);
+
+    await sb.from('compliance_access_attempts').insert({
+      ip_address: ip, action: 'download', email: emailLc, success: true,
+    });
 
     const { data: doc, error: docErr } = await sb
       .from('compliance_documents')

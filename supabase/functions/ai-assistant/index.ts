@@ -33,6 +33,43 @@ serveWithSentry("ai-assistant", async (req) => {
       });
     }
 
+    const adminClient = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    );
+    const { data: tenantId, error: tenantErr } = await adminClient.rpc("get_user_tenant_id", {
+      _user_id: user.id,
+    });
+    if (tenantErr || !tenantId) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const rateLimited = () =>
+      new Response(JSON.stringify({ error: "Rate limit exceeded. Please try again later." }), {
+        status: 429,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+
+    const { data: billingCheck, error: billingErr } = await adminClient.rpc("check_billing_limit", {
+      _tenant_id: tenantId,
+    });
+    if (billingErr || !billingCheck?.allowed) {
+      return rateLimited();
+    }
+
+    const { data: rateResult, error: rateErr } = await adminClient.rpc("atomic_rate_check", {
+      _key: "ai-assistant",
+      _tenant_id: tenantId,
+      _window_seconds: 60,
+      _max_count: 30,
+    });
+    if (rateErr || !rateResult?.allowed) {
+      return rateLimited();
+    }
+
     const body = await req.json();
 
     // Input validation & length caps.
