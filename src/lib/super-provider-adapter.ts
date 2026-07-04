@@ -23,7 +23,9 @@ export interface SuperRecordInput {
 export interface SuperBatchResult {
   batchId: string;
   providerReference: string | null;
-  status: "submitted" | "failed";
+  // manual_pending = recorded for reconciliation but NOT lodged with a fund
+  // (no live clearing-house integration). Never report this as "submitted".
+  status: "submitted" | "manual_pending" | "failed";
   errors: string[];
 }
 
@@ -66,7 +68,9 @@ export class BeamAdapter implements SuperProviderAdapter {
       return {
         batchId: data.batchId,
         providerReference: data.providerReference || null,
-        status: "submitted",
+        // Trust the edge function's status. Until the Beam clearing-house API is
+        // live it returns "manual_pending" — do NOT upgrade that to "submitted".
+        status: data.status === "submitted" ? "submitted" : "manual_pending",
         errors: [],
       };
     } catch (err: any) {
@@ -86,11 +90,11 @@ export class FallbackAdapter implements SuperProviderAdapter {
   readonly name = "manual";
 
   async submitBatch(batch: SuperBatchInput): Promise<SuperBatchResult> {
-    // Manual mode: just mark as submitted for CSV export
+    // Manual mode: prepared for CSV export but NOT lodged with a fund.
     return {
       batchId: crypto.randomUUID(),
       providerReference: `MANUAL-${Date.now()}`,
-      status: "submitted",
+      status: "manual_pending",
       errors: [],
     };
   }
@@ -176,9 +180,10 @@ export async function createAndSubmitSuperBatch(
     records,
   });
 
-  // 5. Update batch status
+  // 5. Update batch status — reflect the true provider status (submitted /
+  //    manual_pending / failed). submitted_at only when actually lodged.
   const updateData: any = {
-    status: result.status === "submitted" ? "submitted" : "failed",
+    status: result.status,
     submitted_at: result.status === "submitted" ? new Date().toISOString() : null,
     provider_reference_id: result.providerReference,
     error_message: result.errors.length > 0 ? result.errors.join("; ") : null,

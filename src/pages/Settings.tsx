@@ -2,7 +2,7 @@ import { useState, useRef } from "react";
 import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationWizard";
 import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
 import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useI18n, SUPPORTED_LOCALES } from "@/lib/i18n";
 import { NotificationPreferences } from "@/components/NotificationPreferences";
@@ -36,6 +36,9 @@ const roleColors: Record<string, string> = {
 
 export default function SettingsPage() {
   const { user, profile, tenant, hasRole } = useAuth();
+  // Deep-link support: /settings?tab=danger (e.g. from the org-deletion banner).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get("tab") || "profile";
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
   const fileRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
@@ -162,7 +165,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <Tabs defaultValue="profile">
+      <Tabs value={activeTab} onValueChange={(v) => setSearchParams((p) => { p.set("tab", v); return p; }, { replace: true })}>
         <TabsList className="flex-wrap">
           <TabsTrigger value="profile">Profile</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { StubBanner } from "@/components/StubBanner";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -80,6 +81,7 @@ export default function SmsMarketing() {
 
   return (
     <div className="space-y-6">
+      <StubBanner title="Not sending yet" message="SMS sending isn't wired up — campaigns are saved as drafts only. No messages are delivered to recipients." />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">

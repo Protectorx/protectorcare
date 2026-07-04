@@ -69,14 +69,22 @@ export default function SuperBatchManager() {
     },
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["super_batches"] });
-      toast.success(`Super batch ${result.status}: ${result.batchId.slice(0, 8)}`);
+      if (result.status === "submitted") {
+        toast.success(`Super batch submitted: ${result.batchId.slice(0, 8)}`);
+      } else {
+        // Beam clearing-house integration isn't live — the batch is recorded for
+        // reconciliation but must still be lodged manually. Don't imply success.
+        toast.warning(
+          `Batch prepared (${result.batchId.slice(0, 8)}) — NOT yet lodged. The super clearing-house integration isn't live; lodge this batch manually.`,
+        );
+      }
       setSelectedRunId("");
     },
     onError: (err: any) => toast.error(err.message || "Failed to submit super batch"),
   });
 
   const totalPayable = batches
-    .filter((b: any) => ["draft", "submitted", "processing"].includes(b.status))
+    .filter((b: any) => ["draft", "submitted", "processing", "manual_pending"].includes(b.status))
     .reduce((s: number, b: any) => s + Number(b.total_amount || 0), 0);
 
   const overdueCount = batches.filter((b: any) => b.status === "failed").length;

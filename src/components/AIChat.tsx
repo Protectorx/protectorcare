@@ -35,8 +35,11 @@ async function streamChat({
   onDelta: (text: string) => void;
   onDone: () => void;
 }) {
+  // ai-assistant requires a real user JWT (it rejects the anon key). Falling back
+  // to the publishable key produced an opaque 401 — surface a clear re-login prompt.
   const { data: { session } } = await supabase.auth.getSession();
-  const token = session?.access_token || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  const token = session?.access_token;
+  if (!token) throw new Error("Your session has expired — please sign in again to use the AI assistant.");
 
   const resp = await fetch(CHAT_URL, {
     method: "POST",

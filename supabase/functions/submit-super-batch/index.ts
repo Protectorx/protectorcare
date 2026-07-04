@@ -183,21 +183,24 @@ serveWithSentry("submit-super-batch", async (req) => {
   }
 
   // ─── Provider call ──────────────────────────────────────────────
+  // The real Beam clearing-house API is NOT built yet, so no batch is actually
+  // lodged with a super fund. We must not report "submitted" — that would tell
+  // Finance the money is on its way when it isn't. Record a manual reference and
+  // leave the batch as manual_pending so it's clearly awaiting real lodgement.
   let providerReference: string;
+  let submittedToProvider = false;
   if (provider === "beam") {
     const BEAM_API_KEY = Deno.env.get("BEAM_API_KEY");
     if (!BEAM_API_KEY) {
-      console.warn("submit-super-batch: BEAM_API_KEY not configured, using manual fallback");
-      providerReference = `MANUAL-${Date.now()}`;
-    } else {
-      // TODO: real Beam API integration. Until then we mint a deterministic
-      // reference so downstream reconciliation has something to grep on.
-      providerReference =
-        `BEAM-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      console.warn("submit-super-batch: BEAM_API_KEY not configured — manual_pending");
     }
+    // TODO: when the Beam API is implemented, call it here and set
+    // submittedToProvider = true + providerReference from the response.
+    providerReference = `MANUAL-${Date.now()}`;
   } else {
     providerReference = `MANUAL-${Date.now()}`;
   }
+  const batchStatus = submittedToProvider ? "submitted" : "manual_pending";
 
   const totalAmount = records.reduce((s, r) => s + r.superAmount, 0);
 
@@ -214,8 +217,8 @@ serveWithSentry("submit-super-batch", async (req) => {
       provider_reference_id: providerReference,
       total_amount: totalAmount,
       employee_count: records.length,
-      status: "submitted",
-      submitted_at: new Date().toISOString(),
+      status: batchStatus,
+      submitted_at: submittedToProvider ? new Date().toISOString() : null,
       idempotency_key: idempotencyKey,
       created_by: user.id,
     })

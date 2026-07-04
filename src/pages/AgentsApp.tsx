@@ -106,7 +106,8 @@ export default function AgentsApp() {
     let assistantSoFar = "";
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+      const token = session?.access_token;
+      if (!token) throw new Error("Your session has expired — please sign in again to use agents.");
       const resp = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/agent-engine`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },

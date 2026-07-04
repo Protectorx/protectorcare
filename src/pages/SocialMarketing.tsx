@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { StubBanner } from "@/components/StubBanner";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -90,6 +91,7 @@ export default function SocialMarketing() {
 
   return (
     <div className="space-y-6">
+      <StubBanner title="Content planner only" message="This plans and schedules posts locally — it does not publish to Facebook, Instagram, or LinkedIn. Connect a social account is not yet available." />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">

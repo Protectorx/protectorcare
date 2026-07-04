@@ -228,10 +228,17 @@ function CcsClaimsPanel({ centreId }: { centreId: string | null }) {
       return data;
     },
     onSuccess: (data: any) => {
+      // A 200 with an integration_status_key means CCSS live submission isn't
+      // active yet — don't claim success.
+      if (data?.integration_status_key) {
+        toast.warning(data.message ?? "CCSS live submission isn't active yet — see Settings → Integrations.");
+        return;
+      }
       toast.success(`Submitted ${data?.submitted_count ?? 0}/${data?.claim_count ?? 0} claim(s)`);
       qc.invalidateQueries({ queryKey: ["cc_claims"] });
     },
-    onError: (e: any) => toast.error(e?.message ?? "Submission failed"),
+    onError: (e: any) =>
+      toast.error(e?.message ?? "Submission failed — CCSS integration may not be active. See Settings → Integrations."),
   });
 
   const totals = useMemo(() => {

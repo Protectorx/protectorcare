@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { StubBanner } from "@/components/StubBanner";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -39,6 +40,7 @@ export default function EmailMarketing() {
 
   return (
     <div className="space-y-6">
+      <StubBanner title="Not sending yet" message="Email campaign sending isn't wired up — campaigns are saved as drafts only. No emails are delivered." />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold">Email Marketing</h1>

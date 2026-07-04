@@ -10,13 +10,14 @@
 // guardian_id | enrolment_id) resolved from the authenticated portal user.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-Deno.serve(async (req) => {
+serveWithSentry("family-portal-data", async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
