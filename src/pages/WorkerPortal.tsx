@@ -26,6 +26,7 @@ import { processSyncQueue } from "@/lib/offline/sync-engine";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
 import MessagingCenter from "@/components/MessagingCenter";
+import MessagingLauncher from "@/components/MessagingLauncher";
 import { checkGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
 import { hasBlockingExpiredDocuments } from "@/lib/document-compliance";
 import WorkerSupportTickets from "@/components/WorkerSupportTickets";
@@ -1356,6 +1357,7 @@ export default function WorkerPortal() {
           }}
         />
       )}
+      <MessagingLauncher />
     </div>
   );
 }

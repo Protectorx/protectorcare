@@ -16,6 +16,7 @@ import { Shield, LogOut, CalendarDays, Send, Eye, AlertTriangle, FileText } from
 import { toast } from "sonner";
 import { format, parseISO } from "date-fns";
 import { Link } from "react-router-dom";
+import MessagingLauncher from "@/components/MessagingLauncher";
 
 export default function ClientPortal() {
   const { user, signOut } = useAuth();
@@ -239,6 +240,7 @@ export default function ClientPortal() {
           </>
         )}
       </div>
+      <MessagingLauncher />
     </div>
   );
 }

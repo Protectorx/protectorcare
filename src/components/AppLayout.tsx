@@ -3,6 +3,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { AlertTriangle, Eye } from "lucide-react";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { CommandPalette } from "@/components/CommandPalette";
+import MessagingLauncher from "@/components/MessagingLauncher";
 import { PresenceIndicator } from "@/components/PresenceIndicator";
 import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -76,6 +77,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           </div>
         </div>
         <CommandPalette />
+        <MessagingLauncher />
       </SidebarProvider>
     </ActiveSegmentProvider>
   );

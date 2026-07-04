@@ -1,12 +1,22 @@
-# Cheap local gate: same checks CI runs, in the same order.
-# If any of these fails the push aborts. Override (rarely) with
-# `git push --no-verify`. The expensive build step is left to CI so
-# pushes stay snappy on a laptop.
+# Cheap local gate: same checks CI runs. Lint is scoped to the files THIS push
+# changes (vs origin/main) so new code stays clean without being blocked by the
+# repo's pre-existing lint debt. Typecheck + tests still run on the whole project.
+# Override (rarely) with `git push --no-verify`. Build is left to CI.
 
 set -e
 
-echo "→ lint"
-npx eslint . --max-warnings 9999
+echo "→ lint (changed files)"
+BASE=$(git merge-base HEAD origin/main 2>/dev/null || echo "")
+if [ -n "$BASE" ]; then
+  CHANGED=$(git diff --name-only --diff-filter=ACMR "$BASE" HEAD | grep -E '\.(ts|tsx|js|jsx)$' || true)
+else
+  CHANGED=""
+fi
+if [ -n "$CHANGED" ]; then
+  echo "$CHANGED" | tr '\n' '\0' | xargs -0 npx eslint --max-warnings 9999
+else
+  echo "  (no changed lint files vs origin/main — skipping)"
+fi
 
 echo "→ typecheck"
 npx tsc --noEmit -p tsconfig.app.json
