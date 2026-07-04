@@ -1,6 +1,22 @@
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
 
+// Map a notification entity type to a REAL route. There are no item-detail
+// routes, so `/${entityType}/${entityId}` (e.g. /shift/uuid) 404s — link to the
+// relevant list page instead. Unknown types get no link rather than a dead one.
+const ENTITY_ROUTE: Record<string, string> = {
+  shift: "/planning", roster: "/planning",
+  client: "/client-management", participant: "/client-management",
+  care_plan: "/client-management", claim: "/client-management", ndis_claim: "/client-management",
+  invoice: "/finance", payment: "/finance", finance: "/finance",
+  payroll: "/payroll", super_batch: "/payroll",
+  incident: "/manager-dashboard",
+  compliance: "/compliance-docs", document: "/documents",
+  timesheet: "/timesheets", leave: "/time-off", expense: "/expenses",
+  appointment: "/appointments", enrolment: "/childcare", booking: "/childcare",
+  employee: "/hr",
+};
+
 export type NotificationEvent =
   | "shift_completed"
   | "incident_logged"
@@ -57,11 +73,9 @@ export async function dispatchNotification(
           title: context.title,
           message: context.message,
           type: event,
-          // notifications has no entity_type/entity_id columns; a deep link goes
-          // in `link`. Build one from the entity context when available.
-          link: context.entityType && context.entityId
-            ? `/${context.entityType}/${context.entityId}`
-            : null,
+          // Deep link → a real list route for the entity type (item-detail routes
+          // don't exist). Unknown types get no link instead of a 404.
+          link: context.entityType ? (ENTITY_ROUTE[context.entityType] ?? null) : null,
         }).then(() => {})
       );
     }

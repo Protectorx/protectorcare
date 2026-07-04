@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Receipt, FileText, Settings as SettingsIcon, Send, RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react";
+import { Receipt, FileText, Settings as SettingsIcon, Send, RefreshCw, ShieldCheck, AlertTriangle, KeyRound, Loader2, Copy } from "lucide-react";
 import { toast } from "sonner";
 
 import { supabase } from "@/integrations/supabase/client";
@@ -552,6 +552,27 @@ function CcssSetupPanel() {
   });
 
   const [form, setForm] = useState({ environment: "test", software_id: "", client_id: "" });
+  const [genResult, setGenResult] = useState<{ jwk: unknown; fingerprint: string } | null>(null);
+
+  // Generate + store the RSA signing key server-side (ccss-set-key edge function).
+  // The private key never reaches the browser; we get back the public JWK to
+  // register with CCS.
+  const genKeyM = useMutation({
+    mutationFn: async (credentialId: string) => {
+      const { data, error } = await supabase.functions.invoke("ccss-set-key", {
+        body: { credential_id: credentialId },
+      });
+      if (error) throw new Error(error.message);
+      if ((data as any)?.error) throw new Error((data as any).error);
+      return data as { public_key_jwk: unknown; fingerprint: string };
+    },
+    onSuccess: (data) => {
+      setGenResult({ jwk: data.public_key_jwk, fingerprint: data.fingerprint });
+      toast.success("Signing key generated — register the public key with CCS to finish setup.");
+      qc.invalidateQueries({ queryKey: ["ccss_creds"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Key generation failed"),
+  });
 
   const createM = useMutation({
     mutationFn: async () => {
@@ -594,13 +615,14 @@ function CcssSetupPanel() {
                   <TableHead>Client ID</TableHead>
                   <TableHead>Key fingerprint</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Signing key</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {credQ.isLoading ? (
-                  <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">Loading…</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground">Loading…</TableCell></TableRow>
                 ) : (credQ.data?.length ?? 0) === 0 ? (
-                  <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">No credentials yet. Add one on the right.</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground">No credentials yet. Add one on the right.</TableCell></TableRow>
                 ) : credQ.data!.map(c => (
                   <TableRow key={c.id}>
                     <TableCell><Badge variant="outline">{c.environment}</Badge></TableCell>
@@ -613,18 +635,53 @@ function CcssSetupPanel() {
                        : c.status === "expired" ? <Badge variant="destructive">Expired</Badge>
                        : <Badge variant="outline">{c.status}</Badge>}
                     </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        size="sm"
+                        variant={c.status === "active" ? "outline" : "default"}
+                        disabled={genKeyM.isPending}
+                        onClick={() => genKeyM.mutate(c.id)}
+                      >
+                        {genKeyM.isPending && genKeyM.variables === c.id
+                          ? <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                          : <KeyRound className="h-3 w-3 mr-1" />}
+                        {c.status === "active" ? "Rotate key" : "Generate key"}
+                      </Button>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           </div>
 
+          {genResult && (
+            <Alert className="mt-4 border-primary/30">
+              <KeyRound className="h-4 w-4" />
+              <AlertTitle>Register this public key with CCS</AlertTitle>
+              <AlertDescription className="space-y-2">
+                <p className="text-xs">Fingerprint: <span className="font-mono">{genResult.fingerprint}</span></p>
+                <pre className="max-h-48 overflow-auto rounded bg-muted p-2 text-[11px] font-mono">{JSON.stringify(genResult.jwk, null, 2)}</pre>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => { navigator.clipboard.writeText(JSON.stringify(genResult.jwk)); toast.success("Public key JWK copied"); }}
+                >
+                  <Copy className="h-3 w-3 mr-1" /> Copy JWK
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  The private key is stored encrypted in Vault and never leaves the server. Complete setup by
+                  registering this public key in the CCS provider portal.
+                </p>
+              </AlertDescription>
+            </Alert>
+          )}
+
           <Alert className="mt-4">
             <AlertTriangle className="h-4 w-4" />
-            <AlertTitle>Key registration is a separate step</AlertTitle>
+            <AlertTitle>Key setup</AlertTitle>
             <AlertDescription>
-              After creating the credential, generate an RSA key pair and register the public JWK with CCS,
-              then upload the private PEM via the secure endpoint. {/* TODO(CCSS): build a key-upload UI that calls ccss_set_private_key. */}
+              Create a credential, then click <span className="font-medium">Generate key</span> to create and store
+              the RSA signing key. Register the public key it returns with CCS to activate live submission.
             </AlertDescription>
           </Alert>
         </CardContent>

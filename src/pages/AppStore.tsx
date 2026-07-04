@@ -32,15 +32,18 @@ export default function AppStore() {
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
 
   const { data: enabledModules = [] } = useQuery({
-    queryKey: ["tenant_modules"],
+    queryKey: ["tenant_modules", tenant?.id],
     queryFn: async () => {
+      if (!tenant?.id) return [];
       const { data, error } = await supabase
         .from("tenant_modules")
         .select("module_id, is_enabled")
+        .eq("tenant_id", tenant.id) // defense-in-depth; RLS also scopes this
         .eq("is_enabled", true);
-      return data.map((m) => m.module_id);
+      if (error) throw error;
+      return (data ?? []).map((m) => m.module_id);
     },
-    enabled: !!tenant,
+    enabled: !!tenant?.id,
   });
 
   const installMutation = useMutation({
