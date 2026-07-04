@@ -153,7 +153,7 @@ export default function InstallPage() {
               </div>
               <div className="flex items-center gap-4">
                 <div className="bg-white p-2 rounded-md shrink-0">
-                  <QRCodeSVG value={installUrl} size={96} />
+                  <QRCodeSVG value={installUrl} size={112} level="M" fgColor="#000000" bgColor="#ffffff" marginSize={2} />
                 </div>
                 <div className="min-w-0 space-y-2">
                   <p className="text-xs text-muted-foreground">Scan to open the install page on your device, or share the link:</p>

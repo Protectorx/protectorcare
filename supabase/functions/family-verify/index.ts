@@ -61,6 +61,39 @@ function clientIp(req: Request): string {
   );
 }
 
+// Email the freshly-issued access code (as a magic link) to the verified family
+// member. Best-effort — a delivery hiccup never fails verification (the token is
+// also shown on-screen). Enqueues via the transactional email queue.
+async function emailAccessCode(
+  supabase: any,
+  args: { tenantId: string; email: string; name: string; token: string; clientName: string },
+): Promise<void> {
+  const { tenantId, email, name, token, clientName } = args;
+  if (!email || !token) return;
+  const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const { data: tenant } = await supabase.from("tenants").select("name").eq("id", tenantId).maybeSingle();
+  const tenantName = tenant?.name || "ProtectorCare";
+  const originBase = Deno.env.get("PUBLIC_APP_URL") || Deno.env.get("APP_URL") || Deno.env.get("PUBLIC_SITE_ORIGIN") || "";
+  const link = `${originBase}/family-portal?token=${encodeURIComponent(token)}`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto"><h2 style="color:#2563eb">${esc(tenantName)} — Family Portal access</h2><p>Hi ${esc(name)},</p><p>Your access to ${esc(clientName)}'s care information is ready.</p><p><a href="${esc(link)}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Open the Family Portal</a></p><p style="font-size:12px;color:#6b7280">Or paste this access code: <code>${esc(token)}</code></p><p style="font-size:12px;color:#9ca3af">Access is read-only and can be revoked at any time.</p></div>`;
+  await supabase.rpc("enqueue_email", {
+    queue_name: "transactional_emails",
+    payload: {
+      message_id: crypto.randomUUID(),
+      to: email,
+      from: `${tenantName} <noreply@notify.prtcas.com.au>`,
+      sender_domain: "notify.prtcas.com.au",
+      subject: `Your ${tenantName} Family Portal access`,
+      html,
+      text: `Open the Family Portal: ${link}\nOr paste this access code: ${token}`,
+      purpose: "transactional",
+      label: "family-portal-access",
+      idempotency_key: `family-verify-${token.slice(0, 12)}`,
+      queued_at: new Date().toISOString(),
+    },
+  });
+}
+
 serveWithSentry("family-verify", async (req: Request) => {
   const origin = req.headers.get("origin");
   const corsHeaders = buildCors(origin);
@@ -208,6 +241,7 @@ serveWithSentry("family-verify", async (req: Request) => {
             updated_at: new Date().toISOString(),
           })
           .eq("id", existing!.id);
+        await emailAccessCode(supabase, { tenantId: matchedEnrol.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: `${matchedEnrol.child_first_name} ${matchedEnrol.child_last_name ?? ""}`.trim() }).catch(() => {});
         return new Response(
           JSON.stringify({
             success: true,
@@ -260,6 +294,7 @@ serveWithSentry("family-verify", async (req: Request) => {
         }
       }
 
+      await emailAccessCode(supabase, { tenantId: matchedEnrol.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: `${matchedEnrol.child_first_name} ${matchedEnrol.child_last_name ?? ""}`.trim() }).catch(() => {});
       return new Response(
         JSON.stringify({
           success: true,
@@ -359,6 +394,7 @@ serveWithSentry("family-verify", async (req: Request) => {
           updated_at: new Date().toISOString(),
         })
         .eq("id", existing!.id);
+      await emailAccessCode(supabase, { tenantId: matched.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: matched.name }).catch(() => {});
       return new Response(
         JSON.stringify({
           success: true,
@@ -400,6 +436,7 @@ serveWithSentry("family-verify", async (req: Request) => {
       });
     }
 
+    await emailAccessCode(supabase, { tenantId: matched.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: matched.name }).catch(() => {});
     return new Response(
       JSON.stringify({
         success: true,
