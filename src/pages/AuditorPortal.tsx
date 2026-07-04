@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import {
   Shield, AlertTriangle, CheckCircle2, XCircle, FileText, Clock, Eye,
-  BarChart3, ClipboardCheck, Loader2, Search, Filter, Download, Users,
+  BarChart3, ClipboardCheck, Loader2, Search, Filter, Download, Users, LogOut,
 } from "lucide-react";
 import { AuditorEmployeesTab } from "@/components/auditor/AuditorEmployeesTab";
 
@@ -216,9 +216,12 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
       <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
         <Shield className="h-16 w-16 text-muted-foreground mb-4" />
         <h2 className="text-xl font-bold mb-2">No Active Audit Assignment</h2>
-        <p className="text-muted-foreground max-w-md">
+        <p className="text-muted-foreground max-w-md mb-4">
           You do not have an active audit assignment. Contact a platform administrator to be assigned.
         </p>
+        <Button variant="outline" onClick={() => signOut()}>
+          <LogOut className="h-4 w-4 mr-1" />Sign out
+        </Button>
       </div>
     );
   }
@@ -269,6 +272,9 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
               {assignment.expires_at && ` • Expires ${new Date(assignment.expires_at).toLocaleDateString()}`}
             </p>
           </div>
+          <Button variant="outline" size="sm" onClick={() => signOut()}>
+            <LogOut className="h-4 w-4 mr-1" />Sign out
+          </Button>
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>

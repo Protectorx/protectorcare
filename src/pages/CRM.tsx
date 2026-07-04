@@ -255,7 +255,6 @@ export default function CRM() {
           <p className="text-muted-foreground text-sm mt-1">Manage your sales pipeline and relationships</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm"><Filter className="h-4 w-4 mr-1" /> Filter</Button>
           <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" /> New Deal</Button>
         </div>
       </div>

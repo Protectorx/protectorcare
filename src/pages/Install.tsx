@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Download, Check, Smartphone, Monitor, Wifi } from "lucide-react";
+import { Download, Check, Smartphone, Monitor, Wifi, ArrowLeft } from "lucide-react";
+import { Link } from "react-router-dom";
 
 export default function InstallPage() {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
@@ -66,6 +67,10 @@ export default function InstallPage() {
               <p><strong>Android:</strong> Tap Menu → Install app</p>
             </div>
           )}
+          {/* This page renders outside the sidebar — always give a way back. */}
+          <Button variant="ghost" className="w-full" asChild>
+            <Link to="/dashboard"><ArrowLeft className="h-4 w-4 mr-2" /> Back to dashboard</Link>
+          </Button>
         </CardContent>
       </Card>
     </div>

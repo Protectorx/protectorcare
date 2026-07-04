@@ -731,7 +731,7 @@ function WorkerReferralsTab({ tenantId, userId }: { tenantId?: string | null; us
 
 /* ─── Main Portal ─── */
 export default function WorkerPortal() {
-  const { tenantId, user, profile, roles } = useAuth();
+  const { tenantId, user, profile, roles, signOut } = useAuth();
   const qc = useQueryClient();
   const [tab, setTab] = useState("today");
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
@@ -951,6 +951,9 @@ export default function WorkerPortal() {
         <p className="text-muted-foreground text-center max-w-md">
           Your employee record is currently inactive. Please contact your administrator to restore access.
         </p>
+        <Button variant="outline" onClick={() => signOut()}>
+          <LogOut className="h-4 w-4 mr-1" />Sign out
+        </Button>
       </div>
     );
   }
@@ -988,6 +991,11 @@ export default function WorkerPortal() {
               <LogIn className="h-4 w-4 mr-2" />Check In to {(todayShifts[0] as any).clients?.name}
             </Button>
           ) : null}
+          {/* Sign out — visible to every role so a support worker is never trapped
+              (this portal renders outside the sidebar layout). */}
+          <Button variant="outline" size="sm" onClick={() => signOut()}>
+            <LogOut className="h-4 w-4 mr-1" />Sign out
+          </Button>
         </div>
       </div>
 

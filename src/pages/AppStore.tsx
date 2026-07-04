@@ -317,20 +317,28 @@ export default function AppStore() {
           <TabsTrigger value="coming_soon">Coming Soon ({comingSoonCount})</TabsTrigger>
         </TabsList>
 
-        {["all", "installed", "available", "coming_soon"].map((tab) => (
-          <TabsContent key={tab} value={tab} className="mt-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {filtered
-                .filter((m) => {
-                  if (tab === "all") return true;
-                  if (tab === "installed") return isInstalled(m.id) || m.isCore;
-                  if (tab === "available") return m.status !== "coming_soon" && !isInstalled(m.id) && !m.isCore;
-                  return m.status === "coming_soon";
-                })
-                .map(renderModuleCard)}
-            </div>
-          </TabsContent>
-        ))}
+        {["all", "installed", "available", "coming_soon"].map((tab) => {
+          const tabModules = filtered.filter((m) => {
+            if (tab === "all") return true;
+            if (tab === "installed") return isInstalled(m.id) || m.isCore;
+            if (tab === "available") return m.status !== "coming_soon" && !isInstalled(m.id) && !m.isCore;
+            return m.status === "coming_soon";
+          });
+          return (
+            <TabsContent key={tab} value={tab} className="mt-4">
+              {tabModules.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground">
+                  <Package className="h-10 w-10 mb-3 opacity-40" />
+                  <p>{search ? `No modules match "${search}".` : "No modules in this category."}</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  {tabModules.map(renderModuleCard)}
+                </div>
+              )}
+            </TabsContent>
+          );
+        })}
 
         {/* Bundles Tab */}
         <TabsContent value="bundles" className="mt-4">

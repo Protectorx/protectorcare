@@ -149,7 +149,8 @@ export default function Finance() {
     queryKey: ["payments"],
     queryFn: async () => {
       const { data, error } = await supabase.from("payments").select("*, invoices(invoice_number)").order("paid_at", { ascending: false }).limit(50);
-      return data;
+      if (error) throw error;
+      return data ?? [];
     },
     enabled: !!tenant && !demo,
     staleTime: 30_000,

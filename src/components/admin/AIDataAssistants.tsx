@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 const IMPORTABLE_ENTITIES = ["clients", "employees", "products", "contacts", "invoices"];
@@ -175,6 +176,7 @@ function ExportAssistant() {
 }
 
 function MigrationAssistant() {
+  const navigate = useNavigate();
   return (
     <Card>
       <CardHeader>
@@ -209,7 +211,7 @@ function MigrationAssistant() {
           </div>
         </div>
 
-        <Button variant="outline">
+        <Button variant="outline" onClick={() => navigate("/data-migration")}>
           <Upload className="h-4 w-4 mr-2" />
           Start Migration
         </Button>

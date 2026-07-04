@@ -440,6 +440,9 @@ export default function FamilyPortalTab() {
             <Card><CardContent className="py-8 text-center text-muted-foreground">Select a client to provide feedback</CardContent></Card>
           ) : (
             <div className="space-y-4">
+              {shiftsNeedingFeedback.length === 0 && feedbackRecords.length === 0 && !feedbackForm && (
+                <Card><CardContent className="py-8 text-center text-muted-foreground">No feedback needed right now — completed shifts awaiting feedback and past feedback will appear here.</CardContent></Card>
+              )}
               {/* Shifts needing feedback */}
               {shiftsNeedingFeedback.length > 0 && (
                 <Card>

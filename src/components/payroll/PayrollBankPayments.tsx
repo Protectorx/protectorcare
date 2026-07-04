@@ -46,6 +46,7 @@ export default function PayrollBankPayments() {
   const [selectedBank, setSelectedBank] = useState<typeof AUSTRALIAN_BANKS[0] | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginForm, setLoginForm] = useState({ username: "", label: "" });
+  const [otherUrl, setOtherUrl] = useState(""); // custom URL when bank === "other"
   const [bankPortalOpen, setBankPortalOpen] = useState(false);
   const [activeSession, setActiveSession] = useState<any>(null);
 
@@ -532,11 +533,12 @@ export default function PayrollBankPayments() {
                 className="flex-1"
                 onClick={() => {
                   saveSesstion.mutate();
-                  if (selectedBank?.url) {
-                    window.open(selectedBank.url, "_blank", "noopener,noreferrer");
+                  const url = selectedBank?.code === "other" ? otherUrl.trim() : selectedBank?.url;
+                  if (url) {
+                    window.open(url, "_blank", "noopener,noreferrer");
                   }
                 }}
-                disabled={!loginForm.username || saveSesstion.isPending}
+                disabled={!loginForm.username || (selectedBank?.code === "other" && !otherUrl.trim()) || saveSesstion.isPending}
               >
                 {saveSesstion.isPending ? (
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -550,7 +552,7 @@ export default function PayrollBankPayments() {
             {selectedBank?.code === "other" && (
               <div className="space-y-2">
                 <Label>Bank Portal URL</Label>
-                <Input placeholder="https://your-bank.com.au/login" />
+                <Input placeholder="https://your-bank.com.au/login" value={otherUrl} onChange={(e) => setOtherUrl(e.target.value)} />
                 <p className="text-xs text-muted-foreground">Enter the URL for your bank's business banking login</p>
               </div>
             )}
