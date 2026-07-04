@@ -40,6 +40,7 @@ export default function ManagerDashboard() {
         .order("shift_date", { ascending: false })
         .limit(50);
       if (workerFilter) q = q.ilike("employees.full_name", `%${workerFilter}%`);
+      if (clientFilter) q = q.ilike("clients.name", `%${clientFilter}%`);
       if (dateFilter) q = q.eq("shift_date", dateFilter);
       const { data } = await q;
       return data || [];

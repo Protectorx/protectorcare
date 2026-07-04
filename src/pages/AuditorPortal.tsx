@@ -349,6 +349,30 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
                 </CardContent>
               </Card>
             )}
+
+            {/* Escalations — was fetched but never shown; central to an auditor's job. */}
+            {escalations && escalations.length > 0 && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-destructive" /> System Escalations ({escalations.length})</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                    {escalations.map((e: any) => (
+                      <div key={e.id} className="text-xs p-2 border rounded-md bg-muted/50">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium">{e.escalation_type || e.type || "Escalation"}</span>
+                          <span className="text-muted-foreground">{new Date(e.created_at).toLocaleDateString()}</span>
+                        </div>
+                        {(e.reason || e.description || e.message) && (
+                          <p className="text-muted-foreground mt-0.5">{String(e.reason || e.description || e.message).slice(0, 140)}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
           </TabsContent>
 
           {/* SHIFTS TAB */}
@@ -420,7 +444,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
                 <CardTitle className="text-sm">Completed Audits</CardTitle>
                 {existingAudits && existingAudits.length > 0 && (
                   <Button size="sm" variant="outline" onClick={() => exportAuditPdf(existingAudits, assignment)}>
-                    <Download className="h-3 w-3 mr-1" /> Export PDF
+                    <Download className="h-3 w-3 mr-1" /> Export (.txt)
                   </Button>
                 )}
               </CardHeader>

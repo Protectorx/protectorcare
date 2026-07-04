@@ -20,11 +20,12 @@ import { toast } from "sonner";
 import { isDemo, DEMO_WORKFLOWS } from "@/lib/demo-data";
 import { WorkflowVisualEditor } from "@/components/WorkflowVisualEditor";
 
+// Only triggers that are actually emitted to the workflow engine. deal_stage_changed
+// and invoice_overdue were never emitted (see WorkflowVisualEditor TRIGGERS) — a
+// workflow saved on them shows "Active" but silently never fires, so they're removed.
 const triggers = [
   { value: "deal_created", label: "Deal Created", description: "When a new deal is added to CRM" },
-  { value: "deal_stage_changed", label: "Deal Stage Changed", description: "When a deal moves to a different stage" },
   { value: "invoice_created", label: "Invoice Created", description: "When a new invoice is generated" },
-  { value: "invoice_overdue", label: "Invoice Overdue", description: "When an invoice passes its due date" },
   { value: "task_completed", label: "Task Completed", description: "When a task status changes to done" },
   { value: "task_created", label: "Task Created", description: "When a new task is added" },
   { value: "order_created", label: "Order Created", description: "When a new sales order is placed" },

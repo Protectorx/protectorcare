@@ -305,7 +305,7 @@ export default function SalesAgent() {
                     ))}
                     {leads.length === 0 && (
                       <p className="text-sm text-muted-foreground text-center py-8">
-                        No leads yet. Create contacts in CRM to see them here.
+                        No leads yet. Leads arrive automatically from inbound automations (live chat, email/SMS/social campaigns, surveys).
                       </p>
                     )}
                   </div>

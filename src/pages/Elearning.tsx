@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { insertMutation } from "@/lib/migrate-mutation";
+import { StubBanner } from "@/components/StubBanner";
 import {
   GraduationCap, Plus, Users, BookOpen, CheckCircle2,
   Clock, Award, Send, ChevronRight, Loader2, Shield,
@@ -71,7 +72,7 @@ export default function Elearning() {
     queryKey: ["course_enrollments", tenantId],
     queryFn: async () => {
       const { data } = await dbUntyped.from("enrollments")
-        .select("*, profiles(full_name)").order("enrolled_at", { ascending: false }).limit(100);
+        .select("*, profiles(full_name), courses(title)").order("enrolled_at", { ascending: false }).limit(100);
       return data ?? [];
     },
     enabled: !!tenantId,
@@ -141,6 +142,7 @@ export default function Elearning() {
 
   return (
     <div className="space-y-6">
+      <StubBanner title="Partially wired" message="Courses can be created and workers assigned, but there's no course player or completion path yet — progress and completions won't advance beyond 'assigned'." />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
@@ -295,7 +297,7 @@ export default function Elearning() {
                 ) : enrollments.map((e: any) => (
                   <TableRow key={e.id}>
                     <TableCell className="font-medium">{(e.profiles as any)?.full_name ?? "—"}</TableCell>
-                    <TableCell className="text-sm">{e.course_id}</TableCell>
+                    <TableCell className="text-sm">{e.courses?.title ?? e.course_id}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
                         <Progress value={e.progress ?? 0} className="h-1.5 w-20" />

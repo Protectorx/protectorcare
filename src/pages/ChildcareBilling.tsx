@@ -33,7 +33,7 @@ type ClaimRow = {
 type DailyReport = {
   id: string; enrolment_id: string; report_date: string;
   meals: unknown; sleep: unknown; activities: unknown;
-  mood: string | null; notes: string | null; signed_off_at: string | null;
+  mood: string | null; educator_notes: string | null; signed_off_at: string | null;
 };
 
 type Enrolment = {
@@ -382,6 +382,7 @@ function Stat({ label, value, tone = "default" }: { label: string; value: string
 
 function DailyReportsPanel({ centreId }: { centreId: string | null }) {
   const qc = useQueryClient();
+  const { tenantId } = useAuth();
   const [date, setDate] = useState(TODAY());
   const [enrolmentId, setEnrolmentId] = useState<string | null>(null);
   const [mood, setMood] = useState("");
@@ -421,7 +422,9 @@ function DailyReportsPanel({ centreId }: { centreId: string | null }) {
   const saveM = useMutation({
     mutationFn: async () => {
       if (!enrolmentId) throw new Error("Pick a child");
+      if (!tenantId) throw new Error("No tenant");
       const { error } = await dbUntyped.from("childcare_daily_reports").insert({
+        tenant_id: tenantId,
         enrolment_id: enrolmentId,
         report_date: date,
         mood: mood || null,
@@ -517,7 +520,7 @@ function DailyReportsPanel({ centreId }: { centreId: string | null }) {
                   <TableRow key={r.id}>
                     <TableCell>{enrolmentName(r.enrolment_id)}</TableCell>
                     <TableCell>{r.mood ? <Badge variant="secondary">{r.mood}</Badge> : "—"}</TableCell>
-                    <TableCell className="max-w-md truncate">{r.notes ?? "—"}</TableCell>
+                    <TableCell className="max-w-md truncate">{r.educator_notes ?? "—"}</TableCell>
                     <TableCell>{r.signed_off_at ? <Badge>Signed</Badge> : <Badge variant="outline">Draft</Badge>}</TableCell>
                   </TableRow>
                 ))}

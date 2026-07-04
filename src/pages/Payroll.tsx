@@ -173,6 +173,7 @@ export default function Payroll() {
       }, { tenantId, userId: user.id });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["payslips"] }); setManualOpen(false); toast.success("Payslip created"); },
+    onError: (e: any) => toast.error(e?.message || "Failed to create payslip"),
   });
 
   // Stats
