@@ -46,7 +46,10 @@ export default function AppStore() {
   const installMutation = useMutation({
     mutationFn: async (moduleIds: string[]) => {
       if (!tenant) throw new Error("No tenant");
-      const rows = moduleIds.map((id) => ({
+      // Dedupe: resolveDependencies() includes the module itself, so a module +
+      // its own id can appear twice — a duplicate (tenant_id, module_id) makes
+      // the upsert fail with "ON CONFLICT DO UPDATE cannot affect row a second time".
+      const rows = [...new Set(moduleIds)].map((id) => ({
         tenant_id: tenant.id,
         module_id: id,
         is_enabled: true,
