@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import FamilyVerificationForm from "@/components/client-management/FamilyVerificationForm";
 import ChildcarePortalSection from "@/components/family-portal/ChildcarePortalSection";
+import FamilyChatWidget from "@/components/family-portal/FamilyChatWidget";
 import { format, parseISO } from "date-fns";
 
 const TOKEN_KEY = "protectorcare_family_token";
@@ -745,6 +746,7 @@ export default function FamilyPortal() {
           </>
         )}
       </div>
+      <FamilyChatWidget loggedIn={loggedIn} accessToken={accessToken} />
     </div>
   );
 }
