@@ -36,7 +36,7 @@ export default function ComplianceChecklistManager() {
         .select("*")
         .eq("is_active", true)
         .order("created_at", { ascending: false });
-      return data;
+      if (error) throw error; return data ?? [];
     },
     enabled: !!tenantId,
   });
@@ -49,7 +49,7 @@ export default function ComplianceChecklistManager() {
         .select("*")
         .eq("checklist_id", selectedChecklist!)
         .order("sort_order");
-      return data;
+      if (error) throw error; return data ?? [];
     },
     enabled: !!selectedChecklist,
   });

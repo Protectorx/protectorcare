@@ -21,7 +21,7 @@ export default function Planning() {
 
   const { data: slots = [] } = useQuery({
     queryKey: ["planning_slots", tenantId],
-    queryFn: async () => { const { data, error } = await supabase.from("planning_slots").select("*").order("start_datetime"); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("planning_slots").select("*").order("start_datetime"); if (error) throw error; return data ?? []; },
     enabled: !!tenantId,
   });
 

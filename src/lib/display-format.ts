@@ -26,9 +26,11 @@ export function formatComplianceStatus(value: string | null | undefined): string
   return COMPLIANCE_STATUS_LABELS[value] ?? value;
 }
 
+// Display the raw support-item code as-is. A human-readable name lookup belongs
+// in an async data hook against ndis_price_guide at the call site — not in this
+// synchronous formatter.
 export function formatLineItemCode(code: string | null | undefined): string {
   if (!code) return "—";
-  // TODO: lookup against ndis_price_book table
   return code;
 }
 

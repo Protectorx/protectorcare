@@ -27,13 +27,13 @@ export default function Maintenance() {
 
   const { data: equipment = [] } = useQuery({
     queryKey: ["equipment", tenantId],
-    queryFn: async () => { const { data, error } = await supabase.from("equipment").select("*").order("name"); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("equipment").select("*").order("name"); if (error) throw error; return data ?? []; },
     enabled: !!tenantId,
   });
 
   const { data: requests = [] } = useQuery({
     queryKey: ["maintenance_requests", tenantId],
-    queryFn: async () => { const { data, error } = await supabase.from("maintenance_requests").select("*").order("created_at", { ascending: false }); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("maintenance_requests").select("*").order("created_at", { ascending: false }); if (error) throw error; return data ?? []; },
     enabled: !!tenantId,
   });
 

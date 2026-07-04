@@ -44,7 +44,7 @@ export default function ComplianceDashboard() {
         .select("*, employees(full_name), client_shifts(shift_date, clients(name))")
         .order("created_at", { ascending: false })
         .limit(10);
-      return data;
+      if (error) throw error; return data ?? [];
     },
     enabled: !!tenantId,
   });
@@ -63,7 +63,7 @@ export default function ComplianceDashboard() {
         .in("status", ["approved", "scheduled"])
         .order("shift_date", { ascending: false })
         .limit(20);
-      return data;
+      if (error) throw error; return data ?? [];
     },
     enabled: !!tenantId,
   });

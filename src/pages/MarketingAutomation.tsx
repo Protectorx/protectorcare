@@ -24,7 +24,8 @@ export default function MarketingAutomation() {
     queryKey: ["automation_rules", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("automation_rules").select("*").order("created_at", { ascending: false });
-      return data;
+      if (error) throw error;
+      return data ?? [];
     },
     enabled: !!tenantId,
   });

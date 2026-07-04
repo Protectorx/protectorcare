@@ -24,13 +24,13 @@ export default function Appointments() {
 
   const { data: types = [] } = useQuery({
     queryKey: ["appointment_types", tenantId],
-    queryFn: async () => { const { data, error } = await supabase.from("appointment_types").select("*").order("name"); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("appointment_types").select("*").order("name"); if (error) throw error; return data ?? []; },
     enabled: !!tenantId,
   });
 
   const { data: bookings = [] } = useQuery({
     queryKey: ["bookings", tenantId],
-    queryFn: async () => { const { data, error } = await supabase.from("bookings").select("*").order("start_time", { ascending: false }); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("bookings").select("*").order("start_time", { ascending: false }); if (error) throw error; return data ?? []; },
     enabled: !!tenantId,
   });
 

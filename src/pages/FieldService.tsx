@@ -23,7 +23,7 @@ export default function FieldService() {
 
   const { data: tasks = [] } = useQuery({
     queryKey: ["field_tasks", tenantId],
-    queryFn: async () => { const { data, error } = await supabase.from("field_tasks").select("*").order("created_at", { ascending: false }); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("field_tasks").select("*").order("created_at", { ascending: false }); if (error) throw error; return data ?? []; },
     enabled: !!tenantId,
   });
 
