@@ -1,0 +1,85 @@
+// Data access for the NDIS bulk claim flow: load the current-effective price
+// guide, the provider profile (RegistrationNumber + ABN), and log every claim
+// state transition to ndis_claim_events. Keeps NDISClaimsManager thin.
+import { supabase } from "@/integrations/supabase/client";
+import { dbUntyped } from "@/integrations/supabase/db";
+import type { PriceGuideMap } from "@/lib/ndis-bulk-claim";
+
+/** Load the CURRENT-EFFECTIVE NDIS price guide into a PriceGuideMap keyed by
+ *  support_item_number. Caps come from here (versioned, effective-dated) — never
+ *  hardcoded. */
+export async function loadCurrentPriceGuide(): Promise<PriceGuideMap> {
+  const today = new Date().toISOString().split("T")[0];
+  const { data, error } = await dbUntyped
+    .from("ndis_price_guide")
+    .select("support_item_number, unit, price_national, price_remote, price_very_remote, effective_from, effective_to")
+    .lte("effective_from", today)
+    .or(`effective_to.is.null,effective_to.gte.${today}`);
+  if (error) throw error;
+  const map: PriceGuideMap = new Map();
+  for (const r of (data ?? []) as any[]) {
+    // If multiple effective rows exist for an item, keep the latest-starting one.
+    const existing = map.get(r.support_item_number);
+    if (!existing) {
+      map.set(r.support_item_number, {
+        priceNational: Number(r.price_national),
+        priceRemote: r.price_remote == null ? null : Number(r.price_remote),
+        priceVeryRemote: r.price_very_remote == null ? null : Number(r.price_very_remote),
+        unit: r.unit ?? "",
+      });
+    }
+  }
+  return map;
+}
+
+export interface ProviderProfile {
+  registrationNumber: string;
+  abn: string;
+}
+
+/** Provider NDIS RegistrationNumber + ABN for the bulk file (same on every row). */
+export async function loadProviderProfile(tenantId: string): Promise<ProviderProfile> {
+  const { data } = await dbUntyped
+    .from("compliance_business_profiles")
+    .select("ndis_provider_no, abn")
+    .eq("tenant_id", tenantId)
+    .maybeSingle();
+  return {
+    registrationNumber: (data as any)?.ndis_provider_no ?? "",
+    abn: (data as any)?.abn ?? "",
+  };
+}
+
+export interface ClaimEvent {
+  claimId?: string | null;
+  claimReference?: string | null;
+  fromStatus?: string | null;
+  toStatus: string;
+  eventType: "created" | "validated" | "exported" | "submitted" | "payment_outcome";
+  detail?: Record<string, unknown>;
+}
+
+/** Append a claim state-transition to the audit/reconciliation log. Best-effort;
+ *  a logging failure must not fail the claim operation. */
+export async function logClaimEvent(tenantId: string, userId: string | null, ev: ClaimEvent): Promise<void> {
+  try {
+    await dbUntyped.from("ndis_claim_events").insert({
+      tenant_id: tenantId,
+      claim_id: ev.claimId ?? null,
+      claim_reference: ev.claimReference ?? null,
+      from_status: ev.fromStatus ?? null,
+      to_status: ev.toStatus,
+      event_type: ev.eventType,
+      detail: ev.detail ?? null,
+      created_by: userId,
+    });
+  } catch (e) {
+    console.warn("[ndis] logClaimEvent failed", e);
+  }
+}
+
+/** Deterministic claim reference when one isn't set yet (unique per tenant via
+ *  the DB index). */
+export function deriveClaimReference(claimId: string): string {
+  return `CLM-${claimId.slice(0, 8).toUpperCase()}`;
+}

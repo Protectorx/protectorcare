@@ -13,9 +13,24 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/EmptyState";
 import { toast } from "sonner";
-import { Plus, Send, Receipt, FileText, DollarSign, Upload } from "lucide-react";
+import { Plus, Send, Receipt, FileText, DollarSign, Upload, FileDown, CheckCircle2, AlertTriangle } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import {
+  validateBatch, generateBulkCsv, parsePaymentOutcomes, NDIA_BULK_COLUMNS,
+  type NdisClaimRow, type RowValidationResult,
+} from "@/lib/ndis-bulk-claim";
+import {
+  loadCurrentPriceGuide, loadProviderProfile, logClaimEvent, deriveClaimReference,
+} from "@/lib/ndis-claim-repo";
+
+// Format an ISO date (YYYY-MM-DD or timestamp) to NDIA DD/MM/YYYY.
+function toDdMmYyyy(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = String(iso).split("T")[0];
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+}
 
 const statusColors: Record<string, string> = {
   draft: "secondary",
@@ -29,6 +44,11 @@ export default function NDISClaimsManager() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  // Bulk claim (NDIA CSV) flow state.
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkRows, setBulkRows] = useState<Array<NdisClaimRow & { _claimId: string }>>([]);
+  const [bulkResults, setBulkResults] = useState<RowValidationResult[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [form, setForm] = useState({
     client_id: "",
     service_booking_id: "",
@@ -40,7 +60,7 @@ export default function NDISClaimsManager() {
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients-list"],
-    queryFn: async () => { const { data } = await supabase.from("clients").select("id, name").is("deleted_at", null).order("name"); return data || []; },
+    queryFn: async () => { const { data } = await supabase.from("clients").select("id, name, ndis_number").is("deleted_at", null).order("name"); return data || []; },
     enabled: !!tenant,
   });
 
@@ -233,6 +253,149 @@ export default function NDISClaimsManager() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  // ── Bulk claim: build NdisClaimRow[] from draft claims, validate against the
+  //    current price guide, and open the review dialog. ─────────────────────────
+  const openBulk = async () => {
+    if (!tenant) return;
+    setBulkBusy(true);
+    try {
+      const [priceGuide, provider] = await Promise.all([
+        loadCurrentPriceGuide(),
+        loadProviderProfile(tenant.id),
+      ]);
+      const clientById = new Map(clients.map((c: any) => [c.id, c]));
+      const drafts = claims.filter((c: any) => c.status === "draft");
+      const rows: Array<NdisClaimRow & { _claimId: string }> = drafts.map((c: any) => {
+        const client = clientById.get(c.client_id) as any;
+        const fromDate = toDdMmYyyy(c.supports_delivered_from || c.claim_date);
+        const toDate = toDdMmYyyy(c.supports_delivered_to || c.claim_date);
+        return {
+          _claimId: c.id,
+          registrationNumber: c.registration_number || provider.registrationNumber,
+          ndisNumber: c.ndis_number || client?.ndis_number || "",
+          supportsDeliveredFrom: fromDate,
+          supportsDeliveredTo: toDate,
+          supportNumber: c.support_item_number || "",
+          claimReference: c.claim_reference || deriveClaimReference(c.id),
+          quantity: c.quantity == null ? null : Number(c.quantity),
+          hours: c.hours == null ? null : Number(c.hours),
+          unitPrice: Number(c.unit_price),
+          gstCode: c.gst_code || "P2", // most NDIS supports are GST-free
+          claimType: c.claim_type || "",
+          cancellationReason: c.cancellation_reason || undefined,
+          abn: c.abn || provider.abn,
+        };
+      });
+      const { results } = validateBatch(rows, priceGuide);
+      setBulkRows(rows);
+      setBulkResults(results);
+      setBulkOpen(true);
+      // Log a 'validated' event per row (best-effort).
+      rows.forEach((r, i) => logClaimEvent(tenant.id, user?.id ?? null, {
+        claimId: r._claimId, claimReference: r.claimReference,
+        toStatus: results[i].valid ? "validated" : "draft",
+        eventType: "validated",
+        detail: results[i].valid ? undefined : { errors: results[i].errors },
+      }));
+    } catch (e: any) {
+      toast.error(e.message || "Could not load price guide");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  // Export the NDIA bulk CSV for VALID rows only; persist claim_reference + mark
+  // exported; log an 'exported' event per claim.
+  const exportBulkCsv = async () => {
+    if (!tenant) return;
+    const validIdx = bulkResults.filter((r) => r.valid).map((r) => r.index);
+    const validRows = validIdx.map((i) => bulkRows[i]);
+    if (validRows.length === 0) { toast.error("No valid rows to export"); return; }
+    setBulkBusy(true);
+    try {
+      const csv = generateBulkCsv(validRows);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ndis-bulk-payment-${new Date().toISOString().split("T")[0]}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+
+      for (const r of validRows) {
+        await dbUntyped.from("ndis_claims").update({
+          claim_reference: r.claimReference,
+          registration_number: r.registrationNumber,
+          ndis_number: r.ndisNumber,
+          supports_delivered_from: r.supportsDeliveredFrom.split("/").reverse().join("-"),
+          supports_delivered_to: r.supportsDeliveredTo.split("/").reverse().join("-"),
+          gst_code: r.gstCode,
+          claim_type: r.claimType || null,
+          abn: r.abn,
+          payment_status: "pending",
+        }).eq("id", r._claimId).eq("tenant_id", tenant.id);
+        await logClaimEvent(tenant.id, user?.id ?? null, {
+          claimId: r._claimId, claimReference: r.claimReference,
+          fromStatus: "validated", toStatus: "exported", eventType: "exported",
+        });
+      }
+      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      toast.success(`Exported ${validRows.length} claim line(s) to NDIA CSV`);
+      setBulkOpen(false);
+    } catch (e: any) {
+      toast.error(e.message || "Export failed");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  // Import the myplace/PACE payment outcome CSV; reconcile per-row onto
+  // claim_reference; surface rejects for re-claim.
+  const importOutcomes = async (file: File) => {
+    if (!tenant) return;
+    setBulkBusy(true);
+    try {
+      const text = await file.text();
+      const lines = text.replace(/\r/g, "").split("\n").filter((l) => l.trim() !== "");
+      if (lines.length < 2) throw new Error("Outcome file has no data rows");
+      const headers = lines[0].split(",").map((h) => h.trim());
+      const raw = lines.slice(1).map((line) => {
+        const cells = line.split(",");
+        const obj: Record<string, unknown> = {};
+        headers.forEach((h, i) => { obj[h] = (cells[i] ?? "").trim(); });
+        return obj;
+      });
+      const outcomes = parsePaymentOutcomes(raw);
+      let updated = 0, notFound = 0;
+      for (const o of outcomes) {
+        const { data: found } = await dbUntyped.from("ndis_claims")
+          .select("id, status")
+          .eq("tenant_id", tenant.id).eq("claim_reference", o.claimReference).maybeSingle();
+        if (!(found as any)?.id) { notFound++; continue; }
+        await dbUntyped.from("ndis_claims").update({
+          payment_status: o.paymentStatus,
+          payment_amount: o.paymentAmount ?? null,
+          reject_code: o.rejectCode ?? null,
+          reject_reason: o.rejectReason ?? null,
+          reconciled_at: new Date().toISOString(),
+          status: o.paymentStatus === "rejected" ? "rejected" : o.paymentStatus === "paid" ? "paid" : (found as any).status,
+        }).eq("id", (found as any).id);
+        await logClaimEvent(tenant.id, user?.id ?? null, {
+          claimId: (found as any).id, claimReference: o.claimReference,
+          toStatus: o.paymentStatus, eventType: "payment_outcome",
+          detail: { amount: o.paymentAmount, rejectCode: o.rejectCode, rejectReason: o.rejectReason },
+        });
+        updated++;
+      }
+      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      toast.success(`Reconciled ${updated} outcome(s)${notFound ? `; ${notFound} reference(s) not found` : ""}`);
+    } catch (e: any) {
+      toast.error(e.message || "Outcome import failed");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const clientBookings = bookings.filter((b: any) => b.client_id === form.client_id);
 
   const handleItemSelect = (itemNumber: string) => {
@@ -281,8 +444,18 @@ export default function NDISClaimsManager() {
               </Button>
             </>
           )}
+          <Button size="sm" variant="outline" onClick={openBulk} disabled={bulkBusy || draftClaims.length === 0}>
+            <FileDown className="h-4 w-4 mr-1" /> Bulk Claim CSV
+          </Button>
+          <Button size="sm" variant="outline" asChild disabled={bulkBusy}>
+            <label className="cursor-pointer">
+              <Upload className="h-4 w-4 mr-1" /> Import Outcome
+              <input type="file" accept=".csv" className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) importOutcomes(f); e.currentTarget.value = ""; }} />
+            </label>
+          </Button>
           <Button size="sm" onClick={() => submitProdaMut.mutate()} disabled={submitProdaMut.isPending}>
-            <Upload className="h-4 w-4 mr-1" />
+            <Send className="h-4 w-4 mr-1" />
             {submitProdaMut.isPending ? "Submitting…" : "Submit to PRODA"}
           </Button>
         </div>
@@ -335,6 +508,62 @@ export default function NDISClaimsManager() {
           </DialogContent>
         </Dialog>
       </div>
+
+      {/* Bulk claim review — validate before export; per-row errors shown, never dropped silently. */}
+      <Dialog open={bulkOpen} onOpenChange={setBulkOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader><DialogTitle>Bulk Payment Request — review &amp; export</DialogTitle></DialogHeader>
+          {(() => {
+            const validCount = bulkResults.filter((r) => r.valid).length;
+            const invalidCount = bulkResults.length - validCount;
+            return (
+              <>
+                <div className="flex items-center gap-3 text-sm">
+                  <span className="flex items-center gap-1 text-emerald-600"><CheckCircle2 className="h-4 w-4" /> {validCount} valid</span>
+                  {invalidCount > 0 && <span className="flex items-center gap-1 text-destructive"><AlertTriangle className="h-4 w-4" /> {invalidCount} with errors</span>}
+                  <span className="text-muted-foreground ml-auto">Only valid rows are exported.</span>
+                </div>
+                <div className="max-h-[50vh] overflow-auto rounded border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Ref</TableHead><TableHead>NDIS #</TableHead><TableHead>Support</TableHead>
+                        <TableHead className="text-right">Unit $</TableHead><TableHead>Status</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {bulkResults.map((r) => {
+                        const row = bulkRows[r.index];
+                        return (
+                          <TableRow key={r.index} className={r.valid ? "" : "bg-destructive/5"}>
+                            <TableCell className="font-mono text-xs">{row.claimReference}</TableCell>
+                            <TableCell className="font-mono text-xs">{row.ndisNumber || "—"}</TableCell>
+                            <TableCell className="font-mono text-xs">{row.supportNumber || "—"}</TableCell>
+                            <TableCell className="text-right">${Number(row.unitPrice).toFixed(2)}</TableCell>
+                            <TableCell>
+                              {r.valid ? <Badge variant="default">valid</Badge> : (
+                                <div className="text-xs text-destructive">
+                                  {r.errors.map((e, i) => <div key={i}>{e.field}: {e.message}</div>)}
+                                </div>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button variant="outline" onClick={() => setBulkOpen(false)}>Cancel</Button>
+                  <Button onClick={exportBulkCsv} disabled={bulkBusy || validCount === 0}>
+                    <FileDown className="h-4 w-4 mr-1" /> Export {validCount} to NDIA CSV
+                  </Button>
+                </div>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
 
       {claims.length === 0 ? (
         <EmptyState icon={FileText} title="No claims yet" description="Create NDIS claims from completed shifts or manually." />
