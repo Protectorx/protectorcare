@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import SchadsRatesManager from "@/components/client-management/SchadsRatesManager";
 import PayrollBankPayments from "@/components/payroll/PayrollBankPayments";
+import SuperBatchManager from "@/components/finance/SuperBatchManager";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 const statusColors: Record<string, string> = {
@@ -518,6 +519,12 @@ export default function Payroll() {
               </Table>
             </CardContent>
           </Card>
+
+          {/* Lodge super to the clearing house directly from the Super tab
+              (previously only reachable under Finance → Super Batch). */}
+          <div className="mt-6">
+            <SuperBatchManager />
+          </div>
         </TabsContent>
 
         <TabsContent value="bank-payments">

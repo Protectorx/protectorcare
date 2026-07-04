@@ -25,7 +25,8 @@ export default function Approvals() {
     queryKey: ["approval_requests", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("approval_requests").select("*").order("created_at", { ascending: false });
-      return data;
+      if (error) throw error;
+      return data ?? [];
     },
     enabled: !!tenantId,
   });

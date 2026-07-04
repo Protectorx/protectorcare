@@ -262,8 +262,9 @@ export async function generateSchadsPayrollRun(
     .from("payroll_entries")
     .insert(entryRows as any)
     .select("id, employee_id");
-  // 6. Create super records
-  const superDueDate = getNextSuperDueDate();
+  // 6. Create super records. Super accrues weekly, on the same date workers are
+  //    paid (the pay-period end), rather than the quarterly ATO deadline.
+  const superDueDate = periodEnd;
   const superRows = entries.map((e) => {
     const entryId = (insertedEntries || []).find((ie: any) => ie.employee_id === e.employeeId)?.id;
     return {
@@ -376,17 +377,3 @@ function isoWeekKey(ymd: string): string {
   return `${date.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
-/**
- * Get next quarterly super due date per ATO rules.
- * Q1 (Jul-Sep) -> 28 Oct, Q2 (Oct-Dec) -> 28 Jan, Q3 (Jan-Mar) -> 28 Apr, Q4 (Apr-Jun) -> 28 Jul
- */
-function getNextSuperDueDate(): string {
-  const now = new Date();
-  const month = now.getMonth();
-  const year = now.getFullYear();
-
-  if (month <= 2) return `${year}-04-28`;
-  if (month <= 5) return `${year}-07-28`;
-  if (month <= 8) return `${year}-10-28`;
-  return `${year + 1}-01-28`;
-}

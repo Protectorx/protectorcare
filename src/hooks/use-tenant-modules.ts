@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { MODULE_REGISTRY } from "@/lib/modules";
+import { MODULE_REGISTRY, resolveDependencies } from "@/lib/modules";
 import { PLATFORM_MODULES, isPremiumModule, canAccessPremium, type PlanTier } from "@/lib/module-tiers";
 
 function isDevBypass(): boolean {
@@ -24,7 +24,10 @@ export function useTenantModules() {
         .select("module_id")
         .eq("tenant_id", tenant.id)
         .eq("is_enabled", true);
-      return data.map((m) => m.module_id);
+      // Fail safe (don't blank the whole sidebar on a transient blip) but log —
+      // previously the error was swallowed and data.map threw opaquely.
+      if (error) { console.error("[useTenantModules] fetch error", error); return []; }
+      return (data ?? []).map((m) => m.module_id);
     },
     enabled: !!tenant?.id && !devBypass,
     staleTime: 60_000,
@@ -46,7 +49,12 @@ export function useTenantModules() {
     // Premium modules require professional+ plan even if enabled in DB
     if (isPremiumModule(moduleId) && !canAccessPremium(tenantPlan)) return false;
 
-    return enabledModuleIds.includes(moduleId);
+    // A module is only usable when it AND all its transitive dependencies are
+    // enabled (e.g. childcare-billing needs childcare, agents needs ai). Previously
+    // deps were only enforced at App Store install, so a module could be enabled
+    // in isolation and half-work.
+    const required = resolveDependencies(moduleId); // includes moduleId itself
+    return required.every((id) => PLATFORM_MODULES.includes(id) || enabledModuleIds.includes(id));
   };
 
   // Count non-platform modules

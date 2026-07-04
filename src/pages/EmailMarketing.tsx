@@ -24,7 +24,8 @@ export default function EmailMarketing() {
     queryKey: ["email_campaigns", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("email_campaigns").select("*").is("deleted_at", null).order("created_at", { ascending: false });
-      return data;
+      if (error) throw error;
+      return data ?? [];
     },
     enabled: !!tenantId,
   });

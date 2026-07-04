@@ -52,7 +52,8 @@ export default function Timesheets() {
         .from("timesheets")
         .select("*, projects(name), tasks(title), employees(full_name)")
         .order("date", { ascending: false });
-      return data;
+      if (error) throw error;
+      return data ?? [];
     },
     enabled: !!tenant,
   });

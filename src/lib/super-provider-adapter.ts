@@ -136,33 +136,7 @@ export async function createAndSubmitSuperBatch(
     throw new Error("No super records found for this payroll run");
   }
 
-  const totalAmount = superRecords.reduce((s: number, r: any) => s + Number(r.super_amount || 0), 0);
-
-  // 2. Create batch record
-  const { data: batch, error: batchErr } = await supabase
-    .from("super_batches")
-    .insert({
-      tenant_id: tenantId,
-      payroll_run_id: payrollRunId,
-      provider,
-      total_amount: totalAmount,
-      employee_count: superRecords.length,
-      status: "draft",
-      created_by: userId,
-    } as any)
-    .select()
-    .single();
-  const batchId = (batch as any).id;
-
-  // 3. Link super records to batch
   const recordIds = superRecords.map((r: any) => r.id);
-  await supabase
-    .from("super_records")
-    .update({ batch_id: batchId } as any)
-    .in("id", recordIds);
-
-  // 4. Submit via adapter
-  const adapter = getSuperProvider(provider);
   const records: SuperRecordInput[] = superRecords.map((r: any) => ({
     id: r.id,
     employeeId: r.employee_id,
@@ -172,32 +146,33 @@ export async function createAndSubmitSuperBatch(
     fundAbn: r.fund_abn || "",
     memberNumber: r.member_number || "",
   }));
+  const totalAmount = records.reduce((s, r) => s + r.superAmount, 0);
 
-  const result = await adapter.submitBatch({
-    tenantId,
-    userId,
-    payrollRunId,
-    records,
+  // 2. Submit via the submit-super-batch edge function — the SINGLE writer for the
+  //    super_batches row (idempotent + tenant-pinned), for both the beam and
+  //    manual providers. Previously the client inserted a draft AND the edge
+  //    inserted a second row → orphan/duplicate batches per run.
+  const { data, error } = await supabase.functions.invoke("submit-super-batch", {
+    body: { provider, tenantId, payrollRunId, records },
   });
+  if (error) throw new Error(error.message || "Super batch submission failed");
+  const res = data as { batchId?: string; status?: string; error?: string } | null;
+  if (!res || res.error || !res.batchId) {
+    throw new Error(res?.error || "Super batch submission failed");
+  }
+  const batchId = res.batchId;
+  const status = res.status || "manual_pending";
 
-  // 5. Update batch status — reflect the true provider status (submitted /
-  //    manual_pending / failed). submitted_at only when actually lodged.
-  const updateData: any = {
-    status: result.status,
-    submitted_at: result.status === "submitted" ? new Date().toISOString() : null,
-    provider_reference_id: result.providerReference,
-    error_message: result.errors.length > 0 ? result.errors.join("; ") : null,
-    updated_at: new Date().toISOString(),
-  };
-  await updateMutation("super_batches", batchId, updateData);
+  // 3. Link the super records to the batch.
+  await supabase.from("super_records").update({ batch_id: batchId } as any).in("id", recordIds);
 
-  // 6. Audit log
+  // 4. Audit log
   logAuditAction(tenantId, userId, "super_batch_submitted", "super_batch", batchId, null, {
     provider,
     total_amount: totalAmount,
-    employee_count: superRecords.length,
-    status: result.status,
+    employee_count: records.length,
+    status,
   });
 
-  return { batchId, status: result.status };
+  return { batchId, status };
 }
