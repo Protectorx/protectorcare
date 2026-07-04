@@ -73,6 +73,7 @@ export const MODULE_REGISTRY: ERPModule[] = [
   { id: "appraisals", name: "Appraisals", description: "Performance reviews and worker assessments", icon: Star, route: "/appraisals", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_appraisals"], isPaid: true, dependencies: ["hr"] },
   { id: "timesheets", name: "Timesheets", description: "Track worker time on shifts and generate billing", icon: Clock, route: "/timesheets", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_timesheets"], dependencies: ["hr"] },
   { id: "fleet", name: "Fleet", description: "Manage your vehicle fleet and track running costs for support workers", icon: Car, route: "/fleet", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_fleet"] },
+  { id: "field-service", name: "Field Service", description: "Schedule, dispatch, and track mobile support jobs and field visits", icon: Truck, route: "/field-service", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_clients"], isPaid: true },
   { id: "referrals", name: "Staff Referrals", description: "Employee referral program for open support worker positions", icon: Award, route: "/referrals", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_referrals"], dependencies: ["recruitment"] },
 
   // ── Sales / CRM ──

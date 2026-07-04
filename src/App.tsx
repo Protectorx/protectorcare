@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useEffect } from "react";
 import { HelmetProvider } from "react-helmet-async";
-import { AuthProvider } from "@/contexts/AuthContext";
+import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { WorkerSessionProvider } from "@/contexts/WorkerSessionContext";
 import { MobileLayout } from "@/components/mobile/MobileLayout";
 import { I18nProvider } from "@/lib/i18n";
@@ -52,6 +52,10 @@ const Reporting = lazy(() => import("./pages/Reporting"));
 const Requests = lazy(() => import("./pages/Requests"));
 const Workflows = lazy(() => import("./pages/Workflows"));
 const DataMigration = lazy(() => import("./pages/DataMigration"));
+const DataExchange = lazy(() => import("./pages/DataExchange"));
+const Maintenance = lazy(() => import("./pages/Maintenance"));
+const DataRecycle = lazy(() => import("./pages/DataRecycle"));
+const ModulePlaceholder = lazy(() => import("./pages/ModulePlaceholder"));
 const Install = lazy(() => import("./pages/Install"));
 
 // ── Care Operations ──
@@ -182,12 +186,30 @@ const NEVER_REDIRECT = new Set([
 function MobileRedirector() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, roles } = useAuth();
   useEffect(() => {
+    // ?desktop=1 is a sticky escape hatch so staff can force the back-office on a phone.
+    const params = new URLSearchParams(location.search);
+    if (params.get("desktop") === "1") { try { sessionStorage.setItem("force_desktop", "1"); } catch { /* ignore */ } }
+    let forceDesktop = false;
+    try { forceDesktop = sessionStorage.getItem("force_desktop") === "1"; } catch { /* ignore */ }
+
     const path = location.pathname;
     if (path.startsWith("/m/")) return;
     if (NEVER_REDIRECT.has(path)) return;
-    if (isMobileDevice()) navigate("/m/today", { replace: true });
-  }, [location.pathname, navigate]);
+    if (forceDesktop) return;
+    if (!isMobileDevice()) return;
+
+    // Only push worker/anonymous sessions into the mobile worker app. Staff (any
+    // non-employee role) and authenticated users still onboarding (no role yet)
+    // must reach the responsive back-office — previously EVERY mobile visitor was
+    // forced to /m/today → /m/login, locking managers/admins out entirely.
+    const isStaff = !!user && (roles ?? []).some((r) => r !== "employee");
+    const onboardingNoRole = !!user && (roles ?? []).length === 0;
+    if (isStaff || onboardingNoRole) return;
+
+    navigate("/m/today", { replace: true });
+  }, [location.pathname, location.search, navigate, user, roles]);
   return null;
 }
 
@@ -309,7 +331,14 @@ const App = () => (
                   <Route path="/monitoring" element={<ModuleRoute moduleId="monitoring" roles={["platform_admin", "company_admin"]}><Monitoring /></ModuleRoute>} />
                   <Route path="/enterprise" element={<ModuleRoute moduleId="enterprise" roles={["platform_admin", "company_admin"]}><Enterprise /></ModuleRoute>} />
                   <Route path="/data-migration" element={<ModuleRoute moduleId="data-migration" roles={["platform_admin", "company_admin"]}><DataMigration /></ModuleRoute>} />
-                  <Route path="/install" element={<LP><Install /></LP>} />
+                  <Route path="/data-exchange" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><DataExchange /></ModuleRoute>} />
+                  <Route path="/data-recycle" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><DataRecycle /></ModuleRoute>} />
+                  <Route path="/maintenance" element={<ModuleRoute roles={MANAGER_ROLES}><Maintenance /></ModuleRoute>} />
+                  {/* Coming-soon modules appear in the sidebar but had no route → 404. Route to the placeholder. */}
+                  <Route path="/discuss" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
+                  <Route path="/knowledge" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
+                  <Route path="/helpdesk" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
+                  <Route path="/install" element={<ProtectedRoute><LP><Install /></LP></ProtectedRoute>} />
 
                   <Route path="*" element={<NotFound />} />
                 </Routes>
