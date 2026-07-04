@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { AlertTriangle, ShieldAlert, KeyRound, Building2, CheckCircle2, Loader2, Download } from "lucide-react";
+import { useState, useEffect } from "react";
+import { AlertTriangle, ShieldAlert, KeyRound, Building2, CheckCircle2, Loader2, Download, Database } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,6 +23,46 @@ export function DeleteOrganisationWizard() {
   const [loading, setLoading] = useState(false);
   const [showFinalModal, setShowFinalModal] = useState(false);
   const [traceId] = useState(() => crypto.randomUUID());
+
+  // Impact preview: how much data the tenant-cascade DELETE will remove. Shown
+  // before the admin confirms so the scale of an irreversible cascade is visible.
+  const [impact, setImpact] = useState<{ label: string; count: number }[] | null>(null);
+  const [impactLoading, setImpactLoading] = useState(false);
+
+  useEffect(() => {
+    if (step !== 2 || !tenant?.id || impact) return;
+    let cancelled = false;
+    const IMPACT_TABLES: { table: string; label: string }[] = [
+      { table: "clients", label: "Clients / participants" },
+      { table: "care_plans", label: "Care plans" },
+      { table: "client_shifts", label: "Shifts" },
+      { table: "incidents", label: "Incidents" },
+      { table: "employees", label: "Employees" },
+      { table: "invoices", label: "Invoices" },
+      { table: "payroll_runs", label: "Payroll runs" },
+      { table: "documents", label: "Documents" },
+    ];
+    (async () => {
+      setImpactLoading(true);
+      try {
+        const rows = await Promise.all(
+          IMPACT_TABLES.map(async ({ table, label }) => {
+            const { count } = await dbUntyped
+              .from(table)
+              .select("id", { count: "exact", head: true })
+              .eq("tenant_id", tenant.id);
+            return { label, count: count ?? 0 };
+          }),
+        );
+        if (!cancelled) setImpact(rows.filter((r) => r.count > 0));
+      } catch {
+        if (!cancelled) setImpact([]);
+      } finally {
+        if (!cancelled) setImpactLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [step, tenant?.id, impact]);
 
   if (!isAdmin) return null;
 
@@ -102,7 +142,33 @@ export function DeleteOrganisationWizard() {
     setPassword("");
     setOrgNameInput("");
     setShowFinalModal(false);
+    setImpact(null);
   };
+
+  const impactTotal = (impact ?? []).reduce((s, r) => s + r.count, 0);
+  const ImpactSummary = () => (
+    <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+      <div className="flex items-center gap-2 font-medium text-destructive mb-1.5">
+        <Database className="h-4 w-4" /> Records that will be permanently deleted
+      </div>
+      {impactLoading ? (
+        <p className="text-muted-foreground flex items-center gap-2"><Loader2 className="h-3 w-3 animate-spin" /> Calculating…</p>
+      ) : (impact && impact.length > 0) ? (
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-muted-foreground">
+          {impact.map((r) => (
+            <li key={r.label} className="flex justify-between"><span>{r.label}</span><span className="font-mono font-medium text-foreground">{r.count.toLocaleString()}</span></li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground">No records found for this organisation.</p>
+      )}
+      {impactTotal > 0 && !impactLoading && (
+        <p className="mt-2 pt-2 border-t border-destructive/20 text-xs text-muted-foreground">
+          Plus all related rows across every module — deleted in a single cascade that cannot be undone after the grace period.
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <Card className="border-destructive/30">
@@ -158,6 +224,7 @@ export function DeleteOrganisationWizard() {
             <p className="text-sm text-muted-foreground">
               Type <span className="font-bold text-foreground">"{tenant?.name}"</span> exactly to confirm.
             </p>
+            <ImpactSummary />
             <div className="space-y-2">
               <Label>Organisation Name</Label>
               <Input
@@ -221,6 +288,7 @@ export function DeleteOrganisationWizard() {
                 </p>
               </DialogDescription>
             </DialogHeader>
+            <ImpactSummary />
             <DialogFooter className="gap-2">
               <Button variant="outline" onClick={reset}>Cancel — Keep Organisation</Button>
               <Button variant="destructive" onClick={handleFinalDelete} disabled={loading}>
