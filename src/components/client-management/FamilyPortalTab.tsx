@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
-import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt, KeyRound, Loader2 } from "lucide-react";
+import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt, KeyRound, Loader2, Send } from "lucide-react";
 import { format, addDays } from "date-fns";
 import FamilyVerificationForm from "./FamilyVerificationForm";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -126,21 +126,40 @@ export default function FamilyPortalTab() {
       const { data: profile } = await supabase.from("profiles").select("tenant_id").single();
       if (!profile?.tenant_id) throw new Error("No tenant");
       const token = crypto.randomUUID();
-      await insertMutation("family_portal_users", {
+      const created = await insertMutation<any>("family_portal_users", {
         tenant_id: profile.tenant_id,
         client_id: form.client_id,
         name: form.name,
         email: form.email,
         relationship: form.relationship || null,
         access_token: token,
-      });
+      }, { select: "id", single: true });
+      return created?.id as string | undefined;
     },
-    onSuccess: () => {
+    onSuccess: async (newId) => {
       qc.invalidateQueries({ queryKey: ["family-portal-users"] });
       setOpen(false);
       setForm({ client_id: "", name: "", email: "", relationship: "" });
       toast.success("Family portal user created");
+      // Email the family their access link (code) automatically on generation.
+      if (newId) {
+        try {
+          const { data } = await supabase.functions.invoke("send-family-access", { body: { family_user_id: newId } });
+          if ((data as any)?.ok) toast.success("Access email sent to the family");
+        } catch { /* email pipeline may be unconfigured; access is still generated */ }
+      }
     },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  // Resend the access email (magic link + code) to an existing family user.
+  const sendAccess = useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await supabase.functions.invoke("send-family-access", { body: { family_user_id: id } });
+      if (error || (data as any)?.error) throw new Error((data as any)?.error || error?.message || "Send failed");
+      return data;
+    },
+    onSuccess: () => toast.success("Access email sent"),
     onError: (e: any) => toast.error(e.message),
   });
 
@@ -289,6 +308,9 @@ export default function FamilyPortalTab() {
                     </div>
                     <div className="flex items-center gap-3">
                       {u.last_login && <span className="text-xs text-muted-foreground">Last login: {format(new Date(u.last_login), "dd MMM")}</span>}
+                      <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={sendAccess.isPending} onClick={() => sendAccess.mutate(u.id)} title="Email the access link/code to this family member">
+                        {sendAccess.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <><Send className="h-3 w-3 mr-1" /> Send access</>}
+                      </Button>
                       {u.user_id ? (
                         <Badge variant="outline" className="text-[10px] gap-1"><KeyRound className="h-3 w-3" /> Login enabled</Badge>
                       ) : (

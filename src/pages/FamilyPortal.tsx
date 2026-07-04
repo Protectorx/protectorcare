@@ -137,8 +137,18 @@ export default function FamilyPortal() {
   const [view, setView] = useState<"landing" | "token" | "verify">("landing");
   const [tab, setTab] = useState("overview");
 
-  // Legacy / not-logged-in token flow: load token from localStorage.
+  // Token flow: a magic-link (?token=…) from the access email takes priority, then
+  // fall back to a previously-saved token. The magic link lets the emailed access
+  // code open the portal directly.
   useEffect(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get("token");
+    if (fromUrl) {
+      localStorage.setItem(TOKEN_KEY, fromUrl);
+      setAccessToken(fromUrl);
+      // Strip the token from the URL so it isn't left in history/shared links.
+      window.history.replaceState({}, "", window.location.pathname);
+      return;
+    }
     const saved = localStorage.getItem(TOKEN_KEY);
     if (saved) setAccessToken(saved);
   }, []);

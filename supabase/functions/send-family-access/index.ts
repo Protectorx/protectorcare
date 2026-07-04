@@ -1,0 +1,95 @@
+// Email a family member their Family Portal access code (as a magic link) once
+// their portal access is generated. Admin/manager-gated; enqueues via the
+// transactional email queue (sends once the email pipeline is configured).
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+
+const SENDER_DOMAIN = "notify.prtcas.com.au";
+const corsHeaders = {
+  "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
+  "Vary": "Origin",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (b: unknown, s = 200) =>
+  new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+function esc(s: unknown): string {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+serveWithSentry("send-family-access", async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const authHeader = req.headers.get("Authorization") || "";
+  const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+  if (!bearer || bearer === anonKey) return json({ error: "Authentication required" }, 401);
+
+  const { data: { user }, error: authErr } = await admin.auth.getUser(bearer);
+  if (authErr || !user) return json({ error: "Unauthorized" }, 401);
+
+  const isStaff =
+    (await admin.rpc("has_role", { _user_id: user.id, _role: "company_admin" })).data === true ||
+    (await admin.rpc("has_role", { _user_id: user.id, _role: "platform_admin" })).data === true ||
+    (await admin.rpc("has_role", { _user_id: user.id, _role: "manager" })).data === true;
+  if (!isStaff) return json({ error: "Admin/manager only" }, 403);
+
+  const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
+  if (!tenantId) return json({ error: "No tenant" }, 403);
+
+  let body: { family_user_id?: string };
+  try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+  const fid = String(body.family_user_id || "");
+  if (!fid) return json({ error: "family_user_id required" }, 400);
+
+  const { data: fu } = await admin
+    .from("family_portal_users")
+    .select("id, tenant_id, email, name, access_token, revoked_at, is_active, clients(name)")
+    .eq("id", fid).eq("tenant_id", tenantId).maybeSingle();
+  if (!fu) return json({ error: "family_user_not_found" }, 404);
+  if ((fu as any).revoked_at) return json({ error: "access_revoked" }, 409);
+  const email = (fu as any).email as string | null;
+  const token = (fu as any).access_token as string | null;
+  if (!email) return json({ error: "no_email_on_record" }, 400);
+  if (!token) return json({ error: "no_access_token" }, 400);
+
+  const { data: tenant } = await admin.from("tenants").select("name").eq("id", tenantId).maybeSingle();
+  const tenantName = (tenant as any)?.name || "ProtectorCare";
+  const origin = Deno.env.get("PUBLIC_APP_URL") || Deno.env.get("APP_URL") || Deno.env.get("PUBLIC_SITE_ORIGIN") || "";
+  const link = `${origin}/family-portal?token=${encodeURIComponent(token)}`;
+  const clientName = (fu as any).clients?.name || "your family member";
+
+  const html = [
+    `<div style="font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;max-width:520px;margin:auto">`,
+    `<h2 style="color:#2563eb">${esc(tenantName)} — Family Portal access</h2>`,
+    `<p>Hi ${esc((fu as any).name || "")},</p>`,
+    `<p>You now have read-only access to ${esc(clientName)}'s care information — shift schedule, care notes, and updates.</p>`,
+    `<p><a href="${esc(link)}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Open the Family Portal</a></p>`,
+    `<p style="font-size:12px;color:#6b7280">If the button doesn't work, paste this access code in the portal:<br><code style="font-size:12px">${esc(token)}</code></p>`,
+    `<p style="font-size:12px;color:#9ca3af">Access is read-only and can be revoked at any time by ${esc(tenantName)}.</p>`,
+    `</div>`,
+  ].join("");
+
+  const { error: enqErr } = await admin.rpc("enqueue_email", {
+    queue_name: "transactional_emails",
+    payload: {
+      message_id: crypto.randomUUID(),
+      to: email,
+      from: `${tenantName} <noreply@${SENDER_DOMAIN}>`,
+      sender_domain: SENDER_DOMAIN,
+      subject: `Your ${tenantName} Family Portal access`,
+      html,
+      text: `Open the Family Portal: ${link}\n\nOr paste this access code: ${token}`,
+      purpose: "transactional",
+      label: "family-portal-access",
+      idempotency_key: `family-access-${fu.id}-${token.slice(0, 8)}`,
+      queued_at: new Date().toISOString(),
+    },
+  });
+  if (enqErr) return json({ error: "enqueue_failed", detail: enqErr.message }, 500);
+
+  return json({ ok: true, emailed_to: email });
+});
