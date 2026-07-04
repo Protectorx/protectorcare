@@ -17,6 +17,7 @@ export default function Documents() {
   const [folderOpen, setFolderOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [currentFolder, setCurrentFolder] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
 
   const { data: folders = [] } = useQuery({
     queryKey: ["document_folders", tenantId, currentFolder],
@@ -58,6 +59,34 @@ export default function Documents() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["document_folders"] }); setFolderOpen(false); setFolderName(""); toast.success("Folder created"); },
   });
 
+  // Upload a file into the open folder (files live inside a folder). Without this,
+  // a folder was a dead-end — you could create it but never add anything.
+  const handleUpload = async (file: File) => {
+    if (!currentFolder || !tenantId) return;
+    setUploading(true);
+    try {
+      const path = `${tenantId}/documents/${currentFolder}/${Date.now()}-${file.name}`;
+      const { error: upErr } = await supabase.storage.from("files").upload(path, file, { upsert: false });
+      if (upErr) throw upErr;
+      await insertMutation("file_attachments", {
+        tenant_id: tenantId,
+        entity_type: "document",
+        entity_id: currentFolder,
+        file_name: file.name,
+        file_path: path,
+        file_size: file.size,
+        mime_type: file.type || null,
+        uploaded_by: user?.id ?? null,
+      });
+      qc.invalidateQueries({ queryKey: ["file_attachments_docs"] });
+      toast.success("File uploaded");
+    } catch (e: any) {
+      toast.error(e.message || "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -67,6 +96,14 @@ export default function Documents() {
         </div>
         <div className="flex gap-2">
           {currentFolder && <Button variant="outline" onClick={() => setCurrentFolder(null)}>← Back</Button>}
+          {currentFolder && (
+            <Button variant="outline" asChild disabled={uploading}>
+              <label className="cursor-pointer">
+                <Upload className="h-4 w-4 mr-2" />{uploading ? "Uploading…" : "Upload File"}
+                <input type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleUpload(f); e.currentTarget.value = ""; }} />
+              </label>
+            </Button>
+          )}
           <Dialog open={folderOpen} onOpenChange={setFolderOpen}>
             <DialogTrigger asChild><Button variant="outline"><Folder className="h-4 w-4 mr-2" />New Folder</Button></DialogTrigger>
             <DialogContent>

@@ -255,6 +255,9 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
+                    {(tenants || []).length === 0 && (
+                      <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">No tenants yet</TableCell></TableRow>
+                    )}
                     {(tenants || []).map((t) => (
                       <TableRow key={t.id}>
                         <TableCell className="font-medium">{t.name}</TableCell>
@@ -291,6 +294,9 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {(users || []).length === 0 && (
+                    <TableRow><TableCell colSpan={4} className="text-center py-8 text-muted-foreground">No users yet</TableCell></TableRow>
+                  )}
                   {(users || []).map((u) => {
                     const existingRoles = u.roles.map((r: { role: string }) => r.role);
                     const availableRoles = ALL_ROLES.filter((r) => !existingRoles.includes(r));

@@ -249,7 +249,9 @@ export default function SalesAgent() {
                 <CardHeader><CardTitle className="text-lg">Top Leads by Score</CardTitle></CardHeader>
                 <CardContent>
                   <div className="space-y-2">
-                    {leads.slice(0, 5).map((lead: any) => (
+                    {leads.length === 0 ? (
+                      <p className="text-sm text-muted-foreground py-4 text-center">No leads yet</p>
+                    ) : leads.slice(0, 5).map((lead: any) => (
                       <div key={lead.id} className="flex items-center justify-between text-sm">
                         <span className="truncate">{lead.name}</span>
                         <Badge variant="outline">{lead.lead_score || 0}</Badge>
