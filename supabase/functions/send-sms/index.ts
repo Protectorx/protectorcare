@@ -9,7 +9,7 @@ const corsHeaders = {
   "Vary": "Origin",
 };
 
-// Direct Twilio REST API (migrated off the Lovable connector gateway).
+// Direct Twilio REST API.
 
 // Per-tenant rate ceiling. Twilio A2P reputation, customer goodwill, and
 // our wallet all benefit from this being conservative; tune per tenant

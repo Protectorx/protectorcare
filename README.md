@@ -113,7 +113,7 @@ React SPA  ─►  Supabase JS SDK
               ├─► Storage (avatars, compliance-docs)
               └─► Edge Functions (Deno) — 49 functions, all Sentry-wrapped
                     │
-                    └─► AI gateway / Paddle / Twilio / Basiq / NDIA / Beam / Lovable Email
+                    └─► Anthropic / Stripe / Twilio / Basiq / NDIA / Beam / AWS SES
 
 Events:
   emitEvent()  ─►  INSERT system_events  ─►  system_events_dispatch_agent

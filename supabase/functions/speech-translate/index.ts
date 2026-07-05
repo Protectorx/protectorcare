@@ -77,7 +77,7 @@ serveWithSentry("speech-translate", async (req) => {
     const needsTranslation = source_language && source_language !== "en";
 
     if (needsTranslation) {
-      // Use Lovable AI Gateway for translation
+      // Translate via the AI provider (Anthropic)
       const translationResponse = await chatCompletions({
         model: "google/gemini-2.5-flash",
         messages: [

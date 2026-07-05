@@ -1,7 +1,7 @@
 // AWS SES v2 email transport for ProtectorCare — SigV4-signed via aws4fetch,
 // region-pinned to ap-southeast-2 (Sydney) so care-data email stays in Australia.
-// Replaces the Lovable email gateway. Throws SesError with a `.status` property so
-// process-email-queue's existing 429 (throttle) / 4xx handling keeps working.
+// Throws SesError with a `.status` property so process-email-queue's existing
+// 429 (throttle) / 4xx handling keeps working.
 import { AwsClient } from "npm:aws4fetch@1.0.20";
 
 export interface SesEmailInput {

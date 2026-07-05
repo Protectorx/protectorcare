@@ -41,11 +41,15 @@ PADDLE_SANDBOX_API_KEY             # billing (test)
 PAYMENTS_LIVE_WEBHOOK_SECRET       # webhook signature verification (live)
 PAYMENTS_SANDBOX_WEBHOOK_SECRET    # webhook signature verification (test)
 BASIQ_API_KEY                      # bank-feed for automated payroll/billing reconciliation
-TWILIO_API_KEY                     # SMS (used by some flows)
+TWILIO_ACCOUNT_SID                 # SMS (direct Twilio)
+TWILIO_AUTH_TOKEN                  # SMS (direct Twilio)
+TWILIO_FROM                        # SMS default sender number
 BEAM_API_KEY                       # ? — check what this is and remove if unused
 DUFFEL_API_KEY                     # ? — flights (likely unused for care SaaS, remove if dead)
-LOVABLE_API_KEY                    # transactional email
-LOVABLE_SEND_URL                   # transactional email
+ANTHROPIC_API_KEY                  # AI (assistant, agents, extraction, translation)
+SES_AWS_ACCESS_KEY_ID              # transactional email (AWS SES, ap-southeast-2)
+SES_AWS_SECRET_ACCESS_KEY          # transactional email (AWS SES)
+SES_AWS_REGION                     # optional; defaults to ap-southeast-2
 PUBLIC_SITE_ORIGIN                 # used for CORS allowlists
 SENTRY_DSN_EDGE                    # server-side error monitoring
 ```

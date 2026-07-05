@@ -1,5 +1,5 @@
 // OpenAI-chat-compatible adapter over the Anthropic Messages API.
-// Migrated off the Lovable AI gateway (ai.gateway.lovable.dev). Callers keep their
+// Callers keep their
 // OpenAI-shaped request bodies ({ model, messages, stream, tools, tool_choice,
 // max_tokens, response_format }) and OpenAI-shaped response parsing
 // (choices[0].message.content / .tool_calls, or SSE choices[0].delta.content).

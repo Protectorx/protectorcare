@@ -75,8 +75,8 @@ serveWithSentry("ai-assistant", async (req) => {
 
     // Input validation & length caps.
     // Without these, a malicious or buggy caller can submit a 10MB
-    // messages array to drain the LOVABLE credit pool and silently
-    // hit AI gateway rate limits across the whole tenant. Also
+    // messages array to burn tokens and silently hit AI provider
+    // rate limits across the whole tenant. Also
     // sanitise body.context against prompt injection.
     const MAX_MESSAGES = 50;
     const MAX_CONTENT_CHARS = 8000;
