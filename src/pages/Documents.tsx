@@ -8,7 +8,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { Plus, Folder, FileText, Upload } from "lucide-react";
+import { Plus, Folder, FileText, Upload, FileSignature } from "lucide-react";
+import { Link } from "react-router-dom";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
 export default function Documents() {
@@ -95,6 +96,7 @@ export default function Documents() {
           <p className="text-muted-foreground">Organize & manage your files</p>
         </div>
         <div className="flex gap-2">
+          <Button variant="outline" asChild><Link to="/esign"><FileSignature className="h-4 w-4 mr-2" />E-Signatures</Link></Button>
           {currentFolder && <Button variant="outline" onClick={() => setCurrentFolder(null)}>← Back</Button>}
           {currentFolder && (
             <Button variant="outline" asChild disabled={uploading}>
