@@ -1,5 +1,5 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
-import { sendLovableEmail } from 'npm:@lovable.dev/email-js'
+import { sendSesEmail, sesConfigured } from "../_shared/ses-email.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const MAX_RETRIES = 5
@@ -80,12 +80,11 @@ async function moveToDlq(
 }
 
 serveWithSentry("process-email-queue", async (req) => {
-  const apiKey = Deno.env.get('LOVABLE_API_KEY')
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
   const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 
-  if (!apiKey || !supabaseUrl || !supabaseServiceKey) {
-    console.error('Missing required environment variables')
+  if (!sesConfigured() || !supabaseUrl || !supabaseServiceKey) {
+    console.error('Missing required environment variables (SES creds / Supabase)')
     return new Response(
       JSON.stringify({ error: 'Server configuration error' }),
       { status: 500, headers: { 'Content-Type': 'application/json' } }
@@ -262,26 +261,23 @@ serveWithSentry("process-email-queue", async (req) => {
       }
 
       try {
-        await sendLovableEmail(
-          {
-            run_id: payload.run_id,
-            to: payload.to,
-            from: payload.from,
-            sender_domain: payload.sender_domain,
-            subject: payload.subject,
-            html: payload.html,
-            text: payload.text,
-            purpose: payload.purpose,
-            label: payload.label,
-            idempotency_key: payload.idempotency_key,
-            unsubscribe_token: payload.unsubscribe_token,
-            message_id: payload.message_id,
-          },
-          // sendUrl is optional — when LOVABLE_SEND_URL is not set, the library
-          // falls back to the default Lovable API endpoint (https://api.lovable.dev).
-          // Set LOVABLE_SEND_URL as a Supabase secret to override (e.g. for local dev).
-          { apiKey, sendUrl: Deno.env.get('LOVABLE_SEND_URL') }
-        )
+        // RFC 8058 one-click unsubscribe headers, handled by handle-email-unsubscribe.
+        const unsubHeaders: Record<string, string> = {}
+        if (payload.unsubscribe_token) {
+          const unsubUrl = `${supabaseUrl}/functions/v1/handle-email-unsubscribe?token=${payload.unsubscribe_token}`
+          unsubHeaders['List-Unsubscribe'] = `<${unsubUrl}>`
+          unsubHeaders['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click'
+        }
+
+        await sendSesEmail({
+          to: payload.to,
+          from: payload.from,
+          subject: payload.subject,
+          html: payload.html,
+          text: payload.text,
+          headers: unsubHeaders,
+          configurationSet: Deno.env.get('SES_CONFIGURATION_SET') || undefined,
+        })
 
         // Log success
         await supabase.from('email_send_log').insert({

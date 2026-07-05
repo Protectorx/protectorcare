@@ -12,8 +12,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { GoogleOAuthButton } from "@/components/GoogleOAuthButton";
-import { SSOLoginButton } from "@/components/SSOLoginButton";
 import { useAuth } from "@/contexts/AuthContext";
 import { Loader2, Boxes } from "lucide-react";
 
@@ -44,8 +42,6 @@ export default function Login() {
   const { user, isLoading: authLoading, roles } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [ssoEnforced, setSsoEnforced] = useState(false);
-  const [emailValue, setEmailValue] = useState("");
 
   useEffect(() => {
     if (!authLoading && user) {
@@ -118,55 +114,37 @@ export default function Login() {
                 id="email"
                 type="email"
                 placeholder="you@company.com"
-                {...register("email", {
-                  onChange: (e) => setEmailValue(e.target.value),
-                })}
+                {...register("email")}
               />
               {errors.email && (
                 <p className="text-sm text-destructive">{errors.email.message}</p>
               )}
             </div>
-            {!ssoEnforced && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="password">Password</Label>
-                  <Link
-                    to="/forgot-password"
-                    className="text-sm text-primary hover:underline"
-                  >
-                    Forgot password?
-                  </Link>
-                </div>
-                <Input
-                  id="password"
-                  type="password"
-                  {...register("password")}
-                />
-                {errors.password && (
-                  <p className="text-sm text-destructive">{errors.password.message}</p>
-                )}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password">Password</Label>
+                <Link
+                  to="/forgot-password"
+                  className="text-sm text-primary hover:underline"
+                >
+                  Forgot password?
+                </Link>
               </div>
-            )}
+              <Input
+                id="password"
+                type="password"
+                {...register("password")}
+              />
+              {errors.password && (
+                <p className="text-sm text-destructive">{errors.password.message}</p>
+              )}
+            </div>
           </CardContent>
           <CardFooter className="flex flex-col gap-4">
-            {!ssoEnforced && (
-              <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Sign in
-              </Button>
-            )}
-
-            <SSOLoginButton email={emailValue} onEnforced={setSsoEnforced} />
-
-            {!ssoEnforced && (
-              <>
-                <div className="relative w-full">
-                  <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
-                  <div className="relative flex justify-center text-xs uppercase"><span className="bg-card px-2 text-muted-foreground">or</span></div>
-                </div>
-                <GoogleOAuthButton />
-              </>
-            )}
+            <Button type="submit" className="w-full" disabled={isLoading}>
+              {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Sign in
+            </Button>
             <p className="text-center text-sm text-muted-foreground">
               Don't have an account?{" "}
               <Link to="/signup" className="text-primary hover:underline">
