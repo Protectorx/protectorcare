@@ -4,7 +4,7 @@
  * Philosophy: only crash for things the app *cannot* run without.
  * - Supabase URL + key → hard fail (no backend = no app).
  * - VITE_APP_URL → optional. When unset we fall back to window.location.origin
- *   so deployments on Vercel previews / custom hosts / Lovable just work.
+ *   so deployments on Vercel previews / custom hosts just work.
  *   Set it explicitly on your canonical production domain so password reset
  *   and OAuth callback emails always point to the right place.
  */

@@ -17,9 +17,9 @@
           worker from a blob: URL. Without this, the worker falls back to
           script-src (no blob:) and is CSP-blocked, breaking Sentry.
         - connect-src          — Supabase REST + Realtime websocket,
-          Sentry ingest, Lovable AI gateway, Paddle, our own origin.
-        - img-src              — data: for inline base64 (avatars,
-          Lovable previews), blob: for runtime canvases (PDF viewer).
+          Sentry ingest, Paddle, our own origin.
+        - img-src              — data: for inline base64 (avatars),
+          blob: for runtime canvases (PDF viewer).
         - style-src            — Tailwind injects inline <style>, so we
           need 'unsafe-inline'. Google Fonts CSS is permitted.
         - font-src             — Google Fonts files.
@@ -34,7 +34,7 @@
       default-src 'self';
       script-src 'self' 'unsafe-inline' https://browser.sentry-cdn.com https://js.sentry-cdn.com;
       worker-src 'self' blob:;
-      connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://*.ingest.de.sentry.io https://ai.gateway.lovable.dev https://connector-gateway.lovable.dev https://*.paddle.com https://*.paddle.io;
+      connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://*.ingest.de.sentry.io https://*.paddle.com https://*.paddle.io;
       img-src 'self' data: blob: https://*.supabase.co https://protectorcare.com.au;
       style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
       font-src 'self' data: https://fonts.gstatic.com;

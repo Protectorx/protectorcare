@@ -77,7 +77,7 @@ async function extractAny(file: File): Promise<string> {
  *   1. Admin uploads provider's price PDF/DOCX/CSV.
  *   2. File is parsed to text + sent to the extract-hcp-prices edge
  *      function with the storage path; the edge function calls
- *      Lovable AI and writes rows to hcp_price_guide as
+ *      the AI extraction service and writes rows to hcp_price_guide as
  *      review_status='pending_review'.
  *   3. The review section below lists pending rows; admin can
  *      Approve in bulk or Reject (with notes that train the buyer

@@ -9,7 +9,7 @@ const corsHeaders = {
 }
 
 // Renders all registered templates with their previewData.
-// Gated by LOVABLE_API_KEY — only the Go API calls this.
+// Gated by PREVIEW_API_KEY — internal preview tooling only.
 
 serveWithSentry("preview-transactional-email", async (req) => {
   if (req.method === 'OPTIONS') {
@@ -34,12 +34,8 @@ serveWithSentry("preview-transactional-email", async (req) => {
     })
   }
 
-  // Dedicated preview API key so we can rotate it independently of
-  // LOVABLE_API_KEY (which is also used for outbound sending — leaking
-  // it via the preview surface used to also leak send capability).
-  // Backwards-compat: fall back to LOVABLE_API_KEY when PREVIEW_API_KEY
-  // isn't set, but log a warning so the operator notices.
-  const previewKey = Deno.env.get('PREVIEW_API_KEY') ?? Deno.env.get('LOVABLE_API_KEY')
+  // Dedicated preview API key, rotated independently of any send credentials.
+  const previewKey = Deno.env.get('PREVIEW_API_KEY')
   if (!previewKey) {
     return new Response(
       JSON.stringify({ error: 'Server configuration error' }),
@@ -47,11 +43,6 @@ serveWithSentry("preview-transactional-email", async (req) => {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       }
-    )
-  }
-  if (!Deno.env.get('PREVIEW_API_KEY')) {
-    console.warn(
-      'preview-transactional-email: PREVIEW_API_KEY not set; falling back to LOVABLE_API_KEY. Set PREVIEW_API_KEY to a dedicated value.'
     )
   }
 

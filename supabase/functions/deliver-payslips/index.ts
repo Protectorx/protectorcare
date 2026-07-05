@@ -3,7 +3,7 @@
 // "Send payslips" action). Idempotent per entry via the email idempotency key.
 //
 // NOTE: actual delivery depends on the transactional email pipeline
-// (LOVABLE_API_KEY + process-email-queue). Until that's configured, payslips are
+// (process-email-queue → AWS SES). Until SES is configured, payslips are
 // enqueued but not sent.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildPayslipHtml } from "../_shared/payslip.ts";

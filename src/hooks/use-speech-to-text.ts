@@ -13,7 +13,7 @@ interface VoiceNoteResult {
 
 /**
  * Hook for speech-to-text with auto-translation.
- * Uses Web Speech API for recognition + Lovable AI for translation.
+ * Uses Web Speech API for recognition + the speech-translate edge function for translation.
  */
 export function useSpeechToText() {
   const { user, tenant } = useAuth();
