@@ -9,7 +9,7 @@ const corsHeaders = {
   "Vary": "Origin",
 };
 
-const GATEWAY_URL = "https://connector-gateway.lovable.dev/twilio";
+// Direct Twilio REST API (migrated off the Lovable connector gateway).
 
 // Per-tenant rate ceiling. Twilio A2P reputation, customer goodwill, and
 // our wallet all benefit from this being conservative; tune per tenant
@@ -48,14 +48,10 @@ serveWithSentry("send-sms", async (req) => {
     const { data: { user } } = await anonClient.auth.getUser();
     if (!user) return json(401, { error: "unauthorized" });
 
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) {
-      console.error("send-sms: LOVABLE_API_KEY missing");
-      return json(500, { error: "not_configured" });
-    }
-    const TWILIO_API_KEY = Deno.env.get("TWILIO_API_KEY");
-    if (!TWILIO_API_KEY) {
-      console.error("send-sms: TWILIO_API_KEY missing");
+    const TWILIO_ACCOUNT_SID = Deno.env.get("TWILIO_ACCOUNT_SID");
+    const TWILIO_AUTH_TOKEN = Deno.env.get("TWILIO_AUTH_TOKEN");
+    if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN) {
+      console.error("send-sms: Twilio credentials missing (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN)");
       return json(500, { error: "not_configured" });
     }
 
@@ -169,16 +165,22 @@ serveWithSentry("send-sms", async (req) => {
       return json(500, { error: "internal_error" });
     }
 
-    const response = await fetch(`${GATEWAY_URL}/Messages.json`, {
+    const fromNumber = from_number || Deno.env.get("TWILIO_FROM");
+    if (!fromNumber) {
+      console.error("send-sms: no from number (set TWILIO_FROM or pass from_number)");
+      await supabase.from("sms_logs").update({ status: "failed", error_message: "no_from_number" }).eq("id", smsLog.id);
+      return json(500, { error: "not_configured" });
+    }
+
+    const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Messages.json`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "X-Connection-Api-Key": TWILIO_API_KEY,
+        Authorization: `Basic ${btoa(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`)}`,
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: new URLSearchParams({
         To: to,
-        From: from_number || "+15005550006",
+        From: fromNumber,
         Body: message,
       }),
     });

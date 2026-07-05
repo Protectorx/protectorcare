@@ -109,7 +109,7 @@ serveWithSentry("agent-trigger", async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const lovableKey = Deno.env.get("LOVABLE_API_KEY");
+    const aiKey = Deno.env.get("ANTHROPIC_API_KEY");
 
     // Validate Authorization — only the service-role key.
     // Constant-time compare so wrong-key attempts can't be timed.
@@ -126,7 +126,7 @@ serveWithSentry("agent-trigger", async (req) => {
       });
     }
 
-    if (!lovableKey) {
+    if (!aiKey) {
       return new Response(JSON.stringify({ skipped: true, reason: "AI not configured" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import { chatCompletions, aiConfigured } from "../_shared/ai.ts";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
@@ -101,9 +102,7 @@ serveWithSentry("agent-engine", async (req) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const lovableKey = Deno.env.get("LOVABLE_API_KEY");
-
-    if (!lovableKey) {
+    if (!aiConfigured()) {
       return new Response(JSON.stringify({ error: "AI not configured" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -194,23 +193,16 @@ serveWithSentry("agent-engine", async (req) => {
     if (mode === "chat" && messages) {
       const systemPrompt = AGENT_PROMPTS[agent_type] || AGENT_PROMPTS.support;
 
-      const aiResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${lovableKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "google/gemini-3-flash-preview",
-          messages: [
-            {
-              role: "system",
-              content: `${systemPrompt}${regionBlock}\n\nYou are chatting with a user. Help them with their request. Be concise and actionable. You have access to the ProtectorCare platform data.`,
-            },
-            ...messages,
-          ],
-          stream: true,
-        }),
+      const aiResponse = await chatCompletions({
+        model: "google/gemini-3-flash-preview",
+        messages: [
+          {
+            role: "system",
+            content: `${systemPrompt}${regionBlock}\n\nYou are chatting with a user. Help them with their request. Be concise and actionable. You have access to the ProtectorCare platform data.`,
+          },
+          ...messages,
+        ],
+        stream: true,
       });
 
       if (!aiResponse.ok) {
@@ -280,13 +272,7 @@ ${memoryContext}${recentActionsContext}
 
 Respond with structured decisions using the provided tool.`;
 
-      const aiResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${lovableKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
+      const aiResponse = await chatCompletions({
           model: "google/gemini-3-flash-preview",
           messages: [
             { role: "system", content: orchestratePrompt },
@@ -374,7 +360,6 @@ Respond with structured decisions using the provided tool.`;
             },
           ],
           tool_choice: { type: "function", function: { name: "orchestrate_response" } },
-        }),
       });
 
       if (!aiResponse.ok) {
@@ -421,13 +406,7 @@ Respond with structured decisions using the provided tool.`;
     // ── Decision mode (legacy) — structured output ──
     const systemPrompt = AGENT_PROMPTS[agent_type] || AGENT_PROMPTS.support;
 
-    const aiResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${lovableKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const aiResponse = await chatCompletions({
         model: "google/gemini-3-flash-preview",
         messages: [
           { role: "system", content: `${systemPrompt}${regionBlock}` },
@@ -467,7 +446,6 @@ Respond with structured decisions using the provided tool.`;
           },
         ],
         tool_choice: { type: "function", function: { name: "agent_decisions" } },
-      }),
     });
 
     if (!aiResponse.ok) {

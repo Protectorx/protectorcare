@@ -7,7 +7,7 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
-const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+import { chatCompletions, aiConfigured } from "../_shared/ai.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
@@ -63,8 +63,8 @@ serveWithSentry("speech-translate", async (req) => {
       });
     }
 
-    if (!LOVABLE_API_KEY) {
-      return new Response(JSON.stringify({ error: "LOVABLE_API_KEY not configured" }), {
+    if (!aiConfigured()) {
+      return new Response(JSON.stringify({ error: "ANTHROPIC_API_KEY not configured" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -78,27 +78,20 @@ serveWithSentry("speech-translate", async (req) => {
 
     if (needsTranslation) {
       // Use Lovable AI Gateway for translation
-      const translationResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${LOVABLE_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: "google/gemini-2.5-flash",
-          messages: [
-            {
-              role: "system",
-              content: "You are a medical/care translation assistant. Translate the following text to English accurately. Preserve medical terminology and care-related context. Output ONLY the translated text, nothing else.",
-            },
-            {
-              role: "user",
-              content: `Translate from ${source_language} to English:\n\n${text}`,
-            },
-          ],
-          max_tokens: 2000,
-          temperature: 0.1,
-        }),
+      const translationResponse = await chatCompletions({
+        model: "google/gemini-2.5-flash",
+        messages: [
+          {
+            role: "system",
+            content: "You are a medical/care translation assistant. Translate the following text to English accurately. Preserve medical terminology and care-related context. Output ONLY the translated text, nothing else.",
+          },
+          {
+            role: "user",
+            content: `Translate from ${source_language} to English:\n\n${text}`,
+          },
+        ],
+        max_tokens: 2000,
+        temperature: 0.1,
       });
 
       if (translationResponse.ok) {
@@ -107,24 +100,17 @@ serveWithSentry("speech-translate", async (req) => {
       }
     } else if (!source_language) {
       // Auto-detect language
-      const detectResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${LOVABLE_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: "google/gemini-2.5-flash-lite",
-          messages: [
-            {
-              role: "system",
-              content: "Detect the language of the following text. Return ONLY the ISO 639-1 language code (e.g., 'en', 'zh', 'ar', 'vi'). If unsure, return 'en'.",
-            },
-            { role: "user", content: text },
-          ],
-          max_tokens: 10,
-          temperature: 0,
-        }),
+      const detectResponse = await chatCompletions({
+        model: "google/gemini-2.5-flash-lite",
+        messages: [
+          {
+            role: "system",
+            content: "Detect the language of the following text. Return ONLY the ISO 639-1 language code (e.g., 'en', 'zh', 'ar', 'vi'). If unsure, return 'en'.",
+          },
+          { role: "user", content: text },
+        ],
+        max_tokens: 10,
+        temperature: 0,
       });
 
       if (detectResponse.ok) {
@@ -134,24 +120,17 @@ serveWithSentry("speech-translate", async (req) => {
 
       // Translate if not English
       if (detectedLanguage !== "en") {
-        const translationResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${LOVABLE_API_KEY}`,
-          },
-          body: JSON.stringify({
-            model: "google/gemini-2.5-flash",
-            messages: [
-              {
-                role: "system",
-                content: "You are a medical/care translation assistant. Translate the following text to English accurately. Preserve medical terminology. Output ONLY the translated text.",
-              },
-              { role: "user", content: `Translate from ${detectedLanguage} to English:\n\n${text}` },
-            ],
-            max_tokens: 2000,
-            temperature: 0.1,
-          }),
+        const translationResponse = await chatCompletions({
+          model: "google/gemini-2.5-flash",
+          messages: [
+            {
+              role: "system",
+              content: "You are a medical/care translation assistant. Translate the following text to English accurately. Preserve medical terminology. Output ONLY the translated text.",
+            },
+            { role: "user", content: `Translate from ${detectedLanguage} to English:\n\n${text}` },
+          ],
+          max_tokens: 2000,
+          temperature: 0.1,
         });
 
         if (translationResponse.ok) {

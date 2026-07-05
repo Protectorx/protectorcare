@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { chatCompletions, aiConfigured } from "../_shared/ai.ts";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
@@ -80,8 +81,7 @@ serveWithSentry("sales-agent", async (req) => {
     const safeData = redactPii(data ?? {});
     const safeDataStr = JSON.stringify(safeData).slice(0, MAX_DATA_CHARS);
 
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
+    if (!aiConfigured()) throw new Error("ANTHROPIC_API_KEY is not configured");
 
     // Get tenant context
     const { data: profile } = await supabase
@@ -142,13 +142,7 @@ REFUSE: Compliance checks, invoicing, support tickets, end-client service recomm
       // Use the PII-redacted, length-capped string built at the top
       // of this handler. Raw `data` MUST NOT be passed to the model.
       const leadData = safeDataStr;
-      const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${LOVABLE_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
+      const response = await chatCompletions({
           model: "google/gemini-3-flash-preview",
           messages: [
             {
@@ -198,7 +192,6 @@ REFUSE: Compliance checks, invoicing, support tickets, end-client service recomm
             },
           ],
           tool_choice: { type: "function", function: { name: "qualify_lead" } },
-        }),
       });
 
       if (!response.ok) {
@@ -280,17 +273,10 @@ You help with:
 
 Be professional, data-driven, and actionable. Use markdown for readability.${crmContext}`;
 
-      const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${LOVABLE_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "google/gemini-3-flash-preview",
-          messages: [{ role: "system", content: systemPrompt }, ...messages],
-          stream: true,
-        }),
+      const response = await chatCompletions({
+        model: "google/gemini-3-flash-preview",
+        messages: [{ role: "system", content: systemPrompt }, ...messages],
+        stream: true,
       });
 
       if (!response.ok) {

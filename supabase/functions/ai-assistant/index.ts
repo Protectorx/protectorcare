@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { chatCompletions } from "../_shared/ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const corsHeaders = {
@@ -117,8 +118,6 @@ serveWithSentry("ai-assistant", async (req) => {
     const mode = body?.mode || "chat";
     // If caller sends message (not messages), they expect a JSON reply, not SSE stream
     const wantsStream = Array.isArray(body?.messages);
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
 
     const systemPrompts: Record<string, string> = {
       chat: "You are ProtectorCare AI Assistant, a helpful care operations intelligence assistant integrated into an NDIS and aged care management platform. You help users with shift compliance, care plan insights, roster optimisation, incident analysis, and answering questions about their care operations. Keep responses clear, concise, and actionable. Use markdown formatting for readability.",
@@ -133,20 +132,13 @@ serveWithSentry("ai-assistant", async (req) => {
 
     const systemPrompt = systemPrompts[mode] || systemPrompts.chat;
 
-    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "google/gemini-3-flash-preview",
-        messages: [
-          { role: "system", content: systemPrompt },
-          ...messages,
-        ],
-        stream: wantsStream,
-      }),
+    const response = await chatCompletions({
+      model: "google/gemini-3-flash-preview",
+      messages: [
+        { role: "system", content: systemPrompt },
+        ...messages,
+      ],
+      stream: wantsStream,
     });
 
     if (!response.ok) {

@@ -1,0 +1,188 @@
+// OpenAI-chat-compatible adapter over the Anthropic Messages API.
+// Migrated off the Lovable AI gateway (ai.gateway.lovable.dev). Callers keep their
+// OpenAI-shaped request bodies ({ model, messages, stream, tools, tool_choice,
+// max_tokens, response_format }) and OpenAI-shaped response parsing
+// (choices[0].message.content / .tool_calls, or SSE choices[0].delta.content).
+// This module translates both directions to/from Anthropic.
+
+const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_VERSION = "2023-06-01";
+const DEFAULT_MODEL = "claude-sonnet-5";
+
+export function aiConfigured(): boolean {
+  return !!Deno.env.get("ANTHROPIC_API_KEY");
+}
+
+// Map the model ids the functions pass (Gemini-style) → Claude models.
+// ANTHROPIC_MODEL overrides the default (flash) tier.
+function toAnthropicModel(model?: string): string {
+  const m = (model || "").toLowerCase();
+  if (m.includes("lite") || m.includes("haiku") || m.includes("mini") || m.includes("small")) {
+    return "claude-haiku-4-5-20251001";
+  }
+  if (m.includes("pro") || m.includes("opus") || m.includes("thinking")) {
+    return "claude-opus-4-8";
+  }
+  return Deno.env.get("ANTHROPIC_MODEL") || DEFAULT_MODEL;
+}
+
+// deno-lint-ignore no-explicit-any
+type Any = any;
+
+interface ChatBody {
+  model?: string;
+  messages: Array<{ role: string; content: Any }>;
+  stream?: boolean;
+  max_tokens?: number;
+  temperature?: number;
+  tools?: Array<{ type?: string; function: { name: string; description?: string; parameters?: Any } }>;
+  tool_choice?: Any;
+  response_format?: { type?: string };
+}
+
+function buildAnthropicRequest(body: ChatBody): Any {
+  const systemParts: string[] = [];
+  const messages: Any[] = [];
+  for (const m of body.messages || []) {
+    const content = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
+    if (m.role === "system") { systemParts.push(content); continue; }
+    messages.push({ role: m.role === "assistant" ? "assistant" : "user", content });
+  }
+  let system = systemParts.join("\n\n");
+  if (body.response_format?.type === "json_object" || body.response_format?.type === "json_schema") {
+    system += "\n\nRespond with a single valid JSON object only — no prose, no markdown code fences.";
+  }
+
+  const req: Any = {
+    model: toAnthropicModel(body.model),
+    max_tokens: body.max_tokens ?? 4096,
+    messages: messages.length ? messages : [{ role: "user", content: "" }],
+  };
+  if (system.trim()) req.system = system.trim();
+  if (typeof body.temperature === "number") req.temperature = body.temperature;
+
+  if (body.tools?.length) {
+    req.tools = body.tools.map((t) => ({
+      name: t.function.name,
+      description: t.function.description ?? "",
+      input_schema: t.function.parameters ?? { type: "object", properties: {} },
+    }));
+    const tc = body.tool_choice;
+    if (tc && typeof tc === "object" && tc.function?.name) req.tool_choice = { type: "tool", name: tc.function.name };
+    else if (tc === "required" || tc === "any") req.tool_choice = { type: "any" };
+    else if (tc === "auto") req.tool_choice = { type: "auto" };
+  }
+  return req;
+}
+
+function toOpenAiCompletion(anthropic: Any): Any {
+  const blocks = anthropic?.content || [];
+  let text = "";
+  const toolCalls: Any[] = [];
+  for (const b of blocks) {
+    if (b.type === "text") text += b.text;
+    else if (b.type === "tool_use") {
+      toolCalls.push({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) } });
+    }
+  }
+  const message: Any = { role: "assistant", content: text || null };
+  if (toolCalls.length) message.tool_calls = toolCalls;
+  return {
+    id: anthropic?.id ?? "chatcmpl",
+    object: "chat.completion",
+    model: anthropic?.model,
+    choices: [{ index: 0, message, finish_reason: anthropic?.stop_reason === "tool_use" ? "tool_calls" : "stop" }],
+    usage: anthropic?.usage
+      ? {
+          prompt_tokens: anthropic.usage.input_tokens ?? 0,
+          completion_tokens: anthropic.usage.output_tokens ?? 0,
+          total_tokens: (anthropic.usage.input_tokens ?? 0) + (anthropic.usage.output_tokens ?? 0),
+        }
+      : undefined,
+  };
+}
+
+// Translate Anthropic's SSE stream → OpenAI chat.completion.chunk SSE (text only;
+// the tool-calling paths use non-streaming requests).
+function translateStream(body: ReadableStream<Uint8Array>, model: string): ReadableStream<Uint8Array> {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const reader = body.getReader();
+  let buffer = "";
+  const chunk = (delta: Any, finish: string | null) =>
+    encoder.encode(`data: ${JSON.stringify({ id: "chatcmpl-stream", object: "chat.completion.chunk", model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+
+  return new ReadableStream({
+    async start(controller) {
+      controller.enqueue(chunk({ role: "assistant", content: "" }, null));
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            const t = line.trim();
+            if (!t.startsWith("data:")) continue;
+            const payload = t.slice(5).trim();
+            if (!payload) continue;
+            try {
+              const evt = JSON.parse(payload);
+              if (evt.type === "content_block_delta" && evt.delta?.type === "text_delta") {
+                controller.enqueue(chunk({ content: evt.delta.text }, null));
+              }
+            } catch { /* ignore keepalives / non-JSON */ }
+          }
+        }
+        controller.enqueue(chunk({}, "stop"));
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      } catch (e) {
+        controller.error(e);
+        return;
+      }
+      controller.close();
+    },
+    cancel() { reader.cancel(); },
+  });
+}
+
+/** Drop-in replacement for a POST to the OpenAI-compatible chat/completions endpoint.
+ *  Returns a Response shaped like that endpoint (JSON, or SSE when stream=true). */
+export async function chatCompletions(body: ChatBody): Promise<Response> {
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!key) {
+    return new Response(JSON.stringify({ error: { message: "ANTHROPIC_API_KEY not configured" } }), {
+      status: 500, headers: { "Content-Type": "application/json" },
+    });
+  }
+  const req = buildAnthropicRequest(body);
+  let upstream: Response;
+  try {
+    upstream = await fetch(ANTHROPIC_URL, {
+      method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...req, stream: !!body.stream }),
+    });
+  } catch (e) {
+    return new Response(JSON.stringify({ error: { message: `anthropic request failed: ${e instanceof Error ? e.message : String(e)}` } }), {
+      status: 503, headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  if (!upstream.ok) {
+    const errText = await upstream.text().catch(() => "");
+    return new Response(JSON.stringify({ error: { message: errText.slice(0, 800) } }), {
+      status: upstream.status, headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  if (!body.stream) {
+    const data = await upstream.json();
+    return new Response(JSON.stringify(toOpenAiCompletion(data)), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  return new Response(translateStream(upstream.body!, req.model), {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
+  });
+}
