@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/EmptyState";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FileSignature, Plus, Send, Loader2 } from "lucide-react";
+import { FileSignature, Plus, Send, Loader2, ShieldCheck, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import EsignPrepare from "@/components/esign/EsignPrepare";
 import { USIGN_DOC_TYPES } from "@/lib/usign";
@@ -25,6 +25,16 @@ export default function Esign() {
   const [mode, setMode] = useState<"list" | "prepare">("list");
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [codes, setCodes] = useState<Array<{ name: string; email: string; code: string }> | null>(null);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [verifyResult, setVerifyResult] = useState<Record<string, any> | null>(null);
+
+  const handleVerify = async (envelopeId: string) => {
+    setVerifyingId(envelopeId);
+    const { data, error } = await supabase.functions.invoke("usign-verify", { body: { envelope_id: envelopeId } });
+    setVerifyingId(null);
+    if (error || data?.error) { toast.error("Could not verify"); return; }
+    setVerifyResult(data);
+  };
 
   const handleSend = async (envelopeId: string) => {
     setSendingId(envelopeId);
@@ -90,6 +100,12 @@ export default function Esign() {
                         Send
                       </Button>
                     )}
+                    {e.status === "completed" && (
+                      <Button size="sm" variant="outline" onClick={() => handleVerify(e.id)} disabled={verifyingId === e.id}>
+                        {verifyingId === e.id ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <ShieldCheck className="h-4 w-4 mr-1" />}
+                        Verify
+                      </Button>
+                    )}
                     <Badge variant={(STATUS_VARIANT[e.status] as any) || "secondary"}>{e.status}</Badge>
                   </div>
                 </div>
@@ -111,6 +127,26 @@ export default function Esign() {
               </div>
             ))}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!verifyResult} onOpenChange={(o) => !o && setVerifyResult(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Integrity check</DialogTitle></DialogHeader>
+          {verifyResult && (
+            <div className="space-y-3 text-sm">
+              <div className={`flex items-center gap-2 font-medium ${verifyResult.valid ? "text-emerald-600" : "text-destructive"}`}>
+                {verifyResult.valid ? <ShieldCheck className="h-5 w-5" /> : <ShieldAlert className="h-5 w-5" />}
+                {verifyResult.valid ? "Valid — signature intact, document unmodified" : "Invalid — the sealed document may have been altered"}
+              </div>
+              <p className="text-xs text-muted-foreground">Hash match: {String(verifyResult.hash_match)} · Signature valid: {String(verifyResult.signature_valid)}</p>
+              {verifyResult.document_hash && <p className="text-xs break-all"><span className="text-muted-foreground">SHA-256:</span> {verifyResult.document_hash}</p>}
+              <div className="flex gap-2 pt-2">
+                {verifyResult.sealed_url && <Button asChild size="sm"><a href={verifyResult.sealed_url} target="_blank" rel="noreferrer">Download signed PDF</a></Button>}
+                {verifyResult.certificate_url && <Button asChild size="sm" variant="outline"><a href={verifyResult.certificate_url} target="_blank" rel="noreferrer">Certificate</a></Button>}
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

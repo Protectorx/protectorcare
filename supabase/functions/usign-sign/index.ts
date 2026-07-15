@@ -83,5 +83,15 @@ serveWithSentry("usign-sign", async (req) => {
   }
 
   await admin.from("usign_envelopes").update({ status: "completed", completed_at: new Date().toISOString() }).eq("id", envelope.id);
+
+  // Seal + certify (internal, service-role). Best-effort — staff can re-seal if it fails.
+  try {
+    await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/usign-seal`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ envelope_id: envelope.id }),
+    });
+  } catch { /* seal can be retried by staff */ }
+
   return json({ ok: true, completed: true });
 });
