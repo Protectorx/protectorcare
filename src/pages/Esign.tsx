@@ -2,11 +2,14 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/EmptyState";
-import { FileSignature, Plus } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FileSignature, Plus, Send, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import EsignPrepare from "@/components/esign/EsignPrepare";
 import { USIGN_DOC_TYPES } from "@/lib/usign";
 
@@ -20,6 +23,18 @@ export default function Esign() {
   const { tenantId } = useAuth();
   const qc = useQueryClient();
   const [mode, setMode] = useState<"list" | "prepare">("list");
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [codes, setCodes] = useState<Array<{ name: string; email: string; code: string }> | null>(null);
+
+  const handleSend = async (envelopeId: string) => {
+    setSendingId(envelopeId);
+    const { data, error } = await supabase.functions.invoke("usign-send", { body: { envelope_id: envelopeId } });
+    setSendingId(null);
+    if (error || data?.error) { toast.error(data?.error ? `Could not send: ${data.error}` : "Could not send"); return; }
+    toast.success(`Sent to ${data.sent_to}`);
+    if (Array.isArray(data.access_codes) && data.access_codes.length > 0) setCodes(data.access_codes);
+    qc.invalidateQueries({ queryKey: ["usign_envelopes"] });
+  };
 
   const { data: envelopes = [], isLoading } = useQuery({
     queryKey: ["usign_envelopes", tenantId],
@@ -68,13 +83,36 @@ export default function Esign() {
                     <p className="font-medium truncate">{e.title}</p>
                     <p className="text-xs text-muted-foreground">{docLabel(e.doc_type)} · {recs.length} signer(s){recs.length ? ` · ${signed}/${recs.length} signed` : ""} · {new Date(e.created_at).toLocaleDateString()}</p>
                   </div>
-                  <Badge variant={(STATUS_VARIANT[e.status] as any) || "secondary"}>{e.status}</Badge>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {e.status === "draft" && (
+                      <Button size="sm" variant="outline" onClick={() => handleSend(e.id)} disabled={sendingId === e.id}>
+                        {sendingId === e.id ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Send className="h-4 w-4 mr-1" />}
+                        Send
+                      </Button>
+                    )}
+                    <Badge variant={(STATUS_VARIANT[e.status] as any) || "secondary"}>{e.status}</Badge>
+                  </div>
                 </div>
               );
             })}
           </CardContent>
         </Card>
       )}
+
+      <Dialog open={!!codes} onOpenChange={(o) => !o && setCodes(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Access codes to share</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">Send each signer their code by a separate channel (call/SMS) — not in the same email as the signing link.</p>
+          <div className="divide-y border rounded-md">
+            {(codes ?? []).map((c) => (
+              <div key={c.email} className="flex items-center justify-between p-2 text-sm">
+                <span className="truncate">{c.name} · {c.email}</span>
+                <span className="font-mono font-semibold tracking-widest">{c.code}</span>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

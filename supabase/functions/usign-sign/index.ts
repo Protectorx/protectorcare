@@ -1,0 +1,87 @@
+// USIGN — capture a signer's completion (anon). Records consent + field values,
+// marks the recipient signed, and advances sequential routing (emails the next
+// signer) or completes the envelope. Idempotent: a signed recipient replays.
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { resolveRecipient, checkAccessCode, mintAndInvite } from "../_shared/usign-auth.ts";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (b: unknown, s = 200) =>
+  new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+const clientIp = (req: Request) =>
+  req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || null;
+
+serveWithSentry("usign-sign", async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  let body: { token?: string; access_code?: string; consent?: boolean; fields?: Array<{ id: string; value: string }> } = {};
+  try { body = await req.json(); } catch { /* */ }
+
+  const { error, recipient, envelope } = await resolveRecipient(admin, body.token ?? "");
+  if (error) return json({ error }, error === "expired" ? 410 : 404);
+
+  // Idempotent replay — already signed.
+  if (recipient.status === "signed") return json({ ok: true, replayed: true, completed: envelope.status === "completed" });
+  if (recipient.status === "declined") return json({ error: "declined" }, 409);
+  if (!["sent", "in_progress"].includes(envelope.status)) return json({ error: "envelope_" + envelope.status }, 409);
+  if (recipient.routing_order !== envelope.current_routing_order) return json({ error: "not_your_turn" }, 409);
+
+  const codeState = await checkAccessCode(admin, recipient, body.access_code);
+  if (codeState !== "ok") return json({ error: codeState === "needs_code" ? "needs_code" : codeState }, codeState === "locked" ? 429 : 401);
+
+  if (body.consent !== true) return json({ error: "consent_required" }, 400);
+
+  const ip = clientIp(req);
+  const { data: fields } = await admin.from("usign_fields").select("*").eq("recipient_id", recipient.id);
+  const provided = new Map((body.fields ?? []).map((f) => [f.id, f.value]));
+
+  // Every required field must have a non-empty value.
+  for (const f of fields ?? []) {
+    if (f.required && !String(provided.get(f.id) ?? "").trim()) {
+      return json({ error: "missing_required_field", field_id: f.id }, 400);
+    }
+  }
+
+  // Persist field values.
+  for (const f of fields ?? []) {
+    if (provided.has(f.id)) {
+      await admin.from("usign_fields").update({ value: provided.get(f.id) }).eq("id", f.id);
+    }
+  }
+
+  // Consent + completion audit.
+  await admin.from("usign_audit_events").insert([
+    { envelope_id: envelope.id, tenant_id: envelope.tenant_id, recipient_id: recipient.id, event_type: "authenticated", actor: recipient.email, actor_ip: ip, detail: { consent: true } },
+    { envelope_id: envelope.id, tenant_id: envelope.tenant_id, recipient_id: recipient.id, event_type: "field_signed", actor: recipient.email, actor_ip: ip, detail: { fields: (fields ?? []).length } },
+    { envelope_id: envelope.id, tenant_id: envelope.tenant_id, recipient_id: recipient.id, event_type: "recipient_completed", actor: recipient.email, actor_ip: ip },
+  ]);
+
+  await admin.from("usign_recipients").update({
+    status: "signed", signed_at: new Date().toISOString(), signed_ip: ip,
+  }).eq("id", recipient.id);
+
+  // Sequential routing → next recipient, else complete.
+  const { data: next } = await admin.from("usign_recipients").select("*")
+    .eq("envelope_id", envelope.id).gt("routing_order", recipient.routing_order)
+    .order("routing_order", { ascending: true }).limit(1).maybeSingle();
+
+  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "https://protectorcare.com.au";
+  if (next) {
+    await admin.from("usign_envelopes").update({ current_routing_order: next.routing_order }).eq("id", envelope.id);
+    await mintAndInvite(admin, envelope, next, origin);
+    await admin.from("usign_audit_events").insert({
+      envelope_id: envelope.id, tenant_id: envelope.tenant_id, recipient_id: next.id,
+      event_type: "routing_advanced", actor: recipient.email, detail: { to: next.email, routing_order: next.routing_order },
+    });
+    return json({ ok: true, completed: false });
+  }
+
+  await admin.from("usign_envelopes").update({ status: "completed", completed_at: new Date().toISOString() }).eq("id", envelope.id);
+  return json({ ok: true, completed: true });
+});

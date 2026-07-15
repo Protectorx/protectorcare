@@ -64,6 +64,7 @@ const WorkerPortal = lazy(() => import("./pages/WorkerPortal"));
 const ManagerDashboard = lazy(() => import("./pages/ManagerDashboard"));
 const AuditReports = lazy(() => import("./pages/AuditReports"));
 const Esign = lazy(() => import("./pages/Esign"));
+const SignDocument = lazy(() => import("./pages/SignDocument"));
 const FamilyPortal = lazy(() => import("./pages/FamilyPortal"));
 const ClientPortal = lazy(() => import("./pages/ClientPortal"));
 const AuditorPortal = lazy(() => import("./pages/AuditorPortal"));
@@ -243,6 +244,7 @@ const App = () => (
                   <Route path="/landing" element={<Landing />} />
                   <Route path="/login" element={<Login />} />
                   <Route path="/signup" element={<Signup />} />
+                  <Route path="/sign/:token" element={<SignDocument />} />
                   <Route path="/pricing" element={<Pricing />} />
                   <Route path="/forgot-password" element={<ForgotPassword />} />
                   <Route path="/reset-password" element={<ResetPassword />} />

@@ -7,6 +7,12 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.compliance-verify-email]
     verify_jwt = false
+  [functions.usign-session]
+    verify_jwt = false
+  [functions.usign-sign]
+    verify_jwt = false
+  [functions.usign-decline]
+    verify_jwt = false
   [functions.stripe-checkout]
     verify_jwt = false
   [functions.handle-email-unsubscribe]
