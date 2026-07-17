@@ -33,7 +33,7 @@ export default function NdisProviderAdmin() {
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({ entity_name: "", abn: "", kind: "subcontractor", supplier_type: "organisation" });
 
-  const { data: providers = [], isLoading } = useQuery<Provider[]>({
+  const { data: providers = [], isLoading, error } = useQuery<Provider[]>({
     queryKey: ["ndis-admin-overview"],
     queryFn: async () => (await admin<{ providers: Provider[] }>({ action: "overview" })).providers,
     enabled: !!user?.id,
@@ -88,18 +88,18 @@ export default function NdisProviderAdmin() {
               <DialogHeader><DialogTitle>New Provider</DialogTitle></DialogHeader>
               <div className="space-y-3 pt-2">
                 <div className="space-y-1.5">
-                  <Label>Entity name</Label>
-                  <Input value={form.entity_name} onChange={(e) => setForm({ ...form, entity_name: e.target.value })} />
+                  <Label htmlFor="prov-entity-name">Entity name</Label>
+                  <Input id="prov-entity-name" value={form.entity_name} onChange={(e) => setForm({ ...form, entity_name: e.target.value })} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>ABN (optional)</Label>
-                  <Input value={form.abn} onChange={(e) => setForm({ ...form, abn: e.target.value })} />
+                  <Label htmlFor="prov-abn">ABN (optional)</Label>
+                  <Input id="prov-abn" value={form.abn} onChange={(e) => setForm({ ...form, abn: e.target.value })} />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label>Kind</Label>
+                    <Label htmlFor="prov-kind">Kind</Label>
                     <Select value={form.kind} onValueChange={(v) => setForm({ ...form, kind: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="prov-kind" aria-label="Provider kind"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="subcontractor">Subcontractor (umbrella)</SelectItem>
                         <SelectItem value="marketplace">Marketplace</SelectItem>
@@ -108,9 +108,9 @@ export default function NdisProviderAdmin() {
                     </Select>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Supplier type</Label>
+                    <Label htmlFor="prov-supplier">Supplier type</Label>
                     <Select value={form.supplier_type} onValueChange={(v) => setForm({ ...form, supplier_type: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="prov-supplier" aria-label="Supplier type"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="organisation">Organisation</SelectItem>
                         <SelectItem value="sole_trader">Sole trader</SelectItem>
@@ -129,6 +129,8 @@ export default function NdisProviderAdmin() {
 
         {isLoading ? (
           <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>
+        ) : error ? (
+          <Card><CardContent className="py-12 text-center text-sm text-destructive">Couldn't load providers. Please refresh and try again.</CardContent></Card>
         ) : providers.length === 0 ? (
           <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">No providers yet. Create one to start allocating participants.</CardContent></Card>
         ) : (

@@ -24,14 +24,15 @@ export function AuditorAssignmentManager() {
   const [expiresAt, setExpiresAt] = useState("");
 
   // Get all assignments for this tenant
-  const { data: assignments = [], isLoading } = useQuery({
+  const { data: assignments = [], isLoading, error } = useQuery({
     queryKey: ["auditor_assignments", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("auditor_assignments")
         .select("*, profiles:auditor_user_id(full_name, avatar_url)")
         .eq("tenant_id", tenant!.id)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant?.id,
@@ -222,9 +223,9 @@ export function AuditorAssignmentManager() {
               </DialogHeader>
               <div className="space-y-4 pt-2">
                 <div className="space-y-2">
-                  <Label>Select User</Label>
+                  <Label htmlFor="auditor-user">Select User</Label>
                   <Select value={selectedUser} onValueChange={setSelectedUser}>
-                    <SelectTrigger>
+                    <SelectTrigger id="auditor-user" aria-label="Select user">
                       <SelectValue placeholder="Choose a user..." />
                     </SelectTrigger>
                     <SelectContent>
@@ -235,8 +236,9 @@ export function AuditorAssignmentManager() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>Expires At (optional)</Label>
+                  <Label htmlFor="auditor-expires">Expires At (optional)</Label>
                   <Input
+                    id="auditor-expires"
                     type="datetime-local"
                     value={expiresAt}
                     onChange={(e) => setExpiresAt(e.target.value)}
@@ -259,6 +261,8 @@ export function AuditorAssignmentManager() {
       <CardContent>
         {isLoading ? (
           <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+        ) : error ? (
+          <p className="text-center text-sm text-destructive py-8">Couldn't load auditor assignments. Please refresh and try again.</p>
         ) : (
           <Tabs defaultValue={requestedAssignments.length > 0 ? "requested" : "active"}>
             <TabsList>

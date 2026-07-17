@@ -53,6 +53,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [roles, setRoles] = useState<AppRole[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // Mirrors the enforced read-only mode (auditor role OR active assignment) so UI and
+  // the mutation chokepoint read the same source.
+  const [isReadOnly, setIsReadOnly] = useState(false);
 
   // Remember whether we previously had an authenticated session so a
   // null-session event can be distinguished from "never had one".
@@ -214,7 +217,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (_) { /* best-effort */ }
 
       // Global read-only mode for auditors (the mutation chokepoint reads this).
-      setReadOnlyMode(userRoles.includes("auditor" as AppRole) || hasActiveAuditorAssignment);
+      const readOnly = userRoles.includes("auditor" as AppRole) || hasActiveAuditorAssignment;
+      setReadOnlyMode(readOnly);
+      setIsReadOnly(readOnly);
 
       // Identify user to Sentry (no PII — just IDs and tags).
       if (profileData?.tenant_id) {
@@ -233,20 +238,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     await supabase.auth.signOut();
-    setUser(null);
-    setSession(null);
-    setProfile(null);
-    setTenant(null);
-    setRoles([]);
     setReadOnlyMode(false);
     setSentryUser(null);
+    // Hard reload so no cached tenant-scoped data (incl. participant PII) can bleed into
+    // a subsequent login in the same tab. Mirrors the session-expiry path.
+    window.location.assign("/login");
   };
 
   const hasRole = (role: AppRole): boolean => {
     return roles.includes(role);
   };
-
-  const isReadOnly = roles.includes("auditor" as AppRole);
 
   return (
     <AuthContext.Provider

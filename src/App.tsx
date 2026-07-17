@@ -202,6 +202,11 @@ function MobileRedirector() {
     const path = location.pathname;
     if (path.startsWith("/m/")) return;
     if (NEVER_REDIRECT.has(path)) return;
+    // Public / token-based external entry points must never be hijacked into the worker
+    // app — e-signature links and the family/client/auditor/provider portals are opened
+    // on phones by logged-out or token-authed visitors (no Supabase user).
+    if (path.startsWith("/sign/")) return;
+    if (["/family", "/client", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     if (forceDesktop) return;
     if (!isMobileDevice()) return;
 
