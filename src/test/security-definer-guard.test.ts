@@ -1,0 +1,117 @@
+import { describe, it, expect, beforeAll } from "vitest";
+import { createClient } from "@supabase/supabase-js";
+
+/**
+ * CI GATE — SECURITY DEFINER exposure guard (operationalises ADR-001).
+ *
+ * Fails the build if any SECURITY DEFINER function in `public` is executable by
+ * the `anon` role OUTSIDE the explicit token-auth allowlist below. This stops a
+ * future migration from silently re-opening the anon RPC surface that the
+ * remediation (docs/security/security-definer-triage.md) just closed.
+ *
+ * Runs only when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are present (CI secrets
+ * pointing at a *test/staging* project that has the remediation migrations applied).
+ * Locally, without secrets, it self-skips — same pattern as cross-tenant-rls.test.ts.
+ *
+ * When adding a genuinely-anon function (e.g. a new pre-auth token flow), add it to
+ * ANON_ALLOWLIST *and* to the triage doc with a written justification — that review
+ * is the point of the gate.
+ */
+
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+
+const skip = !SUPABASE_URL || !SERVICE_KEY;
+const d = skip ? describe.skip : describe;
+
+// Functions that are anon-executable BY DESIGN (token/PIN-secured pre-auth flows +
+// RLS helper functions referenced by {public} policies). Everything else must NOT
+// be anon-executable. Keep in sync with docs/security/security-definer-triage.md.
+const ANON_ALLOWLIST = new Set<string>([
+  // Worker-mobile token surface (custom session token, called with the anon key):
+  "worker_mobile_validate_session",
+  "worker_mobile_get_self",
+  "worker_mobile_get_today_shifts",
+  "worker_mobile_list_qualifications",
+  // Family portal (token/JWT — pending final confirm):
+  "family_portal_update_health_record",
+  // RLS helpers referenced by {public} policies (revoking anon would error, not deny):
+  "has_role",
+  "get_user_tenant_id",
+  "is_childcare_manager",
+]);
+
+d("SECURITY DEFINER anon-exposure gate", () => {
+  let admin: ReturnType<typeof createClient>;
+
+  beforeAll(() => {
+    admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
+  });
+
+  it("no SECURITY DEFINER function is anon-executable outside the allowlist", async () => {
+    // `_anon_definer_functions()` (migration 20260718170000, service-role only)
+    // returns the non-trigger definer functions anon can currently execute.
+    const { data, error } = await (admin as any).rpc("_anon_definer_functions");
+
+    if (error) {
+      // Fail loudly rather than pass silently if the helper isn't deployed.
+      throw new Error(
+        "CI gate helper _anon_definer_functions() missing — apply migration " +
+          "20260718170000. Underlying error: " + error.message,
+      );
+    }
+
+    const offenders = (data as { proname: string }[])
+      .map((r) => r.proname)
+      .filter((name) => !ANON_ALLOWLIST.has(name))
+      .sort();
+
+    expect(
+      offenders,
+      `Anon-executable SECURITY DEFINER functions outside the allowlist:\n  ${offenders.join(
+        "\n  ",
+      )}\nRevoke anon EXECUTE, or add to ANON_ALLOWLIST + the triage doc with justification.`,
+    ).toEqual([]);
+  });
+
+  it("every public base table has RLS enabled", async () => {
+    const { data, error } = await (admin as any).rpc("_rls_disabled_public_tables");
+    if (error) {
+      throw new Error(
+        "CI gate helper _rls_disabled_public_tables() missing — apply migration " +
+          "20260718200000. Underlying error: " + error.message,
+      );
+    }
+    const offenders = (data as { tablename: string }[]).map((r) => r.tablename).sort();
+    expect(
+      offenders,
+      `Public tables with RLS DISABLED:\n  ${offenders.join("\n  ")}\nEnable RLS + add a policy.`,
+    ).toEqual([]);
+  });
+
+  it("no PERMISSIVE write policy uses a `true` predicate outside the allowlist", async () => {
+    // Risk-accepted public-form INSERTs (rate-limited by triggers). Any new entry here
+    // needs a written justification in docs/security/.
+    const ALLOW = new Set<string>([
+      "demo_requests:Anyone can submit demo request",
+      "family_verification_attempts:Public can insert verification attempts (rate-limited via trigg",
+    ]);
+    const { data, error } = await (admin as any).rpc("_permissive_true_write_policies");
+    if (error) {
+      throw new Error(
+        "CI gate helper _permissive_true_write_policies() missing — apply migration " +
+          "20260718200000. Underlying error: " + error.message,
+      );
+    }
+    const offenders = (data as { tablename: string; policyname: string; cmd: string }[])
+      .filter((r) => !ALLOW.has(`${r.tablename}:${r.policyname}`))
+      .map((r) => `${r.tablename}.${r.policyname} (${r.cmd})`)
+      .sort();
+    expect(
+      offenders,
+      `PERMISSIVE write policies with USING/WITH CHECK (true):\n  ${offenders.join(
+        "\n  ",
+      )}\nReplace with a scoped predicate, or add to ALLOW with justification.`,
+    ).toEqual([]);
+  });
+});

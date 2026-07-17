@@ -186,10 +186,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // Auditors: provision the 'auditor' role + tenant from their assignment
-      // (no-op for everyone else — a single indexed lookup that returns null).
-      try { await (supabase as any).rpc("claim_auditor_access"); } catch (_) { /* best-effort */ }
-
       // Fetch user roles
       const { data: rolesData } = await supabase
         .from("user_roles")
@@ -200,8 +196,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (rolesData) {
         setRoles(userRoles);
       }
+
+      // Auditors run in global read-only mode. Detect via their own active
+      // assignment (RLS-scoped self-read — returns empty for non-auditors), NOT by
+      // self-granting a role. The 'auditor' role + profile tenant are provisioned
+      // server-side in auditor_begin_session() on deliberate entry to the auditor
+      // portal (retired the claim_auditor_access every-login self-fire).
+      let hasActiveAuditorAssignment = false;
+      try {
+        const { data: aa } = await supabase
+          .from("auditor_assignments")
+          .select("id")
+          .eq("auditor_user_id", userId)
+          .eq("status", "active")
+          .limit(1);
+        hasActiveAuditorAssignment = !!(aa && aa.length > 0);
+      } catch (_) { /* best-effort */ }
+
       // Global read-only mode for auditors (the mutation chokepoint reads this).
-      setReadOnlyMode(userRoles.includes("auditor" as AppRole));
+      setReadOnlyMode(userRoles.includes("auditor" as AppRole) || hasActiveAuditorAssignment);
 
       // Identify user to Sentry (no PII — just IDs and tags).
       if (profileData?.tenant_id) {

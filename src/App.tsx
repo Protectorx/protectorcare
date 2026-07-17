@@ -68,6 +68,8 @@ const SignDocument = lazy(() => import("./pages/SignDocument"));
 const FamilyPortal = lazy(() => import("./pages/FamilyPortal"));
 const ClientPortal = lazy(() => import("./pages/ClientPortal"));
 const AuditorPortal = lazy(() => import("./pages/AuditorPortal"));
+const ProviderPortal = lazy(() => import("./pages/ProviderPortal"));
+const NdisProviderAdmin = lazy(() => import("./pages/NdisProviderAdmin"));
 const Planning = lazy(() => import("./pages/Planning"));
 const FieldService = lazy(() => import("./pages/FieldService"));
 const OnboardingApprovals = lazy(() => import("./pages/OnboardingApprovals"));
@@ -278,6 +280,8 @@ const App = () => (
                   <Route path="/esign" element={<ModuleRoute moduleId="documents" roles={["platform_admin", "company_admin", "manager"]}><Esign /></ModuleRoute>} />
                   <Route path="/auditor" element={<ProtectedRoute requiredRoles={["auditor", "company_admin", "platform_admin"]}><LP><AuditorPortal /></LP></ProtectedRoute>} />
                   <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
+                  <Route path="/provider-portal" element={<LP><ProviderPortal /></LP>} />
+                  <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
                   <Route path="/field-service" element={<ModuleRoute roles={MANAGER_ROLES}><FieldService /></ModuleRoute>} />
                   <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />

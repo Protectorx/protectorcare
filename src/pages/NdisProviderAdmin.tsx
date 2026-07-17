@@ -1,0 +1,210 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Helmet } from "react-helmet-async";
+import { toast } from "sonner";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Building2, Plus, UserPlus, Users, Loader2, X } from "lucide-react";
+
+type Allocation = { allocation_id: string; participant_id: string; name: string };
+type Provider = {
+  id: string; entity_name: string; abn: string | null; kind: string;
+  supplier_type: string; status: string; users: string[]; allocations: Allocation[];
+};
+type ClientOpt = { id: string; name: string; ndis_number: string | null };
+
+async function admin<T = any>(payload: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke("ndis-admin", { body: payload });
+  if (error) throw error;
+  if (data?.error) throw new Error(data.error);
+  return data as T;
+}
+
+export default function NdisProviderAdmin() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [form, setForm] = useState({ entity_name: "", abn: "", kind: "subcontractor", supplier_type: "organisation" });
+
+  const { data: providers = [], isLoading } = useQuery<Provider[]>({
+    queryKey: ["ndis-admin-overview"],
+    queryFn: async () => (await admin<{ providers: Provider[] }>({ action: "overview" })).providers,
+    enabled: !!user?.id,
+  });
+  const { data: clients = [] } = useQuery<ClientOpt[]>({
+    queryKey: ["ndis-allocatable-clients"],
+    queryFn: async () => (await admin<{ clients: ClientOpt[] }>({ action: "allocatable_clients" })).clients,
+    enabled: !!user?.id,
+  });
+
+  const refresh = () => qc.invalidateQueries({ queryKey: ["ndis-admin-overview"] });
+
+  const createProvider = useMutation({
+    mutationFn: () => admin({ action: "create_provider", ...form }),
+    onSuccess: () => { toast.success("Provider created"); setCreateOpen(false);
+      setForm({ entity_name: "", abn: "", kind: "subcontractor", supplier_type: "organisation" }); refresh(); },
+    onError: (e: any) => toast.error(e.message || "Failed"),
+  });
+  const linkUser = useMutation({
+    mutationFn: (v: { provider_id: string; email: string }) => admin({ action: "link_user", ...v }),
+    onSuccess: (d: any) => {
+      if (d?.ok) toast.success("User linked");
+      else toast.error(d?.error || "No user with that email");
+      refresh();
+    },
+    onError: (e: any) => toast.error(e.message || "Failed"),
+  });
+  const allocate = useMutation({
+    mutationFn: (v: { provider_id: string; participant_id: string }) => admin({ action: "allocate", ...v }),
+    onSuccess: () => { toast.success("Participant allocated"); refresh(); },
+    onError: (e: any) => toast.error(e.message || "Failed"),
+  });
+  const endAlloc = useMutation({
+    mutationFn: (allocation_id: string) => admin({ action: "end_allocation", allocation_id }),
+    onSuccess: () => { toast.success("Allocation ended"); refresh(); },
+    onError: (e: any) => toast.error(e.message || "Failed"),
+  });
+
+  return (
+    <>
+      <Helmet><title>NDIS Providers | ProtectorCare</title></Helmet>
+      <div className="p-4 md:p-6 space-y-6 max-w-4xl mx-auto">
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-bold flex items-center gap-2">
+            <Building2 className="h-6 w-6 text-primary" /> NDIS Providers &amp; Allocations
+          </h1>
+          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+            <DialogTrigger asChild>
+              <Button size="sm" className="gap-1.5"><Plus className="h-3.5 w-3.5" /> New Provider</Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader><DialogTitle>New Provider</DialogTitle></DialogHeader>
+              <div className="space-y-3 pt-2">
+                <div className="space-y-1.5">
+                  <Label>Entity name</Label>
+                  <Input value={form.entity_name} onChange={(e) => setForm({ ...form, entity_name: e.target.value })} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>ABN (optional)</Label>
+                  <Input value={form.abn} onChange={(e) => setForm({ ...form, abn: e.target.value })} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label>Kind</Label>
+                    <Select value={form.kind} onValueChange={(v) => setForm({ ...form, kind: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="subcontractor">Subcontractor (umbrella)</SelectItem>
+                        <SelectItem value="marketplace">Marketplace</SelectItem>
+                        <SelectItem value="external">External</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Supplier type</Label>
+                    <Select value={form.supplier_type} onValueChange={(v) => setForm({ ...form, supplier_type: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="organisation">Organisation</SelectItem>
+                        <SelectItem value="sole_trader">Sole trader</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <Button className="w-full" disabled={!form.entity_name || createProvider.isPending}
+                  onClick={() => createProvider.mutate()}>
+                  {createProvider.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Create
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
+
+        {isLoading ? (
+          <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>
+        ) : providers.length === 0 ? (
+          <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">No providers yet. Create one to start allocating participants.</CardContent></Card>
+        ) : (
+          providers.map((p) => (
+            <Card key={p.id}>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                  {p.entity_name}
+                  <Badge variant="outline" className="capitalize">{p.kind}</Badge>
+                  <Badge variant={p.status === "active" ? "default" : "secondary"}>{p.status}</Badge>
+                  {p.abn && <span className="text-xs font-normal text-muted-foreground">ABN {p.abn}</span>}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <LinkUserRow onLink={(email) => linkUser.mutate({ provider_id: p.id, email })} users={p.users} pending={linkUser.isPending} />
+                <AllocateRow clients={clients} allocated={p.allocations}
+                  onAllocate={(participant_id) => allocate.mutate({ provider_id: p.id, participant_id })}
+                  onEnd={(allocation_id) => endAlloc.mutate(allocation_id)} pending={allocate.isPending} />
+              </CardContent>
+            </Card>
+          ))
+        )}
+      </div>
+    </>
+  );
+}
+
+function LinkUserRow({ users, onLink, pending }: { users: string[]; onLink: (email: string) => void; pending: boolean }) {
+  const [email, setEmail] = useState("");
+  return (
+    <div>
+      <div className="flex items-center gap-2 mb-1.5 text-sm font-medium"><Users className="h-4 w-4" /> Logins</div>
+      <div className="flex flex-wrap gap-1.5 mb-2">
+        {users.length === 0 ? <span className="text-xs text-muted-foreground">No linked users</span>
+          : users.map((u) => <Badge key={u} variant="secondary">{u}</Badge>)}
+      </div>
+      <div className="flex gap-2">
+        <Input placeholder="user@email.com (existing account)" value={email} onChange={(e) => setEmail(e.target.value)} className="max-w-xs" />
+        <Button size="sm" variant="outline" disabled={!email || pending} onClick={() => { onLink(email); setEmail(""); }}>
+          <UserPlus className="h-3.5 w-3.5 mr-1" /> Link
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function AllocateRow({ clients, allocated, onAllocate, onEnd, pending }:
+  { clients: ClientOpt[]; allocated: Allocation[]; onAllocate: (id: string) => void; onEnd: (id: string) => void; pending: boolean }) {
+  const [sel, setSel] = useState("");
+  const allocatedIds = new Set(allocated.map((a) => a.participant_id));
+  const options = clients.filter((c) => !allocatedIds.has(c.id));
+  return (
+    <div>
+      <div className="flex items-center gap-2 mb-1.5 text-sm font-medium"><Building2 className="h-4 w-4" /> Allocated participants ({allocated.length})</div>
+      <div className="flex flex-wrap gap-1.5 mb-2">
+        {allocated.length === 0 ? <span className="text-xs text-muted-foreground">None</span>
+          : allocated.map((a) => (
+            <Badge key={a.allocation_id} variant="outline" className="gap-1">
+              {a.name}
+              <button onClick={() => onEnd(a.allocation_id)} className="hover:text-destructive" aria-label={`End allocation for ${a.name}`}>
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          ))}
+      </div>
+      <div className="flex gap-2">
+        <Select value={sel} onValueChange={setSel}>
+          <SelectTrigger className="max-w-xs"><SelectValue placeholder="Choose a participant…" /></SelectTrigger>
+          <SelectContent>
+            {options.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Button size="sm" variant="outline" disabled={!sel || pending} onClick={() => { onAllocate(sel); setSel(""); }}>
+          <Plus className="h-3.5 w-3.5 mr-1" /> Allocate
+        </Button>
+      </div>
+    </div>
+  );
+}

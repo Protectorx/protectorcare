@@ -1,0 +1,167 @@
+import { useAuth } from "@/contexts/AuthContext";
+import { useQuery } from "@tanstack/react-query";
+import { Navigate } from "react-router-dom";
+import { supabase } from "@/integrations/supabase/client";
+import { Helmet } from "react-helmet-async";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Building2, Users, Loader2, LogOut, ShieldAlert } from "lucide-react";
+
+interface Participant {
+  allocation_id: string;
+  participant_id: string;
+  name: string;
+  ndis_number: string | null;
+  plan_management_type: string | null;
+  status: string | null;
+  suburb: string | null;
+  state: string | null;
+  allocated_at: string;
+}
+interface Provider {
+  id: string;
+  entity_name: string;
+  abn: string | null;
+  supplier_type: string;
+  status: string;
+}
+interface PortalData {
+  provider: Provider | null;
+  participants: Participant[];
+}
+
+// Mask the NDIS number in list views — show only the last 3 digits.
+function maskNdis(n: string | null): string {
+  if (!n) return "—";
+  const s = n.replace(/\s+/g, "");
+  return s.length <= 3 ? s : `••••${s.slice(-3)}`;
+}
+
+const planLabels: Record<string, string> = {
+  self_managed: "Self-managed",
+  plan_managed: "Plan-managed",
+  ndia_managed: "NDIA-managed",
+};
+
+export default function ProviderPortal() {
+  const { user, signOut, isLoading: authLoading } = useAuth();
+
+  const { data, isLoading, error } = useQuery<PortalData>({
+    queryKey: ["provider-portal", user?.id],
+    queryFn: async () => {
+      const { data, error } = await supabase.functions.invoke("provider-portal", { body: {} });
+      if (error) throw error;
+      return data as PortalData;
+    },
+    enabled: !!user?.id,
+  });
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login?next=/provider-portal" replace />;
+
+  const provider = data?.provider ?? null;
+  const participants = data?.participants ?? [];
+
+  return (
+    <>
+      <Helmet><title>Provider Portal | ProtectorCare</title></Helmet>
+      <div className="p-4 md:p-6 space-y-6 max-w-5xl mx-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold flex items-center gap-2">
+              <Building2 className="h-6 w-6 text-primary" /> Provider Portal
+            </h1>
+            {provider && (
+              <p className="text-sm text-muted-foreground">
+                {provider.entity_name}
+                {provider.abn ? ` • ABN ${provider.abn}` : ""}
+                {" • "}
+                <span className="capitalize">{provider.supplier_type.replace("_", " ")}</span>
+              </p>
+            )}
+          </div>
+          <Button variant="outline" size="sm" onClick={() => signOut()}>
+            <LogOut className="h-4 w-4 mr-1" /> Sign out
+          </Button>
+        </div>
+
+        {isLoading ? (
+          <div className="flex justify-center py-16">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          </div>
+        ) : error ? (
+          <Card>
+            <CardContent className="py-12 text-center text-sm text-destructive">
+              Couldn't load your portal. Please try again shortly.
+            </CardContent>
+          </Card>
+        ) : !provider ? (
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center py-16 text-center gap-3">
+              <ShieldAlert className="h-12 w-12 text-muted-foreground" />
+              <h2 className="text-lg font-semibold">No provider access</h2>
+              <p className="text-muted-foreground max-w-md text-sm">
+                Your account isn't linked to a provider. If you deliver services under the
+                PRTCAS umbrella, contact PRTCAS to be onboarded.
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <Users className="h-4 w-4" /> My Participants ({participants.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {participants.length === 0 ? (
+                <p className="text-center text-sm text-muted-foreground py-10">
+                  No participants are currently allocated to you.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Participant</TableHead>
+                        <TableHead>NDIS number</TableHead>
+                        <TableHead>Plan management</TableHead>
+                        <TableHead>Location</TableHead>
+                        <TableHead>Status</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {participants.map((p) => (
+                        <TableRow key={p.allocation_id}>
+                          <TableCell className="font-medium">{p.name}</TableCell>
+                          <TableCell className="tabular-nums text-muted-foreground">{maskNdis(p.ndis_number)}</TableCell>
+                          <TableCell>
+                            {p.plan_management_type ? (planLabels[p.plan_management_type] ?? p.plan_management_type) : "—"}
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {[p.suburb, p.state].filter(Boolean).join(", ") || "—"}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={p.status === "active" ? "default" : "secondary"}>{p.status ?? "—"}</Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </>
+  );
+}

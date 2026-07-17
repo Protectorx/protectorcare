@@ -16,7 +16,8 @@ import { Plus, Trash2, ShieldCheck, Loader2 } from "lucide-react";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 export function AuditorAssignmentManager() {
-  const { tenant, user } = useAuth();
+  const { tenant, user, hasRole } = useAuth();
+  const isPrtcas = hasRole("platform_admin");
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState("");
@@ -56,23 +57,41 @@ export function AuditorAssignmentManager() {
       // Verify user belongs to same tenant
       const userInTenant = availableUsers.some((u: any) => u.id === selectedUser);
       if (!userInTenant) throw new Error("Selected user does not belong to this tenant");
+      // Tenant admins may only RAISE A REQUEST (status 'requested'). PRTCAS
+      // (platform_admin) approves it to 'active' — enforced by RLS.
       const { error } = await dbUntyped
         .from("auditor_assignments")
         .insert({
           auditor_user_id: selectedUser,
           tenant_id: tenant.id,
           assigned_by: user.id,
-          status: "active",
+          status: "requested",
           expires_at: expiresAt || null,
         });
       if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
-      toast.success("Auditor assigned successfully");
+      toast.success("Audit request raised — pending PRTCAS approval");
       setOpen(false);
       setSelectedUser("");
       setExpiresAt("");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  // PRTCAS-only: approve a raised request → 'active'.
+  const approveMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await dbUntyped
+        .from("auditor_assignments")
+        .update({ status: "active", approved_by: user?.id, approved_at: new Date().toISOString() })
+        .eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
+      toast.success("Audit access approved");
     },
     onError: (e: any) => toast.error(e.message),
   });
@@ -83,6 +102,7 @@ export function AuditorAssignmentManager() {
         .from("auditor_assignments")
         .update({ status: "revoked" })
         .eq("id", id);
+      if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
@@ -92,6 +112,7 @@ export function AuditorAssignmentManager() {
   });
 
   const statusColors: Record<string, string> = {
+    requested: "bg-warning/10 text-warning border-warning/20",
     active: "bg-success/10 text-success border-success/20",
     completed: "bg-info/10 text-info border-info/20",
     revoked: "bg-destructive/10 text-destructive border-destructive/20",
@@ -107,12 +128,15 @@ export function AuditorAssignmentManager() {
     return a;
   });
 
+  const requestedAssignments = enrichedAssignments.filter((a: any) => a.status === "requested");
   const activeAssignments = enrichedAssignments.filter((a: any) => a.status === "active");
-  const pastAssignments = enrichedAssignments.filter((a: any) => a.status !== "active");
+  const pastAssignments = enrichedAssignments.filter((a: any) => a.status !== "active" && a.status !== "requested");
 
-  // Filter out users already assigned as active auditors
-  const activeAuditorIds = new Set(activeAssignments.map((a: any) => a.auditor_user_id));
-  const filteredUsers = availableUsers.filter((u: any) => !activeAuditorIds.has(u.id));
+  // Filter out users already assigned (active or pending request).
+  const takenAuditorIds = new Set(
+    [...activeAssignments, ...requestedAssignments].map((a: any) => a.auditor_user_id),
+  );
+  const filteredUsers = availableUsers.filter((u: any) => !takenAuditorIds.has(u.id));
 
   const renderTable = (items: any[]) => (
     items.length === 0 ? (
@@ -146,7 +170,21 @@ export function AuditorAssignmentManager() {
                 {a.expires_at ? new Date(a.expires_at).toLocaleDateString("en-AU") : "—"}
               </TableCell>
               <TableCell>
-                {a.status === "active" && (
+                {a.status === "requested" && isPrtcas && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-success hover:text-success"
+                    onClick={() => approveMutation.mutate(a.id)}
+                    disabled={approveMutation.isPending}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 mr-1" /> Approve
+                  </Button>
+                )}
+                {a.status === "requested" && !isPrtcas && (
+                  <span className="text-xs text-muted-foreground">Pending PRTCAS approval</span>
+                )}
+                {a.status === "active" && isPrtcas && (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -175,12 +213,12 @@ export function AuditorAssignmentManager() {
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button size="sm" className="gap-1.5">
-                <Plus className="h-3.5 w-3.5" /> Assign Auditor
+                <Plus className="h-3.5 w-3.5" /> Raise Audit Request
               </Button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Assign External Auditor</DialogTitle>
+                <DialogTitle>Request External Auditor</DialogTitle>
               </DialogHeader>
               <div className="space-y-4 pt-2">
                 <div className="space-y-2">
@@ -203,7 +241,7 @@ export function AuditorAssignmentManager() {
                     value={expiresAt}
                     onChange={(e) => setExpiresAt(e.target.value)}
                   />
-                  <p className="text-xs text-muted-foreground">Leave blank for no expiry. Access auto-revokes on audit completion.</p>
+                  <p className="text-xs text-muted-foreground">Leave blank for no expiry. Requests require PRTCAS approval before access is granted; access then auto-expires 48h after the auditor's first sign-in.</p>
                 </div>
                 <Button
                   className="w-full"
@@ -211,7 +249,7 @@ export function AuditorAssignmentManager() {
                   disabled={!selectedUser || createMutation.isPending}
                 >
                   {createMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                  Assign Auditor
+                  Raise Audit Request
                 </Button>
               </div>
             </DialogContent>
@@ -222,11 +260,13 @@ export function AuditorAssignmentManager() {
         {isLoading ? (
           <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
         ) : (
-          <Tabs defaultValue="active">
+          <Tabs defaultValue={requestedAssignments.length > 0 ? "requested" : "active"}>
             <TabsList>
+              <TabsTrigger value="requested">Requested ({requestedAssignments.length})</TabsTrigger>
               <TabsTrigger value="active">Active ({activeAssignments.length})</TabsTrigger>
               <TabsTrigger value="past">Completed / Expired ({pastAssignments.length})</TabsTrigger>
             </TabsList>
+            <TabsContent value="requested">{renderTable(requestedAssignments)}</TabsContent>
             <TabsContent value="active">{renderTable(activeAssignments)}</TabsContent>
             <TabsContent value="past">{renderTable(pastAssignments)}</TabsContent>
           </Tabs>
