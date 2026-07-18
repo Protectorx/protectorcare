@@ -13,6 +13,7 @@ import {
   ROLE_TEMPLATES,
   type DocStatus,
 } from "@/lib/compliance-docs";
+import BulkInviteWorkers from "@/components/BulkInviteWorkers";
 
 interface EmployeeRow {
   id: string;
@@ -126,9 +127,12 @@ export default function WorkerComplianceHub() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold flex items-center gap-2"><ShieldCheck className="h-5 w-5" /> Worker Compliance Hub</h2>
-        <p className="text-sm text-muted-foreground">Every worker's document status against their role's requirements. {rate}% fully compliant.</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold flex items-center gap-2"><ShieldCheck className="h-5 w-5" /> Worker Compliance Hub</h2>
+          <p className="text-sm text-muted-foreground">Every worker's document status against their role's requirements. {rate}% fully compliant.</p>
+        </div>
+        <BulkInviteWorkers />
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
