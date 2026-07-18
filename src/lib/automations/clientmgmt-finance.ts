@@ -64,7 +64,7 @@ export async function onClientShiftCompleted(
 ) {
   // Look up the shift to get NDIS support item, unit_price and authorization state
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("ndis_support_item_number, unit_price, segment, employee_id, authorization_status, notes")
+    .select("ndis_support_item_number, unit_price, segment, employee_id, authorization_status, notes, service_type")
     .eq("id", shift.id)
     .single();
 
@@ -260,6 +260,7 @@ export async function onClientShiftCompleted(
     const { tier, feeFraction } = resolveUmbrellaFee({
       itemNumber: shiftRecord?.ndis_support_item_number,
       description: (shiftRecord as { notes?: string | null } | null)?.notes ?? null,
+      explicitTier: (shiftRecord as { service_type?: string | null } | null)?.service_type ?? null,
       schedule: feeSchedule,
       isComplex,
     });

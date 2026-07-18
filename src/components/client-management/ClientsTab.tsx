@@ -18,6 +18,7 @@ import { validateClientForm } from "@/lib/validation/client-schema";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import AssignWorkerDialog from "./AssignWorkerDialog";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { Checkbox } from "@/components/ui/checkbox";
 
 interface ClientForm {
   name: string;
@@ -41,6 +42,7 @@ interface ClientForm {
   support_coordinator_name: string;
   support_coordinator_email: string;
   support_coordinator_phone: string;
+  is_complex: boolean;
 }
 
 const emptyForm: ClientForm = {
@@ -49,6 +51,7 @@ const emptyForm: ClientForm = {
   ndis_number: "", date_of_birth: "", primary_disability: "", support_level: "",
   plan_manager_name: "", plan_manager_email: "", plan_manager_phone: "",
   support_coordinator_name: "", support_coordinator_email: "", support_coordinator_phone: "",
+  is_complex: false,
 };
 
 export default function ClientsTab({ segment }: { segment?: string }) {
@@ -128,6 +131,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
         support_coordinator_name: form.support_coordinator_name || null,
         support_coordinator_email: v.support_coordinator_email || null,
         support_coordinator_phone: v.support_coordinator_phone || null,
+        is_complex: !!form.is_complex,
         updated_at: new Date().toISOString(),
       };
       if (editId) {
@@ -189,6 +193,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       support_coordinator_name: c.support_coordinator_name || "",
       support_coordinator_email: c.support_coordinator_email || "",
       support_coordinator_phone: c.support_coordinator_phone || "",
+      is_complex: !!c.is_complex,
     });
     setOpen(true);
   };
@@ -204,7 +209,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       .map((a: any) => (a as any).employees?.full_name || "Unknown")
       .join(", ");
 
-  const set = (key: keyof ClientForm, val: string) => setForm(f => ({ ...f, [key]: val }));
+  const set = (key: keyof ClientForm, val: string | boolean) => setForm(f => ({ ...f, [key]: val }));
 
   return (
     <div className="space-y-4">
@@ -267,6 +272,19 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                   </SelectContent>
                 </Select>
               </div>
+              <label className="flex items-start gap-2 rounded-md border border-border p-3 cursor-pointer">
+                <Checkbox
+                  checked={form.is_complex}
+                  onCheckedChange={(v) => set("is_complex", v === true)}
+                  className="mt-0.5"
+                />
+                <span className="text-sm">
+                  <span className="font-medium">Complex / restrictive-practice participant</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Adds a 2% quality-assurance levy to umbrella fees (behaviour-support oversight + enhanced reporting). Auto-suggested from the care plan when detected.
+                  </span>
+                </span>
+              </label>
 
               <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">Plan Manager</h4>
               <div className="grid grid-cols-3 gap-3">

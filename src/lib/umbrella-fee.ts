@@ -28,6 +28,13 @@ export const COMPLEX_RP_LEVY = 0.02;
 
 const isFrac = (n: number) => Number.isFinite(n) && n > 0 && n < 1;
 
+const FEE_TIERS: readonly FeeTier[] = ["direct", "sil", "sleepover", "group", "coordination"];
+
+/** Narrow an arbitrary string to a FeeTier, or null if it isn't one. */
+export function asFeeTier(v: string | null | undefined): FeeTier | null {
+  return v && (FEE_TIERS as readonly string[]).includes(v) ? (v as FeeTier) : null;
+}
+
 /**
  * Map an NDIS support item (+ optional description) to a fee tier. Reliable signals only:
  * support category 07 → coordination; registration group 0136 → group/centre-based;
@@ -75,14 +82,19 @@ export interface ResolvedFee {
   leviedComplex: boolean;
 }
 
-/** Resolve the total umbrella fee fraction for a shift, given a built schedule. */
+/**
+ * Resolve the total umbrella fee fraction for a shift, given a built schedule. If a valid
+ * `explicitTier` is supplied (e.g. client_shifts.service_type set at roster time), it wins over
+ * item-number/description classification — deterministic tiering beats re-inference at bill time.
+ */
 export function resolveUmbrellaFee(opts: {
   itemNumber?: string | null;
   description?: string | null;
   schedule: FeeSchedule;
   isComplex?: boolean;
+  explicitTier?: string | null;
 }): ResolvedFee {
-  const tier = classifyFeeTier(opts.itemNumber, opts.description);
+  const tier = asFeeTier(opts.explicitTier) ?? classifyFeeTier(opts.itemNumber, opts.description);
   const base = isFrac(opts.schedule[tier]) ? opts.schedule[tier] : DEFAULT_UMBRELLA_FEE_SCHEDULE[tier];
   const leviedComplex = !!opts.isComplex;
   let feeFraction = base + (leviedComplex ? COMPLEX_RP_LEVY : 0);

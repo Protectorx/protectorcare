@@ -18,6 +18,7 @@ import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } f
 import { dbUntyped } from "@/integrations/supabase/db";
 import { autoAssignShift } from "@/lib/worker-allocation-engine";
 import { initFundingBucketsFromSupports } from "@/lib/budget-consumption";
+import { classifyFeeTier } from "@/lib/umbrella-fee";
 
 interface CarePlanUploadProps {
   segment: "ndis" | "aged_care";
@@ -45,6 +46,8 @@ interface ExtractedData {
   notes?: string;
   confidence?: number; // 0..1 overall extraction confidence (F6)
   low_confidence_fields?: string[]; // keys the model was unsure about
+  is_complex?: boolean; // AI-detected complex / restrictive-practice participant → +2% QA levy
+  complexity_reason?: string; // why the AI flagged complexity (for reviewer context)
 }
 
 const MAX_EXTRACTION_CHARS = 18000;
@@ -98,6 +101,8 @@ function parseExtractedData(reply: string): ExtractedData | null {
       low_confidence_fields: Array.isArray(parsed.low_confidence_fields)
         ? parsed.low_confidence_fields.map((f: unknown) => String(f).trim()).filter(Boolean)
         : undefined,
+      is_complex: parsed.is_complex === true || parsed.is_complex === "true" || undefined,
+      complexity_reason: parsed.complexity_reason?.trim?.() || undefined,
     };
   } catch {
     return null;
@@ -237,6 +242,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       segment,
     };
     if (extractedNdis) newClient.ndis_number = extractedNdis;
+    if (parsed.is_complex === true) newClient.is_complex = true;
 
     const { data: created, error } = await dbUntyped.from("clients")
       .insert(newClient)
@@ -278,7 +284,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       setExtracting(true);
       const { data: extractResult, error: extractError } = await supabase.functions.invoke("ai-assistant", {
         body: {
-          message: `Extract structured care plan details from this ${segment === "ndis" ? "NDIS" : "Home Care Package"} document. Return ONLY valid JSON with these keys: client_name, ${segment === "ndis" ? "ndis_number" : "hcp_level"}, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes, confidence, low_confidence_fields. support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing. Only use values that actually appear in the document — never invent an NDIS number, price, date, or amount. "confidence" is a number 0-1 for your OVERALL confidence that the extracted values faithfully match the document. "low_confidence_fields" is an array naming any keys you were unsure about or had to guess. Be conservative: if a value is not clearly stated, leave it empty and lower the confidence.`,
+          message: `Extract structured care plan details from this ${segment === "ndis" ? "NDIS" : "Home Care Package"} document. Return ONLY valid JSON with these keys: client_name, ${segment === "ndis" ? "ndis_number" : "hcp_level"}, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes, confidence, low_confidence_fields, is_complex, complexity_reason. support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing. Only use values that actually appear in the document — never invent an NDIS number, price, date, or amount. "confidence" is a number 0-1 for your OVERALL confidence that the extracted values faithfully match the document. "low_confidence_fields" is an array naming any keys you were unsure about or had to guess. "is_complex" is a boolean: true ONLY when the plan clearly indicates a complex or restrictive-practice participant — e.g. an authorised restrictive practice, a positive behaviour support plan, high-intensity daily personal activities, complex/24-hour or clinical care needs, or explicit high-risk behaviours of concern. "complexity_reason" is a short phrase quoting the signal you used (empty when is_complex is false). Be conservative: if complexity is not clearly evidenced, set is_complex=false. Be conservative overall: if a value is not clearly stated, leave it empty and lower the confidence.`,
           context: `Document filename: ${file.name}\nSegment: ${segment}\n\nExtracted care plan text:\n${documentText}`,
         },
       });
@@ -392,6 +398,18 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         console.warn("Persisting care plan goals/supports failed (non-fatal):", e);
       }
 
+      // AI learns from the plan: when it detects a complex / restrictive-practice participant,
+      // flag the client so umbrella remittances apply the +2% QA levy. Never auto-clears — a
+      // reviewer can turn it off in Client Management if the model over-flagged. Best-effort.
+      try {
+        if (extractedData?.is_complex === true && selectedClientId) {
+          await dbUntyped.from("clients").update({ is_complex: true })
+            .eq("id", selectedClientId).eq("tenant_id", tenantId);
+        }
+      } catch (e) {
+        console.warn("Setting client complexity failed (non-fatal):", e);
+      }
+
       // Stage E: create per-category funding buckets from the extracted supports, so the
       // allocation engine can gate rostering on available budget (commit-at-roster) and
       // invoicing can debit it. Best-effort — never fail the upload over this.
@@ -450,6 +468,9 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             is_recurring: true,
             recurrence_pattern: "weekly",
             ndis_support_item_number: cat.support_item_number || null,
+            // Deterministic umbrella fee tier from the plan's support item (17/20/15) —
+            // F7 remittance reads this directly instead of re-classifying at bill time.
+            service_type: classifyFeeTier(cat.support_item_number, cat.support_item_name || cat.category),
             unit_price: cat.unit_price || 0,
             notes: `Auto-generated from care plan. ${cat.support_item_number ? `Item: ${cat.support_item_number}. ` : ""}${cat.allocated_hours}h allocated, $${cat.allocated_amount} budget.`,
           };
@@ -756,6 +777,20 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
               {extractedData.low_confidence_fields && extractedData.low_confidence_fields.length > 0 && (
                 <p className="mt-1 text-xs text-muted-foreground">Double-check: {extractedData.low_confidence_fields.join(", ")}</p>
               )}
+            </div>
+          )}
+
+          {/* AI-detected complexity → drives the +2% QA levy; flagged on the client on save */}
+          {extractedData?.is_complex && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+              <div className="flex items-center gap-2 font-medium">
+                <Sparkles className="h-4 w-4 text-primary" />
+                Complex / restrictive-practice participant detected
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                The client will be flagged complex on save (adds a 2% QA levy to umbrella fees).
+                {extractedData.complexity_reason ? ` Signal: ${extractedData.complexity_reason}.` : ""} You can change this in Client Management.
+              </p>
             </div>
           )}
 

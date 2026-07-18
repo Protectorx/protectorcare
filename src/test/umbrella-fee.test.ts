@@ -3,6 +3,7 @@ import {
   classifyFeeTier,
   buildFeeSchedule,
   resolveUmbrellaFee,
+  asFeeTier,
   DEFAULT_UMBRELLA_FEE_SCHEDULE,
   COMPLEX_RP_LEVY,
 } from "@/lib/umbrella-fee";
@@ -64,5 +65,25 @@ describe("resolveUmbrellaFee", () => {
     expect(r.feeFraction).toBeCloseTo(0.2 + COMPLEX_RP_LEVY);
     expect(r.leviedComplex).toBe(true);
     expect(r.tier).toBe("sil");
+  });
+  it("explicitTier (stored service_type) wins over item-number classification", () => {
+    // item number would classify as 'direct', but the stored tier says group → 20%
+    const r = resolveUmbrellaFee({ itemNumber: "01_011_0107_1_1", explicitTier: "group", schedule });
+    expect(r.tier).toBe("group");
+    expect(r.feeFraction).toBeCloseTo(0.2);
+  });
+  it("invalid explicitTier falls back to classification", () => {
+    const r = resolveUmbrellaFee({ itemNumber: "07_001_0106_8_3", explicitTier: "bogus", schedule });
+    expect(r.tier).toBe("coordination");
+  });
+});
+
+describe("asFeeTier", () => {
+  it("accepts valid tiers, rejects everything else", () => {
+    expect(asFeeTier("sil")).toBe("sil");
+    expect(asFeeTier("coordination")).toBe("coordination");
+    expect(asFeeTier("bogus")).toBeNull();
+    expect(asFeeTier(null)).toBeNull();
+    expect(asFeeTier("")).toBeNull();
   });
 });
