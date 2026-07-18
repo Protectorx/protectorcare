@@ -175,7 +175,14 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     intro: "Deliver services to our participants? Here's how invoicing, compliance and payments work.",
     sections: [
       { heading: "Invoicing", body: ["Submit invoices with the correct NDIS support item number. We validate every line against the current price limit for the service date and pay promptly once approved."] },
-      { heading: "Compliance", bullets: ["Current worker screening for anyone delivering supports", "Valid insurances", "A signed service agreement"] },
+      { heading: "Compliance", bullets: ["Current NDIS Worker Screening Check for anyone delivering supports", "Valid public liability and professional indemnity insurance", "A signed service agreement", "Support workers paid at or above the SCHADS award rate"] },
+      { heading: "Working under our umbrella — fees & payment", bullets: [
+        "Umbrella platform fee: 17% of the amount claimed and paid by the NDIA; you receive the remaining 83%.",
+        "We are the registered provider and lodge all NDIA/PRODA claims — you don't claim the plan-managed portion.",
+        "The fee covers registration, PRODA claiming, rostering, compliance reporting, incident management, worker-screening tracking and the participant/family portal.",
+        "Payment follows the PRODA cycle (typically 3–14 days): we remit your 83% within 7 days of receiving cleared NDIA payment, provided evidence and compliance are in order.",
+        "Two-strike rule: two compliance faults in a rolling 90 days may place a hold on further remittances — released once remediated, never forfeited.",
+      ] },
     ],
     cta: { label: "Contact us to register", to: "/contact" },
   },
