@@ -79,7 +79,7 @@ export default function Landing() {
           <div className="hidden md:flex items-center gap-8 text-sm text-muted-foreground">
             <a href="#problem" className="hover:text-foreground transition-colors">Why ProtectorCare</a>
             <a href="#how-it-works" className="hover:text-foreground transition-colors">How It Works</a>
-            <Link to="/pricing" className="hover:text-foreground transition-colors">Pricing</Link>
+            <Link to="/software/pricing" className="hover:text-foreground transition-colors">Pricing</Link>
             <Link to="/family" className="hover:text-foreground transition-colors">Family Portal</Link>
           </div>
           <div className="flex items-center gap-3">
@@ -98,7 +98,7 @@ export default function Landing() {
                 <nav className="mt-8 flex flex-col gap-4 text-base">
                   <a href="#problem" className="text-left text-foreground hover:text-primary">Why ProtectorCare</a>
                   <a href="#how-it-works" className="text-left text-foreground hover:text-primary">How It Works</a>
-                  <Link to="/pricing" className="text-foreground hover:text-primary">Pricing</Link>
+                  <Link to="/software/pricing" className="text-foreground hover:text-primary">Pricing</Link>
                   <Link to="/family" className="text-foreground hover:text-primary">Family Portal</Link>
                   <div className="border-t pt-4 flex flex-col gap-3">
                     <Link to="/login" className="text-foreground hover:text-primary">Sign In</Link>
@@ -356,7 +356,7 @@ export default function Landing() {
           </p>
           <div className="mt-8">
             <Button asChild size="lg" className="rounded-full">
-              <Link to="/pricing">See full pricing →</Link>
+              <Link to="/software/pricing">See full pricing →</Link>
             </Button>
           </div>
         </div>
@@ -485,7 +485,7 @@ export default function Landing() {
               hello@protectorcare.com.au
             </a>{" "}
             ·{" "}
-            <Link to="/pricing" className="text-primary hover:underline">
+            <Link to="/software/pricing" className="text-primary hover:underline">
               See pricing
             </Link>
           </p>

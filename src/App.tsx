@@ -75,6 +75,10 @@ const NdisHome = lazy(() => import("./pages/public/NdisHome"));
 const PublicContentPage = lazy(() => import("./pages/public/ContentPage"));
 const ConflictOfInterest = lazy(() => import("./pages/public/ConflictOfInterest"));
 const PublicContact = lazy(() => import("./pages/public/Contact"));
+const PublicEvents = lazy(() => import("./pages/public/Events"));
+const PublicEventDetail = lazy(() => import("./pages/public/EventDetail"));
+const PublicKnowledgeHub = lazy(() => import("./pages/public/KnowledgeHub"));
+const PublicKnowledgeHubArticle = lazy(() => import("./pages/public/KnowledgeHubArticle"));
 const Planning = lazy(() => import("./pages/Planning"));
 const FieldService = lazy(() => import("./pages/FieldService"));
 const OnboardingApprovals = lazy(() => import("./pages/OnboardingApprovals"));
@@ -213,7 +217,7 @@ function MobileRedirector() {
     if (path.startsWith("/sign/")) return;
     if (["/family", "/client", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
-    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/faqs","/provider-resources","/participants-hub","/careers","/refer","/contact","/complaints","/terms-and-conditions","/events","/software"].some((p) => path === p || path.startsWith(p))) return;
+    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p))) return;
     if (forceDesktop) return;
     if (!isMobileDevice()) return;
 
@@ -262,6 +266,7 @@ const App = () => (
                   <Route path="/our-team" element={<LP><PublicContentPage slug="our-team" /></LP>} />
                   <Route path="/our-partners" element={<LP><PublicContentPage slug="our-partners" /></LP>} />
                   <Route path="/conflict-of-interest" element={<LP><ConflictOfInterest /></LP>} />
+                  <Route path="/services/advocacy" element={<LP><PublicContentPage slug="services/advocacy" /></LP>} />
                   <Route path="/services/support-coordination" element={<LP><PublicContentPage slug="services/support-coordination" /></LP>} />
                   <Route path="/services/plan-management" element={<LP><PublicContentPage slug="services/plan-management" /></LP>} />
                   <Route path="/services/self-managed-support" element={<LP><PublicContentPage slug="services/self-managed-support" /></LP>} />
@@ -271,19 +276,34 @@ const App = () => (
                   <Route path="/ndis/support-categories" element={<LP><PublicContentPage slug="ndis/support-categories" /></LP>} />
                   <Route path="/ndis/reviews-and-reassessments" element={<LP><PublicContentPage slug="ndis/reviews-and-reassessments" /></LP>} />
                   <Route path="/ndis/plan-budget-calculator" element={<LP><PublicContentPage slug="ndis/plan-budget-calculator" /></LP>} />
-                  <Route path="/knowledge-hub" element={<LP><PublicContentPage slug="knowledge-hub" /></LP>} />
+                  <Route path="/knowledge-hub" element={<LP><PublicKnowledgeHub /></LP>} />
+                  <Route path="/knowledge-hub/:slug" element={<LP><PublicKnowledgeHubArticle /></LP>} />
+                  <Route path="/events" element={<LP><PublicEvents /></LP>} />
+                  <Route path="/events/:slug" element={<LP><PublicEventDetail /></LP>} />
                   <Route path="/faqs" element={<LP><PublicContentPage slug="faqs" /></LP>} />
                   <Route path="/provider-resources" element={<LP><PublicContentPage slug="provider-resources" /></LP>} />
+                  <Route path="/provider-invoice" element={<LP><PublicContentPage slug="provider-invoice" /></LP>} />
                   <Route path="/participants-hub" element={<LP><PublicContentPage slug="participants-hub" /></LP>} />
                   <Route path="/careers" element={<LP><PublicContentPage slug="careers" /></LP>} />
                   <Route path="/refer" element={<LP><PublicContentPage slug="refer" /></LP>} />
+                  {/* Participant + provider intake / action pages */}
+                  <Route path="/reimbursement" element={<LP><PublicContentPage slug="reimbursement" /></LP>} />
+                  <Route path="/bills" element={<LP><PublicContentPage slug="bills" /></LP>} />
+                  <Route path="/submit-a-provider" element={<LP><PublicContentPage slug="submit-a-provider" /></LP>} />
+                  <Route path="/feedback" element={<LP><PublicContentPage slug="feedback" /></LP>} />
+                  <Route path="/privacy-complaints" element={<LP><PublicContentPage slug="privacy-complaints" /></LP>} />
+                  <Route path="/incidents" element={<LP><PublicContentPage slug="incidents" /></LP>} />
+                  <Route path="/plan-review" element={<LP><PublicContentPage slug="plan-review" /></LP>} />
+                  <Route path="/whistleblower" element={<LP><PublicContentPage slug="whistleblower" /></LP>} />
                   <Route path="/contact" element={<LP><PublicContact /></LP>} />
                   <Route path="/complaints" element={<LP><PublicContentPage slug="complaints" /></LP>} />
                   <Route path="/terms-and-conditions" element={<LP><PublicContentPage slug="terms-and-conditions" /></LP>} />
                   <Route path="/login" element={<Login />} />
                   <Route path="/signup" element={<Signup />} />
                   <Route path="/sign/:token" element={<SignDocument />} />
-                  <Route path="/pricing" element={<Pricing />} />
+                  {/* Public NDIS pricing (participant-facing). SaaS seat pricing lives under /software. */}
+                  <Route path="/pricing" element={<LP><PublicContentPage slug="pricing" /></LP>} />
+                  <Route path="/software/pricing" element={<Pricing />} />
                   <Route path="/forgot-password" element={<ForgotPassword />} />
                   <Route path="/reset-password" element={<ResetPassword />} />
                   <Route path="/privacy" element={<PrivacyPolicy />} />

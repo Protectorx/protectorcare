@@ -13,6 +13,7 @@ const SERVICES = [
   { to: "/services/support-coordination", label: "Support Coordination" },
   { to: "/services/plan-management", label: "Plan Management" },
   { to: "/services/self-managed-support", label: "Self-Managed Support" },
+  { to: "/services/advocacy", label: "Advocacy" },
 ];
 const NDIS = [
   { to: "/ndis/getting-started", label: "Getting Started" },
@@ -25,6 +26,34 @@ const TOP = [
   { to: "/about-us", label: "About" },
   { to: "/pricing", label: "Pricing" },
   { to: "/knowledge-hub", label: "Knowledge Hub" },
+  { to: "/events", label: "Events" },
+  { to: "/contact", label: "Contact" },
+];
+// Footer-only link groups (kept out of the top nav to avoid crowding).
+const PARTICIPANTS = [
+  { to: "/participants-hub", label: "Participants Hub" },
+  { to: "/reimbursement", label: "Request a reimbursement" },
+  { to: "/bills", label: "Bills & invoices" },
+  { to: "/submit-a-provider", label: "Submit a provider" },
+  { to: "/plan-review", label: "Plan review support" },
+  { to: "/incidents", label: "Report an incident" },
+  { to: "/feedback", label: "Feedback" },
+];
+const PROVIDERS_COMPANY = [
+  { to: "/provider-resources", label: "Provider resources" },
+  { to: "/provider-invoice", label: "Submit an invoice" },
+  { to: "/our-team", label: "Our team" },
+  { to: "/our-partners", label: "Our partners" },
+  { to: "/careers", label: "Careers" },
+  { to: "/refer", label: "Refer a participant" },
+];
+const LEGAL = [
+  { to: "/conflict-of-interest", label: "Conflict of Interest" },
+  { to: "/privacy", label: "Privacy" },
+  { to: "/privacy-complaints", label: "Privacy complaints" },
+  { to: "/terms-and-conditions", label: "Terms" },
+  { to: "/complaints", label: "Complaints" },
+  { to: "/whistleblower", label: "Whistleblower" },
   { to: "/contact", label: "Contact" },
 ];
 
@@ -127,24 +156,17 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
 
       <footer className="border-t border-border bg-secondary/40">
         <div className="mx-auto max-w-6xl px-4 py-10">
-          <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
+          <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="sm:col-span-2 lg:col-span-1">
               <p className="text-sm font-semibold">Protector &amp; Care Advocacy Services Pty Ltd</p>
               <p className="mt-1 text-xs text-muted-foreground">ABN 67 679 017 488</p>
               <p className="mt-3 text-xs text-muted-foreground">Registered NDIS provider. NDIS plan management and support coordination across Australia.</p>
             </div>
             <FooterCol title="Services" links={SERVICES} />
-            <FooterCol title="NDIS" links={NDIS.slice(0, 4)} />
-            <FooterCol
-              title="Company"
-              links={[
-                { to: "/conflict-of-interest", label: "Conflict of Interest" },
-                { to: "/privacy", label: "Privacy" },
-                { to: "/terms-and-conditions", label: "Terms" },
-                { to: "/complaints", label: "Complaints" },
-                { to: "/contact", label: "Contact" },
-              ]}
-            />
+            <FooterCol title="NDIS" links={NDIS} />
+            <FooterCol title="Participants" links={PARTICIPANTS} />
+            <FooterCol title="Providers & company" links={PROVIDERS_COMPANY} />
+            <FooterCol title="Legal & governance" links={LEGAL} />
           </div>
           <div className="mt-8 flex flex-col gap-3 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
             <p>© {new Date().getFullYear()} Protector &amp; Care Advocacy Services Pty Ltd. All rights reserved.</p>

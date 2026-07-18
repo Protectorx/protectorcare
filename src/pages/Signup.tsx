@@ -156,7 +156,7 @@ export default function Signup() {
               <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
                 Selected plan: <span className="font-semibold capitalize">{selectedPlan.replace("_", " ")}</span>
                 {" · "}
-                <Link to="/pricing" className="text-primary hover:underline">change</Link>
+                <Link to="/software/pricing" className="text-primary hover:underline">change</Link>
               </div>
             )}
             <div className="space-y-2">

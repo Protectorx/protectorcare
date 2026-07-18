@@ -124,7 +124,7 @@ export default function Pricing() {
           </Link>
           <div className="hidden md:flex items-center gap-8 text-sm text-muted-foreground">
             <Link to="/" className="hover:text-foreground transition-colors">Home</Link>
-            <Link to="/pricing" className="text-foreground font-medium">Pricing</Link>
+            <Link to="/software/pricing" className="text-foreground font-medium">Pricing</Link>
             <Link to="/family" className="hover:text-foreground transition-colors">Family Portal</Link>
           </div>
           <div className="flex items-center gap-3">
@@ -141,7 +141,7 @@ export default function Pricing() {
               <SheetContent side="right" className="w-72">
                 <nav className="mt-8 flex flex-col gap-4 text-base">
                   <Link to="/" className="text-foreground hover:text-primary">Home</Link>
-                  <Link to="/pricing" className="text-foreground hover:text-primary">Pricing</Link>
+                  <Link to="/software/pricing" className="text-foreground hover:text-primary">Pricing</Link>
                   <Link to="/family" className="text-foreground hover:text-primary">Family Portal</Link>
                   <div className="border-t pt-4 flex flex-col gap-3">
                     <Link to="/login" className="text-foreground hover:text-primary">Sign In</Link>

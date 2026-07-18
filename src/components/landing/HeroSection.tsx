@@ -94,7 +94,7 @@ export function HeroSection({ onBookCall }: HeroSectionProps) {
         <p className="mt-8 mx-auto max-w-2xl text-sm text-muted-foreground bg-primary/5 border border-primary/15 rounded-xl px-4 py-3">
           We're in beta — founding customers get permanent discounted pricing when we
           launch GA in Q2 2027.{" "}
-          <a href="/pricing" className="text-primary font-medium hover:underline">See pricing details</a>.
+          <a href="/software/pricing" className="text-primary font-medium hover:underline">See pricing details</a>.
         </p>
       </div>
     </section>

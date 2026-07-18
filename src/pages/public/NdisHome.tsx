@@ -46,24 +46,27 @@ export default function NdisHome() {
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24">
           <div className="max-w-2xl">
             <p className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-              Registered NDIS provider · plan management &amp; coordination
+              The online NDIS platform for participants
             </p>
             <h1 className="mt-4 text-4xl font-bold tracking-tight sm:text-5xl">
-              Your NDIS plan, managed with care and complete transparency
+              Your NDIS plan, in your hands — online, anytime
             </h1>
+            <p className="mt-3 text-xl font-semibold text-primary">
+              Your plan. Your choice. Your platform.
+            </p>
             <p className="mt-4 text-lg text-muted-foreground">
-              We manage your funding, help you find the right supports, and keep everything clear and accountable — so you can focus on your goals, not paperwork.
+              Protector &amp; Care is the online platform for your NDIS participants — view your budget, statements and providers, request reimbursements, and sign your agreements, all in one place. We manage your funding and help you find the right supports, so you can focus on your goals, not paperwork.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Button asChild size="lg">
-                <Link to="/refer">Get started <ArrowRight className="ml-1 h-4 w-4" aria-hidden="true" /></Link>
+                <Link to="/refer">Join now <ArrowRight className="ml-1 h-4 w-4" aria-hidden="true" /></Link>
               </Button>
               <Button asChild size="lg" variant="outline">
-                <Link to="/ndis/plan-budget-calculator">Try the budget calculator</Link>
+                <Link to="/participants-hub">Sign in to your hub</Link>
               </Button>
             </div>
             <p className="mt-6 text-sm text-muted-foreground">
-              Not sure where to start? <Link to="/ndis/getting-started" className="font-medium text-primary underline">Read our getting-started guide</Link>.
+              New to the NDIS? <Link to="/ndis/getting-started" className="font-medium text-primary underline">Read our getting-started guide</Link> or <Link to="/ndis/plan-budget-calculator" className="font-medium text-primary underline">try the budget calculator</Link>.
             </p>
           </div>
         </div>
