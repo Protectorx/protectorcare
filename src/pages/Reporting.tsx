@@ -311,12 +311,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Loader2 as Loader2Icon, Trash2, Play as PlayIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Loader2 as Loader2Icon, Trash2, Play as PlayIcon, CalendarClock } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { dbUntyped } from "@/integrations/supabase/db";
 
 function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: ReportConfig) => void }) {
   const queryClient = useQueryClient();
+  const [scheduleFor, setScheduleFor] = useState<{ id: string; name: string } | null>(null);
+  const [frequency, setFrequency] = useState("weekly");
+  const [recipients, setRecipients] = useState("");
 
   const { data: reports = [], isLoading } = useQuery({
     queryKey: ["report_definitions", tenantId],
@@ -328,11 +334,43 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
     enabled: !!tenantId,
   });
 
+  const { data: schedules = [] } = useQuery({
+    queryKey: ["report_schedules", tenantId],
+    queryFn: async (): Promise<{ id: string; report_definition_id: string; frequency: string; recipients: string[] }[]> => {
+      if (!tenantId) return [];
+      const { data } = await dbUntyped.from("report_schedules").select("id, report_definition_id, frequency, recipients").eq("tenant_id", tenantId).eq("active", true);
+      return (data ?? []) as any[];
+    },
+    enabled: !!tenantId,
+  });
+  const scheduleByReport = new Map(schedules.map((s) => [s.report_definition_id, s]));
+
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       await migrateMutation("report_definitions", "delete", {}, { id: id });
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["report_definitions"] }),
+  });
+
+  const scheduleMutation = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !scheduleFor) throw new Error("No report");
+      const emails = recipients.split(/[,\s]+/).map((e) => e.trim()).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+      if (emails.length === 0) throw new Error("Enter at least one valid recipient email");
+      const existing = scheduleByReport.get(scheduleFor.id);
+      if (existing) {
+        await dbUntyped.from("report_schedules").update({ frequency, recipients: emails }).eq("id", existing.id);
+      } else {
+        await dbUntyped.from("report_schedules").insert({ tenant_id: tenantId, report_definition_id: scheduleFor.id, frequency, recipients: emails });
+      }
+    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["report_schedules"] }); setScheduleFor(null); setRecipients(""); toast({ title: "Scheduled", description: "Report will be emailed on the chosen cadence." }); },
+    onError: (e: any) => toast({ title: "Couldn't schedule", description: e.message, variant: "destructive" }),
+  });
+
+  const unscheduleMutation = useMutation({
+    mutationFn: async (scheduleId: string) => { await dbUntyped.from("report_schedules").delete().eq("id", scheduleId); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["report_schedules"] }); toast({ title: "Schedule removed" }); },
   });
 
   if (isLoading) return <div className="flex justify-center py-8"><Loader2Icon className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
@@ -346,9 +384,13 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
           <Table>
             <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Description</TableHead><TableHead>Created</TableHead><TableHead></TableHead></TableRow></TableHeader>
             <TableBody>
-              {reports.map((r: any) => (
+              {reports.map((r: any) => {
+                const sched = scheduleByReport.get(r.id);
+                return (
                 <TableRow key={r.id}>
-                  <TableCell className="font-medium">{r.name}</TableCell>
+                  <TableCell className="font-medium">{r.name}
+                    {sched && <Badge variant="secondary" className="ml-2 text-[10px] capitalize">{sched.frequency}</Badge>}
+                  </TableCell>
                   <TableCell className="text-muted-foreground text-sm">{r.description || "—"}</TableCell>
                   <TableCell className="text-muted-foreground text-sm">{new Date(r.created_at).toLocaleDateString()}</TableCell>
                   <TableCell className="text-right">
@@ -356,17 +398,55 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
                       <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => onRun((r.query_config || {}) as ReportConfig)}>
                         <PlayIcon className="h-3 w-3 mr-1" /> Run
                       </Button>
+                      <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => { setScheduleFor({ id: r.id, name: r.name }); setFrequency(sched?.frequency || "weekly"); setRecipients((sched?.recipients || []).join(", ")); }}>
+                        <CalendarClock className="h-3 w-3 mr-1" /> {sched ? "Edit schedule" : "Schedule"}
+                      </Button>
+                      {sched && (
+                        <Button variant="ghost" size="icon" className="h-7 w-7" title="Remove schedule" onClick={() => unscheduleMutation.mutate(sched.id)}>
+                          <CalendarClock className="h-3 w-3 text-muted-foreground" />
+                        </Button>
+                      )}
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteMutation.mutate(r.id)}>
                         <Trash2 className="h-3 w-3" />
                       </Button>
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+              );})}
             </TableBody>
           </Table>
         </Card>
       )}
+
+      <Dialog open={!!scheduleFor} onOpenChange={(o) => { if (!o) setScheduleFor(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Schedule "{scheduleFor?.name}"</DialogTitle></DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Frequency</Label>
+              <Select value={frequency} onValueChange={setFrequency}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="daily">Daily</SelectItem>
+                  <SelectItem value="weekly">Weekly</SelectItem>
+                  <SelectItem value="monthly">Monthly</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Recipients</Label>
+              <Input value={recipients} onChange={(e) => setRecipients(e.target.value)} placeholder="alice@org.au, bob@org.au" />
+              <p className="text-xs text-muted-foreground">Comma-separated emails. The report result is emailed on the cadence (top 100 rows inline).</p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setScheduleFor(null)}>Cancel</Button>
+              <Button onClick={() => scheduleMutation.mutate()} disabled={scheduleMutation.isPending}>
+                <CalendarClock className="h-4 w-4 mr-1" /> Save schedule
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -167,7 +167,9 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
       await insertMutation("report_definitions", {
         tenant_id: tenantId,
         name: reportName,
-        query_config: { sourceIdx, selectedCols, groupBy, aggType, aggColumn, filters },
+        // Persist the resolved table so scheduled delivery can run the query server-side
+        // without the client-side DATA_SOURCES map.
+        query_config: { sourceIdx, table: source.table, selectedCols, groupBy, aggType, aggColumn, filters },
       });
     },
     onSuccess: () => {
