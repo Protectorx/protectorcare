@@ -37,9 +37,13 @@ clock-in/out, a service note, and any incident report. Shifts lacking this evide
 claimable and not payable.
 
 ## 5. Compliance obligations & remittance hold
-5.1 The Subcontractor's workers must maintain a **current NDIS Worker Screening Check** and any
-role-required qualifications; the Subcontractor must maintain **current public liability and
-professional indemnity insurance** and a signed service agreement.
+5.1 The Subcontractor's workers must each maintain: a **current NDIS Worker Screening Check**,
+a **National Police Check**, and — where the participant's needs require it — a **Certificate
+III or IV** in the relevant field (e.g. Individual Support / Disability). The Subcontractor
+must maintain current **public liability**, **professional indemnity** and **WorkCover**
+insurance, and — for any worker transporting participants — **comprehensive car insurance**. A
+signed service agreement must be in place. All must be non-expired; the platform blocks
+rostering when a required document is missing or lapsed.
 5.2 The Subcontractor must pay its support workers **at or above the applicable SCHADS award
 rate**. PRTCAS calculates the SCHADS minimum per shift and monitors for underpayment.
 5.3 **Authorisation:** a subcontractor-delivered shift is only billable to a participant once

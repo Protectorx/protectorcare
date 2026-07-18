@@ -79,6 +79,14 @@ export async function onClientShiftCompleted(
       await dbUntyped.from("client_shifts")
         .update({ subcontractor_liability: true, updated_at: new Date().toISOString() })
         .eq("id", shift.id);
+      // Two-strike (#2): unauthorized subcontractor delivery is a compliance fault.
+      try {
+        await (supabase.rpc as unknown as (fn: string, a: Record<string, unknown>) => Promise<unknown>)(
+          "record_contractor_fault",
+          { _tenant: tenantId, _provider: shiftProviderId, _type: "unauthorized_delivery",
+            _detail: `Shift on ${shift.shiftDate} delivered without SC+PRTCAS authorization`,
+            _shift: shift.id, _employee: shiftRecord.employee_id });
+      } catch { /* non-fatal */ }
       logAuditAction(tenantId, userId, "subcontractor_liability_unauthorized", "client_shift", shift.id, null, {
         client: shift.clientName, authorization_status: shiftRecord.authorization_status,
       });
@@ -241,6 +249,14 @@ export async function onClientShiftCompleted(
     const feePct = Math.round(feeFraction * 10000) / 100; // e.g. 17
     const feeAmount = Math.round(total * feeFraction * 100) / 100;
     const remitAmount = Math.round((total - feeAmount) * 100) / 100;
+    // Two-strike (#2): if the contractor is on hold (>=2 unresolved faults in 90d), the
+    // remittance is created 'held' — released on remediation, never forfeited.
+    let remitStatus = "pending";
+    try {
+      const { data: onHold } = await (supabase.rpc as unknown as (fn: string, a: Record<string, unknown>) => Promise<{ data: unknown }>)(
+        "contractor_on_hold", { _provider: shiftProviderId });
+      if (onHold === true) remitStatus = "held";
+    } catch { /* default pending */ }
     try {
       await dbUntyped.from("provider_remittances").insert({
         tenant_id: tenantId,
@@ -252,7 +268,7 @@ export async function onClientShiftCompleted(
         platform_fee_pct: feePct,
         platform_fee_amount: feeAmount,
         remittance_amount: remitAmount,
-        status: "pending",
+        status: remitStatus,
         created_by: userId,
       });
       logAuditAction(tenantId, userId, "provider_remittance_created", "provider_remittances", invoice.id, null, {

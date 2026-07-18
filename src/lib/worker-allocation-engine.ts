@@ -243,6 +243,38 @@ export async function autoAssignShift(
   const best = candidates.find(c => !c.isExcluded && c.isAvailable && c.matchScore >= 50);
   if (!best) return { assigned: false };
 
+  // #1 HARD BLOCK: a worker with an expired/invalid shift-blocking compliance document
+  // (NDIS worker screening, police check, Cert III/IV, car/public-liability/professional-
+  // indemnity/WorkCover insurance) cannot be rostered. For a subcontractor worker this is a
+  // two-strike compliance fault.
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: docs } = await dbUntyped.from("document_compliance")
+    .select("expiry_date, status")
+    .eq("employee_id", best.employeeId)
+    .eq("blocks_shifts", true);
+  const hasComplianceGap = ((docs as Array<{ expiry_date: string | null; status: string | null }> | null) || [])
+    .some((d) => (d.expiry_date && d.expiry_date < today) || !["valid", "verified", "approved"].includes(String(d.status)));
+  if (hasComplianceGap) {
+    const prior = (shift as { notes?: string | null }).notes;
+    await supabase.from("client_shifts").update({
+      notes: `${prior ? prior + " " : ""}⚠ COMPLIANCE BLOCK: worker has an expired/invalid screening/insurance document — not auto-rostered. Needs review.`,
+      updated_at: new Date().toISOString(),
+    }).eq("id", shiftId);
+    const { data: emp } = await dbUntyped.from("employees").select("provider_id").eq("id", best.employeeId).single();
+    const pid = (emp as { provider_id?: string | null } | null)?.provider_id ?? null;
+    if (pid) {
+      try {
+        await (supabase.rpc as unknown as (fn: string, a: Record<string, unknown>) => Promise<unknown>)(
+          "record_contractor_fault",
+          { _tenant: tenantId, _provider: pid, _type: "worker_screening",
+            _detail: "Worker blocked at rostering: expired/invalid compliance document",
+            _shift: shiftId, _employee: best.employeeId });
+      } catch { /* non-fatal */ }
+    }
+    logAuditAction(tenantId, userId, "shift_compliance_blocked", "client_shift", shiftId, null, { employee_id: best.employeeId });
+    return { assigned: false };
+  }
+
   await supabase
     .from("client_shifts")
     .update({ employee_id: best.employeeId, status: "scheduled", updated_at: new Date().toISOString() })

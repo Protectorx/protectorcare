@@ -154,7 +154,12 @@ export function OnboardingReviewDrawer({ employee, open, onOpenChange }: Props) 
               `- Super (fund / member no / USI): ${employee.super_fund_name ? "provided" : "MISSING"} / ${employee.super_member_number ? "provided" : "MISSING"} / ${employee.super_usi ? "provided" : "MISSING"}`,
               `- Emergency contact (name / phone / relationship): ${employee.emergency_contact_name ? "provided" : "MISSING"} / ${employee.emergency_contact_phone ? "provided" : "MISSING"} / ${employee.emergency_contact_relationship ? "provided" : "MISSING"}`,
               `- Current onboarding status: ${employee.onboarding_status || "unknown"}`,
-              "Also required for umbrella subcontractor workers: a current NDIS Worker Screening Check and a signed service agreement under PRTCAS.",
+              "Required compliance docs for umbrella subcontractor workers (all non-expired):",
+              "- NDIS Worker Screening Check, National Police Check",
+              "- Public Liability, Professional Indemnity and WorkCover insurance",
+              "- Certificate III/IV where the participant's needs require it",
+              "- Comprehensive car insurance if transporting participants",
+              "- Signed service agreement under PRTCAS",
             ].join("\n")}
           />
 

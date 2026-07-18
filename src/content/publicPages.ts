@@ -175,7 +175,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     intro: "Deliver services to our participants? Here's how invoicing, compliance and payments work.",
     sections: [
       { heading: "Invoicing", body: ["Submit invoices with the correct NDIS support item number. We validate every line against the current price limit for the service date and pay promptly once approved."] },
-      { heading: "Compliance", bullets: ["Current NDIS Worker Screening Check for anyone delivering supports", "Valid public liability and professional indemnity insurance", "A signed service agreement", "Support workers paid at or above the SCHADS award rate"] },
+      { heading: "Compliance", bullets: ["Current NDIS Worker Screening Check for anyone delivering supports", "National Police Check", "Certificate III or IV where the participant's needs require it", "Public liability, professional indemnity and WorkCover insurance", "Comprehensive car insurance for anyone transporting participants", "A signed service agreement", "Support workers paid at or above the SCHADS award rate"] },
       { heading: "Working under our umbrella — fees & payment", bullets: [
         "Umbrella platform fee: 17% of the amount claimed and paid by the NDIA; you receive the remaining 83%.",
         "We are the registered provider and lodge all NDIA/PRODA claims — you don't claim the plan-managed portion.",
