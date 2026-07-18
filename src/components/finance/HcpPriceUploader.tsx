@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { recordAiFeedback } from "@/lib/ai-learning";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -160,6 +161,8 @@ export default function HcpPriceUploader() {
     mutationFn: async (ids: string[]) => {
       const { data, error } = await dbRpc<number>("approve_pending_hcp_prices", { _ids: ids });
       if (error) throw new Error(error.message);
+      // Learning signal: approved price rows are a positive example for the extraction flow.
+      await recordAiFeedback("hcp_price_extraction", "approved", { notes: `batch of ${ids.length}` });
       return (data ?? 0) as number;
     },
     onSuccess: (n) => {
@@ -174,6 +177,8 @@ export default function HcpPriceUploader() {
     mutationFn: async ({ ids, notes }: { ids: string[]; notes: string }) => {
       const { data, error } = await dbRpc<number>("reject_pending_hcp_prices", { _ids: ids, _notes: notes });
       if (error) throw new Error(error.message);
+      // Learning signal: rejection notes become corrections fed back into future extractions.
+      await recordAiFeedback("hcp_price_extraction", "rejected", { notes });
       return (data ?? 0) as number;
     },
     onSuccess: (n) => {

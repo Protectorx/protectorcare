@@ -14,6 +14,7 @@ import {
 import { Loader2, ShieldCheck, X, Sparkles, FileText, Inbox } from "lucide-react";
 import { toast } from "sonner";
 import { OnboardingAssistant } from "@/components/onboarding/OnboardingAssistant";
+import { recordAiFeedback, getAiStats, type AiFlowStats } from "@/lib/ai-learning";
 
 // Shape that comes out of ai_extracted_data when CarePlanUpload extracted
 // from a PDF/DOCX. Keep this loose; the source is AI output.
@@ -93,33 +94,47 @@ export default function ClientReviewQueue() {
     enabled: !!tenant,
   });
 
+  // AI learning progress: rolling accuracy over human verdicts. Once "trained"
+  // (>=20 verdicts, >=90% accepted) high-confidence extractions auto-approve.
+  const { data: stats } = useQuery({
+    queryKey: ["ai_extraction_stats", tenant?.id],
+    queryFn: async () => getAiStats("care_plan_extraction"),
+    enabled: !!tenant,
+  });
+
   const approve = useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async ({ id, confidence }: { id: string; confidence: number | null }) => {
       const { error } = await dbRpc("approve_pending_care_plan", {
         _care_plan_id: id,
       });
       if (error) throw new Error(error.message);
+      // Learning signal: an accepted extraction is the strongest positive example.
+      await recordAiFeedback("care_plan_extraction", "approved", { confidence, refId: id });
     },
     onSuccess: () => {
       toast.success("Care plan approved — downstream automations notified.");
       qc.invalidateQueries({ queryKey: ["care_plans_pending_review"] });
       qc.invalidateQueries({ queryKey: ["care_plans"] });
+      qc.invalidateQueries({ queryKey: ["ai_extraction_stats"] });
       setSelected(null);
     },
     onError: (e: Error) => toast.error("Approval failed", { description: e.message }),
   });
 
   const reject = useMutation({
-    mutationFn: async ({ id, notes }: { id: string; notes: string }) => {
+    mutationFn: async ({ id, notes, confidence }: { id: string; notes: string; confidence: number | null }) => {
       const { error } = await dbRpc("reject_pending_care_plan", {
         _care_plan_id: id,
         _notes: notes,
       });
       if (error) throw new Error(error.message);
+      // Learning signal: the rejection notes are the correction fed back into future prompts.
+      await recordAiFeedback("care_plan_extraction", "rejected", { confidence, notes, refId: id });
     },
     onSuccess: () => {
       toast.success("Rejected — feedback saved so the next extraction can learn.");
       qc.invalidateQueries({ queryKey: ["care_plans_pending_review"] });
+      qc.invalidateQueries({ queryKey: ["ai_extraction_stats"] });
       setSelected(null);
       setRejectionNotes("");
     },
@@ -152,6 +167,7 @@ export default function ClientReviewQueue() {
           <p className="text-xs">
             AI-extracted plans show up here for admin approval before they go live.
           </p>
+          <AccuracyLine stats={stats} />
         </CardContent>
       </Card>
     );
@@ -170,6 +186,7 @@ export default function ClientReviewQueue() {
             automations (rostering, billing, family portal); reject to dismiss and teach
             the model.
           </p>
+          <AccuracyLine stats={stats} />
         </div>
         <Badge variant="secondary">{pending.length} pending</Badge>
       </div>
@@ -252,14 +269,14 @@ export default function ClientReviewQueue() {
                   <DialogFooter className="gap-2 sm:gap-2">
                     <Button
                       variant="outline"
-                      onClick={() => reject.mutate({ id: plan.id, notes: rejectionNotes })}
+                      onClick={() => reject.mutate({ id: plan.id, notes: rejectionNotes, confidence: plan.extraction_confidence })}
                       disabled={reject.isPending || rejectionNotes.trim().length < 3}
                     >
                       <X className="h-4 w-4 mr-1" />
                       Reject
                     </Button>
                     <Button
-                      onClick={() => approve.mutate(plan.id)}
+                      onClick={() => approve.mutate({ id: plan.id, confidence: plan.extraction_confidence })}
                       disabled={approve.isPending}
                     >
                       <ShieldCheck className="h-4 w-4 mr-1" />
@@ -295,6 +312,26 @@ export default function ClientReviewQueue() {
         ))}
       </div>
     </div>
+  );
+}
+
+/** Shows the AI's rolling accuracy and whether it has crossed the auto-approve threshold. */
+function AccuracyLine({ stats }: { stats: { samples: number; approval_rate: number | null; is_trained: boolean } | null }) {
+  if (!stats || stats.samples === 0) {
+    return (
+      <p className="mt-1 text-xs text-muted-foreground">
+        AI accuracy: learning — your approvals and corrections train it. High-confidence extractions auto-approve once it reaches 90% over 20 reviews.
+      </p>
+    );
+  }
+  const pct = stats.approval_rate != null ? Math.round(stats.approval_rate * 100) : 0;
+  return (
+    <p className={`mt-1 text-xs ${stats.is_trained ? "text-emerald-600" : "text-muted-foreground"}`}>
+      AI accuracy: <span className="font-medium">{pct}%</span> over {stats.samples} review{stats.samples === 1 ? "" : "s"}.{" "}
+      {stats.is_trained
+        ? "Trained — high-confidence extractions now auto-approve."
+        : `${20 - stats.samples > 0 ? `${20 - stats.samples} more review(s) and ` : ""}90%+ needed before auto-approval kicks in.`}
+    </p>
   );
 }
 

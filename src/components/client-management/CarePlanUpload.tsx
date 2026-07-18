@@ -16,6 +16,7 @@ import { Upload, FileText, Loader2, Sparkles, Plus } from "lucide-react";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { getAiStats, buildCorrectionHint, shouldAutoApprove, recordAiFeedback } from "@/lib/ai-learning";
 import { autoAssignShift } from "@/lib/worker-allocation-engine";
 import { initFundingBucketsFromSupports } from "@/lib/budget-consumption";
 import { classifyFeeTier } from "@/lib/umbrella-fee";
@@ -280,11 +281,18 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         throw new Error("Could not read any text from the care plan. Try a text-based PDF/DOCX or use manual entry.");
       }
 
+      // AI learning: feed recent reviewer corrections back into the prompt (in-context learning),
+      // so the model stops repeating mistakes humans already fixed on this tenant's plans.
+      const correctionHint = buildCorrectionHint(
+        await getAiStats("care_plan_extraction"),
+        "past reviewer corrections on this organisation's care plans",
+      );
+
       // Now extract data using AI edge function
       setExtracting(true);
       const { data: extractResult, error: extractError } = await supabase.functions.invoke("ai-assistant", {
         body: {
-          message: `Extract structured care plan details from this ${segment === "ndis" ? "NDIS" : "Home Care Package"} document. Return ONLY valid JSON with these keys: client_name, ${segment === "ndis" ? "ndis_number" : "hcp_level"}, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes, confidence, low_confidence_fields, is_complex, complexity_reason. support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing. Only use values that actually appear in the document — never invent an NDIS number, price, date, or amount. "confidence" is a number 0-1 for your OVERALL confidence that the extracted values faithfully match the document. "low_confidence_fields" is an array naming any keys you were unsure about or had to guess. "is_complex" is a boolean: true ONLY when the plan clearly indicates a complex or restrictive-practice participant — e.g. an authorised restrictive practice, a positive behaviour support plan, high-intensity daily personal activities, complex/24-hour or clinical care needs, or explicit high-risk behaviours of concern. "complexity_reason" is a short phrase quoting the signal you used (empty when is_complex is false). Be conservative: if complexity is not clearly evidenced, set is_complex=false. Be conservative overall: if a value is not clearly stated, leave it empty and lower the confidence.`,
+          message: `Extract structured care plan details from this ${segment === "ndis" ? "NDIS" : "Home Care Package"} document. Return ONLY valid JSON with these keys: client_name, ${segment === "ndis" ? "ndis_number" : "hcp_level"}, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes, confidence, low_confidence_fields, is_complex, complexity_reason. support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing. Only use values that actually appear in the document — never invent an NDIS number, price, date, or amount. "confidence" is a number 0-1 for your OVERALL confidence that the extracted values faithfully match the document. "low_confidence_fields" is an array naming any keys you were unsure about or had to guess. "is_complex" is a boolean: true ONLY when the plan clearly indicates a complex or restrictive-practice participant — e.g. an authorised restrictive practice, a positive behaviour support plan, high-intensity daily personal activities, complex/24-hour or clinical care needs, or explicit high-risk behaviours of concern. "complexity_reason" is a short phrase quoting the signal you used (empty when is_complex is false). Be conservative: if complexity is not clearly evidenced, set is_complex=false. Be conservative overall: if a value is not clearly stated, leave it empty and lower the confidence.${correctionHint}`,
           context: `Document filename: ${file.name}\nSegment: ${segment}\n\nExtracted care plan text:\n${documentText}`,
         },
       });
@@ -330,6 +338,14 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       // as live. Manual-entry plans skip the queue and go straight to
       // active — the human IS the reviewer in that path.
       const isAiExtracted = Boolean(extractedData) && mode === "upload";
+
+      // AI auto-approval: once the extraction flow is "trained" (>=20 verdicts, >=90% accepted)
+      // AND this extraction is high-confidence, skip the review queue and activate directly —
+      // "reads, learns, then automates". Otherwise it still lands in pending_review for a human.
+      const autoApprove = isAiExtracted
+        && shouldAutoApprove(await getAiStats("care_plan_extraction"), extractedData?.confidence);
+      const goesLive = !isAiExtracted || autoApprove;
+
       const payload: any = {
         client_id: selectedClientId,
         plan_type: segment,
@@ -339,7 +355,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         plan_manager: form.plan_manager || null,
         support_coordinator: form.support_coordinator || null,
         status: "active",
-        review_status: isAiExtracted ? "pending_review" : "active",
+        review_status: goesLive ? "active" : "pending_review",
         total_budget: parseFloat(form.total_budget) || 0,
         notes: form.notes || null,
         tenant_id: tenantId,
@@ -408,6 +424,14 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         }
       } catch (e) {
         console.warn("Setting client complexity failed (non-fatal):", e);
+      }
+
+      // Record the auto-approval as a learning outcome (keeps the accuracy metric honest and
+      // lets us audit what the AI activated without a human in the loop). Best-effort.
+      if (autoApprove && plan?.id) {
+        await recordAiFeedback("care_plan_extraction", "auto_approved", {
+          confidence: extractedData?.confidence ?? null, refId: plan.id,
+        });
       }
 
       // Stage E: create per-category funding buckets from the extracted supports, so the
@@ -556,7 +580,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       if (user?.id) {
         const clientName = clients.find(c => c.id === selectedClientId)?.name || autoMatchedClient || "";
 
-        if (!isAiExtracted) {
+        if (goesLive) {
           await triggerWorkflow("care_plan_created", tenantId, {
             id: plan.id,
             client_id: selectedClientId,
@@ -565,6 +589,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             segment,
             plan_start_date: form.plan_start_date,
             plan_end_date: form.plan_end_date,
+            auto_approved: autoApprove,
           }, user.id);
         } else {
           await triggerWorkflow("care_plan_pending_review", tenantId, {
@@ -586,20 +611,24 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         }
       }
 
-      return { plan, shiftCount, assignedShiftCount };
+      return { plan, shiftCount, assignedShiftCount, autoApprove };
     },
-    onSuccess: ({ shiftCount, assignedShiftCount }) => {
+    onSuccess: ({ shiftCount, assignedShiftCount, autoApprove }) => {
       qc.invalidateQueries({ queryKey: ["care_plans"] });
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
       qc.invalidateQueries({ queryKey: ["worker_shifts"] });
       qc.invalidateQueries({ queryKey: ["care_plans_pending_review"] });
+      qc.invalidateQueries({ queryKey: ["ai_extraction_stats"] });
       const wasAiExtracted = Boolean(extractedData) && mode === "upload";
-      const baseMsg = wasAiExtracted
-        ? "Care plan drafted from AI extraction — awaiting admin approval."
-        : shiftCount > 0
-          ? `Care plan created with ${shiftCount} generated shift${shiftCount === 1 ? "" : "s"}.`
-          : "Care plan created.";
-      const description = wasAiExtracted
+      const needsReview = wasAiExtracted && !autoApprove;
+      const baseMsg = autoApprove
+        ? "Care plan auto-approved — the AI is trained on your plans and activated this directly."
+        : needsReview
+          ? "Care plan drafted from AI extraction — awaiting admin approval."
+          : shiftCount > 0
+            ? `Care plan created with ${shiftCount} generated shift${shiftCount === 1 ? "" : "s"}.`
+            : "Care plan created.";
+      const description = needsReview
         ? `Review the extracted details in Client Management → Review Queue. ${shiftCount} draft shift${shiftCount === 1 ? "" : "s"} will activate on approval.`
         : shiftCount === 0
           ? "Add support categories or create shifts manually."
