@@ -70,6 +70,11 @@ const ClientPortal = lazy(() => import("./pages/ClientPortal"));
 const AuditorPortal = lazy(() => import("./pages/AuditorPortal"));
 const ProviderPortal = lazy(() => import("./pages/ProviderPortal"));
 const NdisProviderAdmin = lazy(() => import("./pages/NdisProviderAdmin"));
+// PRTCAS NDIS public marketing site
+const NdisHome = lazy(() => import("./pages/public/NdisHome"));
+const PublicContentPage = lazy(() => import("./pages/public/ContentPage"));
+const ConflictOfInterest = lazy(() => import("./pages/public/ConflictOfInterest"));
+const PublicContact = lazy(() => import("./pages/public/Contact"));
 const Planning = lazy(() => import("./pages/Planning"));
 const FieldService = lazy(() => import("./pages/FieldService"));
 const OnboardingApprovals = lazy(() => import("./pages/OnboardingApprovals"));
@@ -207,6 +212,8 @@ function MobileRedirector() {
     // on phones by logged-out or token-authed visitors (no Supabase user).
     if (path.startsWith("/sign/")) return;
     if (["/family", "/client", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
+    // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
+    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/faqs","/provider-resources","/participants-hub","/careers","/refer","/contact","/complaints","/terms-and-conditions","/events","/software"].some((p) => path === p || path.startsWith(p))) return;
     if (forceDesktop) return;
     if (!isMobileDevice()) return;
 
@@ -247,8 +254,32 @@ const App = () => (
                     <Route path="qualifications" element={<LP><MobileQualifications /></LP>} />
                   </Route>
                   {/* ── Public ── */}
-                  <Route path="/" element={<Landing />} />
+                  <Route path="/" element={<LP><NdisHome /></LP>} />
+                  <Route path="/software" element={<Landing />} />
                   <Route path="/landing" element={<Landing />} />
+                  {/* PRTCAS NDIS public marketing site (§3) */}
+                  <Route path="/about-us" element={<LP><PublicContentPage slug="about-us" /></LP>} />
+                  <Route path="/our-team" element={<LP><PublicContentPage slug="our-team" /></LP>} />
+                  <Route path="/our-partners" element={<LP><PublicContentPage slug="our-partners" /></LP>} />
+                  <Route path="/conflict-of-interest" element={<LP><ConflictOfInterest /></LP>} />
+                  <Route path="/services/support-coordination" element={<LP><PublicContentPage slug="services/support-coordination" /></LP>} />
+                  <Route path="/services/plan-management" element={<LP><PublicContentPage slug="services/plan-management" /></LP>} />
+                  <Route path="/services/self-managed-support" element={<LP><PublicContentPage slug="services/self-managed-support" /></LP>} />
+                  <Route path="/ndis" element={<LP><PublicContentPage slug="ndis" /></LP>} />
+                  <Route path="/ndis/getting-started" element={<LP><PublicContentPage slug="ndis/getting-started" /></LP>} />
+                  <Route path="/ndis/plan-management-types" element={<LP><PublicContentPage slug="ndis/plan-management-types" /></LP>} />
+                  <Route path="/ndis/support-categories" element={<LP><PublicContentPage slug="ndis/support-categories" /></LP>} />
+                  <Route path="/ndis/reviews-and-reassessments" element={<LP><PublicContentPage slug="ndis/reviews-and-reassessments" /></LP>} />
+                  <Route path="/ndis/plan-budget-calculator" element={<LP><PublicContentPage slug="ndis/plan-budget-calculator" /></LP>} />
+                  <Route path="/knowledge-hub" element={<LP><PublicContentPage slug="knowledge-hub" /></LP>} />
+                  <Route path="/faqs" element={<LP><PublicContentPage slug="faqs" /></LP>} />
+                  <Route path="/provider-resources" element={<LP><PublicContentPage slug="provider-resources" /></LP>} />
+                  <Route path="/participants-hub" element={<LP><PublicContentPage slug="participants-hub" /></LP>} />
+                  <Route path="/careers" element={<LP><PublicContentPage slug="careers" /></LP>} />
+                  <Route path="/refer" element={<LP><PublicContentPage slug="refer" /></LP>} />
+                  <Route path="/contact" element={<LP><PublicContact /></LP>} />
+                  <Route path="/complaints" element={<LP><PublicContentPage slug="complaints" /></LP>} />
+                  <Route path="/terms-and-conditions" element={<LP><PublicContentPage slug="terms-and-conditions" /></LP>} />
                   <Route path="/login" element={<Login />} />
                   <Route path="/signup" element={<Signup />} />
                   <Route path="/sign/:token" element={<SignDocument />} />
