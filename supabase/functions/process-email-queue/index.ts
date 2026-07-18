@@ -164,24 +164,24 @@ Deno.serve(async (req) => {
     )
   }
 
-  // Require the literal service-role key. parseJwtClaims (kept below
-  // for any other callsites that haven't migrated) only DECODES the
-  // JWT — it does not verify the signature. If `verify_jwt = true` is
-  // ever toggled off in config.toml, that decode-only check would let
-  // any caller forge `{ role: "service_role" }` and trigger the
-  // entire email queue.
+  // Authorize the caller as service_role.
   //
-  // Compare in constant time against SUPABASE_SERVICE_ROLE_KEY. This
-  // function is invoked only by pg_cron and our own server code, so a
-  // shared-secret model is sufficient and forgery-proof.
-  const expectedAuth = `Bearer ${supabaseServiceKey}`
-  const a = authHeader
-  const b = expectedAuth
-  let diff = a.length ^ b.length
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
-  }
-  if (diff !== 0) {
+  // verify_jwt=true (see deploy config) means the Supabase gateway has ALREADY
+  // cryptographically verified this JWT's signature for our project before the function
+  // runs. So decoding the (already-verified) claims and requiring role=service_role is
+  // sufficient AND forgery-proof — and, unlike an exact-string match against the injected
+  // SUPABASE_SERVICE_ROLE_KEY, it is robust to the pg_cron caller and the runtime env
+  // holding two DIFFERENT-but-both-valid service_role tokens (legacy JWT vs new key),
+  // which is exactly what caused this function's 403s. An exact match of the injected key
+  // is also accepted as a fallback.
+  //
+  // SECURITY: this relies on verify_jwt=true. If that is ever disabled, restore a
+  // signature-verifying check — parseJwtClaims only DECODES, it does not verify.
+  const token = authHeader.slice('Bearer '.length).trim()
+  const claims = parseJwtClaims(token)
+  const isServiceRole = claims?.role === 'service_role'
+  const exactMatch = token.length > 0 && token === supabaseServiceKey
+  if (!isServiceRole && !exactMatch) {
     return new Response(
       JSON.stringify({ error: 'Forbidden' }),
       { status: 403, headers: { 'Content-Type': 'application/json' } }
