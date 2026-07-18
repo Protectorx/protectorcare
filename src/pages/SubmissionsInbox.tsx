@@ -1,0 +1,204 @@
+import { useMemo, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Loader2, RefreshCw, Inbox } from "lucide-react";
+import { toast } from "sonner";
+
+/**
+ * Staff-facing inbox for public form-engine submissions (P1). Managers+ read via RLS
+ * (form_submissions_staff_read) and advance the lifecycle through the
+ * form_submission_transition RPC. Reimbursement/invoice approvals flow to
+ * 'queued_for_payment' — the payment execution step is downstream (not built here).
+ */
+
+interface Reimbursement { claimable_amount_cents: number | null; status: string | null; receipt_number: string | null; }
+interface Submission {
+  id: string;
+  form_type: string;
+  status: string;
+  submitted_by_email: string | null;
+  payload: Record<string, unknown>;
+  submitted_at: string;
+  reimbursements?: Reimbursement[] | null;
+}
+
+const TYPE_LABEL: Record<string, string> = {
+  enquiry: "Enquiry",
+  reimbursement: "Reimbursement",
+  provider_invoice: "Provider invoice",
+  provider_registration: "Provider nomination",
+  privacy_complaint: "Privacy complaint",
+  incident: "Incident",
+  plan_review: "Plan review",
+  whistleblower: "Whistleblower",
+};
+
+const STATUS_STYLE: Record<string, string> = {
+  received: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+  in_review: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  approved: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  queued_for_payment: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
+  paid: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
+  rejected: "bg-red-500/10 text-red-600 dark:text-red-400",
+  closed: "bg-muted text-muted-foreground",
+};
+
+const FILTERS = ["all", "received", "in_review", "approved", "queued_for_payment", "paid", "rejected", "closed"];
+
+function fmtDate(iso: string): string {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : d.toLocaleString("en-AU", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function fmtMoney(cents: number | null | undefined): string {
+  if (cents == null) return "—";
+  return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(cents / 100);
+}
+
+function nextActions(sub: Submission): { label: string; status: string; variant?: "default" | "outline" | "destructive" }[] {
+  const isMoney = sub.form_type === "reimbursement" || sub.form_type === "provider_invoice";
+  switch (sub.status) {
+    case "received":
+      return [{ label: "Start review", status: "in_review", variant: "outline" }, { label: "Reject", status: "rejected", variant: "destructive" }];
+    case "in_review":
+      return [{ label: "Approve", status: "approved" }, { label: "Reject", status: "rejected", variant: "destructive" }];
+    case "approved":
+      return isMoney
+        ? [{ label: "Queue for payment", status: "queued_for_payment" }, { label: "Close", status: "closed", variant: "outline" }]
+        : [{ label: "Close", status: "closed", variant: "outline" }];
+    case "queued_for_payment":
+      return [{ label: "Mark paid", status: "paid" }];
+    default:
+      return [{ label: "Reopen", status: "in_review", variant: "outline" }];
+  }
+}
+
+export default function SubmissionsInbox() {
+  const qc = useQueryClient();
+  const [filter, setFilter] = useState("all");
+
+  const { data, isLoading, isError, refetch, isFetching } = useQuery({
+    queryKey: ["form-submissions"],
+    queryFn: async (): Promise<Submission[]> => {
+      // Cast: the reimbursements↔form_submissions relationship (migration
+      // 20260719120000) post-dates the generated Supabase types.
+      const { data, error } = await (supabase as unknown as {
+        from: (t: string) => {
+          select: (s: string) => {
+            order: (c: string, o: { ascending: boolean }) => {
+              limit: (n: number) => Promise<{ data: Submission[] | null; error: unknown }>;
+            };
+          };
+        };
+      })
+        .from("form_submissions")
+        .select("id, form_type, status, submitted_by_email, payload, submitted_at, reimbursements(claimable_amount_cents, status, receipt_number)")
+        .order("submitted_at", { ascending: false })
+        .limit(200);
+      if (error) throw error;
+      return (data ?? []) as Submission[];
+    },
+  });
+
+  const transition = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: string }) => {
+      // Cast: RPC added in migration 20260719120000, post-dates generated types.
+      const { error } = await (supabase.rpc as unknown as (
+        fn: string, args: Record<string, unknown>,
+      ) => Promise<{ error: unknown }>)("form_submission_transition", { _submission_id: id, _new_status: status });
+      if (error) throw error;
+    },
+    onSuccess: () => { toast.success("Submission updated"); qc.invalidateQueries({ queryKey: ["form-submissions"] }); },
+    onError: (e: unknown) => toast.error((e as Error)?.message === "forbidden" ? "You don't have permission to do that." : "Couldn't update the submission."),
+  });
+
+  const rows = useMemo(
+    () => (data ?? []).filter((s) => filter === "all" || s.status === filter),
+    [data, filter],
+  );
+
+  return (
+    <div className="mx-auto max-w-5xl p-4 sm:p-6">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Form Submissions</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Website enquiries, reimbursements, invoices, incidents and more. Approve reimbursements/invoices to queue them for payment.</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
+          <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} /> Refresh
+        </Button>
+      </div>
+
+      <div className="mt-6 flex flex-wrap gap-2">
+        {FILTERS.map((f) => (
+          <button
+            key={f}
+            onClick={() => setFilter(f)}
+            className={`rounded-full px-3 py-1 text-xs font-medium capitalize transition ${filter === f ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground hover:bg-secondary/70"}`}
+          >
+            {f.replace(/_/g, " ")}
+          </button>
+        ))}
+      </div>
+
+      {isLoading ? (
+        <div className="mt-16 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
+      ) : isError ? (
+        <div className="mt-10 rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">Couldn't load submissions. You may not have permission, or there was a network error.</div>
+      ) : rows.length === 0 ? (
+        <div className="mt-10 flex flex-col items-center rounded-lg border border-border bg-secondary/30 p-12 text-center">
+          <Inbox className="h-8 w-8 text-muted-foreground" />
+          <p className="mt-3 text-sm text-muted-foreground">No submissions{filter !== "all" ? ` with status "${filter.replace(/_/g, " ")}"` : ""} yet.</p>
+        </div>
+      ) : (
+        <ul className="mt-6 space-y-4">
+          {rows.map((sub) => {
+            const reimb = sub.reimbursements?.[0];
+            const payloadEntries = Object.entries(sub.payload || {}).filter(([, v]) => v != null && String(v).trim() !== "");
+            return (
+              <li key={sub.id} className="rounded-lg border border-border bg-card p-5">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{TYPE_LABEL[sub.form_type] ?? sub.form_type}</span>
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[sub.status] ?? "bg-muted text-muted-foreground"}`}>{sub.status.replace(/_/g, " ")}</span>
+                  {reimb && <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium">{fmtMoney(reimb.claimable_amount_cents)}</span>}
+                  <span className="ml-auto text-xs text-muted-foreground">{fmtDate(sub.submitted_at)}</span>
+                </div>
+
+                {sub.submitted_by_email && (
+                  <p className="mt-3 text-sm"><span className="text-muted-foreground">From:</span>{" "}
+                    <a href={`mailto:${sub.submitted_by_email}`} className="font-medium text-primary hover:underline">{sub.submitted_by_email}</a>
+                  </p>
+                )}
+
+                {payloadEntries.length > 0 && (
+                  <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+                    {payloadEntries.map(([k, v]) => (
+                      <div key={k} className="flex flex-col">
+                        <dt className="text-xs uppercase tracking-wide text-muted-foreground">{k.replace(/_/g, " ")}</dt>
+                        <dd className="break-words">{String(v)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {nextActions(sub).map((a) => (
+                    <Button
+                      key={a.status}
+                      size="sm"
+                      variant={a.variant ?? "default"}
+                      disabled={transition.isPending}
+                      onClick={() => transition.mutate({ id: sub.id, status: a.status })}
+                    >
+                      {a.label}
+                    </Button>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -3,6 +3,8 @@
 // read the live PAPL catalogue. Advocacy is intentionally NOT offered (operating model
 // Decision 9) so there is no advocacy service page.
 
+import type { FormConfig } from "@/components/public/IntakeForm";
+
 export interface PageSection {
   heading?: string;
   body?: string[];
@@ -16,6 +18,7 @@ export interface PageContent {
   sections: PageSection[];
   cta?: { label: string; to: string };
   coiNote?: boolean; // service pages must link the COI policy
+  form?: FormConfig; // intake pages render a live form (P1 form engine)
 }
 
 export const PUBLIC_PAGES: Record<string, PageContent> = {
@@ -244,18 +247,6 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     coiNote: true,
     cta: { label: "Refer a participant", to: "/refer" },
   },
-  "services/advocacy": {
-    title: "Advocacy",
-    description: "We champion your rights as an NDIS participant — and connect you with genuinely independent advocacy when you need it.",
-    eyebrow: "Services",
-    intro: "Everyone has the right to be heard and to have decisions made with them, not for them. We build that into how we work, and we help you reach independent advocacy whenever you want a voice that's fully separate from any service provider.",
-    sections: [
-      { heading: "How we champion your rights", bullets: ["We explain your options in plain language so you can make informed choices", "We record what you were shown and what you decided, so your voice is on the record", "We support you to speak up in plan meetings, reviews and reassessments"] },
-      { heading: "Independent advocacy, kept independent", body: ["Independent advocacy must be free of any conflict with the people delivering your supports. Where you want an advocate who is entirely separate from us, we help you find one through the National Disability Advocacy Program — we never stand in the way, and it costs you nothing to ask."] },
-    ],
-    coiNote: true,
-    cta: { label: "Talk to us", to: "/contact" },
-  },
   reimbursement: {
     title: "Request a reimbursement",
     description: "Paid for a support out of pocket? Claim it back from your plan-managed funding.",
@@ -265,7 +256,22 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "What you'll need", bullets: ["A copy of the receipt or paid invoice showing the provider, date, amount and GST", "The support item or a short description of what the support was", "Your bank details for the reimbursement (kept securely)"] },
       { heading: "How long it takes", body: ["Once we have a valid receipt, reimbursements are usually processed within a few business days after the NDIA claim is approved."] },
     ],
-    cta: { label: "Sign in to submit", to: "/participants-hub" },
+    form: {
+      type: "reimbursement",
+      submitLabel: "Submit reimbursement request",
+      successTitle: "Reimbursement request received",
+      successMessage: "A support coordinator will review your request and, once approved, it'll be queued for payment from your plan. We'll email you if we need anything.",
+      note: "Submitting doesn't pay you straight away — a support coordinator reviews and approves each request first. No money moves until then.",
+      fields: [
+        { name: "name", label: "Your name", required: true, autoComplete: "name" },
+        { name: "email", label: "Email", type: "email", required: true, autoComplete: "email" },
+        { name: "provider_paid", label: "Provider you paid", required: true },
+        { name: "service_date", label: "Date of the support", type: "date" },
+        { name: "amount", label: "Amount paid (AUD)", required: true, placeholder: "$0.00" },
+        { name: "receipt_number", label: "Receipt / invoice number", help: "If it has one." },
+        { name: "description", label: "What was the support?", type: "textarea", required: true },
+      ],
+    },
   },
   bills: {
     title: "Bills & invoices",
@@ -288,7 +294,20 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "What happens next", body: ["We confirm the provider's details and insurances, set up a service agreement, and let you know when they're ready to invoice."] },
     ],
     coiNote: true,
-    cta: { label: "Submit a provider", to: "/contact" },
+    form: {
+      type: "provider_registration",
+      submitLabel: "Submit provider",
+      successTitle: "Provider submitted",
+      successMessage: "We'll confirm the provider's details and insurances, set up a service agreement, and let you know when they're ready to invoice.",
+      fields: [
+        { name: "name", label: "Your name", required: true, autoComplete: "name" },
+        { name: "email", label: "Your email", type: "email", required: true, autoComplete: "email" },
+        { name: "provider_name", label: "Provider's business name", required: true },
+        { name: "provider_abn", label: "Provider ABN" },
+        { name: "provider_contact", label: "Provider contact (email or phone)" },
+        { name: "supports", label: "What supports would they deliver?", type: "textarea", required: true },
+      ],
+    },
   },
   feedback: {
     title: "Feedback",
@@ -296,9 +315,34 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     eyebrow: "Help",
     intro: "Your feedback helps us improve. Share a compliment, a suggestion, or a concern — we read every piece of it.",
     sections: [
-      { heading: "Prefer to make a formal complaint?", body: ["If your feedback is a complaint, see our complaints page — you can raise it with us confidentially, and escalate to the NDIS Commission on 1800 035 544 at any time."] },
+      { heading: "Prefer to make a formal complaint?", body: ["If your feedback is a complaint, you can mark it below — you can raise it confidentially, and escalate to the NDIS Commission on 1800 035 544 at any time."] },
     ],
-    cta: { label: "Send feedback", to: "/contact" },
+    form: {
+      type: "feedback",
+      submitLabel: "Send feedback",
+      successTitle: "Thanks for your feedback",
+      successMessage: "We read every piece of feedback. If you asked us to follow up, we'll be in touch.",
+      fields: [
+        { name: "feedback_type", label: "Type", type: "select", required: true, placeholder: "Choose one…", options: [
+          { value: "compliment", label: "Compliment" },
+          { value: "feedback", label: "Feedback / suggestion" },
+          { value: "complaint", label: "Complaint" },
+        ] },
+        { name: "name", label: "Your name" },
+        { name: "email", label: "Email", type: "email", autoComplete: "email", help: "So we can follow up, if you'd like." },
+        { name: "phone", label: "Phone", type: "tel" },
+        { name: "involvement", label: "You are a…", type: "select", placeholder: "Choose one…", options: [
+          { value: "participant", label: "Participant" },
+          { value: "family_or_carer", label: "Family member or carer" },
+          { value: "provider", label: "Provider" },
+          { value: "worker", label: "Worker" },
+          { value: "member_of_public", label: "Member of the public" },
+          { value: "other", label: "Other" },
+        ] },
+        { name: "message", label: "Your feedback", type: "textarea", required: true },
+        { name: "confidential", label: "Please keep my feedback confidential", type: "checkbox" },
+      ],
+    },
   },
   "privacy-complaints": {
     title: "Privacy complaints",
@@ -309,7 +353,17 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "Raise it with us first", body: ["Contact us describing your concern. We'll investigate and respond, usually within 30 days."] },
       { heading: "Escalate to the OAIC", body: ["If you're not satisfied with our response, you can complain to the Office of the Australian Information Commissioner (OAIC) at oaic.gov.au or on 1300 363 992."] },
     ],
-    cta: { label: "Contact us", to: "/contact" },
+    form: {
+      type: "privacy_complaint",
+      submitLabel: "Submit privacy complaint",
+      successTitle: "Privacy complaint received",
+      successMessage: "We'll investigate and respond, usually within 30 days. If you'd prefer to escalate, you can contact the OAIC at any time.",
+      fields: [
+        { name: "name", label: "Your name", required: true, autoComplete: "name" },
+        { name: "email", label: "Email", type: "email", required: true, autoComplete: "email" },
+        { name: "description", label: "What happened?", type: "textarea", required: true },
+      ],
+    },
   },
   incidents: {
     title: "Report an incident",
@@ -320,7 +374,21 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "When to report", bullets: ["Injury or harm to a participant", "Abuse, neglect or exploitation", "A serious near-miss or unsafe practice", "Use of a restrictive practice"] },
       { heading: "What we do", body: ["We record the incident, respond to keep people safe, and make any reportable-incident notification the NDIS Commission requires. You can ask to remain confidential."] },
     ],
-    cta: { label: "Report to us", to: "/contact" },
+    form: {
+      type: "incident",
+      submitLabel: "Report incident",
+      successTitle: "Incident reported",
+      successMessage: "Thank you — a manager has been notified and will follow up. If anyone is in immediate danger, call 000 now.",
+      note: "If someone is in immediate danger, call 000. This form is for non-emergency reporting.",
+      fields: [
+        { name: "name", label: "Your name", required: true, autoComplete: "name" },
+        { name: "email", label: "Email", type: "email", required: true, autoComplete: "email" },
+        { name: "phone", label: "Phone", type: "tel" },
+        { name: "participant_name", label: "Person involved (if known)" },
+        { name: "when", label: "When did it happen?", type: "date" },
+        { name: "description", label: "What happened?", type: "textarea", required: true },
+      ],
+    },
   },
   "plan-review": {
     title: "Plan review support",
@@ -331,7 +399,18 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "How we help you prepare", bullets: ["A summary of your funding use by category", "A record of the supports you used and how they helped", "Notes on goals met and new goals for the next plan"] },
       { heading: "On the day", body: ["If we coordinate or plan-manage your supports, we can help you talk through your evidence so your next plan fits your life."] },
     ],
-    cta: { label: "Talk to us", to: "/contact" },
+    form: {
+      type: "plan_review",
+      submitLabel: "Request plan review support",
+      successTitle: "Request received",
+      successMessage: "A support coordinator will be in touch to help you prepare for your plan review.",
+      fields: [
+        { name: "name", label: "Your name", required: true, autoComplete: "name" },
+        { name: "email", label: "Email", type: "email", required: true, autoComplete: "email" },
+        { name: "plan_end_date", label: "Plan end date (if known)", type: "date" },
+        { name: "notes", label: "What would you like help with?", type: "textarea", required: true },
+      ],
+    },
   },
   whistleblower: {
     title: "Whistleblower disclosures",
@@ -342,7 +421,19 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "What you can disclose", bullets: ["Fraud, theft or misuse of NDIS or company funds", "Conduct that endangers a participant's health or safety", "Serious breaches of law or our code of conduct"] },
       { heading: "How you're protected", body: ["You can disclose confidentially, and we do not tolerate victimisation of anyone who makes a genuine disclosure. Serious matters may also be reported to the NDIS Commission or the police."] },
     ],
-    cta: { label: "Make a disclosure", to: "/contact" },
+    form: {
+      type: "whistleblower",
+      submitLabel: "Make a disclosure",
+      successTitle: "Disclosure received",
+      successMessage: "Thank you. Your disclosure has been recorded and will be handled confidentially by an appropriate officer.",
+      note: "You may leave your name and email blank to disclose anonymously — but we can't update you on an anonymous disclosure.",
+      fields: [
+        { name: "name", label: "Your name (optional)", autoComplete: "name" },
+        { name: "email", label: "Email (optional)", type: "email", autoComplete: "email" },
+        { name: "disclosure", label: "What would you like to disclose?", type: "textarea", required: true },
+        { name: "confidential", label: "Keep my identity confidential", type: "checkbox" },
+      ],
+    },
   },
   "provider-invoice": {
     title: "Submit an invoice",
@@ -353,6 +444,23 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "What your invoice needs", bullets: ["Your business name, ABN and the participant's name", "The NDIS support item number for each line", "Service date, quantity, unit price and total (with GST treatment)", "Your bank details for payment"] },
       { heading: "How we handle it", body: ["We validate every line against the NDIS price limit for the service date, claim from the NDIA, and pay you once approved. If a line is over the cap or missing detail, we'll query it rather than reject it."] },
     ],
-    cta: { label: "See provider resources", to: "/provider-resources" },
+    form: {
+      type: "provider_invoice",
+      submitLabel: "Submit invoice details",
+      successTitle: "Invoice details received",
+      successMessage: "A support coordinator will review your invoice and, once approved, it'll be queued for payment. We'll be in touch if a line needs clarifying.",
+      note: "Please also email your PDF/attachment invoice to hello@protectorcare.com.au — file upload is coming soon.",
+      fields: [
+        { name: "provider_name", label: "Your business name", required: true },
+        { name: "abn", label: "ABN", required: true },
+        { name: "email", label: "Your email", type: "email", required: true, autoComplete: "email" },
+        { name: "participant_name", label: "Participant name", required: true },
+        { name: "invoice_number", label: "Invoice number" },
+        { name: "service_date", label: "Service date", type: "date" },
+        { name: "amount", label: "Invoice total (AUD)", placeholder: "$0.00" },
+        { name: "item_number", label: "NDIS support item number" },
+        { name: "notes", label: "Line items / description", type: "textarea", required: true },
+      ],
+    },
   },
 };

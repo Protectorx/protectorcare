@@ -70,6 +70,7 @@ const ClientPortal = lazy(() => import("./pages/ClientPortal"));
 const AuditorPortal = lazy(() => import("./pages/AuditorPortal"));
 const ProviderPortal = lazy(() => import("./pages/ProviderPortal"));
 const NdisProviderAdmin = lazy(() => import("./pages/NdisProviderAdmin"));
+const SubmissionsInbox = lazy(() => import("./pages/SubmissionsInbox"));
 // PRTCAS NDIS public marketing site
 const NdisHome = lazy(() => import("./pages/public/NdisHome"));
 const PublicContentPage = lazy(() => import("./pages/public/ContentPage"));
@@ -266,7 +267,6 @@ const App = () => (
                   <Route path="/our-team" element={<LP><PublicContentPage slug="our-team" /></LP>} />
                   <Route path="/our-partners" element={<LP><PublicContentPage slug="our-partners" /></LP>} />
                   <Route path="/conflict-of-interest" element={<LP><ConflictOfInterest /></LP>} />
-                  <Route path="/services/advocacy" element={<LP><PublicContentPage slug="services/advocacy" /></LP>} />
                   <Route path="/services/support-coordination" element={<LP><PublicContentPage slug="services/support-coordination" /></LP>} />
                   <Route path="/services/plan-management" element={<LP><PublicContentPage slug="services/plan-management" /></LP>} />
                   <Route path="/services/self-managed-support" element={<LP><PublicContentPage slug="services/self-managed-support" /></LP>} />
@@ -338,6 +338,7 @@ const App = () => (
                   <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
                   <Route path="/provider-portal" element={<LP><ProviderPortal /></LP>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
+                  <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
                   <Route path="/field-service" element={<ModuleRoute roles={MANAGER_ROLES}><FieldService /></ModuleRoute>} />
                   <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />

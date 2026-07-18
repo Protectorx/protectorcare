@@ -13,7 +13,6 @@ const SERVICES = [
   { to: "/services/support-coordination", label: "Support Coordination" },
   { to: "/services/plan-management", label: "Plan Management" },
   { to: "/services/self-managed-support", label: "Self-Managed Support" },
-  { to: "/services/advocacy", label: "Advocacy" },
 ];
 const NDIS = [
   { to: "/ndis/getting-started", label: "Getting Started" },

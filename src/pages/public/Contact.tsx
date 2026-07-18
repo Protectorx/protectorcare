@@ -1,28 +1,24 @@
-import { useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { PublicLayout } from "@/components/public/PublicLayout";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { IntakeForm, type FormConfig } from "@/components/public/IntakeForm";
 import { Phone, Mail, MapPin } from "lucide-react";
 
 const CONTACT_EMAIL = "hello@protectorcare.com.au";
 
+const ENQUIRY_FORM: FormConfig = {
+  type: "enquiry",
+  submitLabel: "Send message",
+  successTitle: "Thanks — we've got your message",
+  successMessage: "We'll get back to you within one business day.",
+  fields: [
+    { name: "name", label: "Your name", required: true, autoComplete: "name" },
+    { name: "email", label: "Email", type: "email", required: true, autoComplete: "email" },
+    { name: "phone", label: "Phone", type: "tel", autoComplete: "tel" },
+    { name: "message", label: "How can we help?", type: "textarea", required: true },
+  ],
+};
+
 export default function Contact() {
-  const [form, setForm] = useState({ name: "", email: "", message: "" });
-  const [sent, setSent] = useState(false);
-
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    // Non-silent outcome: compose an email (the native form engine + submission RPC
-    // lands in P1; until then this is a functional, accessible fallback).
-    const subject = encodeURIComponent(`Enquiry from ${form.name || "website"}`);
-    const bodyLines = [`Name: ${form.name}`, `Email: ${form.email}`, "", form.message];
-    window.location.href = `mailto:${CONTACT_EMAIL}?subject=${subject}&body=${encodeURIComponent(bodyLines.join("\n"))}`;
-    setSent(true);
-  };
-
   return (
     <PublicLayout>
       <Helmet>
@@ -56,26 +52,7 @@ export default function Contact() {
             </p>
           </div>
 
-          <form onSubmit={submit} className="rounded-lg border border-border bg-card p-6" aria-describedby="contact-outcome">
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="c-name">Your name</Label>
-                <Input id="c-name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoComplete="name" />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="c-email">Email</Label>
-                <Input id="c-email" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} autoComplete="email" />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="c-message">How can we help?</Label>
-                <Textarea id="c-message" required rows={5} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
-              </div>
-              <Button type="submit" className="w-full">Send message</Button>
-              <p id="contact-outcome" role="status" aria-live="polite" className="min-h-5 text-sm text-success">
-                {sent ? "Thanks — your email app should open with your message ready to send." : ""}
-              </p>
-            </div>
-          </form>
+          <IntakeForm config={ENQUIRY_FORM} />
         </div>
       </div>
     </PublicLayout>

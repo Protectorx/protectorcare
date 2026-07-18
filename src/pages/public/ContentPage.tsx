@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { PublicLayout } from "@/components/public/PublicLayout";
 import { Button } from "@/components/ui/button";
+import { IntakeForm } from "@/components/public/IntakeForm";
 import { PUBLIC_PAGES } from "@/content/publicPages";
 
 /** Renders a content page from the PUBLIC_PAGES config. One <h1>, sections as <h2>. */
@@ -61,11 +62,15 @@ export default function ContentPage({ slug }: { slug: string }) {
           </p>
         )}
 
-        {page.cta && (
+        {page.form ? (
+          <div className="mt-10">
+            <IntakeForm config={page.form} />
+          </div>
+        ) : page.cta ? (
           <div className="mt-10">
             <Button asChild size="lg"><Link to={page.cta.to}>{page.cta.label}</Link></Button>
           </div>
-        )}
+        ) : null}
       </article>
     </PublicLayout>
   );

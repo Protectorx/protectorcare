@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox } from "lucide-react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { NavLink } from "@/components/NavLink";
 import {
@@ -312,6 +312,18 @@ export function AppSidebar() {
                     >
                       <Inbox className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Portal Requests</span>}
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild>
+                    <NavLink
+                      to="/admin/submissions"
+                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
+                      {!collapsed && <span>Form Submissions</span>}
                     </NavLink>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
