@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Loader2, ShieldCheck, X, Sparkles, FileText, Inbox } from "lucide-react";
 import { toast } from "sonner";
+import { OnboardingAssistant } from "@/components/onboarding/OnboardingAssistant";
 
 // Shape that comes out of ai_extracted_data when CarePlanUpload extracted
 // from a PDF/DOCX. Keep this loose; the source is AI output.
@@ -216,6 +217,25 @@ export default function ClientReviewQueue() {
                   </DialogHeader>
 
                   <ExtractedDetail plan={plan} fetchSignedUrl={fetchSignedUrl} />
+
+                  <div className="mt-3">
+                    <OnboardingAssistant
+                      kind="client"
+                      title="AI onboarding assistant — next steps"
+                      context={[
+                        "Client/participant onboarding — an AI-extracted care plan is under review (presence only, no PII values):",
+                        `- Client name: ${plan.client?.name ? "provided" : "MISSING"}`,
+                        `- Segment: ${plan.segment}`,
+                        `- Plan dates: ${plan.plan_start_date && plan.plan_end_date ? "provided" : "MISSING"}`,
+                        `- Total budget: ${plan.total_budget ? "provided" : "MISSING"}`,
+                        `- NDIS number: ${plan.ai_extracted_data?.ndis_number ? "provided" : "MISSING"}`,
+                        `- Support categories extracted: ${plan.ai_extracted_data?.support_categories?.length ?? 0}`,
+                        `- Goals extracted: ${plan.ai_extracted_data?.goals?.length ?? 0}`,
+                        `- Extraction confidence: ${plan.extraction_confidence != null ? Math.round(plan.extraction_confidence * 100) + "%" : "unknown"}`,
+                        "Cover: verifying the plan against the source document, recording participant consent, adding contacts, confirming plan-management type, and setting up the service agreement.",
+                      ].join("\n")}
+                    />
+                  </div>
 
                   <div className="space-y-2 pt-3 border-t">
                     <label className="text-sm font-medium">

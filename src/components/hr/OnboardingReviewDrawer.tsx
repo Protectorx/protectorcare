@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { CheckCircle2, XCircle, User, Wallet, Shield, Phone } from "lucide-react";
+import { OnboardingAssistant } from "@/components/onboarding/OnboardingAssistant";
 
 type Employee = {
   id: string;
@@ -139,6 +140,23 @@ export function OnboardingReviewDrawer({ employee, open, onOpenChange }: Props) 
             <Field label="Phone" value={employee.emergency_contact_phone} />
             <Field label="Relationship" value={employee.emergency_contact_relationship} />
           </Section>
+
+          <OnboardingAssistant
+            kind="worker"
+            title="AI onboarding assistant — next steps"
+            context={[
+              "Subcontractor support-worker onboarding completeness (presence only — no PII values sent):",
+              `- Full name: ${employee.full_name ? "provided" : "MISSING"}`,
+              `- Email: ${employee.email ? "provided" : "MISSING"}`,
+              `- Phone: ${employee.phone ? "provided" : "MISSING"}`,
+              `- Address: ${employee.address ? "provided" : "MISSING"}`,
+              `- Bank (account name / BSB / account number): ${employee.bank_account_name ? "provided" : "MISSING"} / ${employee.bank_bsb ? "provided" : "MISSING"} / ${employee.bank_account_number ? "provided" : "MISSING"}`,
+              `- Super (fund / member no / USI): ${employee.super_fund_name ? "provided" : "MISSING"} / ${employee.super_member_number ? "provided" : "MISSING"} / ${employee.super_usi ? "provided" : "MISSING"}`,
+              `- Emergency contact (name / phone / relationship): ${employee.emergency_contact_name ? "provided" : "MISSING"} / ${employee.emergency_contact_phone ? "provided" : "MISSING"} / ${employee.emergency_contact_relationship ? "provided" : "MISSING"}`,
+              `- Current onboarding status: ${employee.onboarding_status || "unknown"}`,
+              "Also required for umbrella subcontractor workers: a current NDIS Worker Screening Check and a signed service agreement under PRTCAS.",
+            ].join("\n")}
+          />
 
           <Separator />
 

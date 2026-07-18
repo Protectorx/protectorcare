@@ -43,6 +43,8 @@ interface ExtractedData {
     allocated_amount: number;
   }>;
   notes?: string;
+  confidence?: number; // 0..1 overall extraction confidence (F6)
+  low_confidence_fields?: string[]; // keys the model was unsure about
 }
 
 const MAX_EXTRACTION_CHARS = 18000;
@@ -89,6 +91,13 @@ function parseExtractedData(reply: string): ExtractedData | null {
           })).filter((category: any) => category.category)
         : [],
       notes: parsed.notes?.trim?.() || undefined,
+      confidence: (() => {
+        const c = toNumber(parsed.confidence, NaN);
+        return Number.isFinite(c) ? Math.max(0, Math.min(1, c)) : undefined;
+      })(),
+      low_confidence_fields: Array.isArray(parsed.low_confidence_fields)
+        ? parsed.low_confidence_fields.map((f: unknown) => String(f).trim()).filter(Boolean)
+        : undefined,
     };
   } catch {
     return null;
@@ -269,7 +278,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       setExtracting(true);
       const { data: extractResult, error: extractError } = await supabase.functions.invoke("ai-assistant", {
         body: {
-          message: `Extract structured care plan details from this ${segment === "ndis" ? "NDIS" : "Home Care Package"} document. Return ONLY valid JSON with these keys: client_name, ${segment === "ndis" ? "ndis_number" : "hcp_level"}, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes. support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing.`,
+          message: `Extract structured care plan details from this ${segment === "ndis" ? "NDIS" : "Home Care Package"} document. Return ONLY valid JSON with these keys: client_name, ${segment === "ndis" ? "ndis_number" : "hcp_level"}, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes, confidence, low_confidence_fields. support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing. Only use values that actually appear in the document — never invent an NDIS number, price, date, or amount. "confidence" is a number 0-1 for your OVERALL confidence that the extracted values faithfully match the document. "low_confidence_fields" is an array naming any keys you were unsure about or had to guess. Be conservative: if a value is not clearly stated, leave it empty and lower the confidence.`,
           context: `Document filename: ${file.name}\nSegment: ${segment}\n\nExtracted care plan text:\n${documentText}`,
         },
       });
@@ -330,6 +339,8 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         tenant_id: tenantId,
         created_by: user?.id,
         ai_extracted_data: extractedData || null,
+        extraction_confidence: isAiExtracted && typeof extractedData?.confidence === "number"
+          ? extractedData.confidence : null,
         uploaded_document_path: uploadedDocumentPath,
       };
 
@@ -731,6 +742,22 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
             rows={3}
           />
+
+          {/* F6: AI extraction confidence — relay how much to trust the extracted values */}
+          {extractedData?.confidence !== undefined && (
+            <div className={`rounded-md border p-3 text-sm ${extractedData.confidence >= 0.75 ? "border-success/30 bg-success/5" : "border-amber-500/40 bg-amber-500/5"}`}>
+              <div className="flex items-center gap-2 font-medium">
+                <Sparkles className="h-4 w-4 text-primary" />
+                AI extraction confidence: {Math.round(extractedData.confidence * 100)}%
+              </div>
+              {extractedData.confidence < 0.75 && (
+                <p className="mt-1 text-xs text-muted-foreground">Lower confidence — review each field against the source document before saving.</p>
+              )}
+              {extractedData.low_confidence_fields && extractedData.low_confidence_fields.length > 0 && (
+                <p className="mt-1 text-xs text-muted-foreground">Double-check: {extractedData.low_confidence_fields.join(", ")}</p>
+              )}
+            </div>
+          )}
 
           {/* Extracted Support Categories Preview */}
           {extractedData?.support_categories && extractedData.support_categories.length > 0 && (
