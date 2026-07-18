@@ -16,11 +16,11 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
 AS $$
 BEGIN
   RETURN QUERY
-  SELECT p.id, p.entity_name, p.status,
+  SELECT p.id, p.entity_name, p.status::text,
     (SELECT count(*)::int FROM public.employees e
        WHERE e.provider_id = p.id AND e.is_active AND e.deleted_at IS NULL),
     (SELECT count(*)::int FROM ndis.provider_allocations a
-       WHERE a.provider_id = p.id AND a.status = 'active'),
+       WHERE a.provider_id = p.id AND a.status::text = 'active'),
     (SELECT count(DISTINCT dc.employee_id)::int FROM public.document_compliance dc
        JOIN public.employees e ON e.id = dc.employee_id
        WHERE e.provider_id = p.id AND dc.blocks_shifts
