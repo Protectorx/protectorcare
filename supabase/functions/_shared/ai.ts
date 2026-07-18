@@ -15,16 +15,19 @@ const DEFAULT_MODEL = "claude-sonnet-5";
 const OLLAMA_BASE_URL = (Deno.env.get("OLLAMA_BASE_URL") || "https://ollama.com").replace(/\/+$/, "");
 const OLLAMA_DEFAULT_MODEL = "qwen2.5";
 
+// Accepts BOTH env schemes seen in this project: LLM_PROVIDER (deployed variant) and
+// AI_PROVIDER. Either forces the provider; otherwise we auto-pick Ollama whenever its key
+// or base URL is present. This keeps repo and any prior manual deploy convergent.
 export function aiProvider(): "ollama" | "anthropic" {
-  const p = (Deno.env.get("AI_PROVIDER") || "").toLowerCase();
+  const p = (Deno.env.get("LLM_PROVIDER") || Deno.env.get("AI_PROVIDER") || "").toLowerCase();
   if (p === "ollama") return "ollama";
   if (p === "anthropic") return "anthropic";
-  return Deno.env.get("OLLAMA_API_KEY") ? "ollama" : "anthropic";
+  return (Deno.env.get("OLLAMA_API_KEY") || Deno.env.get("OLLAMA_BASE_URL")) ? "ollama" : "anthropic";
 }
 
 export function aiConfigured(): boolean {
   return aiProvider() === "ollama"
-    ? !!Deno.env.get("OLLAMA_API_KEY")
+    ? !!(Deno.env.get("OLLAMA_API_KEY") || Deno.env.get("OLLAMA_BASE_URL"))
     : !!Deno.env.get("ANTHROPIC_API_KEY");
 }
 
