@@ -34,6 +34,7 @@ import ShiftAlertsManager from "@/components/ShiftAlertsManager";
 import BudgetReports from "@/components/BudgetReports";
 import MessagingCenter from "@/components/MessagingCenter";
 import DocumentComplianceManager from "@/components/DocumentComplianceManager";
+import WorkerComplianceHub from "@/components/WorkerComplianceHub";
 import Childcare from "@/pages/Childcare";
 import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
@@ -167,7 +168,12 @@ export default function ClientManagement() {
       case "rostering": return <RosteringTab />;
       case "shift_offers": return <ShiftOffersTab />;
       case "attendance": return <AttendanceTab />;
-      case "doc_compliance": return <DocumentComplianceManager />;
+      case "doc_compliance": return (
+        <div className="space-y-6">
+          <WorkerComplianceHub />
+          <DocumentComplianceManager />
+        </div>
+      );
       case "clients": return <ClientsTab segment={legacySegment} />;
       case "care_plans": return <CarePlansTab />;
       case "review_queue": return <ClientReviewQueue />;
