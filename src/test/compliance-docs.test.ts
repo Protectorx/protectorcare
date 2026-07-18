@@ -38,6 +38,21 @@ describe("requiredDocCodesForWorker", () => {
   it("RN requires AHPRA registration", () => {
     expect(requiredDocCodesForWorker({ position: "Registered Nurse" })).toContain("ahpra_registration");
   });
+  it("tenant overrides replace a role's required set", () => {
+    const codes = requiredDocCodesForWorker(
+      { position: "Support Worker" },
+      { support_worker: ["worker_screening", "vaccination"] },
+    );
+    expect(codes).toContain("vaccination");
+    expect(codes).not.toContain("manual_handling"); // no longer required for this tenant
+  });
+  it("ignores invalid doc codes in an override and keeps other roles on defaults", () => {
+    const codes = requiredDocCodesForWorker(
+      { position: "Coordinator" },
+      { support_worker: ["not_a_real_code"] }, // override for a different role + invalid code
+    );
+    expect(codes).toEqual(expect.arrayContaining(["worker_screening", "police_check", "cert_iv"]));
+  });
 });
 
 describe("workerComplianceStatus", () => {

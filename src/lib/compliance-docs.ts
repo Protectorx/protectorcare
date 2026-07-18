@@ -85,6 +85,26 @@ export const ROLE_TEMPLATES: Record<RoleKey, { label: string; required: string[]
 // Subcontractor (umbrella) workers additionally carry these — PRTCAS's registration depends on it.
 export const SUBCONTRACTOR_INSURANCES = ["public_liability", "professional_indemnity", "workcover"];
 
+/** Per-tenant override map (tenants.role_compliance_templates): role key -> required doc codes. */
+export type RoleRequiredOverrides = Partial<Record<RoleKey, string[]>>;
+
+/**
+ * Merge a tenant's overrides onto the code defaults. Only valid doc codes (in DOC_CATALOG) are
+ * kept; an override array replaces that role's required set. Invalid input falls back to defaults.
+ */
+export function effectiveRoleTemplates(overrides?: RoleRequiredOverrides | null): Record<RoleKey, { label: string; required: string[] }> {
+  const out = {} as Record<RoleKey, { label: string; required: string[] }>;
+  for (const key of Object.keys(ROLE_TEMPLATES) as RoleKey[]) {
+    const base = ROLE_TEMPLATES[key];
+    const ov = overrides?.[key];
+    const required = Array.isArray(ov)
+      ? [...new Set(ov.filter((c) => typeof c === "string" && c in DOC_CATALOG))]
+      : base.required;
+    out[key] = { label: base.label, required };
+  }
+  return out;
+}
+
 /** Map a free-text employees.position to a role template key. Unknown → 'default'. */
 export function normalizeRole(position?: string | null): RoleKey {
   const p = (position ?? "").toLowerCase();
@@ -103,9 +123,14 @@ export interface WorkerComplianceContext {
   worksWithChildren?: boolean;      // needs working_with_children
 }
 
-/** Compute the full set of required doc codes for a worker (role template + conditionals). */
-export function requiredDocCodesForWorker(ctx: WorkerComplianceContext): string[] {
-  const role = ROLE_TEMPLATES[normalizeRole(ctx.position)] ?? ROLE_TEMPLATES.default;
+/**
+ * Compute the full set of required doc codes for a worker (role template + conditionals).
+ * Pass the tenant's `role_compliance_templates` as `overrides` to use their edited requirements;
+ * omit for the code defaults.
+ */
+export function requiredDocCodesForWorker(ctx: WorkerComplianceContext, overrides?: RoleRequiredOverrides | null): string[] {
+  const templates = effectiveRoleTemplates(overrides);
+  const role = templates[normalizeRole(ctx.position)] ?? templates.default;
   const codes = new Set<string>(role.required);
   if (ctx.isSubcontractor) SUBCONTRACTOR_INSURANCES.forEach((c) => codes.add(c));
   if (ctx.transportsParticipants) { codes.add("drivers_licence"); codes.add("car_insurance"); }

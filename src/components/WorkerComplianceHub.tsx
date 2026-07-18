@@ -10,10 +10,12 @@ import {
   requiredDocCodesForWorker,
   workerComplianceStatus,
   normalizeRole,
-  ROLE_TEMPLATES,
+  effectiveRoleTemplates,
   type DocStatus,
+  type RoleRequiredOverrides,
 } from "@/lib/compliance-docs";
 import BulkInviteWorkers from "@/components/BulkInviteWorkers";
+import RoleComplianceTemplates from "@/components/RoleComplianceTemplates";
 
 interface EmployeeRow {
   id: string;
@@ -70,6 +72,15 @@ export default function WorkerComplianceHub() {
     enabled: !!tenant,
   });
 
+  const { data: roleOverrides = null } = useQuery({
+    queryKey: ["role_compliance_templates", tenant?.id],
+    queryFn: async (): Promise<RoleRequiredOverrides | null> => {
+      const { data } = await dbUntyped.from("tenants").select("role_compliance_templates").eq("id", tenant!.id).single();
+      return (data as { role_compliance_templates?: RoleRequiredOverrides } | null)?.role_compliance_templates ?? null;
+    },
+    enabled: !!tenant,
+  });
+
   const { data: docs = [], isLoading: loadingDocs } = useQuery({
     queryKey: ["compliance_docs_all", tenant?.id],
     queryFn: async (): Promise<DocRow[]> => {
@@ -83,6 +94,7 @@ export default function WorkerComplianceHub() {
   });
 
   const workers: WorkerStatus[] = useMemo(() => {
+    const templates = effectiveRoleTemplates(roleOverrides);
     const byEmp = new Map<string, DocRow[]>();
     for (const d of docs) {
       const arr = byEmp.get(d.employee_id) ?? [];
@@ -91,7 +103,7 @@ export default function WorkerComplianceHub() {
     }
     return employees
       .map((emp) => {
-        const required = requiredDocCodesForWorker({ position: emp.position, isSubcontractor: !!emp.provider_id });
+        const required = requiredDocCodesForWorker({ position: emp.position, isSubcontractor: !!emp.provider_id }, roleOverrides);
         const result = workerComplianceStatus(
           required,
           (byEmp.get(emp.id) ?? []).map((d) => ({
@@ -103,13 +115,13 @@ export default function WorkerComplianceHub() {
         );
         const blocked = result.docs.some((d) => (d.state === "missing" || d.state === "expired") && d.blocksShifts);
         const band: WorkerStatus["band"] = blocked ? "blocked" : result.expiring > 0 ? "at_risk" : "ok";
-        return { employee: emp, roleLabel: ROLE_TEMPLATES[normalizeRole(emp.position)].label, result, band };
+        return { employee: emp, roleLabel: templates[normalizeRole(emp.position)].label, result, band };
       })
       .sort((a, b) => {
         const rank = { blocked: 0, at_risk: 1, ok: 2 };
         return rank[a.band] - rank[b.band] || (a.employee.full_name ?? "").localeCompare(b.employee.full_name ?? "");
       });
-  }, [employees, docs]);
+  }, [employees, docs, roleOverrides]);
 
   const stats = useMemo(() => ({
     total: workers.length,
@@ -132,7 +144,10 @@ export default function WorkerComplianceHub() {
           <h2 className="text-lg font-semibold flex items-center gap-2"><ShieldCheck className="h-5 w-5" /> Worker Compliance Hub</h2>
           <p className="text-sm text-muted-foreground">Every worker's document status against their role's requirements. {rate}% fully compliant.</p>
         </div>
-        <BulkInviteWorkers />
+        <div className="flex gap-2">
+          <RoleComplianceTemplates />
+          <BulkInviteWorkers />
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
