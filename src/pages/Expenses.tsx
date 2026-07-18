@@ -123,7 +123,7 @@ export default function Expenses() {
       if (!tenant || !user) throw new Error("Not authenticated");
       let receipt_path: string | null = null;
       if (receiptFile) {
-        const path = `${tenant.id}/receipts/${Date.now()}-${receiptFile.name.replace(/[^\w.\-]/g, "_")}`;
+        const path = `${tenant.id}/receipts/${Date.now()}-${receiptFile.name.replace(/[^\w.-]/g, "_")}`;
         const { error: upErr } = await supabase.storage.from("files").upload(path, receiptFile);
         if (!upErr) receipt_path = path;
       }
