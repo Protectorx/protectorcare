@@ -1,6 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
 import { haversineDistance } from "@/lib/geofence-engine";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { gateShiftFunding, commitShiftFunding, hoursBetween } from "@/lib/budget-consumption";
+import { logAuditAction } from "@/lib/audit-log";
 
 export interface AllocationCandidate {
   employeeId: string;
@@ -179,11 +181,34 @@ export async function autoAssignShift(
 ): Promise<{ assigned: boolean; employeeId?: string; fullName?: string }> {
   const { data: shift } = await supabase
     .from("client_shifts")
-    .select("client_id, shift_date, start_time, end_time, schads_level")
+    .select("client_id, shift_date, start_time, end_time, schads_level, unit_price, segment, ndis_support_item_number, notes")
     .eq("id", shiftId)
     .single();
 
   if (!shift) return { assigned: false };
+
+  // Funding gate (commit-at-roster). Per operator rule: if the category budget can't
+  // cover this shift — or an NDIS item can't be resolved to a category — the AI must NOT
+  // auto-allocate. Leave the shift unassigned and flag it for support-coordinator review.
+  const gate = await gateShiftFunding({
+    clientId: (shift as { client_id: string }).client_id,
+    segment: (shift as { segment?: string }).segment || "ndis",
+    itemNumber: (shift as { ndis_support_item_number?: string | null }).ndis_support_item_number,
+    supportCategory: null,
+    unitPrice: (shift as { unit_price?: number | null }).unit_price,
+    hours: hoursBetween((shift as { start_time?: string }).start_time, (shift as { end_time?: string }).end_time),
+  });
+  if (!gate.allowed) {
+    const prior = (shift as { notes?: string | null }).notes;
+    await supabase.from("client_shifts").update({
+      notes: `${prior ? prior + " " : ""}⚠ FUNDING REVIEW (${gate.reason}): not auto-allocated — needs support-coordinator review.`,
+      updated_at: new Date().toISOString(),
+    }).eq("id", shiftId);
+    logAuditAction(tenantId, userId, "shift_funding_blocked", "client_shift", shiftId, null, {
+      reason: gate.reason, cost: gate.cost,
+    });
+    return { assigned: false };
+  }
 
   // Get client location for distance scoring
   const { data: client } = await supabase
@@ -210,6 +235,9 @@ export async function autoAssignShift(
     .from("client_shifts")
     .update({ employee_id: best.employeeId, status: "scheduled", updated_at: new Date().toISOString() })
     .eq("id", shiftId);
+
+  // Reserve the shift's cost against the funding bucket (converts to a debit at invoice).
+  if (gate.bucketId) await commitShiftFunding(gate.bucketId, gate.cost, tenantId, userId, shiftId);
 
   return { assigned: true, employeeId: best.employeeId, fullName: best.fullName };
 }

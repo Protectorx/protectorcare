@@ -17,6 +17,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { autoAssignShift } from "@/lib/worker-allocation-engine";
+import { initFundingBucketsFromSupports } from "@/lib/budget-consumption";
 
 interface CarePlanUploadProps {
   segment: "ndis" | "aged_care";
@@ -378,6 +379,25 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         }
       } catch (e) {
         console.warn("Persisting care plan goals/supports failed (non-fatal):", e);
+      }
+
+      // Stage E: create per-category funding buckets from the extracted supports, so the
+      // allocation engine can gate rostering on available budget (commit-at-roster) and
+      // invoicing can debit it. Best-effort — never fail the upload over this.
+      try {
+        if (plan?.id && user?.id) {
+          await initFundingBucketsFromSupports(
+            tenantId,
+            user.id,
+            plan.id,
+            selectedClientId,
+            segment,
+            (extractedData?.support_categories as unknown as Array<Record<string, unknown>>) || [],
+            parseFloat(form.total_budget) || 0,
+          );
+        }
+      } catch (e) {
+        console.warn("Funding bucket initialization failed (non-fatal):", e);
       }
 
       const { data: assignedWorkers = [] } = await dbUntyped.from("client_assignments")

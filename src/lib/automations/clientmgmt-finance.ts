@@ -5,6 +5,8 @@ import { resolveBillingPartner } from "@/lib/automations/billing-partner-lookup"
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { checkFunding, spendFunding } from "@/lib/funding-engine";
+import { normalizeCategory } from "@/lib/budget-consumption";
 
 // Helper: lock shift + notify on invoice creation
 async function lockShiftAndNotify(tenantId: string, userId: string, shiftId: string, invoiceId: string, clientName: string) {
@@ -193,6 +195,16 @@ export async function onClientShiftCompleted(
     rate_source: Number(shiftRecord?.unit_price) > 0 ? "ndis_price_guide" : "manual",
     ndis_claim_created: !!shiftRecord?.ndis_support_item_number,
   });
+
+  // Stage E: debit the client's funding bucket (converts the roster-time commit → spent).
+  // Best-effort — a debit failure must not block the invoice/claim that already succeeded.
+  try {
+    const code = normalizeCategory(null, shiftRecord?.ndis_support_item_number);
+    const fc = await checkFunding(shift.clientId, shiftRecord?.segment || "ndis", code, 0);
+    if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId);
+  } catch (e) {
+    console.warn("Budget debit failed (non-fatal):", e);
+  }
 
   // Post-invoice: lock shift, notify family
   lockShiftAndNotify(tenantId, userId, shift.id, invoice.id, shift.clientName);
