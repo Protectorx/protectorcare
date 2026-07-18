@@ -26,6 +26,11 @@ interface AllocationCriteria {
   clientLat?: number | null;
   clientLng?: number | null;
   excludeEmployeeIds?: string[];
+  // Umbrella restriction: when true, only consider workers belonging to `providerId`
+  // (null = in-house PRTCAS pool). Used so a sick worker's shift is re-offered within
+  // the SAME subcontractor umbrella, not across providers.
+  restrictToProvider?: boolean;
+  providerId?: string | null;
 }
 
 /**
@@ -42,18 +47,25 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
   const {
     tenantId, clientId, shiftDate, startTime, endTime,
     requiredSkills = [], schadsLevel, clientLat, clientLng,
-    excludeEmployeeIds = [],
+    excludeEmployeeIds = [], restrictToProvider = false, providerId = null,
   } = criteria;
 
-  // 1. Fetch all active employees
-  const { data: employees } = await supabase
+  // 1. Fetch all active employees (dbUntyped — provider_id post-dates generated types).
+  const { data: employeesRaw } = await dbUntyped
     .from("employees")
-    .select("id, full_name, schads_level")
+    .select("id, full_name, schads_level, provider_id")
     .eq("tenant_id", tenantId)
     .eq("is_active", true)
     .is("deleted_at", null);
 
-  if (!employees?.length) return [];
+  const allEmployees = (employeesRaw as Array<{ id: string; full_name: string; schads_level: number | null; provider_id: string | null }>) || [];
+  if (!allEmployees.length) return [];
+
+  // Umbrella restriction: keep only workers in the same provider (null = in-house).
+  const employees = restrictToProvider
+    ? allEmployees.filter((e) => (e.provider_id ?? null) === (providerId ?? null))
+    : allEmployees;
+  if (!employees.length) return [];
 
   // 2. Fetch exclusions for this client
   const { data: exclusions } = await dbUntyped
@@ -275,6 +287,13 @@ export async function triggerSickLeaveReplacement(
     .eq("id", shift.client_id)
     .single();
 
+  // Umbrella rule: re-offer the shift only to workers from the SAME provider as the
+  // sick worker (null = in-house PRTCAS pool). A subcontractor's shift stays within
+  // that subcontractor; PRTCAS never silently reassigns it to another provider.
+  const { data: sickWorker } = await dbUntyped
+    .from("employees").select("provider_id").eq("id", sickEmployeeId).single();
+  const providerId = (sickWorker as { provider_id?: string | null } | null)?.provider_id ?? null;
+
   const candidates = await rankCandidates({
     tenantId,
     clientId: shift.client_id,
@@ -285,6 +304,8 @@ export async function triggerSickLeaveReplacement(
     clientLat: client?.latitude,
     clientLng: client?.longitude,
     excludeEmployeeIds: [sickEmployeeId],
+    restrictToProvider: true,
+    providerId,
   });
 
   // Create bids for top 5 candidates
