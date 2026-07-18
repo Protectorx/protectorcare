@@ -70,11 +70,12 @@ export async function onClientShiftCompleted(
   // F2: a shift delivered by a SUBCONTRACTOR worker (employees.provider_id set) is billable
   // to the participant only after SC + PRTCAS authorization. Unauthorized subcontractor
   // delivery = the subcontractor wears the cost — no invoice, claim, or budget debit.
+  let shiftProviderId: string | null = null;
   if (shiftRecord?.employee_id) {
     const { data: emp } = await dbUntyped.from("employees")
       .select("provider_id").eq("id", shiftRecord.employee_id).single();
-    const isSubcontractor = !!(emp as { provider_id?: string | null } | null)?.provider_id;
-    if (isSubcontractor && shiftRecord.authorization_status !== "authorized") {
+    shiftProviderId = (emp as { provider_id?: string | null } | null)?.provider_id ?? null;
+    if (shiftProviderId && shiftRecord.authorization_status !== "authorized") {
       await dbUntyped.from("client_shifts")
         .update({ subcontractor_liability: true, updated_at: new Date().toISOString() })
         .eq("id", shift.id);
@@ -225,6 +226,34 @@ export async function onClientShiftCompleted(
     if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId);
   } catch (e) {
     console.warn("Budget debit failed (non-fatal):", e);
+  }
+
+  // F7: subcontractor remittance (umbrella 85/15). For an authorized subcontractor shift,
+  // PRTCAS retains the 15% platform fee and remits 85% to the delivering subcontractor.
+  if (shiftProviderId) {
+    const feePct = 15;
+    const feeAmount = Math.round(total * (feePct / 100) * 100) / 100;
+    const remitAmount = Math.round((total - feeAmount) * 100) / 100;
+    try {
+      await dbUntyped.from("provider_remittances").insert({
+        tenant_id: tenantId,
+        provider_id: shiftProviderId,
+        client_id: shift.clientId,
+        shift_id: shift.id,
+        invoice_id: invoice.id,
+        gross_amount: total,
+        platform_fee_pct: feePct,
+        platform_fee_amount: feeAmount,
+        remittance_amount: remitAmount,
+        status: "pending",
+        created_by: userId,
+      });
+      logAuditAction(tenantId, userId, "provider_remittance_created", "provider_remittances", invoice.id, null, {
+        provider_id: shiftProviderId, gross: total, fee_pct: feePct, fee: feeAmount, remittance: remitAmount,
+      });
+    } catch (e) {
+      console.warn("Provider remittance record failed (non-fatal):", e);
+    }
   }
 
   // Post-invoice: lock shift, notify family

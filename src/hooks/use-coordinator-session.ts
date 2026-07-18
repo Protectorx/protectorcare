@@ -116,6 +116,25 @@ export function useCoordinatorSession(
       const durationMinutes = Math.round((s.activeSeconds / 60) * 100) / 100;
       const billingKey = `billing_${s.sessionId}`;
 
+      // F3: price the draft entry against NDIS "Coordination of Supports" (item 0106).
+      // Entry stays 'draft' for coordinator review before it's billed against the
+      // Coordination funding bucket. Price pulled live from the PAPL catalogue via the
+      // public price-cap RPC; 0 (unpriced) if the catalogue lacks the item — flag on review.
+      const COORD_ITEM = "07_002_0106_8_3";
+      let unitPrice = 0;
+      try {
+        // Cast: ndis_price_cap post-dates the generated Supabase types.
+        const { data: cap } = await (supabase.rpc as unknown as (
+          fn: string, args: Record<string, unknown>,
+        ) => Promise<{ data: unknown }>)("ndis_price_cap", {
+          _item_number: COORD_ITEM,
+          _geography: "national",
+          _service_date: new Date().toISOString().slice(0, 10),
+        });
+        unitPrice = Number(cap) || 0;
+      } catch { /* leave unpriced — surfaced for review */ }
+      const totalAmount = Math.round((durationMinutes / 60) * unitPrice * 100) / 100;
+
       await dbUntyped
         .from("coordinator_billing_entries")
         .insert({
@@ -124,8 +143,11 @@ export function useCoordinatorSession(
           client_id: s.clientId,
           user_id: userId,
           segment: "ndis", // Will be determined by client's care plan
-          description: `Coordinator ${s.activityType} — ${durationMinutes} min`,
+          support_item_number: COORD_ITEM,
+          description: `Support Coordination — ${s.activityType} (${durationMinutes} min)`,
           duration_minutes: durationMinutes,
+          unit_price: unitPrice,
+          total_amount: totalAmount,
           status: "draft",
           idempotency_key: billingKey,
         });
@@ -134,6 +156,9 @@ export function useCoordinatorSession(
         client_id: s.clientId,
         duration_minutes: durationMinutes,
         activity_type: s.activityType,
+        support_item_number: COORD_ITEM,
+        unit_price: unitPrice,
+        total_amount: totalAmount,
       });
     }
 
