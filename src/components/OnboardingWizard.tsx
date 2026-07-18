@@ -101,13 +101,19 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
       });
 
       if (error) {
-        const msg = error.message ?? "";
-        if (msg.toLowerCase().includes("already") || msg.toLowerCase().includes("exists")) {
+        // supabase-js FunctionsHttpError.message is always the generic
+        // "Edge Function returned a non-2xx status code" — the real reason is in
+        // the response body (error.context). Read it so users see the actual cause
+        // and the "already has a workspace" (409) path is detected correctly.
+        let body: { error?: string; detail?: string; tenant_id?: string } = {};
+        try { body = await (error as { context?: Response }).context?.json?.() ?? {}; } catch { /* no body */ }
+        const reason = body.detail || body.error || error.message || "";
+        if (body.tenant_id || /already|exists/i.test(reason)) {
           toast.info("Looks like your workspace is already set up. Reloading…");
           setTimeout(() => window.location.reload(), 600);
           return;
         }
-        toast.error(msg || "Setup issue. Please try again or email hello@protectorcare.com.au.");
+        toast.error(reason || "Setup issue. Please try again or email hello@protectorcare.com.au.");
         return;
       }
 

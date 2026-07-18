@@ -69,14 +69,17 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       { global: { headers: { Authorization: authHeader } } }
     );
     const token = authHeader.replace("Bearer ", "");
-    const { data: claimsData, error: claimsError } = await anonClient.auth.getClaims(token);
-    if (claimsError || !claimsData?.claims) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+    // Use getUser() — the reliable, repo-standard token check (every other edge
+    // function uses it). The previous getClaims() call threw on the deployed
+    // supabase-js build, hitting the outer catch and 500-ing every signup.
+    const { data: { user }, error: userError } = await anonClient.auth.getUser(token);
+    if (userError || !user?.id) {
+      return new Response(JSON.stringify({ error: "Unauthorized", detail: userError?.message }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    const userId = claimsData.claims.sub;
+    const userId = user.id;
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
@@ -185,7 +188,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
 
     if (tenantErr) {
       console.error("[atomic-onboard] tenant insert failed:", tenantErr);
-      return new Response(JSON.stringify({ error: "Failed to create tenant" }), {
+      return new Response(JSON.stringify({ error: "Failed to create tenant", detail: tenantErr.message }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -212,7 +215,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       ]);
 
       console.error("[atomic-onboard] post-tenant inserts failed:", errors.map((e) => e?.message));
-      return new Response(JSON.stringify({ error: "Onboarding failed" }), {
+      return new Response(JSON.stringify({ error: "Onboarding failed", detail: errors.map((e) => e?.message).join("; ") }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -264,7 +267,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     });
   } catch (err) {
     console.error("[atomic-onboard] fatal:", err);
-    return new Response(JSON.stringify({ error: "internal_error" }), {
+    return new Response(JSON.stringify({ error: "internal_error", detail: (err as Error)?.message }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

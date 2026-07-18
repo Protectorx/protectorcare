@@ -124,8 +124,12 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
         body: { company_name: companyName, full_name: fullName, plan: pendingPlan || "free" },
       });
       if (error) {
-        const msg = error.message ?? "Setup issue";
-        if (msg.toLowerCase().includes("already") || msg.toLowerCase().includes("exists")) {
+        // The real reason lives in the response body (error.context), not the
+        // generic FunctionsHttpError.message. Read it so the user sees the cause.
+        let body: { error?: string; detail?: string; tenant_id?: string } = {};
+        try { body = await (error as { context?: Response }).context?.json?.() ?? {}; } catch { /* no body */ }
+        const msg = body.detail || body.error || error.message || "Setup issue";
+        if (body.tenant_id || /already|exists/i.test(msg)) {
           toast.info("Looks like your workspace is already set up. Reloading…");
           setTimeout(() => window.location.reload(), 600);
           return;
