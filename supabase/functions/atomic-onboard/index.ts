@@ -198,10 +198,14 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     const [profileRes, roleRes, modulesRes] = await Promise.all([
       supabase.from("profiles").update({ tenant_id: tenant.id, full_name: full_name || null }).eq("id", userId),
       supabase.from("user_roles").insert({ user_id: userId, role: "company_admin" }),
-      supabase.from("tenant_modules").insert(
-        // Dedupe: the enterprise list unions Professional + Premium, which
-        // share elearning/live-chat — duplicates would trip UNIQUE(tenant_id, module_id).
-        [...new Set(planConfig.modules)].map((m) => ({ tenant_id: tenant.id, module_id: m, is_enabled: true }))
+      // Upsert (ignore duplicates): the tenant_plan_sync_modules trigger fires AFTER INSERT
+      // on tenants and already seeds this plan's default modules, so a plain insert here
+      // collides on UNIQUE(tenant_id, module_id). Upsert lets us additionally enable any
+      // modules in our (superset) list without tripping the constraint. Set dedupe also
+      // guards the enterprise list, which unions Professional + Premium (shared elearning/live-chat).
+      supabase.from("tenant_modules").upsert(
+        [...new Set(planConfig.modules)].map((m) => ({ tenant_id: tenant.id, module_id: m, is_enabled: true })),
+        { onConflict: "tenant_id,module_id", ignoreDuplicates: true }
       ),
     ]);
 
