@@ -16,6 +16,8 @@ import { dbRpc } from "@/integrations/supabase/db";
 export type AiFlow =
   | "care_plan_extraction"
   | "hcp_price_extraction"
+  | "onboarding_client"
+  | "onboarding_worker"
   | "worker_onboarding_extraction"
   | "note_quality"
   | "compliance_mapping"
