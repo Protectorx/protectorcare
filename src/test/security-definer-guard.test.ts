@@ -33,6 +33,8 @@ const ANON_ALLOWLIST = new Set<string>([
   "worker_mobile_get_self",
   "worker_mobile_get_today_shifts",
   "worker_mobile_list_qualifications",
+  "worker_mobile_clock_in",
+  "worker_mobile_clock_out",
   // Family portal (token/JWT — pending final confirm):
   "family_portal_update_health_record",
   // RLS helpers referenced by {public} policies (revoking anon would error, not deny):
