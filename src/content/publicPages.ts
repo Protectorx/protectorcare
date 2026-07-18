@@ -174,7 +174,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "Invoicing", body: ["Submit invoices with the correct NDIS support item number. We validate every line against the current price limit for the service date and pay promptly once approved."] },
       { heading: "Compliance", bullets: ["Current worker screening for anyone delivering supports", "Valid insurances", "A signed service agreement"] },
     ],
-    cta: { label: "Register as a provider", to: "/submit-a-provider" },
+    cta: { label: "Contact us to register", to: "/contact" },
   },
   "participants-hub": {
     title: "Participants hub",
