@@ -4,7 +4,7 @@ import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Link, useNavigate } from "react-router-dom";
-import { LogOut, Loader2, FileCheck, ChevronRight } from "lucide-react";
+import { LogOut, Loader2, FileCheck, ChevronRight, Receipt } from "lucide-react";
 
 interface SelfRow {
   employee_id: string;
@@ -12,6 +12,12 @@ interface SelfRow {
   email: string | null;
   job_position: string | null;
 }
+interface PayslipRow {
+  id: string; period_start: string; period_end: string;
+  gross_salary: number | null; net_salary: number | null; status: string | null; paid_at: string | null;
+}
+const money = (n: number | null) => n == null ? "—" : new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(n));
+const fmtD = (d: string | null) => { if (!d) return "—"; const dt = new Date(d); return isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-AU", { day: "numeric", month: "short" }); };
 
 export default function Profile() {
   const { session, signOut } = useWorkerSession();
@@ -27,6 +33,21 @@ export default function Profile() {
       if (error) throw error;
       const row = Array.isArray(data) ? data[0] : null;
       return (row as SelfRow) ?? null;
+    },
+    enabled: !!session,
+  });
+
+  const { data: payslips = [] } = useQuery({
+    queryKey: ["worker-mobile-payslips", session?.employee_id],
+    queryFn: async (): Promise<PayslipRow[]> => {
+      if (!session) return [];
+      // Cast: worker_mobile_get_payslips post-dates the generated Supabase types.
+      const { data, error } = await (supabase.rpc as unknown as (
+        fn: string, a: Record<string, unknown>,
+      ) => Promise<{ data: PayslipRow[] | null; error: unknown }>)(
+        "worker_mobile_get_payslips", { _session_token: session.token });
+      if (error) throw error;
+      return (data ?? []) as PayslipRow[];
     },
     enabled: !!session,
   });
@@ -61,6 +82,30 @@ export default function Profile() {
           </div>
           <ChevronRight className="h-4 w-4 text-muted-foreground" />
         </Link>
+      </Card>
+
+      <Card className="mt-3">
+        <CardContent className="pt-4">
+          <div className="flex items-center gap-2 mb-2 font-medium"><Receipt className="h-5 w-5 text-muted-foreground" /> Payslips</div>
+          {payslips.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No payslips yet. They appear here after each pay run — SCHADS-calculated and verified.</p>
+          ) : (
+            <ul className="space-y-2">
+              {payslips.map((p) => (
+                <li key={p.id} className="flex items-center justify-between border-b border-border pb-2 last:border-0 last:pb-0">
+                  <div>
+                    <p className="text-sm font-medium">{fmtD(p.period_start)} – {fmtD(p.period_end)}</p>
+                    <p className="text-xs text-muted-foreground capitalize">{p.status ?? "—"}{p.paid_at ? ` · paid ${fmtD(p.paid_at)}` : ""}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-semibold">{money(p.net_salary)}</p>
+                    <p className="text-[10px] text-muted-foreground">net · gross {money(p.gross_salary)}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
       </Card>
 
       <Card className="mt-3">

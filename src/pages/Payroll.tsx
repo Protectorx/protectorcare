@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { generateSchadsPayrollRun, approvePayrollRun, processPayrollRun } from "@/lib/payroll-engine";
+import { SchadsVerify } from "@/components/payroll/SchadsVerify";
 import { insertMutation } from "@/lib/migrate-mutation";
 import { logAuditAction } from "@/lib/audit-log";
 import { Button } from "@/components/ui/button";
@@ -417,6 +418,9 @@ export default function Payroll() {
                         ))}
                       </TableBody>
                     </Table>
+                  </CardContent>
+                  <CardContent className="border-t pt-4">
+                    <SchadsVerify runId={selectedRunId!} />
                   </CardContent>
                 </>
               ) : (
