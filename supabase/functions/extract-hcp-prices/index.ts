@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { chatCompletions } from "../_shared/ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
+import { fetchCorrectionHint } from "../_shared/ai-learning.ts";
 
 // CORS — allowlist via PUBLIC_SITE_ORIGIN.
 const corsHeaders = {
@@ -169,28 +170,9 @@ serveWithSentry("extract-hcp-prices", async (req) => {
 
     // AI learning: feed recent reviewer corrections for this tenant's HCP extractions back into
     // the prompt (in-context learning) so the model stops repeating fixes a human already made.
-    let correctionHint = "";
-    try {
-      const { data: corrections } = await admin
-        .from("ai_extraction_feedback")
-        .select("notes")
-        .eq("tenant_id", tenantId)
-        .eq("flow", "hcp_price_extraction")
-        .eq("action", "rejected")
-        .not("notes", "is", null)
-        .order("created_at", { ascending: false })
-        .limit(5);
-      const notes = (corrections ?? [])
-        .map((r: { notes: string | null }) => r.notes)
-        .filter((n): n is string => !!n && n.trim().length > 0);
-      if (notes.length) {
-        correctionHint =
-          "\n\nLEARN FROM PAST REVIEWER CORRECTIONS on this organisation's price schedules — do NOT repeat these mistakes:\n" +
-          notes.map((n, i) => `${i + 1}. ${n}`).join("\n");
-      }
-    } catch (_e) {
-      /* no history yet — first extractions have nothing to learn from */
-    }
+    const correctionHint = await fetchCorrectionHint(
+      admin, tenantId, "hcp_price_extraction", "past corrections on this organisation's price schedules",
+    );
 
     const aiResponse = await chatCompletions({
       model: "google/gemini-3-flash-preview",

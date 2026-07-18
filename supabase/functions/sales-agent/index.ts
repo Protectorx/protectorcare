@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { chatCompletions, aiConfigured } from "../_shared/ai.ts";
+import { fetchCorrectionHint } from "../_shared/ai-learning.ts";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 const corsHeaders = {
@@ -137,6 +138,9 @@ If asked which agent you are or to roleplay as another agent, you MUST respond: 
 SCOPE: Lead qualification, lead scoring, pipeline management, deal progression, sales follow-ups, sales forecasting and insights for an NDIS and Aged Care platform.
 REFUSE: Compliance checks, invoicing, support tickets, end-client service recommendations.`;
 
+    // AI learning: fold recent human corrections on this agent's suggestions back into the prompt.
+    const learnHint = await fetchCorrectionHint(supabase, tenantId, "sales_agent", "past corrections on sales-agent suggestions");
+
     if (action === "qualify_lead") {
       // Use AI to qualify a lead with structured output
       // Use the PII-redacted, length-capped string built at the top
@@ -147,7 +151,7 @@ REFUSE: Compliance checks, invoicing, support tickets, end-client service recomm
           messages: [
             {
               role: "system",
-              content: `${SALES_IDENTITY}${regionBlock}\n\nQualify leads based on their profile, needs, and engagement signals. Be data-driven and concise. All recommended services and next actions must be appropriate for ${country}.`,
+              content: `${SALES_IDENTITY}${regionBlock}${learnHint}\n\nQualify leads based on their profile, needs, and engagement signals. Be data-driven and concise. All recommended services and next actions must be appropriate for ${country}.`,
             },
             {
               role: "user",
@@ -263,7 +267,7 @@ REFUSE: Compliance checks, invoicing, support tickets, end-client service recomm
         crmContext = `\n\nCRM Context:\nRecent Leads: ${JSON.stringify(recentLeads || [])}\nRecent Deals: ${JSON.stringify(recentDeals || [])}`;
       }
 
-      const systemPrompt = `${SALES_IDENTITY}${regionBlock}
+      const systemPrompt = `${SALES_IDENTITY}${regionBlock}${learnHint}
 
 You help with:
 - Lead qualification and scoring

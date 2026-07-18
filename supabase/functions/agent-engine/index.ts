@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { chatCompletions, aiConfigured } from "../_shared/ai.ts";
+import { fetchCorrectionHint } from "../_shared/ai-learning.ts";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
@@ -188,6 +189,10 @@ serveWithSentry("agent-engine", async (req) => {
     void callerUserId; // reserved for future audit logging
     const tenant = await fetchTenantContext(supabase, tenantId);
     const regionBlock = buildRegionBlock(tenant);
+    // AI learning: fold recent human corrections for this agent type back into its system prompt.
+    const learnHint = await fetchCorrectionHint(
+      supabase, tenantId, `agent_${agent_type || "support"}`, `past corrections on the ${agent_type || "support"} agent`,
+    );
 
     // ── Chat mode — streaming ──
     if (mode === "chat" && messages) {
@@ -198,7 +203,7 @@ serveWithSentry("agent-engine", async (req) => {
         messages: [
           {
             role: "system",
-            content: `${systemPrompt}${regionBlock}\n\nYou are chatting with a user. Help them with their request. Be concise and actionable. You have access to the ProtectorCare platform data.`,
+            content: `${systemPrompt}${regionBlock}${learnHint}\n\nYou are chatting with a user. Help them with their request. Be concise and actionable. You have access to the ProtectorCare platform data.`,
           },
           ...messages,
         ],
@@ -259,7 +264,7 @@ serveWithSentry("agent-engine", async (req) => {
         }
       } catch { /* best-effort */ }
 
-      const orchestratePrompt = `${systemPrompt}${regionBlock}
+      const orchestratePrompt = `${systemPrompt}${regionBlock}${learnHint}
 
 You are operating in ORCHESTRATE mode. Follow this loop:
 1. OBSERVE: Analyse the incoming event

@@ -13,6 +13,7 @@ import {
   type Agent, type AgentType, type DeadLetterEvent, type BillingStatus,
   type SystemAlert, type BillingSnapshot,
 } from "@/lib/agent-engine";
+import { recordAiFeedback } from "@/lib/ai-learning";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -81,7 +82,15 @@ export default function AgentsApp() {
   });
 
   const approvalMutation = useMutation({
-    mutationFn: async ({ id, status, notes }: { id: string; status: "approved" | "rejected"; notes?: string }) => reviewApproval(id, status, notes),
+    mutationFn: async ({ id, status, notes, agentType, note }: { id: string; status: "approved" | "rejected"; notes?: string; agentType?: string; note?: string }) => {
+      await reviewApproval(id, status, notes);
+      // Learning signal: a human approving/rejecting an agent's proposed action is the verdict on
+      // that agent's judgement. Records to agent_<type> — the same flow agent-engine reads for hints.
+      await recordAiFeedback(`agent_${agentType || "support"}`, status === "approved" ? "approved" : "rejected", {
+        notes: status === "rejected" ? (note || undefined) : undefined,
+        refId: id,
+      });
+    },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["agent_approvals_pending"] }); queryClient.invalidateQueries({ queryKey: ["agent_approvals_all"] }); toast.success("Approval reviewed"); },
   });
 
@@ -368,7 +377,9 @@ export default function AgentsApp() {
                   {allApprovals.length === 0 ? <div className="text-center text-muted-foreground text-sm py-8">No approvals requested yet.</div> : (
                     <div className="space-y-3">
                       {allApprovals.map((approval) => {
-                        const agentName = agents.find(a => a.id === approval.agent_id)?.name || "Unknown";
+                        const agentRow = agents.find(a => a.id === approval.agent_id);
+                        const agentName = agentRow?.name || "Unknown";
+                        const agentType = (agentRow as { type?: string } | undefined)?.type;
                         return (
                           <div key={approval.id} className="p-4 rounded-lg border space-y-2">
                             <div className="flex items-center justify-between">
@@ -382,8 +393,8 @@ export default function AgentsApp() {
                             <p className="text-[10px] text-muted-foreground">Agent: {agentName} • {new Date(approval.created_at).toLocaleString()}</p>
                             {approval.status === "pending" && (
                               <div className="flex gap-2 pt-1">
-                                <Button size="sm" className="h-7 text-xs" onClick={() => approvalMutation.mutate({ id: approval.id, status: "approved" })} disabled={approvalMutation.isPending}><CheckCircle2 className="h-3 w-3 mr-1" /> Approve</Button>
-                                <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={() => approvalMutation.mutate({ id: approval.id, status: "rejected" })} disabled={approvalMutation.isPending}><AlertTriangle className="h-3 w-3 mr-1" /> Reject</Button>
+                                <Button size="sm" className="h-7 text-xs" onClick={() => approvalMutation.mutate({ id: approval.id, status: "approved", agentType })} disabled={approvalMutation.isPending}><CheckCircle2 className="h-3 w-3 mr-1" /> Approve</Button>
+                                <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={() => approvalMutation.mutate({ id: approval.id, status: "rejected", agentType, note: `Rejected action: ${approval.action_type} — ${approval.action_description ?? ""}`.trim() })} disabled={approvalMutation.isPending}><AlertTriangle className="h-3 w-3 mr-1" /> Reject</Button>
                               </div>
                             )}
                           </div>

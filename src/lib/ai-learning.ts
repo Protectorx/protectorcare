@@ -21,6 +21,8 @@ export type AiFlow =
   | "worker_onboarding_extraction"
   | "note_quality"
   | "compliance_mapping"
+  | "sales_agent"
+  | `agent_${string}` // per-agent-type flows (agent_support, agent_buyer, ...)
   | (string & {});
 
 export type AiFeedbackAction = "approved" | "rejected" | "auto_approved" | "corrected";
