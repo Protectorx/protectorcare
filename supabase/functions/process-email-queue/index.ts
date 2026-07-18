@@ -1,6 +1,71 @@
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
-import { sendSesEmail, sesConfigured } from "../_shared/ses-email.ts";
-import { createClient } from 'npm:@supabase/supabase-js@2'
+// Self-contained deploy (no ../_shared imports) so this deploys as a single file via
+// the Supabase API. AWS SES v2 transport (region-pinned ap-southeast-2) is inlined below
+// — it mirrors _shared/ses-email.ts; keep them in sync if that file changes.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { AwsClient } from "https://esm.sh/aws4fetch@1.0.20";
+
+class SesError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "SesError";
+    this.status = status;
+  }
+}
+function sesRegion(): string {
+  return Deno.env.get("SES_AWS_REGION") || "ap-southeast-2";
+}
+function sesConfigured(): boolean {
+  return !!(Deno.env.get("SES_AWS_ACCESS_KEY_ID") && Deno.env.get("SES_AWS_SECRET_ACCESS_KEY"));
+}
+let _sesClient: AwsClient | null = null;
+function sesClient(): AwsClient {
+  if (_sesClient) return _sesClient;
+  const accessKeyId = Deno.env.get("SES_AWS_ACCESS_KEY_ID");
+  const secretAccessKey = Deno.env.get("SES_AWS_SECRET_ACCESS_KEY");
+  if (!accessKeyId || !secretAccessKey) throw new SesError("SES credentials not configured", 500);
+  _sesClient = new AwsClient({ accessKeyId, secretAccessKey, service: "ses", region: sesRegion() });
+  return _sesClient;
+}
+async function sendSesEmail(input: {
+  to: string; from: string; subject: string; html?: string; text?: string;
+  replyTo?: string; headers?: Record<string, string>; configurationSet?: string;
+}): Promise<{ messageId: string }> {
+  const region = sesRegion();
+  const url = `https://email.${region}.amazonaws.com/v2/email/outbound-emails`;
+  const bodyBlock: Record<string, unknown> = {};
+  if (input.html) bodyBlock.Html = { Data: input.html, Charset: "UTF-8" };
+  if (input.text) bodyBlock.Text = { Data: input.text, Charset: "UTF-8" };
+  const simple: Record<string, unknown> = { Subject: { Data: input.subject, Charset: "UTF-8" }, Body: bodyBlock };
+  if (input.headers && Object.keys(input.headers).length > 0) {
+    simple.Headers = Object.entries(input.headers).map(([Name, Value]) => ({ Name, Value }));
+  }
+  const payload: Record<string, unknown> = {
+    FromEmailAddress: input.from,
+    Destination: { ToAddresses: [input.to] },
+    Content: { Simple: simple },
+  };
+  if (input.replyTo) payload.ReplyToAddresses = [input.replyTo];
+  if (input.configurationSet) payload.ConfigurationSetName = input.configurationSet;
+  let res: Response;
+  try {
+    res = await sesClient().fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    throw new SesError(`SES request failed: ${e instanceof Error ? e.message : String(e)}`, 503);
+  }
+  if (res.ok) {
+    const data = await res.json().catch(() => ({} as Record<string, unknown>));
+    return { messageId: (data as { MessageId?: string }).MessageId || "" };
+  }
+  const errText = await res.text().catch(() => "");
+  let status = res.status;
+  if (status === 400 && /throttl|TooManyRequests/i.test(errText)) status = 429;
+  throw new SesError(`SES send failed (${res.status}): ${errText.slice(0, 500)}`, status);
+}
 
 const MAX_RETRIES = 5
 const DEFAULT_BATCH_SIZE = 10
@@ -79,12 +144,12 @@ async function moveToDlq(
   }
 }
 
-serveWithSentry("process-email-queue", async (req) => {
+Deno.serve(async (req) => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')
   const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 
-  if (!sesConfigured() || !supabaseUrl || !supabaseServiceKey) {
-    console.error('Missing required environment variables (SES creds / Supabase)')
+  if (!supabaseUrl || !supabaseServiceKey) {
+    console.error('Missing required Supabase environment variables')
     return new Response(
       JSON.stringify({ error: 'Server configuration error' }),
       { status: 500, headers: { 'Content-Type': 'application/json' } }
@@ -120,6 +185,17 @@ serveWithSentry("process-email-queue", async (req) => {
     return new Response(
       JSON.stringify({ error: 'Forbidden' }),
       { status: 403, headers: { 'Content-Type': 'application/json' } }
+    )
+  }
+
+  // SES not configured yet (pre-launch / missing secrets). A cron worker with no
+  // email transport should no-op quietly, not 500 on every run and spam logs/Sentry.
+  // Set SES_AWS_ACCESS_KEY_ID + SES_AWS_SECRET_ACCESS_KEY to enable outbound email.
+  if (!sesConfigured()) {
+    console.warn('SES not configured — skipping email queue drain (no-op). Set SES_AWS_ACCESS_KEY_ID / SES_AWS_SECRET_ACCESS_KEY to enable outbound email.')
+    return new Response(
+      JSON.stringify({ skipped: true, reason: 'ses_not_configured' }),
+      { headers: { 'Content-Type': 'application/json' } }
     )
   }
 
