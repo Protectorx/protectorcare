@@ -28,6 +28,7 @@ import FamilyPortalTab from "@/components/client-management/FamilyPortalTab";
 import HCPPriceGuide from "@/components/client-management/HCPPriceGuide";
 import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
+import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
 import ShiftAlertsManager from "@/components/ShiftAlertsManager";
 import BudgetReports from "@/components/BudgetReports";
@@ -76,6 +77,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
       { id: "emar", label: "eMAR", icon: Pill },
       { id: "notes", label: "Notes", icon: FileText },
+      { id: "note_review", label: "Note Review", icon: Sparkles },
       { id: "skills", label: "Carer Skills", icon: Award },
     ],
   },
@@ -169,6 +171,7 @@ export default function ClientManagement() {
       case "clients": return <ClientsTab segment={legacySegment} />;
       case "care_plans": return <CarePlansTab />;
       case "review_queue": return <ClientReviewQueue />;
+      case "note_review": return <NoteQualityReview />;
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
       case "incidents": return <IncidentsTab />;
