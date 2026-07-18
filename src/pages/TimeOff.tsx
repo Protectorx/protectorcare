@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "sonner";
 import { CheckCircle, XCircle } from "lucide-react";
 import { exportToCsv } from "@/lib/export-csv";
+import LeaveBalances from "@/components/LeaveBalances";
 
 const leaveSchema = z.object({
   employee_id: z.string().min(1, "Select an employee"),
@@ -117,6 +118,8 @@ export default function TimeOff() {
           <Card key={k.label}><CardContent className="pt-6"><p className="text-sm text-muted-foreground">{k.label}</p><p className="text-2xl font-bold mt-1">{k.value}</p></CardContent></Card>
         ))}
       </div>
+
+      <LeaveBalances />
 
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
         <DialogContent>
