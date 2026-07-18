@@ -10,9 +10,10 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FileDown, Play, Plus, X, BarChart3, Save } from "lucide-react";
+import { FileDown, Play, Plus, X, BarChart3, Save, FileSpreadsheet, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { insertMutation } from "@/lib/migrate-mutation";
+import { exportRows } from "@/lib/report-export";
 
 interface DataSourceConfig {
   label: string;
@@ -239,19 +240,11 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
     });
   }, [reportData, groupBy, aggType, aggColumn]);
 
-  const exportCSV = () => {
-    const data = aggregatedData || reportData;
+  const doExport = (format: "csv" | "xlsx" | "pdf") => {
+    const data = (aggregatedData || reportData) as Record<string, unknown>[];
     if (!data.length) return;
-    const headers = Object.keys(data[0]);
-    const csv = [headers.join(","), ...data.map((row: any) => headers.map((h) => `"${row[h] ?? ""}"`).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `report-${source.table}-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("Report exported as CSV");
+    exportRows(data, `report-${source.table}`, format);
+    if (format !== "pdf") toast.success(`Report exported as ${format.toUpperCase()}`);
   };
 
   const numericCols = source.columns.filter((c) => c.type === "number");
@@ -361,7 +354,11 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
             <Button onClick={() => { setExecuted(true); setTimeout(() => refetch(), 100); }}><Play className="h-4 w-4 mr-1" /> Run Report</Button>
             <Button variant="outline" onClick={() => setSaveOpen(true)}><Save className="h-4 w-4 mr-1" /> Save</Button>
             {displayData.length > 0 && (
-              <Button variant="outline" onClick={exportCSV}><FileDown className="h-4 w-4 mr-1" /> Export CSV</Button>
+              <>
+                <Button variant="outline" onClick={() => doExport("csv")}><FileDown className="h-4 w-4 mr-1" /> CSV</Button>
+                <Button variant="outline" onClick={() => doExport("xlsx")}><FileSpreadsheet className="h-4 w-4 mr-1" /> Excel</Button>
+                <Button variant="outline" onClick={() => doExport("pdf")}><Printer className="h-4 w-4 mr-1" /> PDF</Button>
+              </>
             )}
           </div>
         </CardContent>
