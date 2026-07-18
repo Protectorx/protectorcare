@@ -2,7 +2,8 @@
 
 > **DRAFT TEMPLATE — not legal advice.** Have a solicitor review before use. Bracketed
 > `[…]` fields are to be completed per subcontractor. Fee and payment terms below mirror the
-> platform configuration (`tenants.umbrella_fee_percent` = 0.17) and the F7 remittance engine.
+> platform configuration (the tiered `tenants.umbrella_fee_schedule`, defaults in
+> `src/lib/umbrella-fee.ts`) and the F7 remittance engine.
 
 **Between:** Protector & Care Advocacy Services Pty Ltd (ABN 67 679 017 488), the registered
 NDIS provider ("PRTCAS", "we"), and **[Subcontractor legal name, ABN]** ("the Subcontractor",
@@ -17,17 +18,30 @@ the plan-managed portion for any participant served under this agreement.
 allocated to deliver specific services the participant requires.
 
 ## 2. Platform fee & remittance
-2.1 **Umbrella platform fee: 17%** of the amount claimed and paid by the NDIA for supports the
-Subcontractor delivers.
-2.2 PRTCAS remits the remaining **83%** to the Subcontractor (the "Remittance").
-2.3 The fee covers PRTCAS's registration, PRODA claiming, rostering, compliance/oversight
+2.1 **Umbrella platform fee — tiered by service type**, applied to the amount claimed and paid
+by the NDIA for supports the Subcontractor delivers:
+
+| Service type | Platform fee | Subcontractor receives |
+| --- | --- | --- |
+| Direct support (weekday / evening / weekend) | 17% | 83% |
+| Supported Independent Living (all ratios) | 20% | 80% |
+| Sleepover / active night | 20% | 80% |
+| Group / centre-based programs | 20% | 80% |
+| Support coordination (under umbrella) | 15% | 85% |
+
+2.2 **Complex / restrictive-practice participants:** an **additional 2% quality-assurance levy**
+applies on top of the service-type fee above, covering behaviour-support oversight and enhanced
+reporting.
+2.3 PRTCAS remits the balance after the applicable fee to the Subcontractor (the "Remittance").
+2.4 The fee covers PRTCAS's registration, PRODA claiming, rostering, compliance/oversight
 reporting, incident management, worker-screening tracking, and the participant/family portal.
 
 ## 3. Payment terms (PRODA-cycle)
 3.1 PRTCAS is the entity that claims; **the Subcontractor is paid after PRTCAS receives NDIA
 payment.** NDIA/PRODA payment cycles typically run **3–14 days**.
-3.2 PRTCAS will remit the 83% **within 7 days of PRTCAS receiving cleared NDIA payment** for
-the relevant claim, provided the supporting evidence (§4) and compliance (§5) are in order.
+3.2 PRTCAS will remit the Subcontractor's balance **within 7 days of PRTCAS receiving cleared
+NDIA payment** for the relevant claim, provided the supporting evidence (§4) and compliance (§5)
+are in order.
 3.3 A shift/claim with missing evidence or a compliance hold (§5.4) is **not** payable until
 remediated.
 

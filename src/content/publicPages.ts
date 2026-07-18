@@ -176,11 +176,18 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     sections: [
       { heading: "Invoicing", body: ["Submit invoices with the correct NDIS support item number. We validate every line against the current price limit for the service date and pay promptly once approved."] },
       { heading: "Compliance", bullets: ["Current NDIS Worker Screening Check for anyone delivering supports", "National Police Check", "Certificate III or IV where the participant's needs require it", "Public liability, professional indemnity and WorkCover insurance", "Comprehensive car insurance for anyone transporting participants", "A signed service agreement", "Support workers paid at or above the SCHADS award rate"] },
-      { heading: "Working under our umbrella — fees & payment", bullets: [
-        "Umbrella platform fee: 17% of the amount claimed and paid by the NDIA; you receive the remaining 83%.",
+      { heading: "Working under our umbrella — fee schedule", bullets: [
+        "Direct support (weekday / evening / weekend): 17% platform fee — you receive 83% of the amount claimed and paid by the NDIA.",
+        "Supported Independent Living (all ratios): 20% — you receive 80%.",
+        "Sleepover and active-night supports: 20% — you receive 80%.",
+        "Group and centre-based programs: 20% — you receive 80%.",
+        "Support coordination delivered under our umbrella: 15% — you receive 85%.",
+        "Complex and restrictive-practice participants: an additional 2% quality-assurance levy on top of the service fee, covering behaviour-support oversight and enhanced reporting.",
+      ] },
+      { heading: "How the umbrella fee works", bullets: [
         "We are the registered provider and lodge all NDIA/PRODA claims — you don't claim the plan-managed portion.",
         "The fee covers registration, PRODA claiming, rostering, compliance reporting, incident management, worker-screening tracking and the participant/family portal.",
-        "Payment follows the PRODA cycle (typically 3–14 days): we remit your 83% within 7 days of receiving cleared NDIA payment, provided evidence and compliance are in order.",
+        "Payment follows the PRODA cycle (typically 3–14 days): we remit your share within 7 days of receiving cleared NDIA payment, provided evidence and compliance are in order.",
         "Two-strike rule: two compliance faults in a rolling 90 days may place a hold on further remittances — released once remediated, never forfeited.",
       ] },
     ],
@@ -246,7 +253,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     eyebrow: "Pricing",
     intro: "Our core services are funded by the NDIS — you pay nothing out of pocket. Every claim we make is validated against the current NDIS price limits for the service date.",
     sections: [
-      { heading: "Plan management — funded by the NDIS", body: ["When your plan includes Improved Life Choices, plan management is funded on top of your other supports. It costs you nothing out of pocket and never reduces the funding available for your services."] },
+      { heading: "Plan management — funded by the NDIS", body: ["When your plan includes Improved Life Choices, plan management is funded on top of your other supports. It costs you nothing out of pocket and never reduces the funding available for your services.", "We claim the NDIS standard rates — a one-off setup fee and a monthly financial-administration fee (currently $232.00 setup and $104.45 per month) — directly from your plan-management budget. These are the national price limits, and we never charge above them."] },
       { heading: "Support coordination — from your plan", body: ["Support coordination is funded from the Capacity Building — Support Coordination budget where it's included in your plan. We only ever claim the hours you've agreed to, at or below the NDIS price limit."] },
       { heading: "Self-managed tools — free", body: ["Our plan budget calculator and NDIS guides are free to use, whether or not you're a participant with us."] },
       { heading: "Price-regulated, and we prove it", body: ["We validate every invoice line against the National Disability Insurance Scheme Pricing Arrangements and Price Limits (PAPL) for the date the support was delivered. If a line exceeds the cap, we don't pay it — we query it."] },

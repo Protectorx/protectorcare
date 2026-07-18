@@ -7,6 +7,7 @@ import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } f
 import { dbUntyped } from "@/integrations/supabase/db";
 import { checkFunding, spendFunding } from "@/lib/funding-engine";
 import { normalizeCategory } from "@/lib/budget-consumption";
+import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
 
 // Helper: lock shift + notify on invoice creation
 async function lockShiftAndNotify(tenantId: string, userId: string, shiftId: string, invoiceId: string, clientName: string) {
@@ -63,7 +64,7 @@ export async function onClientShiftCompleted(
 ) {
   // Look up the shift to get NDIS support item, unit_price and authorization state
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("ndis_support_item_number, unit_price, segment, employee_id, authorization_status")
+    .select("ndis_support_item_number, unit_price, segment, employee_id, authorization_status, notes")
     .eq("id", shift.id)
     .single();
 
@@ -237,16 +238,32 @@ export async function onClientShiftCompleted(
   }
 
   // F7: subcontractor remittance. For an authorized subcontractor shift, PRTCAS retains the
-  // umbrella platform fee (tenant-configurable tenants.umbrella_fee_percent, default 0.17 =
-  // 17%) and remits the balance to the delivering subcontractor.
+  // umbrella platform fee and remits the balance to the delivering subcontractor. The fee is
+  // TIERED by service type (see src/lib/umbrella-fee.ts): 17% direct / 20% SIL/sleepover/group /
+  // 15% coordination, plus a +2% QA levy for complex / restrictive-practice participants. The
+  // tier is derived from the shift's NDIS support-item number (+ description); the schedule is
+  // tenant-tunable via tenants.umbrella_fee_schedule, with tenants.umbrella_fee_percent as the
+  // legacy 'direct' override.
   if (shiftProviderId) {
-    let feeFraction = 0.17;
+    let feeSchedule = buildFeeSchedule(null, null);
+    let isComplex = false;
     try {
-      const { data: tRow } = await dbUntyped.from("tenants").select("umbrella_fee_percent").eq("id", tenantId).single();
-      const f = Number((tRow as { umbrella_fee_percent?: number } | null)?.umbrella_fee_percent);
-      if (Number.isFinite(f) && f > 0 && f < 1) feeFraction = f;
-    } catch { /* fall back to default */ }
-    const feePct = Math.round(feeFraction * 10000) / 100; // e.g. 17
+      const { data: tRow } = await dbUntyped.from("tenants")
+        .select("umbrella_fee_percent, umbrella_fee_schedule").eq("id", tenantId).single();
+      const t = tRow as { umbrella_fee_percent?: number; umbrella_fee_schedule?: unknown } | null;
+      feeSchedule = buildFeeSchedule(t?.umbrella_fee_schedule, t?.umbrella_fee_percent);
+    } catch { /* defaults */ }
+    try {
+      const { data: cRow } = await dbUntyped.from("clients").select("is_complex").eq("id", shift.clientId).single();
+      isComplex = (cRow as { is_complex?: boolean } | null)?.is_complex === true;
+    } catch { /* default not complex */ }
+    const { tier, feeFraction } = resolveUmbrellaFee({
+      itemNumber: shiftRecord?.ndis_support_item_number,
+      description: (shiftRecord as { notes?: string | null } | null)?.notes ?? null,
+      schedule: feeSchedule,
+      isComplex,
+    });
+    const feePct = Math.round(feeFraction * 10000) / 100; // e.g. 17 or 22
     const feeAmount = Math.round(total * feeFraction * 100) / 100;
     const remitAmount = Math.round((total - feeAmount) * 100) / 100;
     // Two-strike (#2): if the contractor is on hold (>=2 unresolved faults in 90d), the
@@ -268,11 +285,12 @@ export async function onClientShiftCompleted(
         platform_fee_pct: feePct,
         platform_fee_amount: feeAmount,
         remittance_amount: remitAmount,
+        fee_tier: tier,
         status: remitStatus,
         created_by: userId,
       });
       logAuditAction(tenantId, userId, "provider_remittance_created", "provider_remittances", invoice.id, null, {
-        provider_id: shiftProviderId, gross: total, fee_pct: feePct, fee: feeAmount, remittance: remitAmount,
+        provider_id: shiftProviderId, gross: total, fee_pct: feePct, fee: feeAmount, remittance: remitAmount, fee_tier: tier,
       });
     } catch (e) {
       console.warn("Provider remittance record failed (non-fatal):", e);
