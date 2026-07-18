@@ -119,7 +119,7 @@ export default function BillingOps() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <h2 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><Banknote className="h-6 w-6 text-primary" /> Subcontractor remittances</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Umbrella 85/15: PRTCAS retains 15%, remits 85% to the subcontractor. Mark paid once remitted.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Umbrella split: PRTCAS retains the platform fee, remits the balance to the subcontractor (fee % shown per row). Mark paid once remitted.</p>
           </div>
           <Button variant="outline" size="sm" onClick={() => remit.refetch()} disabled={remit.isFetching}>
             <RefreshCw className={`h-4 w-4 ${remit.isFetching ? "animate-spin" : ""}`} /> Refresh

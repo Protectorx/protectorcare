@@ -58,6 +58,11 @@ Deno.serve(async (req) => {
       const { data } = await supabase.from("clients").select("id, name, ndis_number").eq("tenant_id", tenantId).order("name").limit(500);
       return json({ clients: data ?? [] });
     }
+    if (action === "oversight") {
+      const { data, error } = await supabase.rpc("ndis_contractor_oversight");
+      if (error) return json({ error: "server_error" }, 500);
+      return json({ oversight: data ?? [] });
+    }
     return json({ error: "unknown_action" }, 400);
   } catch (e) {
     console.error("[ndis-admin] unhandled", e?.message);

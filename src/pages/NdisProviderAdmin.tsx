@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Building2, Plus, UserPlus, Users, Loader2, X } from "lucide-react";
+import { Building2, Plus, UserPlus, Users, Loader2, X, ShieldCheck } from "lucide-react";
 
 type Allocation = { allocation_id: string; participant_id: string; name: string };
 type Provider = {
@@ -19,6 +19,12 @@ type Provider = {
   supplier_type: string; status: string; users: string[]; allocations: Allocation[];
 };
 type ClientOpt = { id: string; name: string; ndis_number: string | null };
+type OversightRow = {
+  provider_id: string; entity_name: string; status: string;
+  worker_count: number; active_participants: number;
+  blocking_compliance_gaps: number; open_incidents: number;
+  shifts_30d: number; shifts_missing_notes_30d: number; liability_shifts: number;
+};
 
 async function admin<T = any>(payload: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke("ndis-admin", { body: payload });
@@ -41,6 +47,11 @@ export default function NdisProviderAdmin() {
   const { data: clients = [] } = useQuery<ClientOpt[]>({
     queryKey: ["ndis-allocatable-clients"],
     queryFn: async () => (await admin<{ clients: ClientOpt[] }>({ action: "allocatable_clients" })).clients,
+    enabled: !!user?.id,
+  });
+  const { data: oversight = [] } = useQuery<OversightRow[]>({
+    queryKey: ["ndis-contractor-oversight"],
+    queryFn: async () => (await admin<{ oversight: OversightRow[] }>({ action: "oversight" })).oversight,
     enabled: !!user?.id,
   });
 
@@ -126,6 +137,47 @@ export default function NdisProviderAdmin() {
             </DialogContent>
           </Dialog>
         </div>
+
+        {oversight.length > 0 && (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-primary" /> Contractor oversight
+              </CardTitle>
+              <p className="text-xs text-muted-foreground">Genuine service-oversight posture per subcontractor — the evidence you show an auditor. Red needs attention.</p>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-muted-foreground border-b">
+                    <th className="py-1.5 pr-3">Provider</th>
+                    <th className="px-2 text-center">Workers</th>
+                    <th className="px-2 text-center">Participants</th>
+                    <th className="px-2 text-center">Screening/insurance gaps</th>
+                    <th className="px-2 text-center">Open incidents</th>
+                    <th className="px-2 text-center">Shifts 30d</th>
+                    <th className="px-2 text-center">Missing notes</th>
+                    <th className="px-2 text-center">Liability</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {oversight.map((o) => (
+                    <tr key={o.provider_id} className="border-b last:border-0">
+                      <td className="py-1.5 pr-3 font-medium">{o.entity_name}</td>
+                      <td className="px-2 text-center">{o.worker_count}</td>
+                      <td className="px-2 text-center">{o.active_participants}</td>
+                      <td className={`px-2 text-center ${o.blocking_compliance_gaps > 0 ? "font-semibold text-destructive" : ""}`}>{o.blocking_compliance_gaps}</td>
+                      <td className={`px-2 text-center ${o.open_incidents > 0 ? "font-semibold text-amber-600" : ""}`}>{o.open_incidents}</td>
+                      <td className="px-2 text-center">{o.shifts_30d}</td>
+                      <td className={`px-2 text-center ${o.shifts_missing_notes_30d > 0 ? "font-semibold text-amber-600" : ""}`}>{o.shifts_missing_notes_30d}</td>
+                      <td className={`px-2 text-center ${o.liability_shifts > 0 ? "font-semibold text-destructive" : ""}`}>{o.liability_shifts}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        )}
 
         {isLoading ? (
           <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>

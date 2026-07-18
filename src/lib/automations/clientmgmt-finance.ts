@@ -228,11 +228,18 @@ export async function onClientShiftCompleted(
     console.warn("Budget debit failed (non-fatal):", e);
   }
 
-  // F7: subcontractor remittance (umbrella 85/15). For an authorized subcontractor shift,
-  // PRTCAS retains the 15% platform fee and remits 85% to the delivering subcontractor.
+  // F7: subcontractor remittance. For an authorized subcontractor shift, PRTCAS retains the
+  // umbrella platform fee (tenant-configurable tenants.umbrella_fee_percent, default 0.17 =
+  // 17%) and remits the balance to the delivering subcontractor.
   if (shiftProviderId) {
-    const feePct = 15;
-    const feeAmount = Math.round(total * (feePct / 100) * 100) / 100;
+    let feeFraction = 0.17;
+    try {
+      const { data: tRow } = await dbUntyped.from("tenants").select("umbrella_fee_percent").eq("id", tenantId).single();
+      const f = Number((tRow as { umbrella_fee_percent?: number } | null)?.umbrella_fee_percent);
+      if (Number.isFinite(f) && f > 0 && f < 1) feeFraction = f;
+    } catch { /* fall back to default */ }
+    const feePct = Math.round(feeFraction * 10000) / 100; // e.g. 17
+    const feeAmount = Math.round(total * feeFraction * 100) / 100;
     const remitAmount = Math.round((total - feeAmount) * 100) / 100;
     try {
       await dbUntyped.from("provider_remittances").insert({
