@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCoordinatorSession } from "@/hooks/use-coordinator-session";
+import { supabase } from "@/integrations/supabase/client";
+import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ChevronDown, Users, FileText, Clock, CalendarDays, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload } from "lucide-react";
@@ -125,10 +127,20 @@ export default function ClientManagement() {
   // Track coordinator time when viewing client-specific tabs
   const clientContextTabs = ["clients", "care_plans", "incidents", "emar", "notes"];
   const isClientContext = clientContextTabs.includes(activeTab);
-  const { reportActivity } = useCoordinatorSession(
-    isClientContext ? "client-management-context" : null,
+  // Coordinator time bills the SELECTED participant (not a placeholder). Time on a chosen
+  // participant's profile + phone calls become priced 0106 draft entries (see BillingOps).
+  const [coordClientId, setCoordClientId] = useState<string | null>(null);
+  const [coordClients, setCoordClients] = useState<{ id: string; name: string }[]>([]);
+  const { reportActivity, startCall, stopCall, isCallActive, callSeconds } = useCoordinatorSession(
+    isClientContext ? coordClientId : null,
     activeTab
   );
+  useEffect(() => {
+    let cancelled = false;
+    supabase.from("clients").select("id, name").is("deleted_at", null).order("name").limit(500)
+      .then(({ data }) => { if (!cancelled) setCoordClients((data as { id: string; name: string }[] | null) || []); });
+    return () => { cancelled = true; };
+  }, []);
 
   const segmentLabel =
     segment === "ndis" ? "NDIS" : segment === "aged_care" ? "Aged Care" : "Early Learning";
@@ -274,6 +286,32 @@ export default function ClientManagement() {
 
           {/* Content area */}
           <div className="flex-1 min-w-0" onClick={reportActivity} onKeyDown={reportActivity}>
+            {isClientContext && (
+              <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-3">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Coordinating</span>
+                <Select value={coordClientId ?? ""} onValueChange={(v) => setCoordClientId(v || null)}>
+                  <SelectTrigger className="h-8 w-56"><SelectValue placeholder="Select participant…" /></SelectTrigger>
+                  <SelectContent>
+                    {coordClients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                {coordClientId ? (
+                  isCallActive ? (
+                    <button type="button" onClick={stopCall}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground">
+                      <PhoneOff className="h-3.5 w-3.5" /> End call · {Math.floor(callSeconds / 60)}:{String(callSeconds % 60).padStart(2, "0")}
+                    </button>
+                  ) : (
+                    <button type="button" onClick={startCall}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-secondary">
+                      <Phone className="h-3.5 w-3.5" /> Start call
+                    </button>
+                  )
+                ) : (
+                  <span className="text-xs text-muted-foreground">Select a participant to log billable coordination time + calls.</span>
+                )}
+              </div>
+            )}
             {renderContent()}
           </div>
         </div>
