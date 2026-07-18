@@ -61,11 +61,32 @@ export async function onClientShiftCompleted(
     shiftDate: string;
   }
 ) {
-  // Look up the shift to get NDIS support item and unit_price
+  // Look up the shift to get NDIS support item, unit_price and authorization state
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("ndis_support_item_number, unit_price, segment")
+    .select("ndis_support_item_number, unit_price, segment, employee_id, authorization_status")
     .eq("id", shift.id)
     .single();
+
+  // F2: a shift delivered by a SUBCONTRACTOR worker (employees.provider_id set) is billable
+  // to the participant only after SC + PRTCAS authorization. Unauthorized subcontractor
+  // delivery = the subcontractor wears the cost — no invoice, claim, or budget debit.
+  if (shiftRecord?.employee_id) {
+    const { data: emp } = await dbUntyped.from("employees")
+      .select("provider_id").eq("id", shiftRecord.employee_id).single();
+    const isSubcontractor = !!(emp as { provider_id?: string | null } | null)?.provider_id;
+    if (isSubcontractor && shiftRecord.authorization_status !== "authorized") {
+      await dbUntyped.from("client_shifts")
+        .update({ subcontractor_liability: true, updated_at: new Date().toISOString() })
+        .eq("id", shift.id);
+      logAuditAction(tenantId, userId, "subcontractor_liability_unauthorized", "client_shift", shift.id, null, {
+        client: shift.clientName, authorization_status: shiftRecord.authorization_status,
+      });
+      toast.warning(`${shift.clientName}: shift not authorized — not billed to the participant.`, {
+        description: "Subcontractor bears the cost until the support coordinator + PRTCAS authorize it.",
+      });
+      return;
+    }
+  }
 
   // NDIS pricing MUST come from the shift's snapshotted unit_price (sourced
   // from the NDIS price guide at shift creation). We do NOT fall back to a
