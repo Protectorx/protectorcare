@@ -9,8 +9,23 @@ const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 const DEFAULT_MODEL = "claude-sonnet-5";
 
+// Provider selection. AI_PROVIDER=ollama|anthropic forces one; otherwise we auto-pick
+// Ollama whenever its key is present, else Anthropic. All callers send OpenAI-shaped
+// bodies, so Ollama Cloud's OpenAI-compatible endpoint is a near drop-in — no translation.
+const OLLAMA_BASE_URL = (Deno.env.get("OLLAMA_BASE_URL") || "https://ollama.com").replace(/\/+$/, "");
+const OLLAMA_DEFAULT_MODEL = "qwen2.5";
+
+export function aiProvider(): "ollama" | "anthropic" {
+  const p = (Deno.env.get("AI_PROVIDER") || "").toLowerCase();
+  if (p === "ollama") return "ollama";
+  if (p === "anthropic") return "anthropic";
+  return Deno.env.get("OLLAMA_API_KEY") ? "ollama" : "anthropic";
+}
+
 export function aiConfigured(): boolean {
-  return !!Deno.env.get("ANTHROPIC_API_KEY");
+  return aiProvider() === "ollama"
+    ? !!Deno.env.get("OLLAMA_API_KEY")
+    : !!Deno.env.get("ANTHROPIC_API_KEY");
 }
 
 // Map the model ids the functions pass (Gemini-style) → Claude models.
@@ -147,9 +162,41 @@ function translateStream(body: ReadableStream<Uint8Array>, model: string): Reada
   });
 }
 
+// Ollama Cloud (or any OpenAI-compatible Ollama endpoint via OLLAMA_BASE_URL). Callers
+// already send and parse OpenAI-shaped payloads, so we proxy through: swap in the configured
+// model, add the bearer key, and stream the response straight back (JSON or SSE) — Ollama
+// returns OpenAI-shaped responses, so no translation is needed.
+async function ollamaChatCompletions(body: ChatBody): Promise<Response> {
+  const key = Deno.env.get("OLLAMA_API_KEY");
+  if (!key) {
+    return new Response(JSON.stringify({ error: { message: "OLLAMA_API_KEY not configured" } }), {
+      status: 500, headers: { "Content-Type": "application/json" },
+    });
+  }
+  const url = `${OLLAMA_BASE_URL}/v1/chat/completions`;
+  const payload = { ...body, model: Deno.env.get("OLLAMA_MODEL") || OLLAMA_DEFAULT_MODEL };
+  let upstream: Response;
+  try {
+    upstream = await fetch(url, {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    return new Response(JSON.stringify({ error: { message: `ollama request failed: ${e instanceof Error ? e.message : String(e)}` } }), {
+      status: 503, headers: { "Content-Type": "application/json" },
+    });
+  }
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: { "Content-Type": upstream.headers.get("Content-Type") || "application/json" },
+  });
+}
+
 /** Drop-in replacement for a POST to the OpenAI-compatible chat/completions endpoint.
  *  Returns a Response shaped like that endpoint (JSON, or SSE when stream=true). */
 export async function chatCompletions(body: ChatBody): Promise<Response> {
+  if (aiProvider() === "ollama") return ollamaChatCompletions(body);
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) {
     return new Response(JSON.stringify({ error: { message: "ANTHROPIC_API_KEY not configured" } }), {
