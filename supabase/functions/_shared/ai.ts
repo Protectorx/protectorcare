@@ -58,13 +58,43 @@ interface ChatBody {
   response_format?: { type?: string };
 }
 
+// Map an OpenAI-shaped content value to Anthropic content blocks. Supports plain strings and
+// arrays of {type:"text"|"image_url"} parts (vision) — a data: URL becomes a base64 image block,
+// an http(s) URL becomes a url image block. Non-array/string → JSON string (unchanged behaviour).
+function mapContent(content: Any): Any {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return JSON.stringify(content);
+  const blocks: Any[] = [];
+  for (const part of content) {
+    if (part?.type === "text" && typeof part.text === "string") {
+      blocks.push({ type: "text", text: part.text });
+    } else if (part?.type === "image_url" && part.image_url?.url) {
+      const url: string = part.image_url.url;
+      const dataMatch = url.match(/^data:([^;]+);base64,(.*)$/);
+      if (dataMatch) {
+        blocks.push({ type: "image", source: { type: "base64", media_type: dataMatch[1], data: dataMatch[2] } });
+      } else {
+        blocks.push({ type: "image", source: { type: "url", url } });
+      }
+    }
+  }
+  return blocks.length ? blocks : "";
+}
+
+// Extract just the text of a (possibly multimodal) content value — used for the system prompt,
+// which Anthropic requires to be a string.
+function contentText(content: Any): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.filter((p) => p?.type === "text").map((p) => p.text).join("\n");
+  return JSON.stringify(content);
+}
+
 function buildAnthropicRequest(body: ChatBody): Any {
   const systemParts: string[] = [];
   const messages: Any[] = [];
   for (const m of body.messages || []) {
-    const content = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
-    if (m.role === "system") { systemParts.push(content); continue; }
-    messages.push({ role: m.role === "assistant" ? "assistant" : "user", content });
+    if (m.role === "system") { systemParts.push(contentText(m.content)); continue; }
+    messages.push({ role: m.role === "assistant" ? "assistant" : "user", content: mapContent(m.content) });
   }
   let system = systemParts.join("\n\n");
   if (body.response_format?.type === "json_object" || body.response_format?.type === "json_schema") {
@@ -198,8 +228,9 @@ async function ollamaChatCompletions(body: ChatBody): Promise<Response> {
 
 /** Drop-in replacement for a POST to the OpenAI-compatible chat/completions endpoint.
  *  Returns a Response shaped like that endpoint (JSON, or SSE when stream=true). */
-export async function chatCompletions(body: ChatBody): Promise<Response> {
-  if (aiProvider() === "ollama") return ollamaChatCompletions(body);
+export async function chatCompletions(body: ChatBody, opts?: { provider?: "ollama" | "anthropic" }): Promise<Response> {
+  const provider = opts?.provider ?? aiProvider();
+  if (provider === "ollama") return ollamaChatCompletions(body);
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) {
     return new Response(JSON.stringify({ error: { message: "ANTHROPIC_API_KEY not configured" } }), {

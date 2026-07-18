@@ -10,6 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { exportToCsv } from "@/lib/export-csv";
+import { exportRows } from "@/lib/report-export";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +25,15 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { toast } from "sonner";
 import { format } from "date-fns";
 
-const CATEGORIES = ["travel", "meals", "supplies", "equipment", "software", "training", "other"] as const;
+const CATEGORIES = ["km_reimbursement", "participant_activity", "travel", "meals", "supplies", "phone_data", "equipment", "software", "training", "other"] as const;
+const catLabel = (c: string) => ({ km_reimbursement: "KM reimbursement", participant_activity: "Participant activity", phone_data: "Phone / data" } as Record<string, string>)[c] || c.replace(/_/g, " ").replace(/^\w/, (m) => m.toUpperCase());
+
+// Tiered approval: under $50 auto-approves; $50–500 needs coordinator; over $500 needs finance.
+function approvalTier(amount: number): { tier: "auto" | "coordinator" | "finance"; status: "approved" | "submitted" } {
+  if (amount < 50) return { tier: "auto", status: "approved" };
+  if (amount <= 500) return { tier: "coordinator", status: "submitted" };
+  return { tier: "finance", status: "submitted" };
+}
 
 const statusColors: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -47,6 +56,9 @@ type FormData = z.infer<typeof schema>;
 export default function Expenses() {
   const [isOpen, setIsOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [ocrNote, setOcrNote] = useState<string | null>(null);
   const { tenant, user } = useAuth();
   const { formatCurrency } = useTenantSettings();
   const queryClient = useQueryClient();
@@ -77,10 +89,46 @@ export default function Expenses() {
     enabled: !!tenant,
   });
 
+  // Scan a receipt photo: OCR pre-fills the form (falls back to manual entry gracefully).
+  const onReceiptSelect = async (file: File | null) => {
+    setReceiptFile(file);
+    setOcrNote(null);
+    if (!file) return;
+    setScanning(true);
+    try {
+      const b64 = await new Promise<string>((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result).split(",")[1] || "");
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
+      const { data } = await supabase.functions.invoke("extract-receipt", { body: { image_base64: b64, mime: file.type || "image/jpeg" } });
+      if (data?.available === false) { setOcrNote("AI receipt scan isn't enabled here — fill the fields manually (receipt still attaches)."); return; }
+      const ex = (data as any)?.extracted;
+      if (!ex) { setOcrNote("Couldn't read the receipt — fill the fields manually."); return; }
+      if (ex.amount != null) setValue("amount", Number(ex.amount));
+      if (ex.date) setValue("expenseDate", ex.date);
+      if (ex.merchant) setValue("description", String(ex.merchant));
+      if (ex.category) setValue("category", ex.category);
+      setOcrNote(`Pre-filled from receipt${ex.confidence != null ? ` (confidence ${Math.round(ex.confidence * 100)}%)` : ""} — please check the values.`);
+    } catch {
+      setOcrNote("Receipt scan failed — fill the fields manually.");
+    } finally {
+      setScanning(false);
+    }
+  };
+
   const createMutation = useMutation({
     mutationFn: async (d: FormData) => {
       if (!tenant || !user) throw new Error("Not authenticated");
-      await insertMutation("expenses", {
+      let receipt_path: string | null = null;
+      if (receiptFile) {
+        const path = `${tenant.id}/receipts/${Date.now()}-${receiptFile.name.replace(/[^\w.\-]/g, "_")}`;
+        const { error: upErr } = await supabase.storage.from("files").upload(path, receiptFile);
+        if (!upErr) receipt_path = path;
+      }
+      const { tier, status } = approvalTier(Number(d.amount));
+      const row: any = {
         tenant_id: tenant.id,
         description: d.description,
         amount: d.amount,
@@ -89,13 +137,21 @@ export default function Expenses() {
         employee_id: d.employeeId || null,
         notes: d.notes || null,
         created_by: user.id,
-      }, { tenantId: tenant.id, userId: user.id });
+        status,
+        approval_tier: tier,
+        receipt_path,
+      };
+      if (status === "approved") { row.approved_by = user.id; row.approved_at = new Date().toISOString(); }
+      await insertMutation("expenses", row, { tenantId: tenant.id, userId: user.id });
+      return { tier, status };
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["expenses"] });
       setIsOpen(false);
       reset();
-      toast.success("Expense created");
+      setReceiptFile(null);
+      setOcrNote(null);
+      toast.success(res.status === "approved" ? "Expense auto-approved (under $50)" : `Expense submitted for ${res.tier} approval`);
     },
     onError: (e) => toast.error(e.message),
   });
@@ -152,7 +208,7 @@ export default function Expenses() {
     { key: "expense_date", label: "Date", render: (r) => format(new Date(r.expense_date), "MMM dd, yyyy") },
     { key: "description", label: "Description" },
     { key: "amount", label: "Amount", render: (r) => formatCurrency(Number(r.amount)) },
-    { key: "category", label: "Category", render: (r) => <Badge variant="outline">{r.category}</Badge> },
+    { key: "category", label: "Category", render: (r) => <Badge variant="outline">{catLabel(r.category)}</Badge> },
     { key: "employee", label: "Employee", render: (r) => r.employees?.full_name || "—" },
     { key: "status", label: "Status", render: (r) => <Badge className={statusColors[r.status]}>{r.status}</Badge> },
     {
@@ -202,6 +258,18 @@ export default function Expenses() {
     exportToCsv("expenses", headers, rows);
   };
 
+  // Payroll-ready bulk export (approved + posted) as XLSX.
+  const handlePayrollExport = () => {
+    const rows = expenses
+      .filter((e: any) => e.status === "approved" || e.status === "posted")
+      .map((e: any) => ({
+        date: e.expense_date, employee: e.employees?.full_name || "", description: e.description,
+        category: catLabel(e.category), amount: Number(e.amount), status: e.status, tier: e.approval_tier || "",
+      }));
+    if (!rows.length) { toast.info("No approved expenses to export"); return; }
+    exportRows(rows as Record<string, unknown>[], "expenses-payroll", "xlsx");
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -212,6 +280,9 @@ export default function Expenses() {
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={handleExport}>
             <Download className="mr-2 h-4 w-4" /> Export
+          </Button>
+          <Button variant="outline" size="sm" onClick={handlePayrollExport}>
+            <Download className="mr-2 h-4 w-4" /> Payroll (XLSX)
           </Button>
           <Button onClick={() => { reset(); setIsOpen(true); }}>
             <Plus className="mr-2 h-4 w-4" /> New Expense
@@ -242,10 +313,18 @@ export default function Expenses() {
         <DataTable data={expenses} columns={columns} searchKeys={["description"]} />
       )}
 
-      <Dialog open={isOpen} onOpenChange={setIsOpen}>
+      <Dialog open={isOpen} onOpenChange={(o) => { setIsOpen(o); if (!o) { setReceiptFile(null); setOcrNote(null); } }}>
         <DialogContent>
           <DialogHeader><DialogTitle>New Expense</DialogTitle></DialogHeader>
           <form onSubmit={handleSubmit((d) => createMutation.mutate(d))} className="space-y-4">
+            <div className="rounded-md border border-dashed border-border p-3 space-y-2">
+              <Label className="text-xs flex items-center gap-1">Scan receipt (AI pre-fill)</Label>
+              <Input type="file" accept="image/*" capture="environment" disabled={scanning}
+                onChange={(e) => onReceiptSelect(e.target.files?.[0] ?? null)} />
+              {scanning && <p className="text-xs text-muted-foreground flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Reading receipt…</p>}
+              {ocrNote && <p className="text-xs text-muted-foreground">{ocrNote}</p>}
+              {receiptFile && !scanning && <p className="text-[11px] text-muted-foreground">Attached: {receiptFile.name}</p>}
+            </div>
             <div>
               <Label>Description *</Label>
               <Input {...register("description")} />
@@ -267,7 +346,7 @@ export default function Expenses() {
               <Select defaultValue="other" onValueChange={(v: any) => setValue("category", v)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{catLabel(c)}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -284,8 +363,9 @@ export default function Expenses() {
               <Label>Notes</Label>
               <Textarea {...register("notes")} rows={2} />
             </div>
-            <Button type="submit" className="w-full" disabled={createMutation.isPending}>
-              {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Create Expense
+            <p className="text-[11px] text-muted-foreground">Under $50 auto-approves · $50–500 needs coordinator approval · over $500 needs finance.</p>
+            <Button type="submit" className="w-full" disabled={createMutation.isPending || scanning}>
+              {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Submit Expense
             </Button>
           </form>
         </DialogContent>
