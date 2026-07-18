@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Building2, Users, Loader2, LogOut, ShieldAlert } from "lucide-react";
+import { Building2, Users, Loader2, LogOut, ShieldAlert, Banknote } from "lucide-react";
 
 interface Participant {
   allocation_id: string;
@@ -27,10 +27,23 @@ interface Provider {
   supplier_type: string;
   status: string;
 }
+interface Remittance {
+  id: string;
+  gross_amount: number;
+  platform_fee_amount: number;
+  platform_fee_pct: number;
+  remittance_amount: number;
+  status: string;
+  created_at: string;
+}
 interface PortalData {
   provider: Provider | null;
   participants: Participant[];
+  remittances?: Remittance[];
 }
+
+const AUD = (n: number | null | undefined) =>
+  n == null ? "—" : new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(n));
 
 // Mask the NDIS number in list views — show only the last 3 digits.
 function maskNdis(n: string | null): string {
@@ -69,6 +82,7 @@ export default function ProviderPortal() {
 
   const provider = data?.provider ?? null;
   const participants = data?.participants ?? [];
+  const remittances = data?.remittances ?? [];
 
   return (
     <>
@@ -115,6 +129,7 @@ export default function ProviderPortal() {
             </CardContent>
           </Card>
         ) : (
+          <div className="space-y-6">
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -160,6 +175,47 @@ export default function ProviderPortal() {
               )}
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <Banknote className="h-4 w-4" /> Remittances
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {remittances.length === 0 ? (
+                <p className="text-center text-sm text-muted-foreground py-10">
+                  No remittances yet. When PRTCAS bills supports you've delivered, your 85% share appears here.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Billed</TableHead>
+                        <TableHead>Platform fee</TableHead>
+                        <TableHead>Your share</TableHead>
+                        <TableHead>Status</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {remittances.map((r) => (
+                        <TableRow key={r.id}>
+                          <TableCell className="text-muted-foreground">{new Date(r.created_at).toLocaleDateString("en-AU")}</TableCell>
+                          <TableCell className="tabular-nums">{AUD(r.gross_amount)}</TableCell>
+                          <TableCell className="tabular-nums text-muted-foreground">{r.platform_fee_pct}% · {AUD(r.platform_fee_amount)}</TableCell>
+                          <TableCell className="tabular-nums font-medium">{AUD(r.remittance_amount)}</TableCell>
+                          <TableCell><Badge variant={r.status === "paid" ? "default" : "secondary"}>{r.status}</Badge></TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          </div>
         )}
       </div>
     </>
