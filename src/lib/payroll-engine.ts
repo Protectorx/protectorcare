@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { getSchadsRate, getDayType, calculateSchadsPay, type SchadsPayResult } from "@/lib/schads-engine";
+import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { calculatePAYGTax } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { addKmToPayroll } from "@/lib/km-reimbursement";
@@ -76,6 +77,14 @@ export async function generateSchadsPayrollRun(
   const attendances = [...(attRes.data ?? []), ...(careRes.data ?? [])];
   if (attendances.length === 0) throw new Error("No attendance records found for this period");
 
+  // Public holidays for the period → SCHADS public-holiday penalty (getDayType). Jurisdiction is
+  // derived from the tenant timezone; unknown falls back to nationally-observed holidays only.
+  const { data: tenantRow } = await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+  const holidays = await fetchHolidayDates(
+    jurisdictionFromTimezone((tenantRow as { timezone?: string } | null)?.timezone),
+    periodStart, periodEnd,
+  );
+
   // 2. Group by employee
   const byEmployee = new Map<string, {
     employeeId: string;
@@ -137,7 +146,7 @@ export async function generateSchadsPayrollRun(
       if (emp.schadsLevel > 0) {
         const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint);
         if (rate) {
-          const dayType = getDayType(checkInDate);
+          const dayType = getDayType(checkInDate, holidays);
           const result = calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, false, false, emp.isCasual);
           totalGross += result.totalPay;
           totalNormal += result.normalHours;

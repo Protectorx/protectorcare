@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, Wallet } from "lucide-react";
 import { computeLeaveBalances, type LeaveBalance } from "@/lib/leave-engine";
+import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 
 interface EmpRow { id: string; full_name: string | null; hire_date: string | null; schads_employment_type: string | null; }
 interface LeaveRow { employee_id: string; type: string | null; start_date: string; end_date: string; status: string | null; }
@@ -35,6 +36,12 @@ export default function LeaveBalances() {
     enabled: !!tenant,
   });
 
+  const { data: holidays = [] } = useQuery({
+    queryKey: ["leave_holidays", tenant?.id],
+    queryFn: async (): Promise<string[]> => fetchHolidayDates(jurisdictionFromTimezone((tenant as { timezone?: string } | null)?.timezone)),
+    enabled: !!tenant,
+  });
+
   const { data: leaves = [], isLoading: ll } = useQuery({
     queryKey: ["leave_balance_leaves", tenant?.id],
     queryFn: async (): Promise<LeaveRow[]> => {
@@ -61,9 +68,10 @@ export default function LeaveBalances() {
         { hireDate: e.hire_date, employmentType: e.schads_employment_type },
         byEmp.get(e.id) ?? [],
         today,
+        holidays,
       ),
     }));
-  }, [employees, leaves, today]);
+  }, [employees, leaves, today, holidays]);
 
   if (le || ll) return <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
 
