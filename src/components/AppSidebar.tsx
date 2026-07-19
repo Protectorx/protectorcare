@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote } from "lucide-react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { NavLink } from "@/components/NavLink";
 import {
@@ -303,6 +303,20 @@ export function AppSidebar() {
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
+                {isAdmin && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton asChild>
+                      <NavLink
+                        to={devBypass ? "/prtcas-approvals?dev_bypass=true" : "/prtcas-approvals"}
+                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                        {!collapsed && <span>PRTCAS Approvals</span>}
+                      </NavLink>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
                 <SidebarMenuItem>
                   <SidebarMenuButton asChild>
                     <NavLink

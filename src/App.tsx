@@ -85,6 +85,7 @@ const PublicKnowledgeHubArticle = lazy(() => import("./pages/public/KnowledgeHub
 const Planning = lazy(() => import("./pages/Planning"));
 const FieldService = lazy(() => import("./pages/FieldService"));
 const OnboardingApprovals = lazy(() => import("./pages/OnboardingApprovals"));
+const PrtcasApprovalInbox = lazy(() => import("./pages/PrtcasApprovalInbox"));
 const RegulatoryNotifications = lazy(() => import("./pages/RegulatoryNotifications"));
 const Childcare = lazy(() => import("./pages/Childcare"));
 const ChildcareBilling = lazy(() => import("./pages/ChildcareBilling"));
@@ -348,6 +349,7 @@ const App = () => (
                   <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />
                   <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing" roles={MANAGER_ROLES}><ChildcareBilling /></ModuleRoute>} />
                   <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />
+                  <Route path="/prtcas-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasApprovalInbox /></ModuleRoute>} />
                   <Route path="/regulatory-notifications" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
                   <Route path="/regulatory-notifications/:id" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
 
