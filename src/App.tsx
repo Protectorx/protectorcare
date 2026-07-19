@@ -417,7 +417,7 @@ const App = () => (
                   <Route path="/maintenance" element={<ModuleRoute roles={MANAGER_ROLES}><Maintenance /></ModuleRoute>} />
                   {/* Coming-soon modules appear in the sidebar but had no route → 404. Route to the placeholder. */}
                   <Route path="/discuss" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
-                  <Route path="/knowledge" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
+                  <Route path="/knowledge-base" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
                   <Route path="/helpdesk" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
                   <Route path="/install" element={<ProtectedRoute><LP><Install /></LP></ProtectedRoute>} />
 

@@ -1,21 +1,22 @@
-# ProtectorCare — BETA (not for public indexing yet)
-# Once GA, replace this file with public/robots.txt.ga (see comment below).
+# Protector & Care — GA robots.txt.
+# Public marketing + Knowledge Hub are crawlable; the authenticated app, admin
+# consoles and scoped portals are not. Keep the Allow/Disallow list in sync with
+# the sitemap (served dynamically from /sitemap.xml).
 
 User-agent: *
-Disallow: /
+Allow: /$
+Allow: /pricing
+Allow: /knowledge
+Allow: /knowledge-hub
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /knowledge-admin
+Disallow: /prtcas-approvals
+Disallow: /auditor
+Disallow: /worker
+Disallow: /family
+Disallow: /client
+Disallow: /entity
+Disallow: /api/
 
-# ─────────────────────────────────────────────────────────────────────
-# WHEN GOING GA, REPLACE THE ABOVE WITH:
-# ─────────────────────────────────────────────────────────────────────
-# User-agent: *
-# Allow: /$
-# Allow: /pricing
-# Allow: /features
-# Allow: /about
-# Disallow: /dashboard
-# Disallow: /admin
-# Disallow: /auditor
-# Disallow: /api/
-# Disallow: /worker
-# Disallow: /family
-# Sitemap: https://protectorcare.com.au/sitemap.xml
+Sitemap: https://prtcas.com.au/sitemap.xml

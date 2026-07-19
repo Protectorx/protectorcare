@@ -97,7 +97,7 @@ export const MODULE_REGISTRY: ERPModule[] = [
   // ── Communications ──
   { id: "communications", name: "Communications", description: "Send, receive, and track emails linked to participants, shifts, and workflows", icon: Mail, route: "/communications", category: "communications", status: "installed", version: "1.0.0", permissions: ["view_communications"] },
   { id: "discuss", name: "Team Chat", description: "Internal chat, direct messages, and private team channels", icon: MessageCircle, route: "/discuss", category: "communications", status: "coming_soon", version: "1.0.0", permissions: ["view_discuss"] },
-  { id: "knowledge", name: "Knowledge Base", description: "SOPs, training resources, compliance documentation, and policy wiki", icon: BookOpen, route: "/knowledge", category: "communications", status: "coming_soon", version: "1.0.0", permissions: ["view_knowledge"] },
+  { id: "knowledge", name: "Knowledge Base", description: "SOPs, training resources, compliance documentation, and policy wiki", icon: BookOpen, route: "/knowledge-base", category: "communications", status: "coming_soon", version: "1.0.0", permissions: ["view_knowledge"] },
   { id: "elearning", name: "Worker Training", description: "Assign compliance courses to support workers, track completion, and manage mandatory training", icon: Award, route: "/elearning", category: "communications", status: "installed", version: "1.0.0", permissions: ["view_elearning"], isPaid: true },
   { id: "live-chat", name: "Live Chat", description: "Real-time support chat for participants, families, and referral partners", icon: MessageCircle, route: "/live-chat", category: "communications", status: "installed", version: "1.0.0", permissions: ["view_livechat"], isPaid: true },
 
