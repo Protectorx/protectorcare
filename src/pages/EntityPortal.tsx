@@ -8,13 +8,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Building2, Users, ShieldCheck, LogOut, Receipt, AlertTriangle, Check, X, HelpCircle } from "lucide-react";
+import { Progress } from "@/components/ui/progress";
+import { Loader2, Building2, Users, ShieldCheck, LogOut, Receipt, AlertTriangle, Check, X, HelpCircle, ListChecks, Wallet } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
+import ScRecommendationDialog from "@/components/entities/ScRecommendationDialog";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
 type ParticipantRow = { participant_id: string; participant_name: string | null; service_kind: string; entity_id: string; entity_name: string | null; engaged_since: string | null };
 type DetailRow = { participant_id: string; participant_name: string | null; service_kind: string; plan_type: string | null; plan_status: string | null; plan_start: string | null; plan_end: string | null; total_budget: number | null; upcoming_shifts: number };
+type BudgetRow = { category_name: string; category_code: string; allocated: number; spent: number; committed: number; remaining: number };
 type InvoiceRow = { review_id: string; invoice_id: string; invoice_number: string | null; invoice_total: number | null; participant_name: string | null; provider_name: string | null; provider_affiliated: boolean; decision: string; created_at: string };
 
 const KIND_LABEL: Record<string, string> = { pm: "Plan management", sc: "Support coordination" };
@@ -30,6 +33,7 @@ export default function EntityPortal() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [recFor, setRecFor] = useState<{ id: string; name: string } | null>(null);
   const [approveFor, setApproveFor] = useState<InvoiceRow | null>(null);
   const [reason, setReason] = useState("");
 
@@ -46,6 +50,7 @@ export default function EntityPortal() {
   });
 
   const hasPM = entities.some((e) => e.entity_type === "plan_management");
+  const hasSC = entities.some((e) => e.entity_type === "support_coordination");
   const { data: pmQueue = [], isLoading: lq } = useQuery({
     queryKey: ["pm_invoice_queue"],
     queryFn: async () => { const { data, error } = await dbRpc<InvoiceRow[]>("get_pm_invoice_queue"); if (error) throw new Error(error.message); return data ?? []; },
@@ -55,6 +60,12 @@ export default function EntityPortal() {
   const { data: detail, isLoading: ld } = useQuery({
     queryKey: ["entity_participant_detail", detailId],
     queryFn: async () => { const { data, error } = await dbRpc<DetailRow[]>("get_entity_participant_detail", { _participant_id: detailId }); if (error) throw new Error(error.message); return data?.[0] ?? null; },
+    enabled: !!detailId,
+  });
+
+  const { data: budget = [], isLoading: lb } = useQuery({
+    queryKey: ["entity_participant_budget", detailId],
+    queryFn: async () => { const { data, error } = await dbRpc<BudgetRow[]>("get_entity_participant_budget", { _participant_id: detailId }); if (error) throw new Error(error.message); return data ?? []; },
     enabled: !!detailId,
   });
 
@@ -162,11 +173,41 @@ export default function EntityPortal() {
               <div className="flex justify-between"><span className="text-muted-foreground">Plan period</span><span>{detail.plan_start ? format(new Date(detail.plan_start), "dd MMM yyyy") : "—"}{detail.plan_end ? ` – ${format(new Date(detail.plan_end), "dd MMM yyyy")}` : ""}</span></div>
               <div className="flex justify-between"><span className="text-muted-foreground">Total budget</span><span>{money(detail.total_budget)}</span></div>
               <div className="flex justify-between"><span className="text-muted-foreground">Upcoming shifts</span><span>{detail.upcoming_shifts}</span></div>
+
+              {/* Budget breakdown */}
+              <div className="pt-2 border-t">
+                <p className="text-xs font-medium flex items-center gap-1 mb-2"><Wallet className="h-3.5 w-3.5" /> Budget</p>
+                {lb ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                : budget.length === 0 ? <p className="text-[11px] text-muted-foreground">No funding categories configured for this participant.</p>
+                : (
+                  <div className="space-y-2.5">
+                    {budget.map((b) => {
+                      const used = b.spent + b.committed;
+                      const pct = b.allocated > 0 ? Math.min(100, Math.round((used / b.allocated) * 100)) : 0;
+                      return (
+                        <div key={b.category_code}>
+                          <div className="flex justify-between text-[11px]"><span>{b.category_name}</span><span className="text-muted-foreground">{money(b.remaining)} left</span></div>
+                          <Progress value={pct} className="h-1.5 mt-0.5" />
+                          <p className="text-[10px] text-muted-foreground mt-0.5">{money(b.spent)} spent · {money(b.committed)} committed · {money(b.allocated)} allocated</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {hasSC && detail.service_kind === "sc" && (
+                <Button size="sm" variant="outline" className="w-full mt-1" onClick={() => { setRecFor({ id: detail.participant_id, name: detail.participant_name || "Participant" }); setDetailId(null); }}>
+                  <ListChecks className="h-3.5 w-3.5 mr-1" /> Recommend providers
+                </Button>
+              )}
               <p className="text-[11px] text-muted-foreground pt-1">Scoped summary only. For full plan documents, contact ProtectorCare.</p>
             </div>
           )}
         </DialogContent>
       </Dialog>
+
+      {recFor && <ScRecommendationDialog participantId={recFor.id} participantName={recFor.name} open={!!recFor} onOpenChange={(o) => { if (!o) setRecFor(null); }} />}
 
       {/* Affiliated-provider approval requires a disclosure */}
       <Dialog open={!!approveFor} onOpenChange={(o) => { if (!o) { setApproveFor(null); setReason(""); } }}>
