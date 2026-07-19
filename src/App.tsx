@@ -19,6 +19,7 @@ import { Loader2 } from "lucide-react";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
+import JoinPortal from "./pages/JoinPortal";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
@@ -194,7 +195,7 @@ function isMobileDevice(): boolean {
 }
 
 const NEVER_REDIRECT = new Set([
-  "/", "/landing", "/login", "/signup", "/pricing",
+  "/", "/landing", "/login", "/signup", "/join", "/pricing",
   "/forgot-password", "/reset-password", "/privacy", "/terms",
   "/unsubscribe", "/compliance-docs", "/compliance-docs/success",
 ]);
@@ -301,6 +302,7 @@ const App = () => (
                   <Route path="/terms-and-conditions" element={<LP><PublicContentPage slug="terms-and-conditions" /></LP>} />
                   <Route path="/login" element={<Login />} />
                   <Route path="/signup" element={<Signup />} />
+                  <Route path="/join" element={<JoinPortal />} />
                   <Route path="/sign/:token" element={<SignDocument />} />
                   {/* Public NDIS pricing (participant-facing). SaaS seat pricing lives under /software. */}
                   <Route path="/pricing" element={<LP><PublicContentPage slug="pricing" /></LP>} />

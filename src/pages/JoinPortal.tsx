@@ -1,0 +1,101 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { supabase } from "@/integrations/supabase/client";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Loader2, ClipboardCheck, ShieldCheck, HeartHandshake, Users, Briefcase, HomeIcon, UserCog } from "lucide-react";
+import { toast } from "sonner";
+
+// One portal, every actor type — but a distinct flow per type, and EVERY onboarding is reviewed
+// and approved by ProtectorCare (the platform owner/operator) before it goes live.
+type Kind = "pm" | "sc";
+
+export default function JoinPortal() {
+  const [signup, setSignup] = useState<Kind | null>(null);
+  const [form, setForm] = useState({ legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async () => {
+    if (!signup) return;
+    setSubmitting(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("register-business-entity", { body: { entity_type: signup, ...form } });
+      if (error || (data as { error?: string })?.error) throw new Error((data as { error?: string })?.error || error?.message || "Registration failed");
+      toast.success("Registration submitted — ProtectorCare will review and approve your account.");
+      setSignup(null);
+      setForm({ legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const roles = [
+    { icon: ClipboardCheck, title: "Plan Manager", desc: "Plan-manage NDIS participants under our umbrella registration.", cta: "Register your business", onClick: () => setSignup("pm") },
+    { icon: ShieldCheck, title: "Support Coordinator", desc: "Coordinate supports for participants under our umbrella.", cta: "Register your business", onClick: () => setSignup("sc") },
+    { icon: Briefcase, title: "Provider", desc: "Deliver supports under our NDIS registration as a subcontractor.", cta: "Apply as a provider", to: "/submit-a-provider" },
+    { icon: HeartHandshake, title: "Participant", desc: "Get support with your NDIS plan and choose your own plan manager and coordinator.", cta: "Refer yourself", to: "/refer" },
+    { icon: UserCog, title: "Support worker", desc: "Join a provider's team. Your provider invites you to set up your worker account.", cta: "Contact us", to: "/contact" },
+    { icon: Users, title: "Family / nominee", desc: "Access a participant's portal as a nominated representative.", cta: "Contact us", to: "/contact" },
+  ];
+
+  return (
+    <div className="min-h-screen bg-background">
+      <div className="max-w-4xl mx-auto px-4 py-12">
+        <div className="flex items-center justify-between mb-8">
+          <div>
+            <h1 className="text-3xl font-bold">Join ProtectorCare</h1>
+            <p className="text-muted-foreground mt-1">One place for everyone. Choose how you're joining — each has its own quick onboarding.</p>
+          </div>
+          <Button variant="outline" asChild><Link to="/login">Sign in</Link></Button>
+        </div>
+
+        <div className="rounded-md border border-primary/30 bg-primary/5 p-3 mb-6 flex items-start gap-2 text-sm">
+          <ShieldCheck className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+          <p>Every onboarding is reviewed and <strong>approved by ProtectorCare</strong> before it goes live. Plan Management and Support Coordination operate as independent businesses under our umbrella — participants choose their own, so there's no conflict of interest.</p>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {roles.map((r) => (
+            <Card key={r.title}>
+              <CardContent className="p-4 flex flex-col h-full">
+                <div className="flex items-center gap-2 mb-1"><r.icon className="h-5 w-5 text-primary" /><h2 className="font-semibold">{r.title}</h2></div>
+                <p className="text-sm text-muted-foreground flex-1">{r.desc}</p>
+                <div className="mt-3">
+                  {r.to
+                    ? <Button size="sm" variant="outline" asChild><Link to={r.to}>{r.cta}</Link></Button>
+                    : <Button size="sm" onClick={r.onClick}>{r.cta}</Button>}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+
+        <p className="text-xs text-muted-foreground mt-6 flex items-center gap-1"><HomeIcon className="h-3 w-3" /> Already have an account? <Link to="/login" className="underline">Sign in here</Link>.</p>
+      </div>
+
+      <Dialog open={!!signup} onOpenChange={(o) => { if (!o) setSignup(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Register as a {signup === "pm" ? "Plan Manager" : "Support Coordinator"}</DialogTitle></DialogHeader>
+          <p className="text-xs text-muted-foreground">Tell us about your business. ProtectorCare reviews every registration before activating your account.</p>
+          <div className="space-y-3">
+            <div className="space-y-1"><Label className="text-xs">Legal business name *</Label><Input value={form.legal_name} onChange={(e) => setForm((f) => ({ ...f, legal_name: e.target.value }))} /></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label className="text-xs">Trading name</Label><Input value={form.trading_name} onChange={(e) => setForm((f) => ({ ...f, trading_name: e.target.value }))} /></div>
+              <div className="space-y-1"><Label className="text-xs">ABN</Label><Input value={form.abn} onChange={(e) => setForm((f) => ({ ...f, abn: e.target.value }))} /></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label className="text-xs">Contact email *</Label><Input type="email" value={form.contact_email} onChange={(e) => setForm((f) => ({ ...f, contact_email: e.target.value }))} /></div>
+              <div className="space-y-1"><Label className="text-xs">NDIS registration ID</Label><Input value={form.ndis_registration_id} onChange={(e) => setForm((f) => ({ ...f, ndis_registration_id: e.target.value }))} /></div>
+            </div>
+          </div>
+          <DialogFooter><Button onClick={submit} disabled={submitting || form.legal_name.trim().length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.contact_email)}>{submitting && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Submit registration</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
