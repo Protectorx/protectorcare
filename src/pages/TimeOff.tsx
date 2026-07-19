@@ -23,6 +23,9 @@ import { CheckCircle, XCircle } from "lucide-react";
 import { exportToCsv } from "@/lib/export-csv";
 import LeaveBalances from "@/components/LeaveBalances";
 import PublicHolidaysPanel from "@/components/PublicHolidaysPanel";
+import { startApproval } from "@/lib/approval-engine";
+import { dbRpc } from "@/integrations/supabase/db";
+import { businessDaysBetween } from "@/lib/leave-engine";
 
 const leaveSchema = z.object({
   employee_id: z.string().min(1, "Select an employee"),
@@ -60,14 +63,21 @@ export default function TimeOff() {
   const createMut = useMutation({
     mutationFn: async (d: LeaveForm) => {
       if (!tenant) throw new Error("No tenant");
-      await insertMutation("leave_requests", {
+      const created = await insertMutation<{ id: string }>("leave_requests", {
         tenant_id: tenant.id,
         employee_id: d.employee_id,
         type: d.type,
         start_date: d.start_date,
         end_date: d.end_date,
         reason: d.reason || null,
-      }, { tenantId: tenant.id, userId: user?.id });
+      }, { select: "id", single: true, tenantId: tenant.id, userId: user?.id });
+      // Route through the generic approval engine (SLA + audit + unified inbox). Duration in
+      // business days is passed as the amount so duration-gated steps (e.g. long leave → higher
+      // approver) work. No-ops if no 'leave' workflow is configured.
+      if (created?.id) {
+        const days = businessDaysBetween(d.start_date, d.end_date);
+        try { await startApproval("leave", created.id, `${d.type} leave — ${d.start_date} to ${d.end_date} (${days}d)`, days); } catch { /* non-fatal */ }
+      }
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["leave_requests"] }); setIsOpen(false); reset(); toast.success("Leave request created"); },
     onError: (e) => toast.error(e.message),
@@ -77,6 +87,10 @@ export default function TimeOff() {
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
       if (!user || !tenant) throw new Error("No user");
       await updateMutation("leave_requests", id, { status, reviewed_by: user.id }, { tenantId: tenant.id, userId: user.id });
+      // Keep the generic approval engine in sync when reviewing from the list.
+      if (status === "approved" || status === "rejected") {
+        try { await dbRpc("close_approval_for_entity", { _entity_type: "leave", _entity_id: id, _status: status }); } catch { /* non-fatal */ }
+      }
       return { id, status };
     },
     onSuccess: (result) => {

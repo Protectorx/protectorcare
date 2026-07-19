@@ -7,6 +7,7 @@
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { recordAiFeedback } from "@/lib/ai-learning";
 import { onExpenseApproved } from "@/lib/automations/expenses-finance";
+import { onLeaveApproved } from "@/lib/automations/timeoff-attendance";
 
 export interface ApprovalContext { tenantId?: string | null; userId?: string | null }
 
@@ -47,6 +48,22 @@ export async function finaliseApproval(
       } catch { /* automation is best-effort */ }
     } else {
       await dbUntyped.from("expenses").update({ status: "rejected", updated_at: new Date().toISOString() }).eq("id", entityId);
+    }
+    return;
+  }
+
+  if (entityType === "leave") {
+    if (status === "approved") {
+      await dbUntyped.from("leave_requests").update({ status: "approved", reviewed_by: ctx?.userId ?? null }).eq("id", entityId);
+      try {
+        const { data: lv } = await dbUntyped.from("leave_requests").select("id, employee_id, type, start_date, end_date, employees(full_name)").eq("id", entityId).single();
+        const l = lv as { id: string; employee_id: string; type: string; start_date: string; end_date: string; employees?: { full_name?: string } } | null;
+        if (l && ctx?.tenantId && ctx?.userId) {
+          await onLeaveApproved(ctx.tenantId, ctx.userId, { id: l.id, employee_id: l.employee_id, employee_name: l.employees?.full_name || "Unknown", type: l.type, start_date: l.start_date, end_date: l.end_date });
+        }
+      } catch { /* leave→attendance automation is best-effort */ }
+    } else {
+      await dbUntyped.from("leave_requests").update({ status: "rejected", updated_at: new Date().toISOString() }).eq("id", entityId);
     }
     return;
   }
