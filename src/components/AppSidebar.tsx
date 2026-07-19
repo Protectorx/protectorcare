@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck } from "lucide-react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { NavLink } from "@/components/NavLink";
 import {
@@ -313,6 +313,20 @@ export function AppSidebar() {
                       >
                         <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
                         {!collapsed && <span>PRTCAS Approvals</span>}
+                      </NavLink>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
+                {isAdmin && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton asChild>
+                      <NavLink
+                        to={devBypass ? "/knowledge-admin?dev_bypass=true" : "/knowledge-admin"}
+                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      >
+                        <BookOpenText className="h-3.5 w-3.5 shrink-0" />
+                        {!collapsed && <span>Knowledge Hub (SEO)</span>}
                       </NavLink>
                     </SidebarMenuButton>
                   </SidebarMenuItem>

@@ -1,6 +1,8 @@
 project_id = "vdvjthiuabourrnhmgjr"
 
 [functions]
+  [functions.sitemap-xml]
+    verify_jwt = false
   [functions.family-portal-chat]
     verify_jwt = false
   [functions.compliance-doc-download]

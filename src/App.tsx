@@ -83,10 +83,13 @@ const PublicEvents = lazy(() => import("./pages/public/Events"));
 const PublicEventDetail = lazy(() => import("./pages/public/EventDetail"));
 const PublicKnowledgeHub = lazy(() => import("./pages/public/KnowledgeHub"));
 const PublicKnowledgeHubArticle = lazy(() => import("./pages/public/KnowledgeHubArticle"));
+const KnowledgeIndex = lazy(() => import("./pages/public/KnowledgeIndex"));
+const KnowledgeArticle = lazy(() => import("./pages/public/KnowledgeArticle"));
 const Planning = lazy(() => import("./pages/Planning"));
 const FieldService = lazy(() => import("./pages/FieldService"));
 const OnboardingApprovals = lazy(() => import("./pages/OnboardingApprovals"));
 const PrtcasApprovalInbox = lazy(() => import("./pages/PrtcasApprovalInbox"));
+const KnowledgeHubAdmin = lazy(() => import("./pages/KnowledgeHubAdmin"));
 const RegulatoryNotifications = lazy(() => import("./pages/RegulatoryNotifications"));
 const Childcare = lazy(() => import("./pages/Childcare"));
 const ChildcareBilling = lazy(() => import("./pages/ChildcareBilling"));
@@ -222,7 +225,7 @@ function MobileRedirector() {
     if (path.startsWith("/sign/")) return;
     if (["/family", "/client", "/entity", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
-    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p))) return;
+    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p))) return;
     if (forceDesktop) return;
     if (!isMobileDevice()) return;
 
@@ -282,6 +285,8 @@ const App = () => (
                   <Route path="/ndis/plan-budget-calculator" element={<LP><PublicContentPage slug="ndis/plan-budget-calculator" /></LP>} />
                   <Route path="/knowledge-hub" element={<LP><PublicKnowledgeHub /></LP>} />
                   <Route path="/knowledge-hub/:slug" element={<LP><PublicKnowledgeHubArticle /></LP>} />
+                  <Route path="/knowledge" element={<LP><KnowledgeIndex /></LP>} />
+                  <Route path="/knowledge/:slug" element={<LP><KnowledgeArticle /></LP>} />
                   <Route path="/events" element={<LP><PublicEvents /></LP>} />
                   <Route path="/events/:slug" element={<LP><PublicEventDetail /></LP>} />
                   <Route path="/faqs" element={<LP><PublicContentPage slug="faqs" /></LP>} />
@@ -352,6 +357,7 @@ const App = () => (
                   <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing" roles={MANAGER_ROLES}><ChildcareBilling /></ModuleRoute>} />
                   <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />
                   <Route path="/prtcas-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasApprovalInbox /></ModuleRoute>} />
+                  <Route path="/knowledge-admin" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><KnowledgeHubAdmin /></ModuleRoute>} />
                   <Route path="/regulatory-notifications" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
                   <Route path="/regulatory-notifications/:id" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
 
