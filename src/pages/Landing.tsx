@@ -33,7 +33,7 @@ const segmentCards = [
 ];
 
 const ENTERPRISE_MAILTO =
-  "mailto:hello@protectorcare.com.au?subject=Enterprise%20enquiry";
+  "mailto:hello@prtcas.com.au?subject=Enterprise%20enquiry";
 // TODO: Add real customer logos / testimonials once 3 beta customers approve attribution.
 // TODO: Add a Calendly URL to VITE_CALENDLY_URL when booking flow is ready.
 // TODO: Add a founder bio paragraph here once approved.
@@ -55,7 +55,7 @@ export default function Landing() {
         <meta property="og:type" content="website" />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="keywords" content="NDIS software Australia, NDIS provider software, NDIS billing automation, NDIS compliance software, NDIS CRM, NDIS admin automation" />
-        <link rel="canonical" href="https://protectorcare.com.au" />
+        <link rel="canonical" href="https://prtcas.com.au" />
         <script type="application/ld+json">{JSON.stringify({
           "@context": "https://schema.org",
           "@type": "SoftwareApplication",
@@ -481,8 +481,8 @@ export default function Landing() {
           </div>
           <p className="mt-6 text-sm text-muted-foreground">
             Questions?{" "}
-            <a href="mailto:hello@protectorcare.com.au" className="text-primary hover:underline">
-              hello@protectorcare.com.au
+            <a href="mailto:hello@prtcas.com.au" className="text-primary hover:underline">
+              hello@prtcas.com.au
             </a>{" "}
             ·{" "}
             <Link to="/software/pricing" className="text-primary hover:underline">

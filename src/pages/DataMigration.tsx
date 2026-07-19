@@ -115,7 +115,7 @@ export function parseCsv(text: string): { headers: string[]; rows: Record<string
 }
 
 function assertShiftsImportAvailable(): never {
-  throw new Error("Shifts import is not yet available. Email hello@protectorcare.com.au to migrate shifts manually.");
+  throw new Error("Shifts import is not yet available. Email hello@prtcas.com.au to migrate shifts manually.");
 }
 
 // Batch RPC calls so we don't fire 10k requests at once.
@@ -388,8 +388,8 @@ export default function DataMigration() {
             <li>Shifts import is not yet available — see the Shifts tab.</li>
             <li>
               Need help with a complex migration? Email{" "}
-              <a href="mailto:hello@protectorcare.com.au" className="underline underline-offset-2">
-                hello@protectorcare.com.au
+              <a href="mailto:hello@prtcas.com.au" className="underline underline-offset-2">
+                hello@prtcas.com.au
               </a>{" "}
               and we&apos;ll do it for you within 24 hours.
             </li>
@@ -428,8 +428,8 @@ export default function DataMigration() {
                 <AlertTitle>Need shifts imported now?</AlertTitle>
                 <AlertDescription>
                   Email us at{" "}
-                  <a href="mailto:hello@protectorcare.com.au" className="underline underline-offset-2">
-                    hello@protectorcare.com.au
+                  <a href="mailto:hello@prtcas.com.au" className="underline underline-offset-2">
+                    hello@prtcas.com.au
                   </a>{" "}
                   with your CSV and we&apos;ll help you migrate within 24 hours.
                 </AlertDescription>

@@ -85,7 +85,7 @@ export default function Pricing() {
   const startTrial = (code: PlanCode) => {
     if (code === "enterprise") {
       window.location.href =
-        "mailto:hello@protectorcare.com.au?subject=Enterprise%20enquiry";
+        "mailto:hello@prtcas.com.au?subject=Enterprise%20enquiry";
       return;
     }
     // Stash the plan so the OnboardingWizard can record it after atomic-onboard succeeds.
@@ -110,7 +110,7 @@ export default function Pricing() {
           property="og:description"
           content="NDIS, Aged Care and Childcare operations software. Capability-bundle pricing from $199/month. Pay per active participant, not per staff seat."
         />
-        <link rel="canonical" href="https://protectorcare.com.au/pricing" />
+        <link rel="canonical" href="https://prtcas.com.au/pricing" />
       </Helmet>
 
       {/* NAV — mirrors landing page */}
@@ -370,7 +370,7 @@ export default function Pricing() {
               <Link to="/signup">Start free trial</Link>
             </Button>
             <Button asChild size="lg" variant="outline" className="rounded-full">
-              <a href="mailto:hello@protectorcare.com.au?subject=Demo%20request">Book a 20-min demo</a>
+              <a href="mailto:hello@prtcas.com.au?subject=Demo%20request">Book a 20-min demo</a>
             </Button>
           </div>
         </div>

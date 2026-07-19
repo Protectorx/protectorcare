@@ -59,7 +59,7 @@ export default function SubscriptionSettings() {
   const changePlan = useMutation({
     mutationFn: async (code: PlanCode) => {
       if (code === "enterprise") {
-        window.location.href = "mailto:hello@protectorcare.com.au?subject=Enterprise%20plan%20enquiry";
+        window.location.href = "mailto:hello@prtcas.com.au?subject=Enterprise%20plan%20enquiry";
         return;
       }
       const interval = sub?.billing_cycle === "annual" ? "year" : "month";

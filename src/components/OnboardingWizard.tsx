@@ -113,7 +113,7 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
           setTimeout(() => window.location.reload(), 600);
           return;
         }
-        toast.error(reason || "Setup issue. Please try again or email hello@protectorcare.com.au.");
+        toast.error(reason || "Setup issue. Please try again or email hello@prtcas.com.au.");
         return;
       }
 

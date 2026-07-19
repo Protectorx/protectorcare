@@ -37,7 +37,7 @@ export default function TermsOfService() {
           <section>
             <h2 className="text-xl font-semibold mb-3">3. Service Description</h2>
             <p className="text-muted-foreground leading-relaxed">
-              ProtectorCare provides a care operations management platform for NDIS and aged care providers, including compliance enforcement, shift management, rostering, invoicing, payroll, and client management. Features and pricing vary by subscription plan. Current plan tiers — Starter, Growth, Multi-Segment, and Enterprise — are listed at https://protectorcare.com.au/pricing.
+              ProtectorCare provides a care operations management platform for NDIS and aged care providers, including compliance enforcement, shift management, rostering, invoicing, payroll, and client management. Features and pricing vary by subscription plan. Current plan tiers — Starter, Growth, Multi-Segment, and Enterprise — are listed at https://prtcas.com.au/pricing.
             </p>
           </section>
 
@@ -93,7 +93,7 @@ export default function TermsOfService() {
           <section>
             <h2 className="text-xl font-semibold mb-3">11. Contact</h2>
             <p className="text-muted-foreground leading-relaxed">
-              For questions about these terms, contact us at legal@protectorcare.com.au.
+              For questions about these terms, contact us at legal@prtcas.com.au.
             </p>
           </section>
         </div>

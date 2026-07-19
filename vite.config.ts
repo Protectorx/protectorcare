@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
   const appUrlFallback =
     env.VITE_APP_URL ||
     process.env.VITE_APP_URL ||
-    (vercelUrl ? `https://${vercelUrl}` : "https://protectorcare.com.au");
+    (vercelUrl ? `https://${vercelUrl}` : "https://prtcas.com.au");
 
   return {
     server: {

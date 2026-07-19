@@ -3,7 +3,7 @@ import { PublicLayout } from "@/components/public/PublicLayout";
 import { IntakeForm, type FormConfig } from "@/components/public/IntakeForm";
 import { Phone, Mail, MapPin } from "lucide-react";
 
-const CONTACT_EMAIL = "hello@protectorcare.com.au";
+const CONTACT_EMAIL = "hello@prtcas.com.au";
 
 const ENQUIRY_FORM: FormConfig = {
   type: "enquiry",

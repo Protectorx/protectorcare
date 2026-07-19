@@ -337,7 +337,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
                     </Button>
                   )}
                   <Button size="sm" variant="ghost" asChild>
-                    <a href="mailto:hello@protectorcare.com.au?subject=Onboarding%20issue">Email support</a>
+                    <a href="mailto:hello@prtcas.com.au?subject=Onboarding%20issue">Email support</a>
                   </Button>
                 </div>
               </AlertDescription>

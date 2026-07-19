@@ -6,7 +6,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // details). Default-allow-all is wrong. ALLOWED_ORIGINS is a
 // comma-separated env list; in production it should be just the
 // marketing site origin(s) that host the verification widget.
-const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? "https://protectorcare.com.au")
+const ALLOWED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") ?? "https://prtcas.com.au")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);

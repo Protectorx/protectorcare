@@ -21,7 +21,7 @@ referenced by the code, with placeholder values and one-line comments:
 VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=eyJhbG...                # anon/publishable key — safe in browser
 VITE_SUPABASE_PROJECT_ID=YOUR_PROJECT
-VITE_APP_URL=https://protectorcare.com.au
+VITE_APP_URL=https://prtcas.com.au
 VITE_APP_VERSION=0.1.0
 VITE_CALENDLY_URL=https://calendly.com/your-handle/discovery
 VITE_PAYMENTS_CLIENT_TOKEN=test_xxx                    # Paddle client-side token
@@ -185,10 +185,10 @@ Disallow: /
 # Disallow: /admin
 # Disallow: /auditor
 # Disallow: /api/
-# Sitemap: https://protectorcare.com.au/sitemap.xml
+# Sitemap: https://prtcas.com.au/sitemap.xml
 ```
 
-**Verify:** `curl https://protectorcare.com.au/robots.txt` returns the
+**Verify:** `curl https://prtcas.com.au/robots.txt` returns the
 disallow-all version during beta.
 
 ---
@@ -370,7 +370,7 @@ consumer guarantees acknowledged.
 ## Tier 3 — Production deployment hardening
 
 ### 3.1 Custom domain + HTTPS + HSTS
-**Why:** `protectorcare.com.au` needs SSL with HSTS so browsers refuse plain
+**Why:** `prtcas.com.au` needs SSL with HSTS so browsers refuse plain
 HTTP forever.
 
 **Do this** (Vercel-specific given your `vercel.json`):
@@ -396,7 +396,7 @@ HTTP forever.
 }
 ```
 
-**Verify:** `curl -I https://protectorcare.com.au` shows HSTS header;
+**Verify:** `curl -I https://prtcas.com.au` shows HSTS header;
 [securityheaders.com](https://securityheaders.com) gives at least A.
 
 ---
@@ -496,7 +496,7 @@ StatusPage. Wire it to your uptime monitor so it auto-updates.
 silently.
 
 **Do this:**
-1. Add `support@protectorcare.com.au` (route to Gmail/Inbox).
+1. Add `support@prtcas.com.au` (route to Gmail/Inbox).
 2. Wire a feedback widget in the app (the existing `Help` or `Feedback`
    component, if any — otherwise add a simple "Report an issue" link).
 3. SLA: define internal targets (e.g., first response < 4 business hours

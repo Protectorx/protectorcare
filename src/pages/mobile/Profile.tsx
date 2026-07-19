@@ -112,7 +112,7 @@ export default function Profile() {
         <CardContent className="pt-4 text-sm space-y-1">
           <p>
             Need help? Email{" "}
-            <a className="underline" href="mailto:hello@protectorcare.com.au">hello@protectorcare.com.au</a>
+            <a className="underline" href="mailto:hello@prtcas.com.au">hello@prtcas.com.au</a>
           </p>
           <p className="text-muted-foreground text-xs">
             To update your details, contact your manager.

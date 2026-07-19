@@ -43,6 +43,6 @@ export function submitErrorMessage(code?: string): string {
     case "invalid_email": return "That email address doesn't look right. Please check it and try again.";
     case "empty_submission": return "Please add a few details before sending.";
     case "payload_too_large": return "That's a bit too long — please shorten your message.";
-    default: return "Sorry, something went wrong sending your message. Please try again, or email hello@protectorcare.com.au.";
+    default: return "Sorry, something went wrong sending your message. Please try again, or email hello@prtcas.com.au.";
   }
 }

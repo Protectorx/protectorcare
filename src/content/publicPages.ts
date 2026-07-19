@@ -463,7 +463,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       submitLabel: "Submit invoice details",
       successTitle: "Invoice details received",
       successMessage: "A support coordinator will review your invoice and, once approved, it'll be queued for payment. We'll be in touch if a line needs clarifying.",
-      note: "Please also email your PDF/attachment invoice to hello@protectorcare.com.au — file upload is coming soon.",
+      note: "Please also email your PDF/attachment invoice to hello@prtcas.com.au — file upload is coming soon.",
       fields: [
         { name: "provider_name", label: "Your business name", required: true },
         { name: "abn", label: "ABN", required: true },

@@ -56,7 +56,7 @@ serveWithSentry("usign-send", async (req) => {
     .select("id", { count: "exact", head: true }).eq("envelope_id", env.id);
   if ((fieldCount ?? 0) === 0) return json({ error: "no_fields" }, 400);
 
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "https://protectorcare.com.au";
+  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "https://prtcas.com.au";
 
   // Set access codes for every access_code recipient (staff distributes out-of-band).
   const issuedCodes: Array<{ name: string; email: string; code: string }> = [];

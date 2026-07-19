@@ -9,7 +9,7 @@ interface HeroSectionProps {
 // TODO: set VITE_CALENDLY_URL in env to enable Calendly booking; falls back to mailto.
 const CALENDLY_URL = (import.meta as any).env?.VITE_CALENDLY_URL as string | undefined;
 const DEMO_MAILTO =
-  "mailto:hello@protectorcare.com.au?subject=ProtectorCare%20demo%20request&body=Hi%2C%20I%27d%20like%20to%20see%20a%20demo%20of%20ProtectorCare.%20My%20organisation%20is%20%5B...%5D%20with%20%5BX%5D%20active%20clients.";
+  "mailto:hello@prtcas.com.au?subject=ProtectorCare%20demo%20request&body=Hi%2C%20I%27d%20like%20to%20see%20a%20demo%20of%20ProtectorCare.%20My%20organisation%20is%20%5B...%5D%20with%20%5BX%5D%20active%20clients.";
 
 const TRUST_BULLETS = [
   "Built in Australia for Australian providers",

@@ -30,7 +30,7 @@ const DemoInvitationEmail = ({ name, company }: DemoInvitationProps) => (
         </Text>
 
         <Section style={buttonSection}>
-          <Button style={button} href="https://protectorcare.com.au/signup?demo=1">
+          <Button style={button} href="https://prtcas.com.au/signup?demo=1">
             Start Your Demo (pre-filled with sample data)
           </Button>
         </Section>

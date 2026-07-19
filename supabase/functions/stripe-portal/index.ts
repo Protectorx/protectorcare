@@ -44,7 +44,7 @@ serveWithSentry("stripe-portal", async (req) => {
     .maybeSingle();
   if (!sub?.stripe_customer_id) return json({ error: "no_stripe_customer" }, 400);
 
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") || req.headers.get("origin") || "https://protectorcare.com.au";
+  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") || req.headers.get("origin") || "https://prtcas.com.au";
   const session = await getStripe().billingPortal.sessions.create({
     customer: sub.stripe_customer_id as string,
     return_url: `${origin}/settings/subscription`,

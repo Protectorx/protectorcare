@@ -62,7 +62,7 @@ Deno.serve(async (req) => {
     // 4. Invite (or find existing) auth account.
     let invitedId: string | null = null;
     let invited = false;
-    const redirectTo = (Deno.env.get("APP_URL") ?? "https://protectorcare.com.au") + "/reset-password";
+    const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
     const { data: inv, error: invErr } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
     if (!invErr && inv?.user?.id) { invitedId = inv.user.id; invited = true; }
     else {

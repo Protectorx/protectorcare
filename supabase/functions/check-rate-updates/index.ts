@@ -52,7 +52,7 @@ async function probeNdisPapl(adminClient: ReturnType<typeof createClient>): Prom
   const PAGE = "https://www.ndis.gov.au/providers/pricing-arrangements/pricing-updates";
   try {
     const res = await fetch(PAGE, {
-      headers: { "User-Agent": "ProtectorCare-RateBot/1.0 (+https://protectorcare.com.au)" },
+      headers: { "User-Agent": "ProtectorCare-RateBot/1.0 (+https://prtcas.com.au)" },
       redirect: "follow",
     });
     if (!res.ok) {

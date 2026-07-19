@@ -42,7 +42,7 @@ serveWithSentry("stripe-checkout", async (req) => {
   );
   const stripe = getStripe();
   const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ||
-    req.headers.get("origin") || "https://protectorcare.com.au";
+    req.headers.get("origin") || "https://prtcas.com.au";
 
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }

@@ -40,7 +40,7 @@ export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm
       if (error || (res && (res as any).error)) {
         console.error("Worker mobile invite failed:", { error, res });
         let userMessage =
-          "We couldn't send the invite. Please try again, or email hello@protectorcare.com.au if this keeps happening.";
+          "We couldn't send the invite. Please try again, or email hello@prtcas.com.au if this keeps happening.";
         const lower = rawMsg.toLowerCase();
         if (lower.includes("already")) {
           userMessage =
@@ -58,7 +58,7 @@ export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm
     } catch (e: any) {
       console.error("Worker mobile invite failed:", e);
       toast.error(
-        "We couldn't send the invite. Please try again, or email hello@protectorcare.com.au if this keeps happening.",
+        "We couldn't send the invite. Please try again, or email hello@prtcas.com.au if this keeps happening.",
       );
     } finally {
       setLoading(false);

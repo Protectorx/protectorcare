@@ -71,7 +71,7 @@ serveWithSentry("usign-sign", async (req) => {
     .eq("envelope_id", envelope.id).gt("routing_order", recipient.routing_order)
     .order("routing_order", { ascending: true }).limit(1).maybeSingle();
 
-  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "https://protectorcare.com.au";
+  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "https://prtcas.com.au";
   if (next) {
     await admin.from("usign_envelopes").update({ current_routing_order: next.routing_order }).eq("id", envelope.id);
     await mintAndInvite(admin, envelope, next, origin);

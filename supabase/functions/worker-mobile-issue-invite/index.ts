@@ -9,7 +9,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-const SETUP_URL_BASE = 'https://protectorcare.com.au/m/setup'
+const SETUP_URL_BASE = 'https://prtcas.com.au/m/setup'
 
 function generateToken(): string {
   const bytes = new Uint8Array(32)

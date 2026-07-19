@@ -2,7 +2,7 @@
 
 > All-in-one care operations platform for Australian NDIS, Aged Care, and Early Learning providers. Compliance-first shift management, rostering, invoicing, payroll, family/auditor portals, and an event-bus-driven automation layer.
 
-Production URL: https://protectorcare.com.au
+Production URL: https://prtcas.com.au
 
 ## Stack
 
@@ -47,8 +47,8 @@ These are infrastructure switches, not code changes — verify each in the Supab
 
 ### URL configuration (Authentication → URL Configuration)
 
-- [ ] Site URL: `https://protectorcare.com.au`
-- [ ] Redirect URLs include `https://protectorcare.com.au/**`
+- [ ] Site URL: `https://prtcas.com.au`
+- [ ] Redirect URLs include `https://prtcas.com.au/**`
 
 ### SMTP (Authentication → SMTP)
 
@@ -79,7 +79,7 @@ These are infrastructure switches, not code changes — verify each in the Supab
 
 ### Environment (Vercel or whatever hosts the SPA)
 
-- [ ] `VITE_APP_URL=https://protectorcare.com.au`
+- [ ] `VITE_APP_URL=https://prtcas.com.au`
 - [ ] `VITE_SENTRY_DSN=…` + `VITE_SENTRY_ENABLE=true`
 - [ ] `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_SUPABASE_PROJECT_ID` from the Supabase project page
 

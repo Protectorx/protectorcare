@@ -79,7 +79,7 @@ export default function PrivacyPolicy() {
           <section>
             <h2 className="text-xl font-semibold mb-3">9. Contact Us</h2>
             <p className="text-muted-foreground leading-relaxed">
-              If you have questions about this privacy policy or our data practices, please contact us at privacy@protectorcare.com.au.
+              If you have questions about this privacy policy or our data practices, please contact us at privacy@prtcas.com.au.
             </p>
           </section>
         </div>
