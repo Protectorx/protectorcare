@@ -17,6 +17,7 @@ import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
 import { format } from "date-fns";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { usePrintDocument } from "@/hooks/use-print-document";
+import { startApproval } from "@/lib/approval-engine";
 
 const INCIDENT_TYPES = ["fall", "behaviour", "medication_error", "injury", "near_miss", "abuse", "property_damage", "other"];
 const SEVERITIES = ["low", "medium", "high", "critical"];
@@ -325,6 +326,15 @@ export default function IncidentsTab() {
                         <Printer className="h-3.5 w-3.5 mr-1" />
                         Print
                       </Button>
+                      {(inc.status === "open" || inc.status === "investigating") && (
+                        <Button size="sm" variant="outline" title="Route this incident through the approval workflow" onClick={async () => {
+                          const id = await startApproval("incident", inc.id, `Incident: ${inc.incident_type || "report"}${inc.description ? " — " + String(inc.description).slice(0, 60) : ""}`);
+                          if (id) toast.success("Sent for approval — track it in Approvals → My approvals");
+                          else toast.info("No incident approval workflow configured — set one in Approvals → Workflows");
+                        }}>
+                          <Shield className="h-3.5 w-3.5 mr-1" /> Send for approval
+                        </Button>
+                      )}
                       {inc.status === "open" && (
                         <Button size="sm" variant="outline" onClick={() => updateStatus.mutate({ id: inc.id, status: "investigating" })}>
                           Investigate

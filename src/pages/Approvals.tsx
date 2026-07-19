@@ -14,9 +14,13 @@ import { toast } from "sonner";
 import { Plus, CheckCircle, XCircle, Clock } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import ApprovalInbox from "@/components/approvals/ApprovalInbox";
+import ApprovalWorkflowsAdmin from "@/components/approvals/ApprovalWorkflowsAdmin";
 
 export default function Approvals() {
-  const { tenantId, user } = useAuth();
+  const { tenantId, user, hasRole } = useAuth();
+  const canManage = hasRole?.("company_admin") || hasRole?.("platform_admin");
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ title: "", description: "", request_type: "general" });
@@ -91,6 +95,25 @@ export default function Approvals() {
           </DialogContent>
         </Dialog>
       </div>
+
+      <Tabs defaultValue="inbox">
+        <TabsList>
+          <TabsTrigger value="inbox">My approvals</TabsTrigger>
+          <TabsTrigger value="requests">Requests</TabsTrigger>
+          {canManage && <TabsTrigger value="workflows">Workflows</TabsTrigger>}
+        </TabsList>
+
+        <TabsContent value="inbox" className="mt-4">
+          <ApprovalInbox />
+        </TabsContent>
+
+        {canManage && (
+          <TabsContent value="workflows" className="mt-4">
+            <ApprovalWorkflowsAdmin />
+          </TabsContent>
+        )}
+
+        <TabsContent value="requests" className="mt-4 space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Pending</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{requests.filter((r: any) => r.status === "pending").length}</p></CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Approved</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{requests.filter((r: any) => r.status === "approved").length}</p></CardContent></Card>
@@ -120,6 +143,8 @@ export default function Approvals() {
           </TableBody>
         </Table>
       </CardContent></Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
