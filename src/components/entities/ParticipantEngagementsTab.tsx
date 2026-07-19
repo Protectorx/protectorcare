@@ -1,0 +1,103 @@
+import { useMemo } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/contexts/AuthContext";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Loader2, Users } from "lucide-react";
+import { toast } from "sonner";
+
+interface Entity { id: string; entity_type: string; legal_name: string; trading_name: string | null; }
+interface Engagement { participant_id: string; entity_id: string; service_kind: string; }
+interface Client { id: string; name: string | null; }
+
+const entName = (e?: Entity) => e ? (e.trading_name || e.legal_name) : null;
+
+/**
+ * Participant PM/SC choice. Umbrella staff record which independent Plan Manager and Support
+ * Coordinator each participant has chosen (from the ACTIVE marketplace). The umbrella is never an
+ * option — the firewall is structural (set_participant_engagement rejects a mismatched entity type).
+ */
+export default function ParticipantEngagementsTab() {
+  const { tenant } = useAuth();
+  const qc = useQueryClient();
+
+  const { data: clients = [], isLoading: lc } = useQuery({
+    queryKey: ["pe_clients", tenant?.id],
+    queryFn: async (): Promise<Client[]> => { const { data } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name").limit(200); return (data ?? []) as Client[]; },
+    enabled: !!tenant,
+  });
+  const { data: entities = [] } = useQuery({
+    queryKey: ["pe_entities", tenant?.id],
+    queryFn: async (): Promise<Entity[]> => { const { data } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name").eq("tenant_id", tenant!.id).eq("status", "active").order("legal_name"); return (data ?? []) as Entity[]; },
+    enabled: !!tenant,
+  });
+  const { data: engagements = [], isLoading: le } = useQuery({
+    queryKey: ["pe_engagements", tenant?.id],
+    queryFn: async (): Promise<Engagement[]> => { const { data } = await dbUntyped.from("participant_engagements").select("participant_id, entity_id, service_kind").eq("tenant_id", tenant!.id).eq("status", "active"); return (data ?? []) as Engagement[]; },
+    enabled: !!tenant,
+  });
+
+  const pmEntities = useMemo(() => entities.filter((e) => e.entity_type === "plan_management"), [entities]);
+  const scEntities = useMemo(() => entities.filter((e) => e.entity_type === "support_coordination"), [entities]);
+  const entById = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities]);
+  const engMap = useMemo(() => {
+    const m = new Map<string, { pm?: string; sc?: string }>();
+    for (const e of engagements) {
+      const cur = m.get(e.participant_id) ?? {};
+      if (e.service_kind === "pm") cur.pm = e.entity_id; else if (e.service_kind === "sc") cur.sc = e.entity_id;
+      m.set(e.participant_id, cur);
+    }
+    return m;
+  }, [engagements]);
+
+  const setEngagement = useMutation({
+    mutationFn: async ({ participant_id, entity_id, service_kind }: { participant_id: string; entity_id: string; service_kind: "pm" | "sc" }) =>
+      dbRpc("set_participant_engagement", { _participant_id: participant_id, _entity_id: entity_id, _service_kind: service_kind }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["pe_engagements"] }); toast.success("Choice recorded"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  if (lc || le) return <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold flex items-center gap-2"><Users className="h-5 w-5" /> Participant PM / SC choice</h2>
+        <p className="text-sm text-muted-foreground">Record each participant's chosen Plan Manager and Support Coordinator from the active marketplace. The umbrella can never be selected — PM/SC are independent providers.</p>
+      </div>
+
+      {pmEntities.length === 0 && scEntities.length === 0 && (
+        <Card><CardContent className="py-4 text-sm text-amber-600">No active PM/SC providers yet — invite and approve some in "PM/SC Providers" first.</CardContent></Card>
+      )}
+
+      <Card><CardContent className="p-0 divide-y">
+        {clients.length === 0 ? <div className="py-10 text-center text-muted-foreground text-sm">No participants.</div>
+        : clients.map((c) => {
+          const eng = engMap.get(c.id) ?? {};
+          return (
+            <div key={c.id} className="grid sm:grid-cols-[1fr_auto_auto] items-center gap-3 p-3">
+              <p className="font-medium text-sm truncate">{c.name || "—"}</p>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-muted-foreground w-6">PM</span>
+                <Select value={eng.pm ?? ""} onValueChange={(v) => setEngagement.mutate({ participant_id: c.id, entity_id: v, service_kind: "pm" })}>
+                  <SelectTrigger className="h-8 w-48"><SelectValue placeholder={pmEntities.length ? "Choose PM" : "None active"} /></SelectTrigger>
+                  <SelectContent>{pmEntities.map((e) => <SelectItem key={e.id} value={e.id}>{entName(e)}</SelectItem>)}</SelectContent>
+                </Select>
+                {eng.pm && <Badge variant="secondary" className="text-[10px] hidden md:inline">{entName(entById.get(eng.pm))}</Badge>}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-muted-foreground w-6">SC</span>
+                <Select value={eng.sc ?? ""} onValueChange={(v) => setEngagement.mutate({ participant_id: c.id, entity_id: v, service_kind: "sc" })}>
+                  <SelectTrigger className="h-8 w-48"><SelectValue placeholder={scEntities.length ? "Choose SC" : "None active"} /></SelectTrigger>
+                  <SelectContent>{scEntities.map((e) => <SelectItem key={e.id} value={e.id}>{entName(e)}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </div>
+          );
+        })}
+      </CardContent></Card>
+    </div>
+  );
+}

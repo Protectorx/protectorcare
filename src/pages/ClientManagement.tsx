@@ -30,6 +30,8 @@ import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
+import BusinessEntitiesAdmin from "@/components/entities/BusinessEntitiesAdmin";
+import ParticipantEngagementsTab from "@/components/entities/ParticipantEngagementsTab";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
 import ShiftAlertsManager from "@/components/ShiftAlertsManager";
 import BudgetReports from "@/components/BudgetReports";
@@ -95,6 +97,8 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "budget_reports", label: "Budget Reports", icon: DollarSign },
       { id: "contacts", label: "Contacts", icon: Contact },
       { id: "checklists", label: "Checklists", icon: Shield },
+      { id: "pm_sc_providers", label: "PM/SC Providers", icon: Contact },
+      { id: "participant_services", label: "Participant PM/SC", icon: Users2 },
       { id: "family_portal", label: "Family Portal", icon: Users2 },
       { id: "documents", label: "Documents", icon: FileText },
       { id: "messaging", label: "Messages", icon: MessageSquare },
@@ -191,6 +195,8 @@ export default function ClientManagement() {
       case "budget_reports": return <BudgetReports />;
       case "skills": return <CarerSkillsTab />;
       case "checklists": return <ComplianceChecklistManager />;
+      case "pm_sc_providers": return <BusinessEntitiesAdmin />;
+      case "participant_services": return <ParticipantEngagementsTab />;
       case "family_portal": return <FamilyPortalTab />;
       case "notes": return <NotesTab />;
       case "documents": return <DocumentsTab />;
