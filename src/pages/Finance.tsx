@@ -13,6 +13,7 @@ import BankStatementImport from "@/components/finance/BankStatementImport";
 import BankReconciliation from "@/components/finance/BankReconciliation";
 import BankFeedManager from "@/components/finance/BankFeedManager";
 import SuperBatchManager from "@/components/finance/SuperBatchManager";
+import { startApproval } from "@/lib/approval-engine";
 import { PartialPaymentDialog } from "@/components/finance/PartialPaymentDialog";
 import { InvoiceAdjustmentLog } from "@/components/finance/InvoiceAdjustmentLog";
 import { sendInvoiceToClient } from "@/lib/cross-module-automation";
@@ -360,6 +361,15 @@ export default function Finance() {
                           })),
                           settings: invoiceSettings,
                         }} />
+                        {row.status === "draft" && (
+                          <Button variant="ghost" size="sm" className="h-7 text-xs" title="Route this invoice through the approval workflow" onClick={async () => {
+                            const id = await startApproval("invoice", row.id, `Invoice ${row.invoice_number} — ${fmt(Number(row.total))}`, Number(row.total));
+                            if (id) toast.success("Sent for approval — track in Approvals → My approvals");
+                            else toast.info("No invoice approval workflow configured — set one in Approvals → Workflows");
+                          }}>
+                            <ShieldAlert className="h-3 w-3 mr-1" />For approval
+                          </Button>
+                        )}
                         {STATUS_FLOW[row.status] && (
                           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => updateStatusMutation.mutate({ id: row.id, status: STATUS_FLOW[row.status] })}>
                             <ArrowRight className="h-3 w-3 mr-1" />Mark {STATUS_FLOW[row.status]}

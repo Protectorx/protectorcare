@@ -29,6 +29,7 @@ import HCPPriceGuide from "@/components/client-management/HCPPriceGuide";
 import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
+import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
 import ShiftAlertsManager from "@/components/ShiftAlertsManager";
 import BudgetReports from "@/components/BudgetReports";
@@ -76,6 +77,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "care_plans", label: "Care Plans", icon: Heart },
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
+      { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
       { id: "emar", label: "eMAR", icon: Pill },
       { id: "notes", label: "Notes", icon: FileText },
       { id: "note_review", label: "Note Review", icon: Sparkles },
@@ -181,6 +183,7 @@ export default function ClientManagement() {
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
       case "incidents": return <IncidentsTab />;
+      case "restrictive_practices": return <RestrictivePracticeTab />;
       case "emar": return <EMARTab />;
       case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <HCPPriceGuide />;
       case "ndis_bookings": return <NDISServiceBookings />;

@@ -68,5 +68,12 @@ export async function finaliseApproval(
     return;
   }
 
-  // Other entity types: the approval_instance IS the record; no downstream cascade (yet).
+  if (entityType === "restrictive_practice") {
+    await dbUntyped.from("restrictive_practice_authorisations")
+      .update({ status: status === "approved" ? "authorised" : "rejected", updated_at: new Date().toISOString() })
+      .eq("id", entityId);
+    return;
+  }
+
+  // Other entity types (e.g. incident, invoice): the approval_instance IS the record; no cascade.
 }
