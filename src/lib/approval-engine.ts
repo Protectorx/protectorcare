@@ -10,6 +10,10 @@ export interface ApprovalStep {
   label: string;
   approver_role: string; // an app_role value: manager | company_admin | platform_admin | auditor
   sla_hours?: number;
+  // Optional amount gate: the step only applies when the entity's amount is within [min, max].
+  // e.g. min_amount 50 max_amount 500 = coordinator tier; min_amount 500 = finance tier.
+  min_amount?: number;
+  max_amount?: number;
 }
 
 export interface PendingApproval {
@@ -33,10 +37,13 @@ export const APPROVER_ROLES: { value: string; label: string }[] = [
   { value: "platform_admin", label: "Platform admin" },
 ];
 
-/** Start an approval for an entity. Returns the instance id, or null if no workflow is configured. */
-export async function startApproval(entityType: ApprovalEntityType, entityId: string | null, subject?: string): Promise<string | null> {
+/**
+ * Start an approval for an entity. Returns the instance id, or null if no workflow is configured
+ * (or no amount-gated step applies). Pass `amount` to activate conditional amount-gated steps.
+ */
+export async function startApproval(entityType: ApprovalEntityType, entityId: string | null, subject?: string, amount?: number | null): Promise<string | null> {
   try {
-    const { data } = await dbRpc("start_approval_workflow", { _entity_type: entityType, _entity_id: entityId, _subject: subject ?? null });
+    const { data } = await dbRpc("start_approval_workflow", { _entity_type: entityType, _entity_id: entityId, _subject: subject ?? null, _amount: amount ?? null });
     return (data as string | null) ?? null;
   } catch {
     return null;

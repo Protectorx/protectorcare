@@ -148,7 +148,8 @@ export default function Expenses() {
       // Route items needing approval through the generic engine (SLA + audit + unified inbox).
       // No-ops if no 'expense' workflow is configured; the list approve/reject still works.
       if (status === "submitted" && created?.id) {
-        try { await startApproval("expense", created.id, `Expense $${Number(d.amount).toFixed(2)} — ${d.description} (${tier} tier)`); } catch { /* non-fatal */ }
+        // Pass the amount so conditional amount-gated steps route to the right approver tier.
+        try { await startApproval("expense", created.id, `Expense $${Number(d.amount).toFixed(2)} — ${d.description} (${tier} tier)`, Number(d.amount)); } catch { /* non-fatal */ }
       }
       return { tier, status };
     },
