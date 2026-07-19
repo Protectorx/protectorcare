@@ -66,11 +66,19 @@ export default function ApprovalInbox() {
                   Step: {i.step_label || `#${i.current_step + 1}`}
                 </p>
               </div>
-              {i.sla_deadline && (
-                <span className={`text-xs flex items-center gap-1 shrink-0 ${overdue(i) ? "text-destructive font-medium" : "text-muted-foreground"}`}>
-                  <Clock className="h-3 w-3" /> {overdue(i) ? "Overdue" : `Due ${fmtWhen(i.sla_deadline)}`}
-                </span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {(() => {
+                  const reminders = (i.history ?? []).filter((h) => (h as { event?: string }).event === "reminder_sent");
+                  if (!reminders.length) return null;
+                  const escalated = reminders.some((h) => (h as { escalated?: boolean }).escalated);
+                  return <Badge variant={escalated ? "destructive" : "outline"} className="text-[10px]">{escalated ? "Escalated" : `Reminded ${reminders.length}×`}</Badge>;
+                })()}
+                {i.sla_deadline && (
+                  <span className={`text-xs flex items-center gap-1 ${overdue(i) ? "text-destructive font-medium" : "text-muted-foreground"}`}>
+                    <Clock className="h-3 w-3" /> {overdue(i) ? "Overdue" : `Due ${fmtWhen(i.sla_deadline)}`}
+                  </span>
+                )}
+              </div>
             </div>
 
             {i.entity_type === "care_plan" && (
