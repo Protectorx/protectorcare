@@ -11,6 +11,8 @@ import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { exportToCsv } from "@/lib/export-csv";
 import { exportRows } from "@/lib/report-export";
+import { startApproval } from "@/lib/approval-engine";
+import { dbRpc } from "@/integrations/supabase/db";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -142,7 +144,12 @@ export default function Expenses() {
         receipt_path,
       };
       if (status === "approved") { row.approved_by = user.id; row.approved_at = new Date().toISOString(); }
-      await insertMutation("expenses", row, { tenantId: tenant.id, userId: user.id });
+      const created = await insertMutation<{ id: string }>("expenses", row, { select: "id", single: true, tenantId: tenant.id, userId: user.id });
+      // Route items needing approval through the generic engine (SLA + audit + unified inbox).
+      // No-ops if no 'expense' workflow is configured; the list approve/reject still works.
+      if (status === "submitted" && created?.id) {
+        try { await startApproval("expense", created.id, `Expense $${Number(d.amount).toFixed(2)} — ${d.description} (${tier} tier)`); } catch { /* non-fatal */ }
+      }
       return { tier, status };
     },
     onSuccess: (res) => {
@@ -165,6 +172,10 @@ export default function Expenses() {
         payload.approved_at = new Date().toISOString();
       }
       await updateMutation("expenses", id, payload, { tenantId: tenant.id, userId: user.id });
+      // Keep the generic approval engine in sync when approving/rejecting from the list.
+      if (status === "approved" || status === "rejected") {
+        try { await dbRpc("close_approval_for_entity", { _entity_type: "expense", _entity_id: id, _status: status }); } catch { /* non-fatal */ }
+      }
       return { id, status };
     },
     onSuccess: async (result) => {

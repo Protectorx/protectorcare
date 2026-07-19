@@ -1,18 +1,24 @@
 // Entity-specific side effects to run when a generic approval reaches a FINAL status. Keeps the
-// generic ApprovalInbox generic while care-plan (and future types) run their real cascade + the
-// AI learning loop. For care_plan the step role MUST be company_admin — approve_pending_care_plan
-// enforces that, and my_pending_approvals only surfaces a step to holders of its role, so only
-// company_admins ever act on a care_plan step.
-import { dbRpc } from "@/integrations/supabase/db";
+// generic ApprovalInbox generic while each entity type runs its real cascade + automations.
+//   care_plan: approve/reject_pending_care_plan RPC (activation cascade) + AI learning loop.
+//              Step role MUST be company_admin (approve_pending_care_plan enforces it, and
+//              my_pending_approvals only surfaces a step to holders of its role).
+//   expense:   set the expense status + fire the finance-posting automation on approval.
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { recordAiFeedback } from "@/lib/ai-learning";
+import { onExpenseApproved } from "@/lib/automations/expenses-finance";
+
+export interface ApprovalContext { tenantId?: string | null; userId?: string | null }
 
 export async function finaliseApproval(
   entityType: string,
   entityId: string | null,
   status: "approved" | "rejected",
   notes?: string,
+  ctx?: ApprovalContext,
 ): Promise<void> {
   if (!entityId) return;
+
   if (entityType === "care_plan") {
     if (status === "approved") {
       const { error } = await dbRpc("approve_pending_care_plan", { _care_plan_id: entityId });
@@ -23,6 +29,27 @@ export async function finaliseApproval(
       if (error) throw new Error((error as { message?: string }).message || "Care plan rejection failed");
       await recordAiFeedback("care_plan_extraction", "rejected", { notes, refId: entityId });
     }
+    return;
   }
+
+  if (entityType === "expense") {
+    if (status === "approved") {
+      await dbUntyped.from("expenses")
+        .update({ status: "approved", approved_by: ctx?.userId ?? null, approved_at: new Date().toISOString() })
+        .eq("id", entityId);
+      // Finance-posting automation (best-effort — the status change is the source of truth).
+      try {
+        const { data: exp } = await dbUntyped.from("expenses").select("id, description, amount, employee_id, category").eq("id", entityId).single();
+        const e = exp as { id: string; description: string; amount: number; employee_id: string | null; category: string } | null;
+        if (e && ctx?.tenantId && ctx?.userId) {
+          await onExpenseApproved(ctx.tenantId, ctx.userId, { id: e.id, description: e.description, amount: Number(e.amount), employee_id: e.employee_id, category: e.category });
+        }
+      } catch { /* automation is best-effort */ }
+    } else {
+      await dbUntyped.from("expenses").update({ status: "rejected", updated_at: new Date().toISOString() }).eq("id", entityId);
+    }
+    return;
+  }
+
   // Other entity types: the approval_instance IS the record; no downstream cascade (yet).
 }

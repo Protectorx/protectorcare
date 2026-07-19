@@ -15,7 +15,7 @@ const fmtWhen = (d: string | null) => d ? new Date(d).toLocaleString("en-AU", { 
 /** Generic approvals inbox — every multi-step approval assigned to the current user's role,
  *  across all entity types, in one place. Approve advances the workflow; reject ends it. */
 export default function ApprovalInbox() {
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [rejectFor, setRejectFor] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
@@ -32,7 +32,7 @@ export default function ApprovalInbox() {
       const status = await actOnApproval(item.id, action, note);
       // On a FINAL decision, run the entity's real cascade (care plan activation + learning, etc.).
       if (status === "approved" || status === "rejected") {
-        await finaliseApproval(item.entity_type, item.entity_id, status, note);
+        await finaliseApproval(item.entity_type, item.entity_id, status, note, { tenantId: tenant?.id, userId: user?.id });
       }
       return status;
     },
