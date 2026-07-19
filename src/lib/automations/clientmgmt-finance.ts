@@ -4,7 +4,7 @@ import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { resolveBillingPartner } from "@/lib/automations/billing-partner-lookup";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { checkFunding, spendFunding } from "@/lib/funding-engine";
 import { normalizeCategory } from "@/lib/budget-consumption";
 import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
@@ -167,6 +167,11 @@ export async function onClientShiftCompleted(
     console.error("Failed to create client shift invoice:", error);
     return;
   }
+
+  // Fairness: if this participant has an engaged plan manager, queue the invoice for PM review
+  // (resolves participant/PM entity/provider/affiliation server-side). Best-effort — a participant
+  // who self-manages or agency-manages simply has no PM engaged, and this is a no-op.
+  try { await dbRpc("ensure_pm_invoice_review", { _invoice_id: invoice.id }); } catch { /* non-blocking */ }
 
   // Create invoice line item (legacy)
   await insertMutation("invoice_items", {
