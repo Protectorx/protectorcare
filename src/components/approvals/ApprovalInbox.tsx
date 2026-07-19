@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Inbox, Check, X, Clock, ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { getMyPendingApprovals, actOnApproval, type PendingApproval } from "@/lib/approval-engine";
+import { finaliseApproval } from "@/lib/approval-completions";
 
 const fmtWhen = (d: string | null) => d ? new Date(d).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null;
 
@@ -27,7 +28,14 @@ export default function ApprovalInbox() {
   });
 
   const act = useMutation({
-    mutationFn: async ({ id, action, note }: { id: string; action: "approve" | "reject"; note?: string }) => actOnApproval(id, action, note),
+    mutationFn: async ({ item, action, note }: { item: PendingApproval; action: "approve" | "reject"; note?: string }) => {
+      const status = await actOnApproval(item.id, action, note);
+      // On a FINAL decision, run the entity's real cascade (care plan activation + learning, etc.).
+      if (status === "approved" || status === "rejected") {
+        await finaliseApproval(item.entity_type, item.entity_id, status, note);
+      }
+      return status;
+    },
     onSuccess: (status) => {
       qc.invalidateQueries({ queryKey: ["my_pending_approvals"] });
       setRejectFor(null); setNotes("");
@@ -65,8 +73,12 @@ export default function ApprovalInbox() {
               )}
             </div>
 
+            {i.entity_type === "care_plan" && (
+              <p className="text-[11px] text-muted-foreground">Review the extracted plan in Client Management → Review Queue before approving.</p>
+            )}
+
             <div className="flex items-center gap-2">
-              <Button size="sm" className="h-7 text-xs" onClick={() => act.mutate({ id: i.id, action: "approve" })} disabled={act.isPending}>
+              <Button size="sm" className="h-7 text-xs" onClick={() => act.mutate({ item: i, action: "approve" })} disabled={act.isPending}>
                 <Check className="h-3.5 w-3.5 mr-1" /> Approve
               </Button>
               <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { setRejectFor(rejectFor === i.id ? null : i.id); setNotes(""); }} disabled={act.isPending}>
@@ -80,7 +92,7 @@ export default function ApprovalInbox() {
             {rejectFor === i.id && (
               <div className="space-y-2">
                 <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Reason for rejection (recorded in the audit trail)" />
-                <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={() => act.mutate({ id: i.id, action: "reject", note: notes.trim() || "Rejected" })} disabled={act.isPending}>
+                <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={() => act.mutate({ item: i, action: "reject", note: notes.trim() || "Rejected" })} disabled={act.isPending}>
                   Confirm reject
                 </Button>
               </div>

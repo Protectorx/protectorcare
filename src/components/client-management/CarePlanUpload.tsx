@@ -17,6 +17,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { getAiStats, buildCorrectionHint, shouldAutoApprove, recordAiFeedback } from "@/lib/ai-learning";
+import { startApproval } from "@/lib/approval-engine";
 import { autoAssignShift } from "@/lib/worker-allocation-engine";
 import { initFundingBucketsFromSupports } from "@/lib/budget-consumption";
 import { classifyFeeTier } from "@/lib/umbrella-fee";
@@ -599,6 +600,12 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             segment,
             requires_admin_approval: true,
           }, user.id);
+          // Route the sign-off through the generic approval engine (SLA + audit trail +
+          // unified inbox). No-ops if the tenant hasn't configured a care_plan workflow;
+          // the review queue remains the detailed review + activation surface.
+          try {
+            await startApproval("care_plan", plan.id, `Care plan: ${clientName || "participant"}${form.plan_start_date ? ` (${form.plan_start_date}–${form.plan_end_date})` : ""}`);
+          } catch { /* non-fatal */ }
         }
 
         if (shiftCount > 0) {

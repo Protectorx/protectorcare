@@ -110,6 +110,8 @@ export default function ClientReviewQueue() {
       if (error) throw new Error(error.message);
       // Learning signal: an accepted extraction is the strongest positive example.
       await recordAiFeedback("care_plan_extraction", "approved", { confidence, refId: id });
+      // Keep the generic approval engine in sync (this is the detailed review + activation surface).
+      try { await dbRpc("close_approval_for_entity", { _entity_type: "care_plan", _entity_id: id, _status: "approved" }); } catch { /* non-fatal */ }
     },
     onSuccess: () => {
       toast.success("Care plan approved — downstream automations notified.");
@@ -130,6 +132,7 @@ export default function ClientReviewQueue() {
       if (error) throw new Error(error.message);
       // Learning signal: the rejection notes are the correction fed back into future prompts.
       await recordAiFeedback("care_plan_extraction", "rejected", { confidence, notes, refId: id });
+      try { await dbRpc("close_approval_for_entity", { _entity_type: "care_plan", _entity_id: id, _status: "rejected" }); } catch { /* non-fatal */ }
     },
     onSuccess: () => {
       toast.success("Rejected — feedback saved so the next extraction can learn.");
