@@ -10,7 +10,7 @@ import { Link } from "react-router-dom";
 
 interface ProtectedRouteProps {
   children: ReactNode;
-  requiredRoles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client")[];
+  requiredRoles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client" | "partner")[];
   moduleId?: string;
 }
 
@@ -92,6 +92,12 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
   }
   if (roles.includes("client")) {
     return <Navigate to="/client" replace />;
+  }
+  // Entity members (PM/SC partners) are tenant-less by design — route them to their scoped portal
+  // BEFORE the onboarding guard below, so they can never create a tenant and self-promote out of
+  // partner-only status (the same firewall applied to family/client above).
+  if (roles.includes("partner")) {
+    return <Navigate to="/entity" replace />;
   }
 
   // Show onboarding whenever a logged-in user has no tenant.

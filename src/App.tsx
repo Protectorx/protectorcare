@@ -68,6 +68,7 @@ const Esign = lazy(() => import("./pages/Esign"));
 const SignDocument = lazy(() => import("./pages/SignDocument"));
 const FamilyPortal = lazy(() => import("./pages/FamilyPortal"));
 const ClientPortal = lazy(() => import("./pages/ClientPortal"));
+const EntityPortal = lazy(() => import("./pages/EntityPortal"));
 const AuditorPortal = lazy(() => import("./pages/AuditorPortal"));
 const ProviderPortal = lazy(() => import("./pages/ProviderPortal"));
 const NdisProviderAdmin = lazy(() => import("./pages/NdisProviderAdmin"));
@@ -219,7 +220,7 @@ function MobileRedirector() {
     // app — e-signature links and the family/client/auditor/provider portals are opened
     // on phones by logged-out or token-authed visitors (no Supabase user).
     if (path.startsWith("/sign/")) return;
-    if (["/family", "/client", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
+    if (["/family", "/client", "/entity", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
     if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p))) return;
     if (forceDesktop) return;
@@ -317,6 +318,7 @@ const App = () => (
                   <Route path="/compliance-docs/success" element={<ComplianceDocsSuccess />} />
                   <Route path="/family" element={<LP><FamilyPortal /></LP>} />
                   <Route path="/client" element={<LP><ClientPortal /></LP>} />
+                  <Route path="/entity" element={<LP><EntityPortal /></LP>} />
                   <Route path="/family-portal" element={<Navigate to="/family" replace />} />
 
                   {/* ── Core ── */}

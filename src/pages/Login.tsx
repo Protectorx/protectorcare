@@ -24,6 +24,7 @@ function landingRouteForRoles(roles: string[]): string {
   if (!isAdminish) {
     if (roles.includes("family")) return "/family";
     if (roles.includes("client")) return "/client";
+    if (roles.includes("partner")) return "/entity";
     if (roles.includes("auditor")) return "/auditor";
     if (roles.includes("employee")) return "/worker";
   }

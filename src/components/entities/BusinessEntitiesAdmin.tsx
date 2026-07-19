@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Loader2, Plus, Building2, Check, Pause, Play } from "lucide-react";
+import { Loader2, Plus, Building2, Check, Pause, Play, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
 const TYPE_LABEL: Record<string, string> = { plan_management: "Plan Management", support_coordination: "Support Coordination" };
@@ -27,6 +28,8 @@ export default function BusinessEntitiesAdmin() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ entity_type: "plan_management", legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
+  const [memberFor, setMemberFor] = useState<Entity | null>(null);
+  const [memberForm, setMemberForm] = useState({ email: "", full_name: "" });
 
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["business_entities", tenant?.id],
@@ -48,6 +51,18 @@ export default function BusinessEntitiesAdmin() {
       });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["business_entities"] }); setOpen(false); setForm({ entity_type: "plan_management", legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" }); toast.success("Provider invited (status: invited)"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const inviteMember = useMutation({
+    mutationFn: async () => {
+      if (!memberFor) throw new Error("No entity");
+      const { data, error } = await supabase.functions.invoke("invite-entity-member", {
+        body: { entity_id: memberFor.id, email: memberForm.email.trim(), full_name: memberForm.full_name.trim() || undefined },
+      });
+      if (error || (data as { error?: string })?.error) throw new Error((data as { error?: string })?.error || error?.message || "Invite failed");
+    },
+    onSuccess: () => { setMemberFor(null); setMemberForm({ email: "", full_name: "" }); toast.success("Member invited — they'll receive a set-password email and land on their scoped portal."); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -101,11 +116,24 @@ export default function BusinessEntitiesAdmin() {
             <div className="flex items-center gap-2 shrink-0">
               <Badge className={statusColor[e.status] || ""}>{e.status}</Badge>
               {(e.status === "invited" || e.status === "pending") && <Button size="sm" className="h-7 text-xs" onClick={() => setStatus.mutate({ id: e.id, status: "active" })}><Check className="h-3.5 w-3.5 mr-1" /> Approve</Button>}
+              {e.status === "active" && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { setMemberFor(e); setMemberForm({ email: "", full_name: "" }); }}><UserPlus className="h-3.5 w-3.5 mr-1" /> Invite member</Button>}
               {e.status === "active" && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setStatus.mutate({ id: e.id, status: "suspended" })}><Pause className="h-3.5 w-3.5 mr-1" /> Suspend</Button>}
               {e.status === "suspended" && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setStatus.mutate({ id: e.id, status: "active" })}><Play className="h-3.5 w-3.5 mr-1" /> Reactivate</Button>}
             </div>
           </CardContent></Card>
         ))}</div>}
+
+      <Dialog open={!!memberFor} onOpenChange={(o) => { if (!o) setMemberFor(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Invite a member — {memberFor?.trading_name || memberFor?.legal_name}</DialogTitle></DialogHeader>
+          <p className="text-xs text-muted-foreground">Creates a portal login for this person and links them to the entity. They get a set-password email and land on a scoped portal showing only their engaged participants. They stay tenant-less — no access to platform data.</p>
+          <div className="space-y-3">
+            <div className="space-y-1"><Label className="text-xs">Email *</Label><Input type="email" value={memberForm.email} onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} /></div>
+            <div className="space-y-1"><Label className="text-xs">Full name</Label><Input value={memberForm.full_name} onChange={(e) => setMemberForm((f) => ({ ...f, full_name: e.target.value }))} /></div>
+          </div>
+          <DialogFooter><Button onClick={() => inviteMember.mutate()} disabled={inviteMember.isPending || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(memberForm.email)}>{inviteMember.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Send invite</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
