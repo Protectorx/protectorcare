@@ -158,6 +158,19 @@ function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: string; re
     } catch (err) { toast.error((err as Error).message); } finally { setBusy(false); }
   };
 
+  const esign = async () => {
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("start-agreement-esign", { body: { entity_id: entityId } });
+      if (error || (data as { error?: string })?.error) throw new Error((data as { error?: string })?.error || error?.message || "Could not start e-sign");
+      const token = (data as { token?: string })?.token;
+      if (!token) throw new Error("No signing session returned");
+      window.open(`${window.location.origin}/sign/${token}`, "_blank", "noopener");
+      toast.success("Opening the agreement to sign — complete it in the new tab, then refresh.");
+    } catch (err) { toast.error((err as Error).message); } finally { setBusy(false); }
+  };
+  const isAgreement = req.doc_type === "subcontractor_agreement";
+
   return (
     <div className="px-4 py-3">
       <div className="flex items-center justify-between gap-3">
@@ -178,6 +191,7 @@ function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: string; re
             {req.has_expiry && <div className="space-y-1"><Label className="text-[10px] uppercase tracking-wide text-muted-foreground">Expires</Label><Input type="date" className="h-8 text-sm" value={expires} onChange={(ev) => setExpires(ev.target.value)} /></div>}
           </div>
           <div className="flex items-center gap-2">
+            {isAgreement && <Button size="sm" variant="outline" className="h-8 text-xs" onClick={esign} disabled={busy}>{busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />} E-sign</Button>}
             <label className="inline-flex items-center gap-1 text-xs text-primary cursor-pointer"><Upload className="h-3.5 w-3.5" /> {file ? file.name.slice(0, 18) : (doc?.file_path ? "Replace" : "Upload")}
               <input type="file" className="hidden" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={(ev) => setFile(ev.target.files?.[0] ?? null)} /></label>
             <Button size="sm" className="h-8 text-xs" onClick={save} disabled={busy || (!file && !doc?.id)}>{busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />} Save</Button>

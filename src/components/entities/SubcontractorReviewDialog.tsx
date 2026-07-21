@@ -11,7 +11,7 @@ import { Loader2, FileText, ExternalLink, Check, X, Clock, CheckCircle2 } from "
 import { toast } from "sonner";
 
 type Entity = { id: string; entity_type: string; legal_name: string | null; trading_name: string | null; abn: string | null; contact_email: string | null; ndis_registration_id: string | null; registered_address: string | null; bank_account_name: string | null; bank_bsb: string | null; bank_account_number: string | null; onboarding_status: string };
-type Doc = { id: string; doc_type: string; file_path: string | null; reference_no: string | null; issued_at: string | null; expires_at: string | null; status: string };
+type Doc = { id: string; doc_type: string; file_path: string | null; reference_no: string | null; issued_at: string | null; expires_at: string | null; status: string; storage_bucket: string | null };
 type Req = { doc_type: string; label: string; is_required: boolean; has_expiry: boolean; sort_order: number };
 
 /** PRTCAS staff review of a submitted subcontractor application: business/bank details, per-document
@@ -31,7 +31,7 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
   });
   const { data: docs = [] } = useQuery({
     queryKey: ["review_docs", entityId],
-    queryFn: async () => { const { data } = await dbUntyped.from("business_entity_documents").select("id, doc_type, file_path, reference_no, issued_at, expires_at, status").eq("entity_id", entityId); return (data ?? []) as Doc[]; },
+    queryFn: async () => { const { data } = await dbUntyped.from("business_entity_documents").select("id, doc_type, file_path, reference_no, issued_at, expires_at, status, storage_bucket").eq("entity_id", entityId); return (data ?? []) as Doc[]; },
     enabled: open,
   });
   const { data: reqs = [] } = useQuery({
@@ -43,9 +43,9 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
   const docByType = useMemo(() => Object.fromEntries(docs.map((d) => [d.doc_type, d])), [docs]);
   const refetch = () => { qc.invalidateQueries({ queryKey: ["review_docs", entityId] }); qc.invalidateQueries({ queryKey: ["review_entity", entityId] }); };
 
-  const view = async (path: string | null) => {
+  const view = async (path: string | null, bucket: string | null) => {
     if (!path) return;
-    const { data, error } = await supabase.storage.from("subcontractor-docs").createSignedUrl(path, 300);
+    const { data, error } = await supabase.storage.from(bucket || "subcontractor-docs").createSignedUrl(path, 300);
     if (error || !data) { toast.error("Could not open document"); return; }
     window.open(data.signedUrl, "_blank", "noopener");
   };
@@ -108,7 +108,7 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
                         {d?.status === "verified" && <Badge className="text-[10px] bg-emerald-500/10 text-emerald-600"><CheckCircle2 className="h-3 w-3 mr-0.5" />verified</Badge>}
                         {d?.status === "rejected" && <Badge className="text-[10px] bg-destructive/10 text-destructive">rejected</Badge>}
                         {d?.expires_at && !expired && d.status !== "verified" && <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
-                        {d?.file_path && <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => view(d.file_path)}><ExternalLink className="h-3.5 w-3.5" /></Button>}
+                        {d?.file_path && <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => view(d.file_path, d.storage_bucket)}><ExternalLink className="h-3.5 w-3.5" /></Button>}
                         {d?.file_path && <Button size="sm" variant="ghost" className="h-7 text-xs text-emerald-600" onClick={() => setDoc.mutate({ id: d.id, status: "verified" })}><Check className="h-3.5 w-3.5" /></Button>}
                         {d?.file_path && <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" onClick={() => setDoc.mutate({ id: d.id, status: "rejected" })}><X className="h-3.5 w-3.5" /></Button>}
                         {!d?.file_path && <FileText className="h-4 w-4 text-muted-foreground/40" />}
