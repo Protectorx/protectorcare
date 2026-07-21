@@ -13,6 +13,7 @@ import { Loader2, Building2, Users, ShieldCheck, LogOut, Receipt, AlertTriangle,
 import { format } from "date-fns";
 import { toast } from "sonner";
 import ScRecommendationDialog from "@/components/entities/ScRecommendationDialog";
+import OnboardingForm, { type Onboarding } from "@/components/entities/OnboardingForm";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
 type ParticipantRow = { participant_id: string; participant_name: string | null; service_kind: string; entity_id: string; entity_name: string | null; engaged_since: string | null };
@@ -48,6 +49,14 @@ export default function EntityPortal() {
     queryFn: async () => { const { data, error } = await dbRpc<ParticipantRow[]>("get_entity_participants"); if (error) throw new Error(error.message); return data ?? []; },
     enabled: !!user,
   });
+
+  // Until the entity is approved, the portal IS the onboarding form (compliance pack).
+  const { data: onboarding } = useQuery({
+    queryKey: ["my_onboarding"],
+    queryFn: async () => { const { data, error } = await dbRpc<Onboarding | null>("get_my_onboarding"); if (error) throw new Error(error.message); return data ?? null; },
+    enabled: !!user,
+  });
+  const onboardingIncomplete = !!onboarding && onboarding.entity?.onboarding_status !== "active";
 
   const hasPM = entities.some((e) => e.entity_type === "plan_management");
   const hasSC = entities.some((e) => e.entity_type === "support_coordination");
@@ -93,6 +102,7 @@ export default function EntityPortal() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
+        {onboardingIncomplete && onboarding ? <OnboardingForm onboarding={onboarding} /> : <>
         {/* Who am I */}
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Your business</CardTitle></CardHeader>
@@ -158,6 +168,7 @@ export default function EntityPortal() {
         )}
 
         <p className="text-xs text-muted-foreground text-center">You see only the participants engaged with your business. ProtectorCare is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
+        </>}
       </div>
 
       {/* Participant detail */}

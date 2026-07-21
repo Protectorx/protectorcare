@@ -41,7 +41,7 @@ serveWithSentry("register-business-entity", async (req) => {
     const tenantId = (t?.id as string | undefined);
     if (!tenantId) return json(503, { error: "platform_not_configured" });
 
-    const { error } = await admin.from("business_entities").insert({
+    const { data: created, error } = await admin.from("business_entities").insert({
       tenant_id: tenantId,
       entity_type,
       legal_name,
@@ -49,10 +49,38 @@ serveWithSentry("register-business-entity", async (req) => {
       abn: (body.abn ? String(body.abn).trim() : null),
       contact_email,
       ndis_registration_id: (body.ndis_registration_id ? String(body.ndis_registration_id).trim() : null),
-      status: "pending",   // awaits PRTCAS approval
-    });
-    if (error) { console.error("[register-business-entity]", error.message); return json(500, { error: "could_not_register" }); }
-    return json(200, { ok: true, status: "pending" });
+      status: "invited",
+      onboarding_status: "invited",   // completes the compliance pack, then auto-submits for PRTCAS review
+    }).select("id").single();
+    if (error || !created) { console.error("[register-business-entity]", error?.message); return json(500, { error: "could_not_register" }); }
+
+    // Provision the primary contact's login so they can complete onboarding: invite (or find) the auth
+    // user, link them as the entity's first member, grant the tenant-less 'partner' routing role, and
+    // send a set-password email that returns them to the portal. Best-effort — the entity still exists
+    // for a PRTCAS admin to invite a member manually if the email step fails.
+    let contactInvited = false;
+    try {
+      const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
+      const { data: inv } = await admin.auth.admin.inviteUserByEmail(contact_email, { redirectTo });
+      let uid: string | null = inv?.user?.id ?? null;
+      if (uid) contactInvited = true;
+      if (!uid) {
+        const perPage = 1000;
+        for (let page = 1; page <= 50 && !uid; page++) {
+          const { data: list } = await admin.auth.admin.listUsers({ page, perPage });
+          const existing = (list?.users ?? []).find((x: { email?: string }) => (x.email || "").toLowerCase() === contact_email);
+          if (existing?.id) { uid = existing.id; break; }
+          if ((list?.users?.length ?? 0) < perPage) break;
+        }
+      }
+      if (uid) {
+        await admin.from("business_entity_members").upsert(
+          { entity_id: created.id, user_id: uid, role: "owner", active: true }, { onConflict: "entity_id,user_id" });
+        await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+      }
+    } catch (e) { console.error("[register-business-entity] contact invite", (e as Error).message); }
+
+    return json(200, { ok: true, status: "invited", entity_id: created.id, contact_invited: contactInvited });
   } catch (err) {
     console.error("[register-business-entity] fatal", err);
     return json(500, { error: "internal_error" });
