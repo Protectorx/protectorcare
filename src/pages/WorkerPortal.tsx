@@ -440,8 +440,8 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <ReadOnlyField label="Fund Name" value={employee.super_fund_name} />
-            <ReadOnlyField label="Member Number" value={employee.super_member_number} />
-            <ReadOnlyField label="USI" value={employee.super_usi} />
+            <ReadOnlyField label="Member Number" value={employee.super_member_number_mask} />
+            <ReadOnlyField label="USI" value={employee.super_usi_mask} />
           </div>
         </CardContent>
       </Card>
@@ -744,7 +744,7 @@ export default function WorkerPortal() {
     queryFn: async () => {
       const { data, error } = await (dbUntyped
         .from("employees"))
-        .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number, super_usi, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason")
+        .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason")
         .eq("user_id", user!.id)
         .maybeSingle();
       return data as any;

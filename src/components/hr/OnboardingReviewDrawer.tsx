@@ -25,8 +25,8 @@ type Employee = {
   bank_account_number_mask: string | null;
   bank_account_name: string | null;
   super_fund_name: string | null;
-  super_member_number: string | null;
-  super_usi: string | null;
+  super_member_number_mask: string | null;
+  super_usi_mask: string | null;
   emergency_contact_name: string | null;
   emergency_contact_phone: string | null;
   emergency_contact_relationship: string | null;
@@ -140,8 +140,8 @@ export function OnboardingReviewDrawer({ employee, open, onOpenChange }: Props) 
 
           <Section title="Superannuation" icon={Shield}>
             <Field label="Fund name" value={employee.super_fund_name} />
-            <Field label="Member number" value={employee.super_member_number} />
-            <Field label="USI" value={employee.super_usi} />
+            <Field label="Member number" value={employee.super_member_number_mask} />
+            <Field label="USI" value={employee.super_usi_mask} />
           </Section>
 
           <Section title="Emergency contact" icon={Phone}>
@@ -160,7 +160,7 @@ export function OnboardingReviewDrawer({ employee, open, onOpenChange }: Props) 
               `- Phone: ${employee.phone ? "provided" : "MISSING"}`,
               `- Address: ${employee.address ? "provided" : "MISSING"}`,
               `- Bank (account name / BSB / account number): ${employee.bank_account_name ? "provided" : "MISSING"} / ${employee.bank_bsb ? "provided" : "MISSING"} / ${employee.bank_account_number_mask ? "provided" : "MISSING"}`,
-              `- Super (fund / member no / USI): ${employee.super_fund_name ? "provided" : "MISSING"} / ${employee.super_member_number ? "provided" : "MISSING"} / ${employee.super_usi ? "provided" : "MISSING"}`,
+              `- Super (fund / member no / USI): ${employee.super_fund_name ? "provided" : "MISSING"} / ${employee.super_member_number_mask ? "provided" : "MISSING"} / ${employee.super_usi_mask ? "provided" : "MISSING"}`,
               `- Emergency contact (name / phone / relationship): ${employee.emergency_contact_name ? "provided" : "MISSING"} / ${employee.emergency_contact_phone ? "provided" : "MISSING"} / ${employee.emergency_contact_relationship ? "provided" : "MISSING"}`,
               `- Current onboarding status: ${employee.onboarding_status || "unknown"}`,
               "Required compliance docs for umbrella subcontractor workers (all non-expired):",

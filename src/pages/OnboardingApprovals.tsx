@@ -15,7 +15,7 @@ import { format } from "date-fns";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 const SELECT_FIELDS =
-  "id, full_name, email, phone, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number, super_usi, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_submitted_at, onboarding_approved_at";
+  "id, full_name, email, phone, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_submitted_at, onboarding_approved_at";
 
 type StatusTab = "submitted" | "approved" | "rejected";
 
@@ -44,7 +44,7 @@ export default function OnboardingApprovals() {
       !!e.bank_account_number_mask,
       !!e.bank_bsb,
       !!e.super_fund_name,
-      !!e.super_member_number,
+      !!e.super_member_number_mask,
       !!e.emergency_contact_name,
       !!e.emergency_contact_phone,
     ];
