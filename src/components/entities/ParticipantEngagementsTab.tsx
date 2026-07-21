@@ -4,6 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Users } from "lucide-react";
 import { toast } from "sonner";
@@ -59,6 +60,15 @@ export default function ParticipantEngagementsTab() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // End an engagement without picking a replacement — the provider immediately loses access to the
+  // participant (and their family). Mirrors the participant's own "stop working with" action.
+  const disengage = useMutation({
+    mutationFn: async ({ participant_id, entity_id }: { participant_id: string; entity_id: string }) =>
+      dbRpc("disengage_subcontractor", { _participant_id: participant_id, _entity_id: entity_id }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["pe_engagements"] }); toast.success("Engagement ended — the provider can no longer see this participant."); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   if (lc || le) return <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
 
   return (
@@ -86,6 +96,7 @@ export default function ParticipantEngagementsTab() {
                   <SelectContent>{pmEntities.map((e) => <SelectItem key={e.id} value={e.id}>{entName(e)}</SelectItem>)}</SelectContent>
                 </Select>
                 {eng.pm && <Badge variant="secondary" className="text-[10px] hidden md:inline">{entName(entById.get(eng.pm))}</Badge>}
+                {eng.pm && <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-destructive" onClick={() => disengage.mutate({ participant_id: c.id, entity_id: eng.pm! })}>End</Button>}
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-muted-foreground w-6">SC</span>
@@ -93,6 +104,7 @@ export default function ParticipantEngagementsTab() {
                   <SelectTrigger className="h-8 w-48"><SelectValue placeholder={scEntities.length ? "Choose SC" : "None active"} /></SelectTrigger>
                   <SelectContent>{scEntities.map((e) => <SelectItem key={e.id} value={e.id}>{entName(e)}</SelectItem>)}</SelectContent>
                 </Select>
+                {eng.sc && <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-destructive" onClick={() => disengage.mutate({ participant_id: c.id, entity_id: eng.sc! })}>End</Button>}
               </div>
             </div>
           );

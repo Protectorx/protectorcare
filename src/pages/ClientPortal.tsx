@@ -1,6 +1,10 @@
 import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { submitPortalRequest } from "@/lib/portal-requests";
 import { Helmet } from "react-helmet-async";
@@ -12,15 +16,19 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Shield, LogOut, CalendarDays, Send, Eye, AlertTriangle, FileText } from "lucide-react";
+import { Shield, LogOut, CalendarDays, Send, Eye, AlertTriangle, FileText, Users, Building2 } from "lucide-react";
 import { toast } from "sonner";
 import { format, parseISO } from "date-fns";
 import { Link } from "react-router-dom";
 import MessagingLauncher from "@/components/MessagingLauncher";
 
+const kindLabel = (k: string) => (k === "pm" ? "Plan manager" : k === "sc" ? "Support coordinator" : "Provider");
+
 export default function ClientPortal() {
   const { user, signOut } = useAuth();
+  const qc = useQueryClient();
   const [tab, setTab] = useState("overview");
+  const [pendingDisengage, setPendingDisengage] = useState<{ entity_id: string; name: string } | null>(null);
   const [requestForm, setRequestForm] = useState<{ type: "additional_hours" | "service" | "update_details"; details: string; hours: string }>(
     { type: "additional_hours", details: "", hours: "" }
   );
@@ -52,6 +60,30 @@ export default function ClientPortal() {
     },
     enabled: !!user,
     retry: false,
+  });
+
+  const { data: subs = [] } = useQuery({
+    queryKey: ["client_portal_subs", user?.id],
+    queryFn: async () => {
+      const { data: rows } = await (supabase as any).rpc("list_participant_subcontractors");
+      return (rows as Array<{ entity_id: string | null; source: string; name: string; kind: string }>) || [];
+    },
+    enabled: !!user,
+  });
+
+  const disengage = useMutation({
+    mutationFn: async (entityId: string) => {
+      const client = (data as any)?.client;
+      if (!client?.id) throw new Error("We couldn't identify your record");
+      const { error } = await (supabase as any).rpc("disengage_subcontractor", { _participant_id: client.id, _entity_id: entityId });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client_portal_subs"] });
+      toast.success("Done — they can no longer see you or your details.");
+      setPendingDisengage(null);
+    },
+    onError: (e: Error) => { toast.error(e.message); setPendingDisengage(null); },
   });
 
   const submitRequest = useMutation({
@@ -165,6 +197,36 @@ export default function ClientPortal() {
 
               <TabsContent value="overview" className="space-y-4">
                 <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm flex items-center gap-2"><Users className="h-4 w-4" /> Your providers &amp; coordinators</CardTitle>
+                    <CardDescription>The businesses currently supporting you. If you stop working with one, they immediately lose access to you and your details.</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {subs.length === 0 ? (
+                      <p className="text-sm text-muted-foreground py-1">No providers or coordinators are currently engaged.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {subs.map((s) => (
+                          <div key={(s.entity_id || s.name) + s.kind} className="flex items-center justify-between gap-3 text-sm border-b border-border/50 pb-2 last:border-0">
+                            <div className="min-w-0 flex items-center gap-2">
+                              <Building2 className="h-4 w-4 text-muted-foreground shrink-0" />
+                              <span className="font-medium truncate">{s.name}</span>
+                              <Badge variant="outline" className="capitalize shrink-0">{kindLabel(s.kind)}</Badge>
+                            </div>
+                            {s.entity_id ? (
+                              <Button variant="outline" size="sm" className="text-destructive shrink-0" onClick={() => setPendingDisengage({ entity_id: s.entity_id!, name: s.name })}>
+                                Stop working with
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-muted-foreground shrink-0">Managed by PRTCAS</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+                <Card>
                   <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><CalendarDays className="h-4 w-4" /> Upcoming support</CardTitle></CardHeader>
                   <CardContent>
                     {shifts.length === 0 ? (
@@ -240,6 +302,25 @@ export default function ClientPortal() {
           </>
         )}
       </div>
+      <AlertDialog open={!!pendingDisengage} onOpenChange={(o) => !o && setPendingDisengage(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop working with {pendingDisengage?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              They will immediately lose access to your details, your plan and budget, and anyone connected to your care (including any family-portal access they manage for you). You can be re-engaged later if you choose. This does not affect your other providers.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep them</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => pendingDisengage && disengage.mutate(pendingDisengage.entity_id)}
+            >
+              Yes, stop working with them
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <MessagingLauncher />
     </div>
   );
