@@ -39,6 +39,12 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
     queryFn: async () => { const { data } = await dbUntyped.from("subcontractor_requirements").select("doc_type, label, is_required, has_expiry, sort_order").eq("entity_type", entity!.entity_type).order("sort_order"); return (data ?? []) as Req[]; },
     enabled: open && !!entity?.entity_type,
   });
+  // Bank account number is encrypted at rest — read via the gated, audit-logged decrypt RPC.
+  const { data: bankNo } = useQuery({
+    queryKey: ["review_bank", entityId],
+    queryFn: async () => { const { data } = await dbRpc<string>("decrypt_entity_bank", { _entity_id: entityId }); return data ?? null; },
+    enabled: open,
+  });
 
   const docByType = useMemo(() => Object.fromEntries(docs.map((d) => [d.doc_type, d])), [docs]);
   const refetch = () => { qc.invalidateQueries({ queryKey: ["review_docs", entityId] }); qc.invalidateQueries({ queryKey: ["review_entity", entityId] }); };
@@ -87,7 +93,7 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
               <Detail k="NDIS reg" v={entity.ndis_registration_id} />
               <Detail k="Contact" v={entity.contact_email} />
               <Detail k="Address" v={entity.registered_address} />
-              <Detail k="Bank" v={entity.bank_account_name ? `${entity.bank_account_name} · ${entity.bank_bsb} ${entity.bank_account_number}` : null} />
+              <Detail k="Bank" v={entity.bank_account_name ? `${entity.bank_account_name} · ${entity.bank_bsb} ${bankNo ?? "••••"}` : null} />
             </div>
 
             {/* documents */}
