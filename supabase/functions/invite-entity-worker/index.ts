@@ -1,0 +1,95 @@
+// Delegated worker invite — a subcontractor's OWNER invites their own workers, no PRTCAS approval.
+// Provider owners add support workers (employees linked to the provider); PM/SC owners add scoped
+// portal workers (business_entity_members). Caller must be an active owner/admin of an ACTIVE entity.
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+Deno.serve(async (req) => {
+  const json = (status: number, obj: unknown) =>
+    new Response(JSON.stringify(obj), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+
+  try {
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+    // 1. Caller from JWT
+    const authHeader = req.headers.get("Authorization") || "";
+    const jwt = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+    if (!jwt || jwt === anonKey) return json(401, { error: "Not authenticated" });
+    const { data: userData } = await admin.auth.getUser(jwt);
+    const callerId = userData?.user?.id;
+    if (!callerId) return json(401, { error: "Not authenticated" });
+
+    // 2. Validate input + entity + caller is an owner/admin of it
+    const body = await req.json().catch(() => ({} as Record<string, unknown>));
+    const entityId = body?.entity_id as string | undefined;
+    const email = String(body?.email || "").trim().toLowerCase();
+    const fullName = body?.full_name ? String(body.full_name).trim() : null;
+    const workerRole = body?.role ? String(body.role).trim().slice(0, 40) : null;
+    if (!entityId) return json(400, { error: "entity_id required" });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(400, { error: "valid email required" });
+
+    const { data: mem } = await admin.from("business_entity_members").select("role")
+      .eq("entity_id", entityId).eq("user_id", callerId).eq("active", true).maybeSingle();
+    if (!mem || !["owner", "admin"].includes(mem.role)) return json(403, { error: "Only the business owner can add workers" });
+
+    const { data: entity } = await admin.from("business_entities")
+      .select("id, tenant_id, entity_type, onboarding_status, provider_id").eq("id", entityId).maybeSingle();
+    if (!entity) return json(404, { error: "Entity not found" });
+    if (entity.onboarding_status !== "active") return json(400, { error: "Your business must be approved before adding workers" });
+
+    // 3. Invite / find the worker's auth account
+    let uid: string | null = null;
+    let invited = false;
+    const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
+    const { data: inv } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
+    if (inv?.user?.id) { uid = inv.user.id; invited = true; }
+    if (!uid) {
+      const perPage = 1000;
+      for (let page = 1; page <= 50 && !uid; page++) {
+        const { data: list } = await admin.auth.admin.listUsers({ page, perPage });
+        const existing = (list?.users ?? []).find((x: { email?: string }) => (x.email || "").toLowerCase() === email);
+        if (existing?.id) { uid = existing.id; break; }
+        if ((list?.users?.length ?? 0) < perPage) break;
+      }
+    }
+    if (!uid) return json(400, { error: "Could not invite or locate an account for this email" });
+
+    let workerKind: "employee" | "member";
+    if (entity.entity_type === "provider") {
+      if (!entity.provider_id) return json(400, { error: "Provider record not linked yet — contact ProtectorCare" });
+      workerKind = "employee";
+      const { data: existingEmp } = await admin.from("employees").select("id")
+        .eq("tenant_id", entity.tenant_id).eq("email", email).is("deleted_at", null).maybeSingle();
+      if (existingEmp) {
+        await admin.from("employees").update({ provider_id: entity.provider_id, user_id: uid, is_active: true }).eq("id", existingEmp.id);
+      } else {
+        const { error: empErr } = await admin.from("employees").insert({
+          tenant_id: entity.tenant_id, provider_id: entity.provider_id, user_id: uid,
+          full_name: fullName || email, email, department: "Support worker", is_active: true, // onboarding_status defaults to 'not_started'
+        });
+        if (empErr) return json(500, { error: "Could not add worker", detail: empErr.message });
+      }
+      await admin.from("user_roles").upsert({ user_id: uid, role: "employee" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    } else {
+      workerKind = "member";
+      const role = workerRole || (entity.entity_type === "plan_management" ? "pm_worker" : "sc_worker");
+      const { error: memErr } = await admin.from("business_entity_members")
+        .upsert({ entity_id: entityId, user_id: uid, role, active: true }, { onConflict: "entity_id,user_id" });
+      if (memErr) return json(500, { error: "Could not add worker", detail: memErr.message });
+      await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    }
+    if (fullName) await admin.from("profiles").update({ full_name: fullName, updated_at: new Date().toISOString() }).eq("id", uid);
+
+    return json(200, { ok: true, worker_kind: workerKind, email, invited });
+  } catch (err) {
+    console.error("[invite-entity-worker] fatal", (err as Error).message);
+    return json(500, { error: "Internal server error" });
+  }
+});

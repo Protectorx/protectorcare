@@ -14,6 +14,7 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import ScRecommendationDialog from "@/components/entities/ScRecommendationDialog";
 import OnboardingForm, { type Onboarding } from "@/components/entities/OnboardingForm";
+import TeamPanel from "@/components/entities/TeamPanel";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
 type ParticipantRow = { participant_id: string; participant_name: string | null; service_kind: string; entity_id: string; entity_name: string | null; engaged_since: string | null };
@@ -60,6 +61,7 @@ export default function EntityPortal() {
 
   const hasPM = entities.some((e) => e.entity_type === "plan_management");
   const hasSC = entities.some((e) => e.entity_type === "support_coordination");
+  const ownedEntity = entities.find((e) => e.status === "active" && ["owner", "admin"].includes(e.member_role));
   const { data: pmQueue = [], isLoading: lq } = useQuery({
     queryKey: ["pm_invoice_queue"],
     queryFn: async () => { const { data, error } = await dbRpc<InvoiceRow[]>("get_pm_invoice_queue"); if (error) throw new Error(error.message); return data ?? []; },
@@ -166,6 +168,8 @@ export default function EntityPortal() {
             </CardContent>
           </Card>
         )}
+
+        {ownedEntity && <TeamPanel entityId={ownedEntity.entity_id} entityType={ownedEntity.entity_type} />}
 
         <p className="text-xs text-muted-foreground text-center">You see only the participants engaged with your business. ProtectorCare is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
         </>}
