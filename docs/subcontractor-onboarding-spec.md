@@ -117,11 +117,19 @@ stamp `submitted_at`. Called after each doc upload.
 - **C. PRTCAS doc-review** — approvals inbox panel: view/verify docs, approve / request changes.
 - **D. Delegated workers** — "Team" management in provider + PM/SC portals with scoped invites.
 
-## Open decisions for the operator
+## Decisions — resolved (operator, 2026-07-21)
 
-1. **D1**: unify providers into `business_entities` (Option A, recommended) or keep separate (B)?
-2. Required doc list per type — confirm/adjust the table in §2 (esp. which are mandatory vs optional).
-3. Does PRTCAS still onboard **its own direct** staff via the existing worker flow (kept), or is all
-   worker onboarding delegated to subcontractors?
-4. Expiry policy: auto-suspend an `active` subcontractor when insurance / worker check lapses? (recommended yes)
-5. Subcontractor agreement: e-sign (usign) vs upload-signed-PDF?
+1. **D1 · LOCKED → Option A.** Unify providers into `business_entities` (add `entity_type='provider'`)
+   — one onboarding pipeline + one PRTCAS approval surface. Providers link to `ndis.providers` for
+   allocations/remittance.
+2. **Required docs · confirmed.** The §2 table stands as the required/optional set.
+3. **Direct PRTCAS staff · assumed KEPT** (confirm): PRTCAS still onboards its **own direct** staff via
+   the existing worker flow; subcontractor workers are delegated. Flag if this should change.
+4. **Expiry · LOCKED → auto-suspend, with an escalation ladder.** When a compliance item (insurance,
+   NDIS worker check, police check) approaches expiry, notify the subcontractor at **3 months, 1
+   month, 1 week, and 1 day** before. If there is **no response or corrective action by expiry**, the
+   subcontractor is automatically **suspended** (blocked from new allocations/claims) until the item
+   is renewed. Implemented as a scheduled job over `business_entity_documents.expires_at`.
+5. **Signing · LOCKED (split).** The **subcontractor agreement is e-signed via the existing `usign`
+   flow**. The **statutory declaration is an uploaded signed PDF** — it requires **third-party
+   witnessing**, so it cannot be self-e-signed; the upload must evidence the witness.
