@@ -63,10 +63,12 @@ export function AppSidebar() {
   // never see it (get_my_entities returns []).
   const { data: myEntities } = useQuery({
     queryKey: ["sidebar_my_entities", user?.id],
-    queryFn: async () => { const { data } = await dbRpc<Array<{ entity_id: string }>>("get_my_entities"); return data ?? []; },
+    queryFn: async () => { const { data } = await dbRpc<Array<{ entity_id: string; entity_type: string }>>("get_my_entities"); return data ?? []; },
     enabled: !!user,
   });
   const isEntityMember = (myEntities?.length ?? 0) > 0;
+  // Providers see their allocated participants at /provider-portal; PM/SC at /entity.
+  const engagedRoute = (myEntities ?? []).some((e) => e.entity_type === "provider") ? "/provider-portal" : "/entity";
   const devBypass = isDevBypass();
   const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
   const location = useLocation();
@@ -318,7 +320,7 @@ export function AppSidebar() {
                 <SidebarMenuItem>
                   <SidebarMenuButton asChild>
                     <NavLink
-                      to={devBypass ? "/entity?dev_bypass=true" : "/entity"}
+                      to={devBypass ? `${engagedRoute}?dev_bypass=true` : engagedRoute}
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
                     >
