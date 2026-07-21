@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc } from "@/integrations/supabase/db";
 import { PublicLayout } from "@/components/public/PublicLayout";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Clock } from "lucide-react";
@@ -17,19 +17,18 @@ type Article = {
   article_schema: unknown; faq_schema: unknown; breadcrumb_schema: unknown; local_business_schema: unknown;
 };
 
-const SELECT = "slug, title, category, seo_title, meta_description, excerpt, content_html, url_path, reading_time_min, key_takeaways, table_of_contents, hero_image_alt, published_at, article_schema, faq_schema, breadcrumb_schema, local_business_schema";
-
-/** DB-backed public SEO article at /knowledge/:slug. Renders the enriched content_html and injects
- *  every JSON-LD schema block the enrichment produced (Article, FAQ, Breadcrumb, LocalBusiness). */
+/** DB-backed public SEO article at /knowledge/:slug. Reads via the get_public_knowledge_article
+ *  definer RPC (safe-column allowlist — no direct anon table access), renders the enriched
+ *  content_html, and injects every JSON-LD schema block (Article, FAQ, Breadcrumb, LocalBusiness). */
 export default function KnowledgeArticle() {
   const { slug } = useParams<{ slug: string }>();
 
   const { data: article, isLoading } = useQuery({
     queryKey: ["public_knowledge_article", slug],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("knowledge_articles").select(SELECT)
-        .eq("slug", slug).eq("is_public", true).eq("is_published", true).is("deleted_at", null).maybeSingle();
-      return (data as Article | null) ?? null;
+      const { data, error } = await dbRpc<Article[]>("get_public_knowledge_article", { _slug: slug });
+      if (error) throw new Error(error.message);
+      return data?.[0] ?? null;
     },
     enabled: !!slug,
   });

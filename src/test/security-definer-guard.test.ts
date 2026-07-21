@@ -38,6 +38,10 @@ const ANON_ALLOWLIST = new Set<string>([
   "worker_mobile_get_payslips",
   // Family portal (token/JWT — pending final confirm):
   "family_portal_update_health_record",
+  // Public SEO Knowledge Hub read feeds (definer; return ONLY whitelisted public+published columns,
+  // no PII/tenant internals; the public /knowledge pages call these instead of touching the table):
+  "list_public_knowledge_articles",
+  "get_public_knowledge_article",
   // RLS helpers referenced by {public} policies (revoking anon would error, not deny):
   "has_role",
   "get_user_tenant_id",
