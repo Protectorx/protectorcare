@@ -150,6 +150,22 @@ serveWithSentry("submit-proda-claims", async (req) => {
     return jsonResponse({ ok: true, claim_count: 0, submitted_count: 0 });
   }
 
+  // NDIS numbers are encrypted at rest (PII cutover) — the queue's ndis_number column is nulled and
+  // the real value lives in ndis_number_enc. Resolve it via the service-role decrypt seam so the
+  // PRODA bulk-payment payload carries the actual participant number.
+  {
+    const { data: decrypted, error: decErr } = await adminClient.rpc("svc_proda_claim_ndis", {
+      _ids: queueRows.map((r) => r.id),
+    });
+    if (decErr) return jsonResponse({ error: "ndis_decrypt_failed", message: decErr.message }, 500);
+    const ndisById = new Map<string, string | null>(
+      ((decrypted ?? []) as Array<{ id: string; ndis_number: string | null }>).map((d) => [d.id, d.ndis_number]),
+    );
+    for (const r of queueRows) {
+      if (ndisById.has(r.id)) r.ndis_number = ndisById.get(r.id) ?? null;
+    }
+  }
+
   // ── Get an access token (cached, with auto-mint fallback).
   let accessToken: string;
   let tokenKeyExpiry: string | null = cred.key_expiry;
