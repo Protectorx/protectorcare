@@ -173,6 +173,24 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       });
     }
 
+    // ROOT-CAUSE GUARD: a portal / subcontractor identity must NOT be able to self-provision a tenant
+    // + company_admin via onboarding. Doing so let a tenant-less family/client/partner/provider user
+    // (or an entity member) escape portal-only status and become company_admin of a fresh org — a
+    // self-promotion that also spawned ~30 junk tenants in prod. A genuinely fresh signup has NO roles
+    // and NO entity membership yet (company_admin is granted below, AFTER this check). Anyone who
+    // already carries a role or is an entity member is a provisioned actor and is refused. This is the
+    // authoritative server-side backstop to the per-role ProtectedRoute redirects (which are UX only).
+    const [rolesCheck, memberCheck] = await Promise.all([
+      supabase.from("user_roles").select("role").eq("user_id", userId).limit(1),
+      supabase.from("business_entity_members").select("id").eq("user_id", userId).limit(1),
+    ]);
+    if ((rolesCheck.data && rolesCheck.data.length > 0) || (memberCheck.data && memberCheck.data.length > 0)) {
+      return new Response(JSON.stringify({
+        error: "portal_account_cannot_onboard",
+        detail: "This account already belongs to a business or portal and can't create a new workspace.",
+      }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+
     const slug = company_name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
