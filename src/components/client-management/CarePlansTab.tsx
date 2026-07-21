@@ -16,7 +16,7 @@ import { Plus, Pencil, Target, DollarSign, Printer } from "lucide-react";
 import GoalsTracker from "./GoalsTracker";
 import FundsManagement from "./FundsManagement";
 import { usePrintDocument } from "@/hooks/use-print-document";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 
 interface CarePlanForm {
   plan_type: string;
@@ -120,12 +120,15 @@ export default function CarePlansTab() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const openEdit = (p: any) => {
+  const openEdit = async (p: any) => {
     setEditId(p.id);
     setSelectedClientId(p.client_id);
+    // NDIS number is encrypted at rest — decrypt (staff-gated, audit-logged) to pre-fill so a save
+    // can't silently blank it.
+    const ndis = (await dbRpc<string | null>("decrypt_care_plan_ndis", { _care_plan_id: p.id })).data;
     setForm({
       plan_type: p.plan_type,
-      ndis_number: p.ndis_number || "",
+      ndis_number: ndis || "",
       plan_start_date: p.plan_start_date,
       plan_end_date: p.plan_end_date,
       plan_manager: p.plan_manager || "",
@@ -265,7 +268,7 @@ export default function CarePlansTab() {
                   <TableCell>
                     <Badge variant="outline" className="capitalize">{p.plan_type.replace("_", " ")}</Badge>
                   </TableCell>
-                  <TableCell className="text-sm">{p.ndis_number || "—"}</TableCell>
+                  <TableCell className="text-sm">{p.ndis_number_mask || "—"}</TableCell>
                   <TableCell className="text-sm">
                     {new Date(p.plan_start_date).toLocaleDateString()} – {new Date(p.plan_end_date).toLocaleDateString()}
                   </TableCell>

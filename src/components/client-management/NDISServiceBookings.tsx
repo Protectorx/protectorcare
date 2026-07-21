@@ -39,7 +39,7 @@ export default function NDISServiceBookings() {
 
   const { data: carePlans = [] } = useQuery({
     queryKey: ["care-plans-list"],
-    queryFn: async () => { const { data } = await supabase.from("care_plans").select("id, plan_type, ndis_number, client_id").eq("status", "active"); return data || []; },
+    queryFn: async () => { const { data } = await dbUntyped.from("care_plans").select("id, plan_type, ndis_number:ndis_number_mask, client_id").eq("status", "active"); return data || []; },
     enabled: !!tenant,
   });
 
@@ -53,7 +53,7 @@ export default function NDISServiceBookings() {
     queryKey: ["ndis-service-bookings"],
     queryFn: async () => {
       const { data } = await dbUntyped.from("ndis_service_bookings")
-        .select("*, clients(name), care_plans(ndis_number, plan_type)")
+        .select("*, clients(name), care_plans(ndis_number:ndis_number_mask, plan_type)")
         .order("created_at", { ascending: false });
       return data || [];
     },
