@@ -1,5 +1,7 @@
 import { useState, useRef, useCallback } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText } from "lucide-react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { dbRpc } from "@/integrations/supabase/db";
 import { useLocation, useNavigate } from "react-router-dom";
 import { NavLink } from "@/components/NavLink";
 import {
@@ -52,8 +54,19 @@ function isDevBypass(): boolean {
 export function AppSidebar() {
   const { state, setOpen } = useSidebar();
   const collapsed = state === "collapsed";
-  const { profile, tenant, roles, signOut, isReadOnly } = useAuth();
+  const { profile, tenant, roles, signOut, isReadOnly, user } = useAuth();
   const { isModuleEnabled } = useTenantModules();
+
+  // Subcontractors (business_entity members) get a link to their engaged-participant workspace
+  // (participants, budgets, family-request approvals, PM invoice queue, SC recs) — served by the
+  // membership-scoped, engagement-gated RPCs at /entity. Umbrella staff aren't members, so they
+  // never see it (get_my_entities returns []).
+  const { data: myEntities } = useQuery({
+    queryKey: ["sidebar_my_entities", user?.id],
+    queryFn: async () => { const { data } = await dbRpc<Array<{ entity_id: string }>>("get_my_entities"); return data ?? []; },
+    enabled: !!user,
+  });
+  const isEntityMember = (myEntities?.length ?? 0) > 0;
   const devBypass = isDevBypass();
   const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
   const location = useLocation();
@@ -298,6 +311,26 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent className="px-1.5">
+        {isEntityMember && (
+          <SidebarGroup>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild>
+                    <NavLink
+                      to={devBypass ? "/entity?dev_bypass=true" : "/entity"}
+                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                    >
+                      <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
+                      {!collapsed && <span>Engaged participants</span>}
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
         {SIDEBAR_GROUPS.map(renderGroup)}
         {isManagerPlus && (
           <SidebarGroup>
