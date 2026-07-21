@@ -61,7 +61,7 @@ export default function CarePlansTab() {
     queryFn: async () => {
       const { data, error } = await (dbUntyped
         .from("clients"))
-        .select("id, name, ndis_number")
+        .select("id, name")
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("name");

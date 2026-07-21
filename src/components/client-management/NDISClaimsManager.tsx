@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { Plus, Send, Receipt, FileText, DollarSign, Upload, FileDown, CheckCircle2, AlertTriangle } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { getClientPiiMap } from "@/lib/client-pii";
 import {
   validateBatch, generateBulkCsv, parsePaymentOutcomes, NDIA_BULK_COLUMNS,
   type NdisClaimRow, type RowValidationResult,
@@ -60,7 +61,7 @@ export default function NDISClaimsManager() {
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients-list"],
-    queryFn: async () => { const { data } = await supabase.from("clients").select("id, name, ndis_number").is("deleted_at", null).order("name"); return data || []; },
+    queryFn: async () => { const { data } = await supabase.from("clients").select("id, name").is("deleted_at", null).order("name"); return data || []; },
     enabled: !!tenant,
   });
 
@@ -263,16 +264,17 @@ export default function NDISClaimsManager() {
         loadCurrentPriceGuide(),
         loadProviderProfile(tenant.id),
       ]);
-      const clientById = new Map(clients.map((c: any) => [c.id, c]));
       const drafts = claims.filter((c: any) => c.status === "draft");
+      // NDIS numbers are encrypted at rest (PII cutover) — decrypt each participant's number
+      // (staff-gated, audit-logged) so the NDIA bulk file carries the real value.
+      const piiMap = await getClientPiiMap(drafts.map((c: any) => c.client_id));
       const rows: Array<NdisClaimRow & { _claimId: string }> = drafts.map((c: any) => {
-        const client = clientById.get(c.client_id) as any;
         const fromDate = toDdMmYyyy(c.supports_delivered_from || c.claim_date);
         const toDate = toDdMmYyyy(c.supports_delivered_to || c.claim_date);
         return {
           _claimId: c.id,
           registrationNumber: c.registration_number || provider.registrationNumber,
-          ndisNumber: c.ndis_number || client?.ndis_number || "",
+          ndisNumber: c.ndis_number || piiMap[c.client_id]?.ndis_number || "",
           supportsDeliveredFrom: fromDate,
           supportsDeliveredTo: toDate,
           supportNumber: c.support_item_number || "",

@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogT
 import { Loader2, Plus, ShieldAlert, FileDown, Send, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { startApproval } from "@/lib/approval-engine";
+import { getClientPii } from "@/lib/client-pii";
 import { printRpAuthorisationForm, printRpUseRecord, practiceLabel } from "@/lib/sil-forms";
 
 const PRACTICE_TYPES = ["seclusion", "chemical", "mechanical", "physical", "environmental", "psychosocial"];
@@ -30,7 +31,7 @@ export default function RestrictivePracticeTab() {
 
   const { data: clients = [] } = useQuery({
     queryKey: ["rp_clients", tenant?.id],
-    queryFn: async () => { const { data } = await dbUntyped.from("clients").select("id, name, ndis_number").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name"); return (data ?? []) as { id: string; name: string; ndis_number: string | null }[]; },
+    queryFn: async () => { const { data } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name"); return (data ?? []) as { id: string; name: string }[]; },
     enabled: !!tenant,
   });
 
@@ -73,7 +74,14 @@ export default function RestrictivePracticeTab() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const formData = (r: Rpa) => ({ clientName: cinfo(r.client_id)?.name ?? undefined, ndisNumber: cinfo(r.client_id)?.ndis_number ?? undefined, practiceType: r.practice_type, description: r.description, bspReference: r.bsp_reference ?? undefined, riskLevel: r.risk_level ?? undefined, frequency: r.frequency ?? undefined, authoriser: r.authoriser ?? undefined, reviewDate: r.review_date ?? undefined, tenantName: tenant?.name });
+  const formData = (r: Rpa) => ({ clientName: cinfo(r.client_id)?.name ?? undefined, practiceType: r.practice_type, description: r.description, bspReference: r.bsp_reference ?? undefined, riskLevel: r.risk_level ?? undefined, frequency: r.frequency ?? undefined, authoriser: r.authoriser ?? undefined, reviewDate: r.review_date ?? undefined, tenantName: tenant?.name });
+
+  // NDIS number is encrypted at rest — decrypt (staff-gated, audit-logged) at print time so the
+  // official SIL authorisation form carries the real value.
+  const printForm = async (r: Rpa) => {
+    const pii = r.client_id ? await getClientPii(r.client_id) : { ndis_number: null };
+    printRpAuthorisationForm({ ...formData(r), ndisNumber: pii.ndis_number ?? undefined });
+  };
 
   return (
     <div className="space-y-4">
@@ -138,7 +146,7 @@ export default function RestrictivePracticeTab() {
             <div className="flex flex-col items-end gap-1.5 shrink-0">
               <Badge className={statusColor[r.status] || ""}>{r.status}</Badge>
               <div className="flex gap-1">
-                <Button size="sm" variant="ghost" className="h-7 text-xs" title="Download authorisation form" onClick={() => printRpAuthorisationForm(formData(r))}><FileDown className="h-3.5 w-3.5 mr-1" /> Form</Button>
+                <Button size="sm" variant="ghost" className="h-7 text-xs" title="Download authorisation form" onClick={() => printForm(r)}><FileDown className="h-3.5 w-3.5 mr-1" /> Form</Button>
                 <Button size="sm" variant="ghost" className="h-7 text-xs" title="Download blank use record for this participant" onClick={() => printRpUseRecord(cinfo(r.client_id)?.name ?? undefined, tenant?.name)}><FileText className="h-3.5 w-3.5" /></Button>
                 {r.status === "draft" && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => submit.mutate(r)} disabled={submit.isPending}><Send className="h-3.5 w-3.5 mr-1" /> Submit</Button>}
               </div>

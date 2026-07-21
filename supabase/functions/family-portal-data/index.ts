@@ -269,7 +269,9 @@ serveWithSentry("family-portal-data", async (req) => {
 
     const { data: clients } = await supabase
       .from("clients")
-      .select("id, name, segment, status, ndis_number, date_of_birth")
+      // Family members receive only the MASKED NDIS number (last 3) — the plaintext is nulled at
+      // rest and the family portal never needs the full value. Aliased to keep the response shape.
+      .select("id, name, segment, status, ndis_number:ndis_number_mask, date_of_birth")
       .eq("id", clientId)
       .eq("tenant_id", tenantId);
 

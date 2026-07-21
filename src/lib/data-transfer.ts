@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { getClientPiiMap } from "@/lib/client-pii";
 
 /**
  * Data import/export with strict tenant isolation.
@@ -44,8 +45,22 @@ export async function exportData(
 
   const { data, error } = await query.limit(10000);
   const fields = EXPORT_FIELDS[entity];
+
+  // The clients export carries the encrypted PII columns (ndis_number / aged_care_number).
+  // Decrypt via the staff-gated, audit-logged RPC so the CSV holds the real values instead of
+  // the nulled-at-rest plaintext. One audit row per participant is intentional for a PII export.
+  let exportRows = (data || []) as any[];
+  if (entity === "clients" && exportRows.length) {
+    const piiMap = await getClientPiiMap(exportRows.map((r) => r.id));
+    exportRows = exportRows.map((r) => ({
+      ...r,
+      ndis_number: piiMap[r.id]?.ndis_number ?? null,
+      aged_care_number: piiMap[r.id]?.aged_care_number ?? null,
+    }));
+  }
+
   const header = fields.join(",");
-  const rows = (data || []).map((row: any) =>
+  const rows = exportRows.map((row: any) =>
     fields.map(f => {
       const val = row[f];
       if (val === null || val === undefined) return "";

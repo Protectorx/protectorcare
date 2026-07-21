@@ -81,6 +81,19 @@ function esc(v: unknown): string {
 
 const fmt = (n: number) => `$${Number(n || 0).toFixed(2)}`;
 
+// Resolve decrypted client PII via the service-role decrypt seam. The plaintext
+// clients.ndis_number / aged_care_number columns are nulled at rest post-cutover
+// (docs/PII_CUTOVER_RUNBOOK.md), so official documents must decrypt on render.
+async function clientPii(
+  db: any,
+  clientId: string | null | undefined,
+): Promise<{ ndis_number: string | null; aged_care_number: string | null }> {
+  if (!clientId) return { ndis_number: null, aged_care_number: null };
+  const { data } = await db.rpc("svc_client_pii", { _client_id: clientId });
+  const row = Array.isArray(data) ? data[0] : data;
+  return { ndis_number: row?.ndis_number ?? null, aged_care_number: row?.aged_care_number ?? null };
+}
+
 function wrap(title: string, tenantName: string, body: string): string {
   const now = new Date().toLocaleDateString("en-AU", { day: "2-digit", month: "long", year: "numeric" });
   return `<!DOCTYPE html>
@@ -154,15 +167,13 @@ ${inv.notes ? `<div class="section"><div class="section-title">Notes</div><p sty
 }
 
 async function carePlanHtml(db: any, id: string, tenantId: string, tenantName: string) {
-  // ndis_number / aged_care_number read here is currently plaintext.
-  // TODO: swap to public.decrypt_client_pii(client_id) post-PII-cutover
-  // (docs/PII_CUTOVER_RUNBOOK.md step 2).
   const { data: plan, error } = await db.from("care_plans")
-    .select("*, clients(name, ndis_number, date_of_birth, segment, address, city, state, phone, email), care_plan_goals(*), care_plan_supports(*)")
+    .select("*, clients(name, date_of_birth, segment, address, city, state, phone, email), care_plan_goals(*), care_plan_supports(*)")
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !plan) throw new Error("Care plan not found or access denied");
 
   const c = plan.clients || {};
+  const pii = await clientPii(db, plan.client_id); // ndis_number decrypted at render
   const goals = plan.care_plan_goals || [];
   const supports = plan.care_plan_supports || [];
   const totalBudget = supports.reduce((s: number, x: any) => s + Number(x.allocated_amount || 0), 0);
@@ -180,7 +191,7 @@ async function carePlanHtml(db: any, id: string, tenantId: string, tenantName: s
   <div>
     <div class="section-title">Participant</div>
     <div class="field"><div class="field-label">Full Name</div><div class="field-value">${esc(c.name ?? "—")}</div></div>
-    <div class="field"><div class="field-label">NDIS Number</div><div class="field-value">${esc(c.ndis_number ?? "—")}</div></div>
+    <div class="field"><div class="field-label">NDIS Number</div><div class="field-value">${esc(pii.ndis_number ?? "—")}</div></div>
     <div class="field"><div class="field-label">Date of Birth</div><div class="field-value">${esc(c.date_of_birth ?? "—")}</div></div>
     <div class="field"><div class="field-label">Phone</div><div class="field-value">${esc(c.phone ?? "—")}</div></div>
     <div class="field"><div class="field-label">Address</div><div class="field-value">${esc([c.address, c.city, c.state].filter(Boolean).join(", ") || "—")}</div></div>
@@ -213,11 +224,12 @@ async function carePlanHtml(db: any, id: string, tenantId: string, tenantName: s
 
 async function incidentHtml(db: any, id: string, tenantId: string, tenantName: string) {
   const { data: inc, error } = await db.from("incidents")
-    .select("*, clients(name, ndis_number, date_of_birth)")
+    .select("*, clients(name, date_of_birth)")
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !inc) throw new Error("Incident not found or access denied");
 
   const c = inc.clients || {};
+  const pii = await clientPii(db, inc.client_id); // ndis_number decrypted at render
   const sevCss = (inc.severity === "high" || inc.severity === "critical") ? "s-red" : inc.severity === "medium" ? "s-yellow" : "s-green";
   const stCss = inc.status === "resolved" ? "s-green" : "s-yellow";
   const isCritical = inc.severity === "high" || inc.severity === "critical";
@@ -234,7 +246,7 @@ async function incidentHtml(db: any, id: string, tenantId: string, tenantName: s
   <div>
     <div class="section-title">Participant</div>
     <div class="field"><div class="field-label">Name</div><div class="field-value">${esc(c.name ?? "—")}</div></div>
-    <div class="field"><div class="field-label">NDIS Number</div><div class="field-value">${esc(c.ndis_number ?? "—")}</div></div>
+    <div class="field"><div class="field-label">NDIS Number</div><div class="field-value">${esc(pii.ndis_number ?? "—")}</div></div>
     <div class="field"><div class="field-label">Date of Birth</div><div class="field-value">${esc(c.date_of_birth ?? "—")}</div></div>
   </div>
 </div></div>
@@ -252,9 +264,10 @@ ${inc.resolution_notes ? `<div class="section"><div class="section-title">Resolu
 
 async function shiftReportHtml(db: any, id: string, tenantId: string, tenantName: string) {
   const { data: shift, error } = await db.from("client_shifts")
-    .select("*, clients(name, ndis_number), employees(full_name, position, schads_level)")
+    .select("*, clients(name), employees(full_name, position, schads_level)")
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !shift) throw new Error("Shift not found or access denied");
+  const pii = await clientPii(db, shift.client_id); // ndis_number decrypted at render
 
   const [{ data: steps }, { data: att }, { data: note }] = await Promise.all([
     db.from("shift_completion_steps").select("*").eq("shift_id", id).order("step_number"),
@@ -284,7 +297,7 @@ async function shiftReportHtml(db: any, id: string, tenantId: string, tenantName
   <div>
     <div class="section-title">People</div>
     <div class="field"><div class="field-label">Participant</div><div class="field-value">${esc(c.name ?? "—")}</div></div>
-    <div class="field"><div class="field-label">NDIS Number</div><div class="field-value">${esc(c.ndis_number ?? "—")}</div></div>
+    <div class="field"><div class="field-label">NDIS Number</div><div class="field-value">${esc(pii.ndis_number ?? "—")}</div></div>
     <div class="field"><div class="field-label">Support Worker</div><div class="field-value">${esc(emp.full_name ?? "Unassigned")}</div></div>
     <div class="field"><div class="field-label">Position</div><div class="field-value">${esc(emp.position ?? "—")}</div></div>
     <div class="field"><div class="field-label">SCHADS Level</div><div class="field-value">Level ${esc(emp.schads_level ?? "—")}</div></div>
@@ -364,6 +377,7 @@ async function clientProfileHtml(db: any, id: string, tenantId: string, tenantNa
     .eq("id", id).eq("tenant_id", tenantId).single();
   if (error || !client) throw new Error("Client not found or access denied");
 
+  const pii = await clientPii(db, id); // ndis_number / aged_care_number decrypted at render
   const contacts = client.client_contacts || [];
   const plans = client.care_plans || [];
   const stCss = client.status === "active" ? "s-green" : client.status === "pending" ? "s-yellow" : "s-red";
@@ -382,8 +396,8 @@ async function clientProfileHtml(db: any, id: string, tenantId: string, tenantNa
     <div class="section-title">Personal Details</div>
     <div class="field"><div class="field-label">Full Name</div><div class="field-value" style="font-size:14px">${esc(client.name ?? "—")}</div></div>
     <div class="field"><div class="field-label">Date of Birth</div><div class="field-value">${esc(client.date_of_birth ?? "—")}</div></div>
-    <div class="field"><div class="field-label">NDIS Number</div><div class="field-value">${esc(client.ndis_number ?? "—")}</div></div>
-    <div class="field"><div class="field-label">Aged Care Number</div><div class="field-value">${esc(client.aged_care_number ?? "—")}</div></div>
+    <div class="field"><div class="field-label">NDIS Number</div><div class="field-value">${esc(pii.ndis_number ?? "—")}</div></div>
+    <div class="field"><div class="field-label">Aged Care Number</div><div class="field-value">${esc(pii.aged_care_number ?? "—")}</div></div>
     <div class="field"><div class="field-label">Status</div><div class="field-value"><span class="status ${stCss}">${esc(client.status)}</span></div></div>
     <div class="field"><div class="field-label">Segment</div><div class="field-value">${esc(String(client.segment ?? "—").toUpperCase())}</div></div>
   </div>

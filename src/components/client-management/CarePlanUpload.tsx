@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { Upload, FileText, Loader2, Sparkles, Plus } from "lucide-react";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { getAiStats, buildCorrectionHint, shouldAutoApprove, recordAiFeedback } from "@/lib/ai-learning";
 import { startApproval } from "@/lib/approval-engine";
 import { autoAssignShift } from "@/lib/worker-allocation-engine";
@@ -193,7 +193,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
   // Load clients
   const loadClients = async () => {
     const { data } = await dbUntyped.from("clients")
-      .select("id, name, ndis_number")
+      .select("id, name")
       .eq("tenant_id", tenantId!)
       .is("deleted_at", null)
       .order("name");
@@ -208,15 +208,16 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
     const extractedName = parsed.client_name.trim().toLowerCase();
     const extractedNdis = parsed.ndis_number?.trim();
 
-    // Try matching by NDIS number first (exact match)
+    // Try matching by NDIS number first (exact match). The number is encrypted at rest, so match
+    // via the staff-gated, tenant-scoped resolver RPC rather than an in-memory column compare.
     if (extractedNdis) {
-      const ndisMatch = existingClients.find(
-        (c: any) => c.ndis_number && c.ndis_number.trim() === extractedNdis
-      );
-      if (ndisMatch) {
-        setSelectedClientId(ndisMatch.id);
-        setAutoMatchedClient(ndisMatch.name);
-        toast.success(`Matched to existing client: ${ndisMatch.name}`);
+      const { data: matchedId } = await dbRpc<string | null>("resolve_client_by_ndis", { _ndis: extractedNdis });
+      if (matchedId) {
+        const ndisMatch = existingClients.find((c: any) => c.id === matchedId);
+        const matchedName = ndisMatch?.name ?? "existing client";
+        setSelectedClientId(matchedId);
+        setAutoMatchedClient(matchedName);
+        toast.success(`Matched to existing client: ${matchedName}`);
         return;
       }
     }
@@ -257,7 +258,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
     }
 
     // Refresh client list and select the new one
-    setClients((prev) => [...prev, { id: created.id, name: created.name, ndis_number: extractedNdis || null }]);
+    setClients((prev) => [...prev, { id: created.id, name: created.name }]);
     setSelectedClientId(created.id);
     setAutoMatchedClient(created.name);
     toast.success(`New client created: ${created.name}`);

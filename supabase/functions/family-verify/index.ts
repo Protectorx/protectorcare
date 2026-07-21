@@ -309,21 +309,14 @@ serveWithSentry("family-verify", async (req: Request) => {
     // ─── NDIS / Aged Care path ──────────────────────────────────────
     const normName = normalizeName(client_name);
 
-    // Pull candidate rows by NDIS/Aged Care number (exact, not ilike).
-    let query = supabase
-      .from("clients")
-      .select("id, name, ndis_number, aged_care_number, date_of_birth, address, tenant_id, segment")
-      .eq("status", "active")
-      .is("deleted_at", null);
-
-    if (ndis_number) {
-      query = query.eq("ndis_number", String(ndis_number).trim());
-    }
-    if (aged_care_number) {
-      query = query.eq("aged_care_number", String(aged_care_number).trim());
-    }
-
-    const { data: clients, error: clientError } = await query;
+    // Match against the ENCRYPTED number via a service-role decrypt-and-scan RPC. Plaintext
+    // clients.ndis_number / aged_care_number are nulled at rest (PII cutover), so a PostgREST
+    // equality filter on the column would find nothing. The RPC preserves the original AND
+    // semantics (both must match when both are supplied) and is IP-rate-limited upstream.
+    const { data: clients, error: clientError } = await supabase.rpc("match_clients_by_pii", {
+      _ndis: ndis_number ? String(ndis_number).trim() : null,
+      _aged: aged_care_number ? String(aged_care_number).trim() : null,
+    });
 
     if (clientError) {
       console.error("Client lookup error:", clientError);

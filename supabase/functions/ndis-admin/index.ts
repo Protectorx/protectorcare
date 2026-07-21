@@ -55,7 +55,8 @@ Deno.serve(async (req) => {
       const { data: prof } = await supabase.from("profiles").select("tenant_id").eq("id", uid).single();
       const tenantId = prof?.tenant_id;
       if (!tenantId) return json({ clients: [] });
-      const { data } = await supabase.from("clients").select("id, name, ndis_number").eq("tenant_id", tenantId).order("name").limit(500);
+      // Masked NDIS only (plaintext nulled at rest); the allocation picker never needs the full value.
+      const { data } = await supabase.from("clients").select("id, name, ndis_number:ndis_number_mask").eq("tenant_id", tenantId).order("name").limit(500);
       return json({ clients: data ?? [] });
     }
     if (action === "oversight") {

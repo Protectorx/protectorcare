@@ -18,6 +18,7 @@ import { validateClientForm } from "@/lib/validation/client-schema";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import AssignWorkerDialog from "./AssignWorkerDialog";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { getClientPii } from "@/lib/client-pii";
 import { Checkbox } from "@/components/ui/checkbox";
 
 interface ClientForm {
@@ -179,14 +180,17 @@ export default function ClientsTab({ segment }: { segment?: string }) {
     onError: (e: any) => toast.error(e.message),
   });
 
-  const openEdit = (c: any) => {
+  const openEdit = async (c: any) => {
     setEditId(c.id);
+    // NDIS number is encrypted at rest — decrypt (staff-gated, audit-logged) to pre-fill the edit
+    // form with the real value, so a save can't silently blank it.
+    const pii = await getClientPii(c.id);
     setForm({
       name: c.name, company: c.company || "", email: c.email || "",
       phone: c.phone || "", address: c.address || "", city: c.city || "",
       state: c.state || "", zip_code: c.zip_code || "", country: c.country || "",
       notes: c.notes || "", status: c.status,
-      ndis_number: c.ndis_number || "", date_of_birth: c.date_of_birth || "",
+      ndis_number: pii.ndis_number || "", date_of_birth: c.date_of_birth || "",
       primary_disability: c.primary_disability || "", support_level: c.support_level || "",
       plan_manager_name: c.plan_manager_name || "", plan_manager_email: c.plan_manager_email || "",
       plan_manager_phone: c.plan_manager_phone || "",
@@ -201,7 +205,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const filtered = clients.filter((c: any) =>
     c.name.toLowerCase().includes(search.toLowerCase()) ||
     (c.company || "").toLowerCase().includes(search.toLowerCase()) ||
-    (c.ndis_number || "").toLowerCase().includes(search.toLowerCase())
+    (c.ndis_number_mask || "").toLowerCase().includes(search.toLowerCase())
   );
 
   const getAssignedWorkers = (clientId: string) =>
@@ -342,7 +346,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                     {c.primary_disability && <span className="block text-xs text-muted-foreground">{c.primary_disability}</span>}
                   </div>
                 </TableCell>
-                <TableCell className="text-sm">{c.ndis_number || "—"}</TableCell>
+                <TableCell className="text-sm">{c.ndis_number_mask || "—"}</TableCell>
                 <TableCell className="text-sm hidden md:table-cell">
                   {c.email && <div>{c.email}</div>}
                   {c.phone && <div className="text-muted-foreground">{c.phone}</div>}
