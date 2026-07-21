@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
 import { Building2, Users, Loader2, LogOut, ShieldAlert, Banknote } from "lucide-react";
 
 interface Participant {
@@ -175,6 +176,8 @@ export default function ProviderPortal() {
               )}
             </CardContent>
           </Card>
+
+          <FamilyRequestsPanel />
 
           <Card>
             <CardHeader className="pb-2">

@@ -362,30 +362,27 @@ serveWithSentry("family-verify", async (req: Request) => {
     const normEmail = String(family_email).trim().toLowerCase();
     const { data: existing } = await supabase
       .from("family_portal_users")
-      .select("id, access_token_hash, is_active, expires_at, revoked_at")
+      .select("id, access_token_hash, is_active, expires_at, revoked_at, approval_status")
       .eq("client_id", matched.id)
       .eq("email", normEmail)
       .maybeSingle();
 
-    const stillValid =
+    // Already approved by the participant's provider/PM/SC (or a legacy auto-issued grant) → issue a
+    // fresh access token straight away.
+    const approved =
       existing?.is_active &&
+      existing?.approval_status === "approved" &&
       !existing.revoked_at &&
       existing.expires_at &&
       new Date(existing.expires_at) > new Date();
 
-    const token = crypto.randomUUID();
-    const tokenHash = await sha256Hex(token);
-    const expiresAt = new Date(Date.now() + TOKEN_LIFETIME_DAYS * 86400_000).toISOString();
-
-    if (stillValid) {
-      // Rotate to a fresh token; can't show the old plaintext.
+    if (approved) {
+      const token = crypto.randomUUID();
+      const tokenHash = await sha256Hex(token);
+      const expiresAt = new Date(Date.now() + TOKEN_LIFETIME_DAYS * 86400_000).toISOString();
       await supabase
         .from("family_portal_users")
-        .update({
-          access_token_hash: tokenHash,
-          expires_at: expiresAt,
-          updated_at: new Date().toISOString(),
-        })
+        .update({ access_token_hash: tokenHash, expires_at: expiresAt, updated_at: new Date().toISOString() })
         .eq("id", existing!.id);
       await emailAccessCode(supabase, { tenantId: matched.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: matched.name }).catch(() => {});
       return new Response(
@@ -399,18 +396,20 @@ serveWithSentry("family-verify", async (req: Request) => {
       );
     }
 
+    // Otherwise the request goes PENDING — the participant's provider/PM/SC (or umbrella staff) must
+    // approve it before any access is granted. No token is issued while pending (is_active stays false,
+    // so claim_family_access won't hand out access). Re-verifying after approval issues the token.
     if (existing) {
       await supabase
         .from("family_portal_users")
         .update({
-          is_active: true,
-          access_token_hash: tokenHash,
-          expires_at: expiresAt,
+          approval_status: "pending",
+          is_active: false,
           revoked_at: null,
-          verified_at: new Date().toISOString(),
-          verification_method: "self_service",
           name: String(family_name).trim(),
           relationship: relationship || null,
+          verified_at: new Date().toISOString(),
+          verification_method: "self_service",
           updated_at: new Date().toISOString(),
         })
         .eq("id", existing.id);
@@ -421,21 +420,18 @@ serveWithSentry("family-verify", async (req: Request) => {
         name: String(family_name).trim(),
         email: normEmail,
         relationship: relationship || null,
-        access_token_hash: tokenHash,
-        expires_at: expiresAt,
-        is_active: true,
+        approval_status: "pending",
+        is_active: false,
         verified_at: new Date().toISOString(),
         verification_method: "self_service",
       });
     }
 
-    await emailAccessCode(supabase, { tenantId: matched.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: matched.name }).catch(() => {});
     return new Response(
       JSON.stringify({
-        success: true,
-        token,
+        pending: true,
         client_name: matched.name,
-        message: "Verification successful! Save your portal link — it cannot be retrieved again.",
+        message: `Thanks — your request to access ${matched.name}'s information has been submitted. Their provider will review and approve it, and your access will be enabled once they do.`,
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );

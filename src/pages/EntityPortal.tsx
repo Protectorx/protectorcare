@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import ScRecommendationDialog from "@/components/entities/ScRecommendationDialog";
 import OnboardingForm, { type Onboarding } from "@/components/entities/OnboardingForm";
 import TeamPanel from "@/components/entities/TeamPanel";
+import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
 type ParticipantRow = { participant_id: string; participant_name: string | null; service_kind: string; entity_id: string; entity_name: string | null; engaged_since: string | null };
@@ -168,6 +169,8 @@ export default function EntityPortal() {
             </CardContent>
           </Card>
         )}
+
+        <FamilyRequestsPanel />
 
         {ownedEntity && <TeamPanel entityId={ownedEntity.entity_id} entityType={ownedEntity.entity_type} />}
 
