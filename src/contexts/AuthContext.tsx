@@ -12,7 +12,7 @@ const PUBLIC_AUTH_PATHS = new Set([
   "/auth/callback", "/family", "/family-portal", "/auditor",
 ]);
 
-type AppRole = "platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client" | "partner";
+type AppRole = "platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client" | "partner" | "provider";
 
 interface Profile {
   id: string;

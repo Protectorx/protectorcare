@@ -10,7 +10,7 @@ import { Link } from "react-router-dom";
 
 interface ProtectedRouteProps {
   children: ReactNode;
-  requiredRoles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client" | "partner")[];
+  requiredRoles?: ("platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client" | "partner" | "provider")[];
   moduleId?: string;
 }
 
@@ -98,6 +98,12 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
   // partner-only status (the same firewall applied to family/client above).
   if (roles.includes("partner")) {
     return <Navigate to="/entity" replace />;
+  }
+  // Subcontractor providers are tenant-less too — route them to the provider portal BEFORE the
+  // onboarding guard. Without this, a provider landing on a staff route hits the onboarding wizard,
+  // creates a tenant and self-promotes to company_admin (confirmed: it spawned junk tenants in prod).
+  if (roles.includes("provider")) {
+    return <Navigate to="/provider-portal" replace />;
   }
 
   // Show onboarding whenever a logged-in user has no tenant.
