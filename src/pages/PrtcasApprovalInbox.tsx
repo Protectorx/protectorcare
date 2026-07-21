@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -8,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, ShieldCheck, Building2, UserCog, FileText, Check, X, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
+import SubcontractorReviewDialog from "@/components/entities/SubcontractorReviewDialog";
 
 /**
  * Unified PRTCAS approval inbox — every onboarding awaiting the platform owner's approval in one
@@ -21,9 +23,9 @@ export default function PrtcasApprovalInbox() {
   const { data: entities = [], isLoading: le } = useQuery({
     queryKey: ["prtcas_entities", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, contact_email, status")
-        .eq("tenant_id", tenant!.id).in("status", ["pending", "invited"]).order("created_at", { ascending: false });
-      return (data ?? []) as { id: string; entity_type: string; legal_name: string; trading_name: string | null; contact_email: string | null; status: string }[];
+      const { data } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, contact_email, onboarding_status, submitted_at")
+        .eq("tenant_id", tenant!.id).in("onboarding_status", ["submitted", "changes_requested"]).order("submitted_at", { ascending: true, nullsFirst: false });
+      return (data ?? []) as { id: string; entity_type: string; legal_name: string; trading_name: string | null; contact_email: string | null; onboarding_status: string }[];
     },
     enabled: !!tenant,
   });
@@ -48,11 +50,7 @@ export default function PrtcasApprovalInbox() {
     enabled: !!tenant,
   });
 
-  const setEntity = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) => { await dbUntyped.from("business_entities").update({ status, updated_at: new Date().toISOString() }).eq("id", id); },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["prtcas_entities"] }); qc.invalidateQueries({ queryKey: ["business_entities"] }); toast.success("Updated"); },
-    onError: (e: Error) => toast.error(e.message),
-  });
+  const [reviewId, setReviewId] = useState<string | null>(null);
 
   const reviewWorker = useMutation({
     mutationFn: async ({ id, approve }: { id: string; approve: boolean }) => {
@@ -79,21 +77,19 @@ export default function PrtcasApprovalInbox() {
       : total === 0 ? <Card><CardContent className="py-12 text-center text-muted-foreground text-sm">Nothing awaiting approval. 🎉</CardContent></Card>
       : (
         <div className="space-y-4">
-          {/* PM/SC provider registrations */}
+          {/* Subcontractor onboarding — completed compliance packs awaiting review */}
           <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> PM / SC provider registrations <Badge variant="secondary">{entities.length}</Badge></CardTitle></CardHeader>
+            <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Subcontractor onboarding <Badge variant="secondary">{entities.length}</Badge></CardTitle></CardHeader>
             <CardContent className="p-0 divide-y">
-              {entities.length === 0 ? <p className="px-4 py-4 text-sm text-muted-foreground">None pending.</p>
+              {entities.length === 0 ? <p className="px-4 py-4 text-sm text-muted-foreground">No applications awaiting review.</p>
               : entities.map((e) => (
                 <div key={e.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{e.trading_name || e.legal_name} <Badge variant="outline" className="ml-1 text-[10px] capitalize">{e.entity_type.replace(/_/g, " ")}</Badge> <Badge variant="secondary" className="text-[10px]">{e.status}</Badge></p>
+                    <p className="text-sm font-medium truncate">{e.trading_name || e.legal_name} <Badge variant="outline" className="ml-1 text-[10px] capitalize">{e.entity_type.replace(/_/g, " ")}</Badge>
+                      {e.onboarding_status === "changes_requested" && <Badge variant="secondary" className="ml-1 text-[10px]">resubmitted</Badge>}</p>
                     <p className="text-[11px] text-muted-foreground truncate">{e.contact_email}</p>
                   </div>
-                  <div className="flex gap-1 shrink-0">
-                    <Button size="sm" className="h-7 text-xs" onClick={() => setEntity.mutate({ id: e.id, status: "active" })}><Check className="h-3.5 w-3.5 mr-1" /> Approve</Button>
-                    <Button size="sm" variant="outline" className="h-7 text-xs text-destructive" onClick={() => setEntity.mutate({ id: e.id, status: "suspended" })}><X className="h-3.5 w-3.5" /></Button>
-                  </div>
+                  <Button size="sm" className="h-7 text-xs shrink-0" onClick={() => setReviewId(e.id)}>Review <ArrowRight className="h-3.5 w-3.5 ml-1" /></Button>
                 </div>
               ))}
             </CardContent>
@@ -132,6 +128,8 @@ export default function PrtcasApprovalInbox() {
           </Card>
         </div>
       )}
+
+      {reviewId && <SubcontractorReviewDialog entityId={reviewId} open={!!reviewId} onOpenChange={(o) => { if (!o) setReviewId(null); }} />}
     </div>
   );
 }
