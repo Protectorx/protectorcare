@@ -1,0 +1,64 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { dbRpc } from "@/integrations/supabase/db";
+import { Textarea } from "@/components/ui/textarea";
+import { Button } from "@/components/ui/button";
+import { Loader2, NotebookPen } from "lucide-react";
+import { toast } from "sonner";
+
+type Note = { id: string; content: string; note_type: string; created_at: string };
+
+/** Progress-note care log for a participant, for the ENGAGED subcontractor. Add-note + history via the
+ *  engagement-gated RPCs (log_participant_note / get_participant_care_log) — the note is stored in the
+ *  participant's (umbrella) tenant, attributed to this subcontractor, and only this subcontractor's own
+ *  notes are shown back. Disengagement removes access automatically. */
+export default function ParticipantCareLog({ participantId }: { participantId: string }) {
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState("");
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["participant_care_log", participantId],
+    queryFn: async (): Promise<{ notes: Note[] }> => {
+      const { data } = await dbRpc<{ notes: Note[] }>("get_participant_care_log", { _participant_id: participantId });
+      return data ?? { notes: [] };
+    },
+    enabled: !!participantId,
+  });
+
+  const add = useMutation({
+    mutationFn: async () => {
+      const { error } = await dbRpc("log_participant_note", { _participant_id: participantId, _content: draft.trim() });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["participant_care_log", participantId] }); setDraft(""); toast.success("Progress note added."); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const notes = data?.notes ?? [];
+
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1"><NotebookPen className="h-3.5 w-3.5" /> Progress notes</p>
+      <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} placeholder="Record the care you delivered…" />
+      <div className="flex justify-end">
+        <Button size="sm" disabled={add.isPending || !draft.trim()} onClick={() => add.mutate()}>
+          {add.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />} Add note
+        </Button>
+      </div>
+      {isLoading ? (
+        <div className="flex justify-center py-2"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
+      ) : notes.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No progress notes yet.</p>
+      ) : (
+        <div className="space-y-1.5 max-h-52 overflow-y-auto">
+          {notes.map((n) => (
+            <div key={n.id} className="text-xs border-b border-border/50 pb-1.5 last:border-0">
+              <p className="whitespace-pre-wrap">{n.content}</p>
+              <p className="text-[10px] text-muted-foreground mt-0.5">{new Date(n.created_at).toLocaleString("en-AU")}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

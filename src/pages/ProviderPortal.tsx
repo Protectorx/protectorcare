@@ -1,8 +1,10 @@
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
 import { AppLayout } from "@/components/AppLayout";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import ParticipantCareLog from "@/components/entities/ParticipantCareLog";
 import { supabase } from "@/integrations/supabase/client";
 import { Helmet } from "react-helmet-async";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -63,6 +65,7 @@ const planLabels: Record<string, string> = {
 
 export default function ProviderPortal() {
   const { user, signOut, isLoading: authLoading, tenant } = useAuth();
+  const [careLogFor, setCareLogFor] = useState<{ id: string; name: string } | null>(null);
   // Post-approval subcontractors have their own tenant → render inside the full app shell; pre-approval
   // (tenant-less) providers keep the standalone portal.
   const Shell: any = tenant ? AppLayout : Fragment;
@@ -160,6 +163,7 @@ export default function ProviderPortal() {
                         <TableHead>Plan management</TableHead>
                         <TableHead>Location</TableHead>
                         <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Care log</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -175,6 +179,9 @@ export default function ProviderPortal() {
                           </TableCell>
                           <TableCell>
                             <Badge variant={p.status === "active" ? "default" : "secondary"}>{p.status ?? "—"}</Badge>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCareLogFor({ id: p.participant_id, name: p.name })}>Notes</Button>
                           </TableCell>
                         </TableRow>
                       ))}
@@ -229,6 +236,12 @@ export default function ProviderPortal() {
           </div>
         )}
       </div>
+      <Dialog open={!!careLogFor} onOpenChange={(o) => { if (!o) setCareLogFor(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle>Care log — {careLogFor?.name}</DialogTitle></DialogHeader>
+          {careLogFor && <ParticipantCareLog participantId={careLogFor.id} />}
+        </DialogContent>
+      </Dialog>
       </Shell>
     </>
   );

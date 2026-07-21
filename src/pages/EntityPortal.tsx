@@ -17,6 +17,7 @@ import ScRecommendationDialog from "@/components/entities/ScRecommendationDialog
 import OnboardingForm, { type Onboarding } from "@/components/entities/OnboardingForm";
 import TeamPanel from "@/components/entities/TeamPanel";
 import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
+import ParticipantCareLog from "@/components/entities/ParticipantCareLog";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
 type ParticipantRow = { participant_id: string; participant_name: string | null; service_kind: string; entity_id: string; entity_name: string | null; engaged_since: string | null };
@@ -224,6 +225,9 @@ export default function EntityPortal() {
                   <ListChecks className="h-3.5 w-3.5 mr-1" /> Recommend providers
                 </Button>
               )}
+              <div className="pt-2 border-t">
+                <ParticipantCareLog participantId={detail.participant_id} />
+              </div>
               <p className="text-[11px] text-muted-foreground pt-1">Scoped summary only. For full plan documents, contact ProtectorCare.</p>
             </div>
           )}
