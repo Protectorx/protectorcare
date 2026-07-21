@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { updateMutation } from "@/lib/migrate-mutation";
+import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import {
@@ -21,7 +22,7 @@ type Employee = {
   phone: string | null;
   address: string | null;
   bank_bsb: string | null;
-  bank_account_number: string | null;
+  bank_account_number_mask: string | null;
   bank_account_name: string | null;
   super_fund_name: string | null;
   super_member_number: string | null;
@@ -63,6 +64,14 @@ export function OnboardingReviewDrawer({ employee, open, onOpenChange }: Props) 
   const { user, tenantId } = useAuth();
   const qc = useQueryClient();
   const [rejectionReason, setRejectionReason] = useState("");
+
+  // Bank account number is encrypted at rest — decrypt via the gated, audit-logged RPC so the
+  // reviewer can verify the full number against the worker's bank document.
+  const { data: bankNo } = useQuery({
+    queryKey: ["employee_bank", employee?.id],
+    queryFn: async () => (await dbRpc<string>("decrypt_employee_bank", { _employee_id: employee!.id })).data ?? null,
+    enabled: open && !!employee?.id,
+  });
 
   const approve = useMutation({
     mutationFn: async () => {
@@ -126,7 +135,7 @@ export function OnboardingReviewDrawer({ employee, open, onOpenChange }: Props) 
           <Section title="Bank details" icon={Wallet}>
             <Field label="Account name" value={employee.bank_account_name} />
             <Field label="BSB" value={employee.bank_bsb} />
-            <Field label="Account number" value={employee.bank_account_number} />
+            <Field label="Account number" value={bankNo ?? employee.bank_account_number_mask} />
           </Section>
 
           <Section title="Superannuation" icon={Shield}>
@@ -150,7 +159,7 @@ export function OnboardingReviewDrawer({ employee, open, onOpenChange }: Props) 
               `- Email: ${employee.email ? "provided" : "MISSING"}`,
               `- Phone: ${employee.phone ? "provided" : "MISSING"}`,
               `- Address: ${employee.address ? "provided" : "MISSING"}`,
-              `- Bank (account name / BSB / account number): ${employee.bank_account_name ? "provided" : "MISSING"} / ${employee.bank_bsb ? "provided" : "MISSING"} / ${employee.bank_account_number ? "provided" : "MISSING"}`,
+              `- Bank (account name / BSB / account number): ${employee.bank_account_name ? "provided" : "MISSING"} / ${employee.bank_bsb ? "provided" : "MISSING"} / ${employee.bank_account_number_mask ? "provided" : "MISSING"}`,
               `- Super (fund / member no / USI): ${employee.super_fund_name ? "provided" : "MISSING"} / ${employee.super_member_number ? "provided" : "MISSING"} / ${employee.super_usi ? "provided" : "MISSING"}`,
               `- Emergency contact (name / phone / relationship): ${employee.emergency_contact_name ? "provided" : "MISSING"} / ${employee.emergency_contact_phone ? "provided" : "MISSING"} / ${employee.emergency_contact_relationship ? "provided" : "MISSING"}`,
               `- Current onboarding status: ${employee.onboarding_status || "unknown"}`,

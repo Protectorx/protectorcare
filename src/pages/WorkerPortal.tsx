@@ -304,7 +304,7 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
 
   // Check for incomplete profile
   const missingFields: string[] = [];
-  if (!employee.bank_bsb && !employee.bank_account_number) missingFields.push("Bank Details");
+  if (!employee.bank_bsb && !employee.bank_account_number_mask) missingFields.push("Bank Details");
   if (!employee.super_fund_name) missingFields.push("Superannuation");
   if (!employee.emergency_contact_name) missingFields.push("Emergency Contact");
 
@@ -421,7 +421,7 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <ReadOnlyField label="BSB" value={employee.bank_bsb} />
-            <ReadOnlyField label="Account Number" value={employee.bank_account_number} />
+            <ReadOnlyField label="Account Number" value={employee.bank_account_number_mask} />
             <ReadOnlyField label="Account Name" value={employee.bank_account_name} />
           </div>
         </CardContent>
@@ -744,7 +744,7 @@ export default function WorkerPortal() {
     queryFn: async () => {
       const { data, error } = await (dbUntyped
         .from("employees"))
-        .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number, bank_account_name, super_fund_name, super_member_number, super_usi, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason")
+        .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number, super_usi, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason")
         .eq("user_id", user!.id)
         .maybeSingle();
       return data as any;
