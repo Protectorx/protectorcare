@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import { AppLayout } from "@/components/AppLayout";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -32,7 +33,7 @@ const money = (n: number | null) => (n == null ? "—" : n.toLocaleString(undefi
  * firewall. PM members also get an invoice-review queue with an affiliation-disclosure guard.
  */
 export default function EntityPortal() {
-  const { user, profile, isLoading, signOut } = useAuth();
+  const { user, profile, isLoading, signOut, tenant } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -92,8 +93,11 @@ export default function EntityPortal() {
 
   if (!isLoading && !user) return <Navigate to="/login" replace />;
 
+  const Shell: any = tenant ? AppLayout : "div";
+  const shellProps = tenant ? {} : { className: "min-h-screen bg-background" };
   return (
-    <div className="min-h-screen bg-background">
+    <Shell {...shellProps}>
+      {!tenant && (
       <div className="border-b bg-card">
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-primary" /><span className="font-semibold">ProtectorCare — Partner portal</span></div>
@@ -103,6 +107,7 @@ export default function EntityPortal() {
           </div>
         </div>
       </div>
+      )}
 
       <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
         {onboardingIncomplete && onboarding ? <OnboardingForm onboarding={onboarding} /> : <>
@@ -240,6 +245,6 @@ export default function EntityPortal() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Shell>
   );
 }

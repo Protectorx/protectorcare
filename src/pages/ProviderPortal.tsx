@@ -1,6 +1,8 @@
+import { Fragment } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
+import { AppLayout } from "@/components/AppLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { Helmet } from "react-helmet-async";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -60,7 +62,10 @@ const planLabels: Record<string, string> = {
 };
 
 export default function ProviderPortal() {
-  const { user, signOut, isLoading: authLoading } = useAuth();
+  const { user, signOut, isLoading: authLoading, tenant } = useAuth();
+  // Post-approval subcontractors have their own tenant → render inside the full app shell; pre-approval
+  // (tenant-less) providers keep the standalone portal.
+  const Shell: any = tenant ? AppLayout : Fragment;
 
   const { data, isLoading, error } = useQuery<PortalData>({
     queryKey: ["provider-portal", user?.id],
@@ -88,6 +93,7 @@ export default function ProviderPortal() {
   return (
     <>
       <Helmet><title>Provider Portal | ProtectorCare</title></Helmet>
+      <Shell>
       <div className="p-4 md:p-6 space-y-6 max-w-5xl mx-auto">
         <div className="flex items-center justify-between">
           <div>
@@ -103,9 +109,11 @@ export default function ProviderPortal() {
               </p>
             )}
           </div>
-          <Button variant="outline" size="sm" onClick={() => signOut()}>
-            <LogOut className="h-4 w-4 mr-1" /> Sign out
-          </Button>
+          {!tenant && (
+            <Button variant="outline" size="sm" onClick={() => signOut()}>
+              <LogOut className="h-4 w-4 mr-1" /> Sign out
+            </Button>
+          )}
         </div>
 
         {isLoading ? (
@@ -221,6 +229,7 @@ export default function ProviderPortal() {
           </div>
         )}
       </div>
+      </Shell>
     </>
   );
 }
