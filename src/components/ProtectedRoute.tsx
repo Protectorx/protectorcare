@@ -93,16 +93,16 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
   if (roles.includes("client")) {
     return <Navigate to="/client" replace />;
   }
-  // Entity members (PM/SC partners) are tenant-less by design — route them to their scoped portal
-  // BEFORE the onboarding guard below, so they can never create a tenant and self-promote out of
-  // partner-only status (the same firewall applied to family/client above).
-  if (roles.includes("partner")) {
+  // Entity members (PM/SC partners) are tenant-less UNTIL approved. Pre-approval (no tenant) they get
+  // the scoped onboarding portal BEFORE the onboarding guard, so they can never self-promote. Once
+  // PRTCAS approves them, record_onboarding_review mints their OWN tenant + company_admin, and they
+  // fall through to the full business app (participant/family features remain reachable at /entity).
+  if (roles.includes("partner") && !tenant) {
     return <Navigate to="/entity" replace />;
   }
-  // Subcontractor providers are tenant-less too — route them to the provider portal BEFORE the
-  // onboarding guard. Without this, a provider landing on a staff route hits the onboarding wizard,
-  // creates a tenant and self-promotes to company_admin (confirmed: it spawned junk tenants in prod).
-  if (roles.includes("provider")) {
+  // Subcontractor providers: same lifecycle — provider portal until approved, full app once their own
+  // tenant is minted. The self-provision route (atomic-onboard) is still guarded server-side.
+  if (roles.includes("provider") && !tenant) {
     return <Navigate to="/provider-portal" replace />;
   }
 

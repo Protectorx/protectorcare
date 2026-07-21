@@ -40,9 +40,11 @@ Deno.serve(async (req) => {
     if (!mem || !["owner", "admin"].includes(mem.role)) return json(403, { error: "Only the business owner can add workers" });
 
     const { data: entity } = await admin.from("business_entities")
-      .select("id, tenant_id, entity_type, onboarding_status, provider_id").eq("id", entityId).maybeSingle();
+      .select("id, tenant_id, entity_type, onboarding_status, provider_id, own_tenant_id").eq("id", entityId).maybeSingle();
     if (!entity) return json(404, { error: "Entity not found" });
     if (entity.onboarding_status !== "active") return json(400, { error: "Your business must be approved before adding workers" });
+    // Workers belong to the subcontractor's OWN workspace tenant (minted on approval), not the umbrella.
+    const workspaceTenant = entity.own_tenant_id as string | null;
 
     // 3. Invite / find the worker's auth account
     let uid: string | null = null;
@@ -64,19 +66,22 @@ Deno.serve(async (req) => {
     let workerKind: "employee" | "member";
     if (entity.entity_type === "provider") {
       if (!entity.provider_id) return json(400, { error: "Provider record not linked yet — contact ProtectorCare" });
+      if (!workspaceTenant) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
       workerKind = "employee";
       const { data: existingEmp } = await admin.from("employees").select("id")
-        .eq("tenant_id", entity.tenant_id).eq("email", email).is("deleted_at", null).maybeSingle();
+        .eq("tenant_id", workspaceTenant).eq("email", email).is("deleted_at", null).maybeSingle();
       if (existingEmp) {
         await admin.from("employees").update({ provider_id: entity.provider_id, user_id: uid, is_active: true }).eq("id", existingEmp.id);
       } else {
         const { error: empErr } = await admin.from("employees").insert({
-          tenant_id: entity.tenant_id, provider_id: entity.provider_id, user_id: uid,
+          tenant_id: workspaceTenant, provider_id: entity.provider_id, user_id: uid,
           full_name: fullName || email, email, department: "Support worker", is_active: true, // onboarding_status defaults to 'not_started'
         });
         if (empErr) return json(500, { error: "Could not add worker", detail: empErr.message });
       }
       await admin.from("user_roles").upsert({ user_id: uid, role: "employee" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+      // Place the worker in the subcontractor's workspace so their worker portal resolves there.
+      await admin.from("profiles").update({ tenant_id: workspaceTenant }).eq("id", uid).is("tenant_id", null);
     } else {
       workerKind = "member";
       const role = workerRole || (entity.entity_type === "plan_management" ? "pm_worker" : "sc_worker");
