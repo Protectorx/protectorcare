@@ -84,11 +84,28 @@ Deno.serve(async (req) => {
       await admin.from("profiles").update({ tenant_id: workspaceTenant }).eq("id", uid).is("tenant_id", null);
     } else {
       workerKind = "member";
+      if (!workspaceTenant) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
       const role = workerRole || (entity.entity_type === "plan_management" ? "pm_worker" : "sc_worker");
+      // 1. Business-entity member — scoped access to the engaged participants via the entity RPCs.
       const { error: memErr } = await admin.from("business_entity_members")
         .upsert({ entity_id: entityId, user_id: uid, role, active: true }, { onConflict: "entity_id,user_id" });
       if (memErr) return json(500, { error: "Could not add worker", detail: memErr.message });
       await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+      // 2. Staff of the subcontractor's OWN workspace tenant — mirrors provider workers, so PM/SC teams
+      //    live inside the business (HR, worker portal, own-tenant app access), not as tenant-less members.
+      const { data: existingEmp } = await admin.from("employees").select("id")
+        .eq("tenant_id", workspaceTenant).eq("email", email).is("deleted_at", null).maybeSingle();
+      if (existingEmp) {
+        await admin.from("employees").update({ user_id: uid, is_active: true }).eq("id", existingEmp.id);
+      } else {
+        const { error: empErr } = await admin.from("employees").insert({
+          tenant_id: workspaceTenant, user_id: uid, full_name: fullName || email, email,
+          department: entity.entity_type === "plan_management" ? "Plan management" : "Support coordination", is_active: true,
+        });
+        if (empErr) return json(500, { error: "Could not add worker", detail: empErr.message });
+      }
+      await admin.from("user_roles").upsert({ user_id: uid, role: "employee" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+      await admin.from("profiles").update({ tenant_id: workspaceTenant }).eq("id", uid).is("tenant_id", null);
     }
     if (fullName) await admin.from("profiles").update({ full_name: fullName, updated_at: new Date().toISOString() }).eq("id", uid);
 
