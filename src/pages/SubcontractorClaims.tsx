@@ -79,6 +79,19 @@ export default function SubcontractorClaims() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  type Remit = { id: string; participant_name: string | null; subcontractor_name: string | null; gross_amount: number; platform_fee_amount: number; remittance_amount: number; fee_tier: string | null };
+  const { data: remittances = [] } = useQuery({
+    queryKey: ["pending_remittances", tenant?.id],
+    queryFn: async (): Promise<Remit[]> => { const { data } = await dbRpc<Remit[]>("get_pending_remittances"); return data ?? []; },
+    enabled: !!tenant,
+  });
+
+  const markPaid = useMutation({
+    mutationFn: async (id: string) => { const { error } = await dbRpc("mark_remittance_paid", { _remittance_id: id }); if (error) throw new Error(error.message); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["pending_remittances"] }); qc.invalidateQueries({ queryKey: ["subcontractor_claims"] }); toast.success("Remittance marked as paid."); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   const entName = (c: Claim) => c.business_entities?.trading_name || c.business_entities?.legal_name || "Subcontractor";
 
   return (
@@ -101,6 +114,23 @@ export default function SubcontractorClaims() {
                 <p className="text-[11px] text-muted-foreground">{c.shift_date || "—"}{c.hours ? ` · ${c.hours}h` : ""}{c.service_type ? ` · ${c.service_type}` : ""}</p>
               </div>
               <Button size="sm" variant="outline" onClick={() => { setReviewing(c); setGross(""); setNote(""); }}>Review</Button>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-sm">Awaiting payment ({remittances.length})</CardTitle>
+          <CardDescription>Authorised remittances not yet paid. Mark paid once you've transferred the subcontractor's share.</CardDescription></CardHeader>
+        <CardContent className="p-0 divide-y">
+          {remittances.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">Nothing awaiting payment.</div>
+          : remittances.map((r) => (
+            <div key={r.id} className="flex items-center justify-between gap-3 p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium truncate">{r.subcontractor_name || "Subcontractor"} <span className="text-muted-foreground font-normal">· {r.participant_name || "participant"}</span></p>
+                <p className="text-[11px] text-muted-foreground">Gross {AUD(r.gross_amount)} · fee {AUD(r.platform_fee_amount)}{r.fee_tier ? ` (${r.fee_tier})` : ""} · remit <span className="font-medium">{AUD(r.remittance_amount)}</span></p>
+              </div>
+              <Button size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => markPaid.mutate(r.id)}><Check className="h-4 w-4 mr-1" /> Mark paid</Button>
             </div>
           ))}
         </CardContent>
