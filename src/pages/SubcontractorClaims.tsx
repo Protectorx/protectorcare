@@ -1,0 +1,143 @@
+import { useMemo, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/contexts/AuthContext";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { Helmet } from "react-helmet-async";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Loader2, HandCoins, Check, X } from "lucide-react";
+import { toast } from "sonner";
+import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
+
+type Claim = {
+  id: string; participant_id: string; entity_id: string; shift_date: string | null; hours: number | null;
+  service_type: string | null; status: string; created_at: string;
+  clients?: { name: string | null; is_complex: boolean | null } | null;
+  business_entities?: { legal_name: string | null; trading_name: string | null } | null;
+};
+
+const AUD = (n: number) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(n || 0);
+
+/** PRTCAS review queue for subcontractor-delivered shifts. PRTCAS is the registered provider of record:
+ *  it reviews each staged delivery, authorises it (which creates the provider remittance at gross minus
+ *  the tiered umbrella fee) and then claims NDIS, or rejects it. */
+export default function SubcontractorClaims() {
+  const { tenant } = useAuth();
+  const qc = useQueryClient();
+  const [reviewing, setReviewing] = useState<Claim | null>(null);
+  const [gross, setGross] = useState("");
+  const [note, setNote] = useState("");
+
+  const { data: feeRaw } = useQuery({
+    queryKey: ["umbrella_fee_schedule", tenant?.id],
+    queryFn: async () => { const { data } = await dbUntyped.from("tenants").select("umbrella_fee_schedule, umbrella_fee_percent").eq("id", tenant!.id).maybeSingle(); return data as { umbrella_fee_schedule: unknown; umbrella_fee_percent: number | null } | null; },
+    enabled: !!tenant,
+  });
+  const schedule = useMemo(() => buildFeeSchedule(feeRaw?.umbrella_fee_schedule, feeRaw?.umbrella_fee_percent ?? null), [feeRaw]);
+
+  const { data: claims = [], isLoading } = useQuery({
+    queryKey: ["subcontractor_claims", tenant?.id],
+    queryFn: async (): Promise<Claim[]> => {
+      const { data } = await dbUntyped.from("subcontractor_shift_claims")
+        .select("id, participant_id, entity_id, shift_date, hours, service_type, status, created_at, clients:participant_id(name, is_complex), business_entities:entity_id(legal_name, trading_name)")
+        .eq("status", "pending_review").order("created_at", { ascending: true });
+      return (data ?? []) as Claim[];
+    },
+    enabled: !!tenant,
+  });
+
+  const fee = useMemo(() => {
+    if (!reviewing) return null;
+    return resolveUmbrellaFee({ explicitTier: reviewing.service_type, schedule, isComplex: !!reviewing.clients?.is_complex });
+  }, [reviewing, schedule]);
+  const grossNum = Number(gross) || 0;
+  const feePct = fee ? fee.feeFraction * 100 : 0;
+  const feeAmt = fee ? grossNum * fee.feeFraction : 0;
+  const remit = grossNum - feeAmt;
+
+  const decide = useMutation({
+    mutationFn: async ({ decision }: { decision: "authorize" | "reject" }) => {
+      const { error } = await dbRpc("review_subcontractor_claim", {
+        _claim_id: reviewing!.id, _decision: decision,
+        _gross: decision === "authorize" ? grossNum : null,
+        _fee_pct: decision === "authorize" ? Number(feePct.toFixed(2)) : null,
+        _fee_tier: decision === "authorize" ? fee?.tier : null,
+        _note: note.trim() || null,
+      });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["subcontractor_claims"] });
+      toast.success(v.decision === "authorize" ? `Authorised — remittance of ${AUD(remit)} created.` : "Claim rejected.");
+      setReviewing(null); setGross(""); setNote("");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const entName = (c: Claim) => c.business_entities?.trading_name || c.business_entities?.legal_name || "Subcontractor";
+
+  return (
+    <div className="space-y-4">
+      <Helmet><title>Subcontractor claims — ProtectorCare</title></Helmet>
+      <div>
+        <h1 className="text-lg font-semibold flex items-center gap-2"><HandCoins className="h-5 w-5" /> Subcontractor delivery claims</h1>
+        <p className="text-sm text-muted-foreground">Review shifts delivered by subcontractors. Authorising creates their remittance (gross minus the tiered umbrella fee) and clears the delivery for NDIS claiming.</p>
+      </div>
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-sm">Pending review ({claims.length})</CardTitle>
+          <CardDescription>Staged automatically when a subcontractor completes a delivered shift.</CardDescription></CardHeader>
+        <CardContent className="p-0 divide-y">
+          {isLoading ? <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          : claims.length === 0 ? <div className="py-10 text-center text-sm text-muted-foreground">No delivery claims awaiting review.</div>
+          : claims.map((c) => (
+            <div key={c.id} className="flex items-center justify-between gap-3 p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium truncate">{c.clients?.name || "Participant"} <span className="text-muted-foreground font-normal">· {entName(c)}</span></p>
+                <p className="text-[11px] text-muted-foreground">{c.shift_date || "—"}{c.hours ? ` · ${c.hours}h` : ""}{c.service_type ? ` · ${c.service_type}` : ""}</p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => { setReviewing(c); setGross(""); setNote(""); }}>Review</Button>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Dialog open={!!reviewing} onOpenChange={(o) => { if (!o) setReviewing(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Review delivery — {reviewing?.clients?.name}</DialogTitle></DialogHeader>
+          {reviewing && (
+            <div className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                <span className="text-muted-foreground">Subcontractor</span><span className="font-medium">{entName(reviewing)}</span>
+                <span className="text-muted-foreground">Date / hours</span><span className="font-medium">{reviewing.shift_date || "—"} · {reviewing.hours ?? "—"}h</span>
+                <span className="text-muted-foreground">Service</span><span className="font-medium">{reviewing.service_type || "—"}</span>
+                <span className="text-muted-foreground">Fee tier</span><span className="font-medium capitalize">{fee?.tier}{fee?.leviedComplex ? " + complex" : ""} ({feePct.toFixed(1)}%)</span>
+              </div>
+              <div>
+                <Label className="text-xs">NDIS claimable amount (gross)</Label>
+                <Input type="number" min="0" step="0.01" value={gross} onChange={(e) => setGross(e.target.value)} placeholder="e.g. 300.00" />
+              </div>
+              {grossNum > 0 && (
+                <div className="rounded-md border bg-muted/40 p-2 text-xs space-y-0.5">
+                  <div className="flex justify-between"><span>Umbrella fee ({feePct.toFixed(1)}%)</span><span>{AUD(feeAmt)}</span></div>
+                  <div className="flex justify-between font-semibold"><span>Subcontractor remittance</span><span>{AUD(remit)}</span></div>
+                </div>
+              )}
+              <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Review note (optional)…" />
+              <DialogFooter className="gap-2">
+                <Button variant="outline" className="text-destructive" disabled={decide.isPending} onClick={() => decide.mutate({ decision: "reject" })}><X className="h-4 w-4 mr-1" /> Reject</Button>
+                <Button disabled={decide.isPending || grossNum <= 0} onClick={() => decide.mutate({ decision: "authorize" })}>
+                  {decide.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}<Check className="h-4 w-4 mr-1" /> Authorise
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

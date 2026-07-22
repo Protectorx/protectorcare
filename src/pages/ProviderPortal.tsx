@@ -3,6 +3,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
 import { AppLayout } from "@/components/AppLayout";
+import { dbRpc } from "@/integrations/supabase/db";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import ParticipantCareLog from "@/components/entities/ParticipantCareLog";
 import { supabase } from "@/integrations/supabase/client";
@@ -12,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
-import { Building2, Users, Loader2, LogOut, ShieldAlert, Banknote } from "lucide-react";
+import { Building2, Users, Loader2, LogOut, ShieldAlert, Banknote, HandCoins } from "lucide-react";
 
 interface Participant {
   allocation_id: string;
@@ -76,6 +77,15 @@ export default function ProviderPortal() {
       const { data, error } = await supabase.functions.invoke("provider-portal", { body: {} });
       if (error) throw error;
       return data as PortalData;
+    },
+    enabled: !!user?.id,
+  });
+
+  const { data: claims = [] } = useQuery({
+    queryKey: ["my_subcontractor_claims", user?.id],
+    queryFn: async (): Promise<Array<{ id: string; participant_name: string; shift_date: string | null; hours: number | null; service_type: string | null; status: string; remittance_amount: number | null; remittance_status: string | null }>> => {
+      const { data } = await dbRpc<any[]>("get_my_subcontractor_claims");
+      return data ?? [];
     },
     enabled: !!user?.id,
   });
@@ -193,6 +203,37 @@ export default function ProviderPortal() {
           </Card>
 
           <FamilyRequestsPanel />
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base font-semibold flex items-center gap-2"><HandCoins className="h-4 w-4" /> Delivery claims</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {claims.length === 0 ? (
+                <p className="text-center text-sm text-muted-foreground py-8">No delivery claims yet. Complete a shift for an engaged participant and it's staged for ProtectorCare to review and remit.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader><TableRow>
+                      <TableHead>Participant</TableHead><TableHead>Date</TableHead><TableHead>Hours</TableHead>
+                      <TableHead>Status</TableHead><TableHead>Your remittance</TableHead>
+                    </TableRow></TableHeader>
+                    <TableBody>
+                      {claims.map((c) => (
+                        <TableRow key={c.id}>
+                          <TableCell className="font-medium">{c.participant_name}</TableCell>
+                          <TableCell className="text-muted-foreground">{c.shift_date || "—"}</TableCell>
+                          <TableCell className="tabular-nums">{c.hours ?? "—"}</TableCell>
+                          <TableCell><Badge variant={c.status === "authorized" ? "default" : c.status === "rejected" ? "destructive" : "secondary"} className="capitalize">{c.status.replace(/_/g, " ")}</Badge></TableCell>
+                          <TableCell className="tabular-nums">{c.remittance_amount != null ? AUD(c.remittance_amount) : "—"}{c.remittance_status ? ` (${c.remittance_status})` : ""}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader className="pb-2">

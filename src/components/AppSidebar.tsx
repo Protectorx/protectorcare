@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake } from "lucide-react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -402,6 +402,18 @@ export function AppSidebar() {
                     >
                       <Banknote className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Billing Ops</span>}
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild>
+                    <NavLink
+                      to="/admin/subcontractor-claims"
+                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                    >
+                      <HandCoins className="h-3.5 w-3.5 shrink-0" />
+                      {!collapsed && <span>Subcontractor Claims</span>}
                     </NavLink>
                   </SidebarMenuButton>
                 </SidebarMenuItem>

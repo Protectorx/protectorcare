@@ -60,6 +60,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END; $$;
+REVOKE ALL ON FUNCTION public.tg_sync_mirror_engagement() FROM public, anon, authenticated;
 DROP TRIGGER IF EXISTS sync_mirror_engagement ON public.participant_engagements;
 CREATE TRIGGER sync_mirror_engagement AFTER INSERT OR UPDATE ON public.participant_engagements
   FOR EACH ROW EXECUTE FUNCTION public.tg_sync_mirror_engagement();
@@ -77,6 +78,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END; $$;
+REVOKE ALL ON FUNCTION public.tg_sync_mirror_allocation() FROM public, anon, authenticated;
 DROP TRIGGER IF EXISTS sync_mirror_allocation ON ndis.provider_allocations;
 CREATE TRIGGER sync_mirror_allocation AFTER INSERT OR UPDATE ON ndis.provider_allocations
   FOR EACH ROW EXECUTE FUNCTION public.tg_sync_mirror_allocation();
