@@ -334,7 +334,10 @@ export function AppSidebar() {
           </SidebarGroup>
         )}
         {SIDEBAR_GROUPS.map(renderGroup)}
-        {isManagerPlus && (
+        {/* Umbrella-operator functions (approving subcontractors, SEO, portal requests, form
+            submissions, billing ops). Hidden from subcontractors — these are ProtectorCare's, not
+            theirs; a subcontractor must never review other subcontractors' applications. */}
+        {isManagerPlus && !isEntityMember && (
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
