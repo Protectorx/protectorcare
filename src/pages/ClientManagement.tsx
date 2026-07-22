@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCoordinatorSession } from "@/hooks/use-coordinator-session";
 import { supabase } from "@/integrations/supabase/client";
+import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -106,8 +108,23 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+// Umbrella-operator-only tabs — hidden from subcontractors. Claiming (only PRTCAS, the registered
+// provider of record, claims against a participant's plan), the PM/SC registry, participant PM/SC
+// assignment, service bookings, plan budgets, HCP price upload and the umbrella's family-portal admin.
+const UMBRELLA_ONLY_TABS = new Set([
+  "ndis_claims", "ndis_bookings", "budget_reports", "pm_sc_providers", "participant_services",
+  "family_portal", "hcp_upload",
+]);
+
 export default function ClientManagement() {
   const { childcare } = useTenantCapabilities();
+  // Subcontractors (business_entity members) work engaged participants but never claim against the
+  // participant's plan — that's PRTCAS's. Hide the claiming/umbrella-only tabs from them.
+  const { data: myEntities } = useQuery({
+    queryKey: ["cm_my_entities"],
+    queryFn: async () => { const { data } = await dbRpc<Array<{ entity_id: string }>>("get_my_entities"); return data ?? []; },
+  });
+  const isSubcontractor = (myEntities?.length ?? 0) > 0;
   const { activeSegment, setActiveSegment, availableSegments } = useActiveSegment();
   const initialSegment: Segment =
     (activeSegment as Segment) || (availableSegments[0] as Segment) || "ndis";
@@ -163,6 +180,9 @@ export default function ClientManagement() {
   };
 
   const renderContent = () => {
+    if (isSubcontractor && UMBRELLA_ONLY_TABS.has(activeTab)) {
+      return <div className="text-sm text-muted-foreground p-6">This isn't available to subcontractors — ProtectorCare (the registered provider) manages claiming, plan budgets and participant assignment. Your delivered shifts are invoiced to ProtectorCare and appear under your remittances.</div>;
+    }
     if (isEarlyLearning) {
       // Early Learning has its own dedicated workflow tree.
       return <Childcare />;
@@ -260,7 +280,8 @@ export default function ClientManagement() {
           <nav className="lg:w-56 shrink-0 space-y-1">
             {NAV_GROUPS.map((group) => {
               const visibleItems = group.items.filter(
-                (item) => !item.ndisOnly || segment === "ndis"
+                (item) => (!item.ndisOnly || segment === "ndis")
+                  && !(isSubcontractor && UMBRELLA_ONLY_TABS.has(item.id))
               );
               if (visibleItems.length === 0) return null;
 
