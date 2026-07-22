@@ -10,16 +10,23 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, HandCoins, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
 
+// Flat shape returned by the get_subcontractor_review_claims RPC (the PostgREST embed it
+// replaced 400'd — subcontractor_shift_claims has no FKs to clients/business_entities).
 type Claim = {
   id: string; participant_id: string; entity_id: string; shift_date: string | null; hours: number | null;
   service_type: string | null; status: string; created_at: string;
-  clients?: { name: string | null; is_complex: boolean | null } | null;
-  business_entities?: { legal_name: string | null; trading_name: string | null } | null;
+  participant_name: string | null; is_complex: boolean | null;
+  entity_legal_name: string | null; entity_trading_name: string | null;
 };
+
+// Reviewer-selectable fee tiers (mirror-client delivery shifts carry no service_type, so the
+// default would otherwise always resolve to "direct" 17% — under-charging SIL/sleepover/group).
+const TIER_OPTIONS = ["direct", "sil", "sleepover", "group", "coordination"] as const;
 
 const AUD = (n: number) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(n || 0);
 
@@ -32,10 +39,11 @@ export default function SubcontractorClaims() {
   const [reviewing, setReviewing] = useState<Claim | null>(null);
   const [gross, setGross] = useState("");
   const [note, setNote] = useState("");
+  const [tier, setTier] = useState<string>("direct");
 
   const { data: feeRaw } = useQuery({
     queryKey: ["umbrella_fee_schedule", tenant?.id],
-    queryFn: async () => { const { data } = await dbUntyped.from("tenants").select("umbrella_fee_schedule, umbrella_fee_percent").eq("id", tenant!.id).maybeSingle(); return data as { umbrella_fee_schedule: unknown; umbrella_fee_percent: number | null } | null; },
+    queryFn: async () => { const { data, error } = await dbUntyped.from("tenants").select("umbrella_fee_schedule, umbrella_fee_percent").eq("id", tenant!.id).maybeSingle(); if (error) throw error; return data as { umbrella_fee_schedule: unknown; umbrella_fee_percent: number | null } | null; },
     enabled: !!tenant,
   });
   const schedule = useMemo(() => buildFeeSchedule(feeRaw?.umbrella_fee_schedule, feeRaw?.umbrella_fee_percent ?? null), [feeRaw]);
@@ -43,18 +51,18 @@ export default function SubcontractorClaims() {
   const { data: claims = [], isLoading } = useQuery({
     queryKey: ["subcontractor_claims", tenant?.id],
     queryFn: async (): Promise<Claim[]> => {
-      const { data } = await dbUntyped.from("subcontractor_shift_claims")
-        .select("id, participant_id, entity_id, shift_date, hours, service_type, status, created_at, clients:participant_id(name, is_complex), business_entities:entity_id(legal_name, trading_name)")
-        .eq("status", "pending_review").order("created_at", { ascending: true });
-      return (data ?? []) as Claim[];
+      const { data, error } = await dbRpc<Claim[]>("get_subcontractor_review_claims");
+      if (error) throw error;
+      return data ?? [];
     },
     enabled: !!tenant,
   });
 
+  // The reviewer picks the tier (default the staged service_type when it's a known keyword, else
+  // "direct"); mirror-client shifts carry no service_type so this override is the real control.
   const fee = useMemo(() => {
-    if (!reviewing) return null;
-    return resolveUmbrellaFee({ explicitTier: reviewing.service_type, schedule, isComplex: !!reviewing.clients?.is_complex });
-  }, [reviewing, schedule]);
+    return resolveUmbrellaFee({ explicitTier: tier, schedule, isComplex: !!reviewing?.is_complex });
+  }, [tier, reviewing, schedule]);
   const grossNum = Number(gross) || 0;
   const feePct = fee ? fee.feeFraction * 100 : 0;
   const feeAmt = fee ? grossNum * fee.feeFraction : 0;
@@ -73,6 +81,7 @@ export default function SubcontractorClaims() {
     },
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["subcontractor_claims"] });
+      qc.invalidateQueries({ queryKey: ["pending_remittances"] });
       toast.success(v.decision === "authorize" ? `Authorised — remittance of ${AUD(remit)} created.` : "Claim rejected.");
       setReviewing(null); setGross(""); setNote("");
     },
@@ -82,7 +91,7 @@ export default function SubcontractorClaims() {
   type Remit = { id: string; participant_name: string | null; subcontractor_name: string | null; gross_amount: number; platform_fee_amount: number; remittance_amount: number; fee_tier: string | null };
   const { data: remittances = [] } = useQuery({
     queryKey: ["pending_remittances", tenant?.id],
-    queryFn: async (): Promise<Remit[]> => { const { data } = await dbRpc<Remit[]>("get_pending_remittances"); return data ?? []; },
+    queryFn: async (): Promise<Remit[]> => { const { data, error } = await dbRpc<Remit[]>("get_pending_remittances"); if (error) throw error; return data ?? []; },
     enabled: !!tenant,
   });
 
@@ -92,7 +101,7 @@ export default function SubcontractorClaims() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const entName = (c: Claim) => c.business_entities?.trading_name || c.business_entities?.legal_name || "Subcontractor";
+  const entName = (c: Claim) => c.entity_trading_name || c.entity_legal_name || "Subcontractor";
 
   return (
     <div className="space-y-4">
@@ -110,10 +119,10 @@ export default function SubcontractorClaims() {
           : claims.map((c) => (
             <div key={c.id} className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">
-                <p className="text-sm font-medium truncate">{c.clients?.name || "Participant"} <span className="text-muted-foreground font-normal">· {entName(c)}</span></p>
+                <p className="text-sm font-medium truncate">{c.participant_name || "Participant"} <span className="text-muted-foreground font-normal">· {entName(c)}</span></p>
                 <p className="text-[11px] text-muted-foreground">{c.shift_date || "—"}{c.hours ? ` · ${c.hours}h` : ""}{c.service_type ? ` · ${c.service_type}` : ""}</p>
               </div>
-              <Button size="sm" variant="outline" onClick={() => { setReviewing(c); setGross(""); setNote(""); }}>Review</Button>
+              <Button size="sm" variant="outline" onClick={() => { setReviewing(c); setGross(""); setNote(""); setTier((TIER_OPTIONS as readonly string[]).includes(c.service_type ?? "") ? (c.service_type as string) : "direct"); }}>Review</Button>
             </div>
           ))}
         </CardContent>
@@ -138,14 +147,23 @@ export default function SubcontractorClaims() {
 
       <Dialog open={!!reviewing} onOpenChange={(o) => { if (!o) setReviewing(null); }}>
         <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Review delivery — {reviewing?.clients?.name}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>Review delivery — {reviewing?.participant_name}</DialogTitle></DialogHeader>
           {reviewing && (
             <div className="space-y-3 text-sm">
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
                 <span className="text-muted-foreground">Subcontractor</span><span className="font-medium">{entName(reviewing)}</span>
                 <span className="text-muted-foreground">Date / hours</span><span className="font-medium">{reviewing.shift_date || "—"} · {reviewing.hours ?? "—"}h</span>
-                <span className="text-muted-foreground">Service</span><span className="font-medium">{reviewing.service_type || "—"}</span>
-                <span className="text-muted-foreground">Fee tier</span><span className="font-medium capitalize">{fee?.tier}{fee?.leviedComplex ? " + complex" : ""} ({feePct.toFixed(1)}%)</span>
+                <span className="text-muted-foreground">Staged service</span><span className="font-medium">{reviewing.service_type || "—"}</span>
+              </div>
+              <div>
+                <Label className="text-xs">Fee tier {reviewing.is_complex ? "(+2% complex levy applies)" : ""}</Label>
+                <Select value={tier} onValueChange={setTier}>
+                  <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {TIER_OPTIONS.map((t) => <SelectItem key={t} value={t} className="capitalize">{t}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground mt-1 capitalize">{fee?.tier}{fee?.leviedComplex ? " + complex" : ""} — {feePct.toFixed(1)}% umbrella fee</p>
               </div>
               <div>
                 <Label className="text-xs">NDIS claimable amount (gross)</Label>

@@ -85,7 +85,8 @@ export default function ProviderPortal() {
   const { data: claims = [] } = useQuery({
     queryKey: ["my_subcontractor_claims", user?.id],
     queryFn: async (): Promise<Array<{ id: string; participant_name: string; shift_date: string | null; hours: number | null; service_type: string | null; status: string; remittance_amount: number | null; remittance_status: string | null }>> => {
-      const { data } = await dbRpc<any[]>("get_my_subcontractor_claims");
+      const { data, error } = await dbRpc<any[]>("get_my_subcontractor_claims");
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!user?.id,
