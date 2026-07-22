@@ -18,6 +18,7 @@ import OnboardingForm, { type Onboarding } from "@/components/entities/Onboardin
 import TeamPanel from "@/components/entities/TeamPanel";
 import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
 import ParticipantCareLog from "@/components/entities/ParticipantCareLog";
+import ParticipantReports from "@/components/entities/ParticipantReports";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
 type ParticipantRow = { participant_id: string; participant_name: string | null; service_kind: string; entity_id: string; entity_name: string | null; engaged_since: string | null };
@@ -225,6 +226,9 @@ export default function EntityPortal() {
                   <ListChecks className="h-3.5 w-3.5 mr-1" /> Recommend providers
                 </Button>
               )}
+              <div className="pt-2 border-t">
+                <ParticipantReports participantId={detail.participant_id} />
+              </div>
               <div className="pt-2 border-t">
                 <ParticipantCareLog participantId={detail.participant_id} />
               </div>

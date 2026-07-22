@@ -6,6 +6,7 @@ import { AppLayout } from "@/components/AppLayout";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import ParticipantCareLog from "@/components/entities/ParticipantCareLog";
+import ParticipantReports from "@/components/entities/ParticipantReports";
 import { supabase } from "@/integrations/supabase/client";
 import { Helmet } from "react-helmet-async";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -280,7 +281,12 @@ export default function ProviderPortal() {
       <Dialog open={!!careLogFor} onOpenChange={(o) => { if (!o) setCareLogFor(null); }}>
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle>Care log — {careLogFor?.name}</DialogTitle></DialogHeader>
-          {careLogFor && <ParticipantCareLog participantId={careLogFor.id} />}
+          {careLogFor && (
+            <div className="space-y-4">
+              <ParticipantReports participantId={careLogFor.id} />
+              <div className="border-t pt-3"><ParticipantCareLog participantId={careLogFor.id} /></div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
       </Shell>
