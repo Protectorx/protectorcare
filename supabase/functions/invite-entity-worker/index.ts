@@ -82,6 +82,10 @@ Deno.serve(async (req) => {
       await admin.from("user_roles").upsert({ user_id: uid, role: "employee" }, { onConflict: "user_id,role", ignoreDuplicates: true });
       // Place the worker in the subcontractor's workspace so their worker portal resolves there.
       await admin.from("profiles").update({ tenant_id: workspaceTenant }).eq("id", uid).is("tenant_id", null);
+      // First-class business_entity member (role provider_worker) — participant visibility + care
+      // delivery via the entity RPCs, unified with PM/SC workers. Sensitive authorities (family
+      // approval, PM invoice decisions) are owner/admin-only, so this grants no business decisions.
+      await admin.from("business_entity_members").upsert({ entity_id: entityId, user_id: uid, role: "provider_worker", active: true }, { onConflict: "entity_id,user_id" });
     } else {
       workerKind = "member";
       if (!workspaceTenant) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
