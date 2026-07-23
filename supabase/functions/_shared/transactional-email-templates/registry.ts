@@ -14,6 +14,7 @@ import { template as demoInvitation } from './demo-invitation.tsx'
 import { template as compliancePurchaseReceipt } from './compliance-purchase-receipt.tsx'
 import { template as complianceAccessCode } from './compliance-access-code.tsx'
 import { template as workerMobileInvite } from './worker-mobile-invite.tsx'
+import { template as entityWorkerInvitation } from './entity-worker-invitation.tsx'
 
 export const TEMPLATES: Record<string, TemplateEntry> = {
   'invoice-notification': invoiceNotification,
@@ -21,4 +22,5 @@ export const TEMPLATES: Record<string, TemplateEntry> = {
   'compliance-purchase-receipt': compliancePurchaseReceipt,
   'compliance-access-code': complianceAccessCode,
   'worker-mobile-invite': workerMobileInvite,
+  'entity-worker-invitation': entityWorkerInvitation,
 }

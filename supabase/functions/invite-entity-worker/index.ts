@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
     if (!mem || !["owner", "admin"].includes(mem.role)) return json(403, { error: "Only the business owner can add workers" });
 
     const { data: entity } = await admin.from("business_entities")
-      .select("id, tenant_id, entity_type, onboarding_status, provider_id, own_tenant_id").eq("id", entityId).maybeSingle();
+      .select("id, tenant_id, entity_type, onboarding_status, provider_id, own_tenant_id, trading_name, legal_name").eq("id", entityId).maybeSingle();
     if (!entity) return json(404, { error: "Entity not found" });
     if (entity.onboarding_status !== "active") return json(400, { error: "Your business must be approved before adding workers" });
     // Workers belong to the subcontractor's OWN workspace tenant (minted on approval), not the umbrella.
@@ -85,12 +85,30 @@ Deno.serve(async (req) => {
     if (!workspaceTenant) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
     const { data: existingInv } = await admin.from("entity_worker_invitations").select("id")
       .eq("entity_id", entityId).eq("email", email).eq("status", "pending").maybeSingle();
+    let invId = existingInv?.id as string | undefined;
     if (!existingInv) {
-      const { error: invErr } = await admin.from("entity_worker_invitations").insert({
+      const { data: newInv, error: invErr } = await admin.from("entity_worker_invitations").insert({
         entity_id: entityId, workspace_tenant_id: workspaceTenant, email, full_name: fullName,
         worker_role: workerRole, invitee_user_id: uid, invited_by: callerId,
-      });
+      }).select("id").maybeSingle();
       if (invErr) return json(500, { error: "Could not send invitation", detail: invErr.message });
+      invId = newInv?.id;
+    }
+    // Best-effort email so a tenant-less invitee (who never sees the in-app banner) can accept via a link.
+    if (invId) {
+      const appUrl = Deno.env.get("APP_URL") ?? "https://prtcas.com.au";
+      const bizName = (entity.trading_name || entity.legal_name || "A business") as string;
+      const roleLabel = workerRole || (entity.entity_type === "provider" ? "support worker"
+        : entity.entity_type === "plan_management" ? "plan-management worker" : "support-coordination worker");
+      try {
+        await admin.functions.invoke("send-transactional-email", {
+          body: {
+            templateName: "entity-worker-invitation", recipientEmail: email,
+            idempotencyKey: `entity-worker-invite-${invId}`,
+            templateData: { business_name: bizName, role_label: roleLabel, accept_url: `${appUrl}/accept-invite/${invId}` },
+          },
+        });
+      } catch (_e) { /* email is best-effort; the in-app banner + direct link still work without it */ }
     }
     // Generic response either way — never leak whether the email already had an account (enumeration oracle).
     return json(200, { ok: true, email, pending: true });

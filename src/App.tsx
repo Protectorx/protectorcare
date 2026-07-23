@@ -35,6 +35,7 @@ import MobileLogin from "./pages/mobile/Login";
 const MobileToday = lazy(() => import("./pages/mobile/Today"));
 const MobileProfile = lazy(() => import("./pages/mobile/Profile"));
 const MobileQualifications = lazy(() => import("./pages/mobile/MyQualifications"));
+const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
 
 // ── Core ──
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -224,6 +225,7 @@ function MobileRedirector() {
     // app — e-signature links and the family/client/auditor/provider portals are opened
     // on phones by logged-out or token-authed visitors (no Supabase user).
     if (path.startsWith("/sign/")) return;
+    if (path.startsWith("/accept-invite")) return;
     if (["/family", "/client", "/entity", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
     if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p))) return;
@@ -311,6 +313,7 @@ const App = () => (
                   <Route path="/login" element={<Login />} />
                   <Route path="/signup" element={<Signup />} />
                   <Route path="/join" element={<JoinPortal />} />
+                  <Route path="/accept-invite/:id" element={<LP><AcceptInvite /></LP>} />
                   <Route path="/sign/:token" element={<SignDocument />} />
                   {/* Public NDIS pricing (participant-facing). SaaS seat pricing lives under /software. */}
                   <Route path="/pricing" element={<LP><PublicContentPage slug="pricing" /></LP>} />
