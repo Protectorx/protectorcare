@@ -2,8 +2,8 @@ import { Helmet } from "react-helmet-async";
 import { PublicLayout } from "@/components/public/PublicLayout";
 import { IntakeForm, type FormConfig } from "@/components/public/IntakeForm";
 import { Phone, Mail, MapPin } from "lucide-react";
-
-const CONTACT_EMAIL = "hello@prtcas.com.au";
+import { Link } from "react-router-dom";
+import { CONTACT_EMAIL, CONTACT_HOURS } from "@/content/siteContact";
 
 const ENQUIRY_FORM: FormConfig = {
   type: "enquiry",
@@ -39,10 +39,10 @@ export default function Contact() {
               <Mail className="mt-0.5 h-5 w-5 text-primary" aria-hidden="true" />
               <span><span className="block text-sm font-medium">Email</span><span className="text-sm text-muted-foreground">{CONTACT_EMAIL}</span></span>
             </a>
-            <a href="tel:1800000000" className="flex items-start gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Link to="/contact" className="flex items-start gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Phone className="mt-0.5 h-5 w-5 text-primary" aria-hidden="true" />
-              <span><span className="block text-sm font-medium">Phone</span><span className="text-sm text-muted-foreground">Mon–Fri, 9am–5pm AEST</span></span>
-            </a>
+              <span><span className="block text-sm font-medium">Phone</span><span className="text-sm text-muted-foreground">{CONTACT_HOURS} — use the form or email us</span></span>
+            </Link>
             <div className="flex items-start gap-3">
               <MapPin className="mt-0.5 h-5 w-5 text-primary" aria-hidden="true" />
               <span><span className="block text-sm font-medium">Service area</span><span className="text-sm text-muted-foreground">Australia-wide</span></span>
