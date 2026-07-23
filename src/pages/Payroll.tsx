@@ -21,6 +21,7 @@ import {
   Shield, TrendingUp, CheckCircle, Lock, FileText, AlertTriangle,
 } from "lucide-react";
 import SchadsRatesManager from "@/components/client-management/SchadsRatesManager";
+import SchadsCutoverTab from "@/components/client-management/SchadsCutoverTab";
 import PayrollBankPayments from "@/components/payroll/PayrollBankPayments";
 import SuperBatchManager from "@/components/finance/SuperBatchManager";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -298,6 +299,7 @@ export default function Payroll() {
           <TabsTrigger value="payslips">Payslips</TabsTrigger>
           <TabsTrigger value="bank-payments">Bank Payments</TabsTrigger>
           <TabsTrigger value="schads-rates">SCHADS Rates</TabsTrigger>
+          <TabsTrigger value="award-cutover">Award Cutover</TabsTrigger>
         </TabsList>
 
         {/* Payroll Runs Tab */}
@@ -587,6 +589,10 @@ export default function Payroll() {
 
         <TabsContent value="schads-rates">
           <SchadsRatesManager />
+        </TabsContent>
+
+        <TabsContent value="award-cutover">
+          <SchadsCutoverTab />
         </TabsContent>
       </Tabs>
     </div>
