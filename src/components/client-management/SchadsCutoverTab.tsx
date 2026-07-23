@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Loader2, ShieldAlert, Check, RotateCcw, Save } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { Loader2, ShieldAlert, Check, RotateCcw, Save, ArrowRightLeft } from "lucide-react";
 import { toast } from "sonner";
 
 const STREAMS: { value: string; label: string }[] = [
@@ -37,6 +38,7 @@ type Mapping = {
 export default function SchadsCutoverTab() {
   const { tenant } = useAuth();
   const qc = useQueryClient();
+  const [cutoverOpen, setCutoverOpen] = useState(false);
 
   const { data: mappings = [], isLoading } = useQuery({
     queryKey: ["schads_mappings", tenant?.id],
@@ -88,6 +90,21 @@ export default function SchadsCutoverTab() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const cutover = useMutation({
+    mutationFn: async () => {
+      if (!tenant?.id) throw new Error("No organisation");
+      const { data, error } = await dbRpc("cutover_tenant_to_award", { p_tenant: tenant.id });
+      if (error) throw new Error(error.message);
+      return data as { award_activated: number; legacy_retired: number };
+    },
+    onSuccess: (d) => {
+      invalidate();
+      setCutoverOpen(false);
+      toast.success(`Cut over to award rates — ${d?.award_activated ?? 0} rates activated, ${d?.legacy_retired ?? 0} provisional rates retired. Payroll now prices on the award.`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   return (
     <div className="space-y-4">
       <Card className="border-amber-300 bg-amber-50 dark:bg-amber-950/20">
@@ -102,9 +119,14 @@ export default function SchadsCutoverTab() {
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center justify-between">
+          <CardTitle className="text-sm flex items-center justify-between gap-2">
             <span>Worker classifications</span>
-            <Badge variant={allConfirmed ? "default" : "secondary"}>{confirmedCount}/{mappings.length} confirmed</Badge>
+            <div className="flex items-center gap-2">
+              <Badge variant={allConfirmed ? "default" : "secondary"}>{confirmedCount}/{mappings.length} confirmed</Badge>
+              <Button size="sm" className="h-7" disabled={!allConfirmed || cutover.isPending} onClick={() => setCutoverOpen(true)}>
+                <ArrowRightLeft className="h-3.5 w-3.5 mr-1" /> Cut over to award rates
+              </Button>
+            </div>
           </CardTitle>
           <CardDescription>Set each worker's award stream, level, pay-point and employment type, then confirm. {allConfirmed ? "All confirmed — this organisation is ready for award cutover." : "Cutover unlocks once all are confirmed."}</CardDescription>
         </CardHeader>
@@ -138,6 +160,23 @@ export default function SchadsCutoverTab() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={cutoverOpen} onOpenChange={setCutoverOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cut over to award rates</DialogTitle>
+            <DialogDescription>
+              This activates the SCHADS award rates for this organisation and retires the provisional rates. From now on, payroll prices on the award using each worker's confirmed classification. The provisional rates are kept for the record, not deleted. This can't be undone from here.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCutoverOpen(false)}>Cancel</Button>
+            <Button disabled={cutover.isPending} onClick={() => cutover.mutate()}>
+              {cutover.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <ArrowRightLeft className="h-4 w-4 mr-1" />} Confirm cutover
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

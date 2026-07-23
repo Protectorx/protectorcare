@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { dbUntyped } from "@/integrations/supabase/db";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness, type SchadsPayResult } from "@/lib/schads-engine";
@@ -103,12 +104,23 @@ export async function generateSchadsPayrollRun(
     periodStart, periodEnd,
   );
 
+  // Post-cutover, each worker's award classification comes from their CONFIRMED mapping — stream is the
+  // dimension the resolver needs once multiple award streams are active for a level/pay-point. Falls back
+  // to the employee record when no confirmed mapping exists (pre-cutover / legacy resolution).
+  const { data: mapRows } = await dbUntyped.from("schads_worker_mapping")
+    .select("employee_id, stream, classification_level, pay_point, employment_type")
+    .eq("tenant_id", tenantId).eq("status", "confirmed");
+  const mappingByEmp = new Map<string, { stream: string; classification_level: number; pay_point: number; employment_type: string }>();
+  for (const m of (mapRows ?? []) as any[]) mappingByEmp.set(m.employee_id, m);
+
   // 2. Group by employee
   const byEmployee = new Map<string, {
     employeeId: string;
     name: string;
     schadsLevel: number;
     schadsPayPoint: number;
+    stream: string | null;
+    employmentType: string;
     isCasual: boolean;
     records: typeof attendances;
   }>();
@@ -117,12 +129,16 @@ export async function generateSchadsPayrollRun(
     const emp = (att as any).employees;
     const key = att.employee_id;
     if (!byEmployee.has(key)) {
+      const map = mappingByEmp.get(key);
+      const employmentType = map?.employment_type ?? (String(emp?.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time");
       byEmployee.set(key, {
         employeeId: key,
         name: emp?.full_name || "Unknown",
-        schadsLevel: emp?.schads_level || 0,
-        schadsPayPoint: emp?.schads_pay_point || 1,
-        isCasual: String(emp?.schads_employment_type || "").toLowerCase() === "casual",
+        schadsLevel: map?.classification_level ?? emp?.schads_level ?? 0,
+        schadsPayPoint: map?.pay_point ?? emp?.schads_pay_point ?? 1,
+        stream: map?.stream ?? null,
+        employmentType,
+        isCasual: employmentType === "casual",
         records: [],
       });
     }
@@ -162,7 +178,7 @@ export async function generateSchadsPayrollRun(
       const checkOutTime = att.check_out?.includes("T") ? att.check_out.split("T")[1].slice(0, 5) : "17:00";
 
       if (emp.schadsLevel > 0) {
-        const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint);
+        const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint, { stream: emp.stream, employmentType: emp.employmentType });
         if (rate) {
           const dayType = getDayType(checkInDate, holidays);
           const result = calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, false, false, emp.isCasual);
@@ -212,7 +228,7 @@ export async function generateSchadsPayrollRun(
     }
     if (weeklyExcessHours > totalOT && emp.schadsLevel > 0) {
       // Pull the rate again (cheap; cached server-side).
-      const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint);
+      const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint, { stream: emp.stream, employmentType: emp.employmentType });
       if (rate) {
         const missingOT = weeklyExcessHours - totalOT;
         const topup = missingOT * rate.base_hourly_rate * rate.overtime_first_2h_multiplier;
