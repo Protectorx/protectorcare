@@ -76,6 +76,7 @@ const NdisProviderAdmin = lazy(() => import("./pages/NdisProviderAdmin"));
 const SubmissionsInbox = lazy(() => import("./pages/SubmissionsInbox"));
 const BillingOps = lazy(() => import("./pages/BillingOps"));
 const SubcontractorClaims = lazy(() => import("./pages/SubcontractorClaims"));
+const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
 // PRTCAS NDIS public marketing site
 const NdisHome = lazy(() => import("./pages/public/NdisHome"));
 const PublicContentPage = lazy(() => import("./pages/public/ContentPage"));
@@ -356,6 +357,7 @@ const App = () => (
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />
                   <Route path="/admin/subcontractor-claims" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubcontractorClaims /></ModuleRoute>} />
+                  <Route path="/admin/timesheet-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><TimesheetApprovals /></ModuleRoute>} />
                   <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
                   <Route path="/field-service" element={<ModuleRoute roles={MANAGER_ROLES}><FieldService /></ModuleRoute>} />
                   <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />

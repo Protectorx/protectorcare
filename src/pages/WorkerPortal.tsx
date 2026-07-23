@@ -23,6 +23,7 @@ import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite } from "@/lib/offline/sync-queue";
 import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
+import WorkerTimesheetsTab from "@/components/worker/WorkerTimesheetsTab";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
 import MessagingCenter from "@/components/MessagingCenter";
@@ -1097,6 +1098,9 @@ export default function WorkerPortal() {
           <TabsTrigger value="profile" className="gap-1.5 text-xs">
             <User className="h-3.5 w-3.5" /> Profile
           </TabsTrigger>
+          <TabsTrigger value="timesheets" className="gap-1.5 text-xs">
+            <Timer className="h-3.5 w-3.5" /> Timesheet
+          </TabsTrigger>
           <TabsTrigger value="payslips" className="gap-1.5 text-xs">
             <Wallet className="h-3.5 w-3.5" /> Payslips
           </TabsTrigger>
@@ -1319,6 +1323,10 @@ export default function WorkerPortal() {
         </TabsContent>
 
         {/* Payslips Tab */}
+        <TabsContent value="timesheets">
+          <WorkerTimesheetsTab employeeId={currentEmployee?.id} />
+        </TabsContent>
+
         <TabsContent value="payslips">
           <WorkerPayslipsTab employeeId={currentEmployee?.id} tenantId={tenantId} />
         </TabsContent>
