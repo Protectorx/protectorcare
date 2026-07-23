@@ -266,7 +266,7 @@ function ChangeRequestDialog({ open, onClose, section, employee, tenantId, userI
 function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenantId?: string | null; userId?: string }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ phone: "", email: "", address: "" });
+  const [form, setForm] = useState({ phone: "", email: "", address: "", emergency_contact_name: "", emergency_contact_phone: "", emergency_contact_relationship: "" });
   const [changeSection, setChangeSection] = useState<string | null>(null);
 
   // Fetch pending change requests
@@ -285,7 +285,12 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
   });
 
   const startEdit = () => {
-    setForm({ phone: employee?.phone || "", email: employee?.email || "", address: employee?.address || "" });
+    setForm({
+      phone: employee?.phone || "", email: employee?.email || "", address: employee?.address || "",
+      emergency_contact_name: employee?.emergency_contact_name || "",
+      emergency_contact_phone: employee?.emergency_contact_phone || "",
+      emergency_contact_relationship: employee?.emergency_contact_relationship || "",
+    });
     setEditing(true);
   };
 
@@ -295,6 +300,9 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
         phone: form.phone || null,
         email: form.email || null,
         address: form.address || null,
+        emergency_contact_name: form.emergency_contact_name || null,
+        emergency_contact_phone: form.emergency_contact_phone || null,
+        emergency_contact_relationship: form.emergency_contact_relationship || null,
         updated_at: new Date().toISOString(),
       });
     },
@@ -334,7 +342,7 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
             <div>
               <p className="text-sm font-medium text-amber-800 dark:text-amber-200">Incomplete Profile</p>
               <p className="text-xs text-amber-600 dark:text-amber-400">
-                Missing: {missingFields.join(", ")}. Use "Request Change" to submit your details for admin approval.
+                Missing: {missingFields.join(", ")}. Edit your contact details directly; bank &amp; super changes go to an admin for approval.
               </p>
             </div>
           </CardContent>
@@ -388,27 +396,44 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
                 <Button size="sm" variant="outline" onClick={() => setEditing(false)}>Cancel</Button>
               </>
             ) : (
-              <Button size="sm" variant="outline" onClick={startEdit}>Edit Personal Info</Button>
+              <Button size="sm" variant="outline" onClick={startEdit}>Edit Contact Details</Button>
             )}
           </div>
         </CardContent>
       </Card>
 
-      {/* Section 2: Emergency Contact (Read-only) */}
+      {/* Section 2: Emergency Contact (directly editable — audited) */}
       <Card>
         <CardHeader className="pb-2">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-sm flex items-center gap-2"><Heart className="h-4 w-4" /> Emergency Contact</CardTitle>
-            <Button size="sm" variant="outline" onClick={() => setChangeSection("emergency_contact")}>
-              <Send className="h-3 w-3 mr-1" /> Request Change
-            </Button>
-          </div>
+          <CardTitle className="text-sm flex items-center gap-2"><Heart className="h-4 w-4" /> Emergency Contact</CardTitle>
+          {editing && <p className="text-xs text-muted-foreground">Editing above — changes save with your personal information.</p>}
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <ReadOnlyField label="Name" value={employee.emergency_contact_name} />
-            <ReadOnlyField label="Phone" value={employee.emergency_contact_phone} />
-            <ReadOnlyField label="Relationship" value={employee.emergency_contact_relationship} />
+            <div>
+              <Label className="text-xs text-muted-foreground">Name</Label>
+              {editing ? (
+                <Input value={form.emergency_contact_name} onChange={e => setForm(p => ({ ...p, emergency_contact_name: e.target.value }))} />
+              ) : (
+                <p className="font-medium text-sm">{employee.emergency_contact_name || "—"}</p>
+              )}
+            </div>
+            <div>
+              <Label className="text-xs text-muted-foreground">Phone</Label>
+              {editing ? (
+                <Input value={form.emergency_contact_phone} onChange={e => setForm(p => ({ ...p, emergency_contact_phone: e.target.value }))} />
+              ) : (
+                <p className="font-medium text-sm">{employee.emergency_contact_phone || "—"}</p>
+              )}
+            </div>
+            <div>
+              <Label className="text-xs text-muted-foreground">Relationship</Label>
+              {editing ? (
+                <Input value={form.emergency_contact_relationship} onChange={e => setForm(p => ({ ...p, emergency_contact_relationship: e.target.value }))} />
+              ) : (
+                <p className="font-medium text-sm">{employee.emergency_contact_relationship || "—"}</p>
+              )}
+            </div>
           </div>
         </CardContent>
       </Card>
