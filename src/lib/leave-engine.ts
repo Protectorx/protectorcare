@@ -143,3 +143,46 @@ export function computeLeaveBalances(emp: LeaveInput, leaves: ApprovedLeave[], a
     };
   });
 }
+
+// ── Family & Domestic Violence leave (NES) ────────────────────────────────────────────────
+// 10 days paid FDV leave per 12-month period, for EVERY employee (full-time, part-time AND casual)
+// — NOT accrued, NOT pro-rated by FTE. It renews each 12-month period (from the employment
+// anniversary; calendar year as a fallback when the hire date is unknown). Must ALWAYS be displayed.
+export const FDV_DAYS_PER_YEAR = 10;
+
+export interface FdvBalance {
+  label: string;
+  entitlementDays: number;
+  takenDays: number;
+  balanceDays: number;
+  periodStartISO: string;
+}
+
+export function computeFdvBalance(hireDateISO: string | null | undefined, leaves: ApprovedLeave[], asOfISO: string, holidays: string[] = []): FdvBalance {
+  const asOf = parseDate(asOfISO) ?? new Date();
+  const hire = hireDateISO ? parseDate(hireDateISO) : null;
+  let windowStart: Date;
+  if (hire) {
+    windowStart = new Date(asOf.getFullYear(), hire.getMonth(), hire.getDate());
+    if (windowStart > asOf) windowStart.setFullYear(windowStart.getFullYear() - 1);
+  } else {
+    windowStart = new Date(asOf.getFullYear(), 0, 1);
+  }
+  const windowStartISO = windowStart.toISOString().split("T")[0];
+  let takenDays = 0;
+  for (const l of leaves) {
+    if ((l.status ?? "approved") !== "approved") continue;
+    if ((l.type ?? "").toLowerCase() !== "fdv") continue;
+    if (l.end_date < windowStartISO) continue; // outside the current period
+    const from = l.start_date < windowStartISO ? windowStartISO : l.start_date;
+    takenDays += businessDaysBetween(from, l.end_date, holidays);
+  }
+  takenDays = Math.round(takenDays * 10) / 10;
+  return {
+    label: "Family & Domestic Violence leave",
+    entitlementDays: FDV_DAYS_PER_YEAR,
+    takenDays,
+    balanceDays: Math.max(0, Math.round((FDV_DAYS_PER_YEAR - takenDays) * 10) / 10),
+    periodStartISO: windowStartISO,
+  };
+}

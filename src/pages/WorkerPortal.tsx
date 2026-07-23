@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import {
   CalendarDays, Clock, MapPin, LogIn, LogOut, Shield, CheckCircle2,
   User, AlertTriangle, FileText, Heart, Award, ChevronRight, Wallet, Download,
-  Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff,
+  Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff, Plane,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite } from "@/lib/offline/sync-queue";
@@ -25,6 +25,7 @@ import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import WorkerTimesheetsTab from "@/components/worker/WorkerTimesheetsTab";
 import WorkerUnavailabilityTab from "@/components/worker/WorkerUnavailabilityTab";
+import WorkerLeaveTab from "@/components/worker/WorkerLeaveTab";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
 import MessagingCenter from "@/components/MessagingCenter";
@@ -1105,6 +1106,9 @@ export default function WorkerPortal() {
           <TabsTrigger value="unavailability" className="gap-1.5 text-xs">
             <CalendarOff className="h-3.5 w-3.5" /> Availability
           </TabsTrigger>
+          <TabsTrigger value="leave" className="gap-1.5 text-xs">
+            <Plane className="h-3.5 w-3.5" /> Leave
+          </TabsTrigger>
           <TabsTrigger value="payslips" className="gap-1.5 text-xs">
             <Wallet className="h-3.5 w-3.5" /> Payslips
           </TabsTrigger>
@@ -1333,6 +1337,10 @@ export default function WorkerPortal() {
 
         <TabsContent value="unavailability">
           <WorkerUnavailabilityTab employeeId={currentEmployee?.id} tenantId={tenantId} />
+        </TabsContent>
+
+        <TabsContent value="leave">
+          <WorkerLeaveTab employee={currentEmployee} employeeId={currentEmployee?.id} />
         </TabsContent>
 
         <TabsContent value="payslips">
