@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import {
   CalendarDays, Clock, MapPin, LogIn, LogOut, Shield, CheckCircle2,
   User, AlertTriangle, FileText, Heart, Award, ChevronRight, Wallet, Download,
-  Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff, Plane, Receipt, Megaphone,
+  Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff, Plane, Receipt, Megaphone, LifeBuoy,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite } from "@/lib/offline/sync-queue";
@@ -25,6 +25,7 @@ import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { cacheWorkerShifts, readWorkerShifts, cacheWorkerAttendance, readWorkerAttendance, getWorkerCacheStamp, clearWorkerCache } from "@/lib/offline/worker-cache";
 import { RequiresOnline } from "@/components/worker/RequiresOnline";
+import WorkerHelpTab from "@/components/worker/WorkerHelpTab";
 import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import WorkerTimesheetsTab from "@/components/worker/WorkerTimesheetsTab";
@@ -1125,6 +1126,9 @@ export default function WorkerPortal() {
           <TabsTrigger value="tickets" className="gap-1.5 text-xs">
             <Ticket className="h-3.5 w-3.5" /> Support
           </TabsTrigger>
+          <TabsTrigger value="help" className="gap-1.5 text-xs">
+            <LifeBuoy className="h-3.5 w-3.5" /> Help
+          </TabsTrigger>
         </TabsList>
 
         {/* Today's Shifts */}
@@ -1372,6 +1376,11 @@ export default function WorkerPortal() {
         {/* Support Tickets Tab */}
         <TabsContent value="tickets">
           <WorkerSupportTickets tenantId={tenantId} userId={user?.id} employeeId={currentEmployee?.id} />
+        </TabsContent>
+
+        {/* Help Centre Tab */}
+        <TabsContent value="help">
+          <WorkerHelpTab onContactSupport={() => setTab("tickets")} />
         </TabsContent>
       </Tabs>
 
