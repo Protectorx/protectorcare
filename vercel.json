@@ -1,7 +1,1530 @@
 {
+  "redirects": [
+    {
+      "source": "/10-days-of-care-giveaway",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/2025-aged-care-reforms-what-you-need-to-know",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/5-questions-to-ask-your-home-care-provider",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/5-steps-to-switch-home-care-package-provider",
+      "destination": "/ndis/getting-started",
+      "permanent": true
+    },
+    {
+      "source": "/a-guide-to-getting-help-when-you-re-the-helper",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/a-guide-to-level-1-home-care-packages",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/a-guide-to-level-2-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/a-guide-to-level-3-home-care-packages",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/a-guide-to-level-4-home-care-packages",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/act-now-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/aged-care-volunteers-what-is-the-acvvs-volunteer-scheme",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/ageing-well-the-power-of-exercise-for-seniors",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/allan-border-announcement",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/allied-health-under-support-at-home-what-you-need-to-know",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/announcing-the-new-face-of-prtcas-paula-duncan",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/arthritis-friendly-home-modifications-for-ageing-at-home",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/assistive-technology-and-home-modifications-at-hm-scheme-explained",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/better-care-brighter-futures-2025-and-beyond",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/better-together-the-benefits-of-partnering-with-prtcas",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/breaking-20000-new-home-care-packages-now-available",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/cairns-living-well-and-staying-local-with-support-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/care-recipients-and-supports-hub",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/carer-gateway-support-for-carers",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/celebrating-ageing-wisdom-and-experience",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/celebrating-international-nurses-day-at-prtcas",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/commonwealth-home-support-programme-and-home-care-packages",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/community-champions",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/community-partners",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/compare-home-care-rates",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/compare-home-care-rates-detailed",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/creating-vibrant-communities-the-therapeutic-power-of-art-for-seniors",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/cut-fees-not-care-use-our-calculator-to-see-savings-in-seconds",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/diabetes-support-resources-for-senior-australians",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/diet-tips-for-care-recipients",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/discover-cookaborough-a-fresh-approach-to-meal-delivery",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/discover-the-benefits-of-in-home-care-its-support-worth-sharing",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/does-prtcas-support-people-living-with-parkinsons-disease",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/empowering-villages-local-champions",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/end-of-life-pathway-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/ensuring-your-invoices-and-reimbursements-are-paid-quickly",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/events-for-seniors-how-to-get-involved",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/events/care-expo-brisbane-2026",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/events/webinar",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/factors-to-consider-when-choosing-a-care-worker-or-support-service",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/fall-prevention-techniques-for-older-australians",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/falls-prevention-and-our-ongoing-wellbeing",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/family-first-care-how-prtcas-supports-families",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/federal-budget-2024-key-investments-to-improve-aged-care-quality",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/find-a-carer-a-marketplace-for-support-services",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/finding-care-workers-or-support-services",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/finding-the-right-support-workers-with-carevicinity",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/five-common-causes-of-sleep-problems-in-seniors",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/five-steps-to-accessing-home-care-package-program",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/friendship-as-a-form-of-care-celebrating-international-day-of-friendship",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/fully-coordinated",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/fully-coordinated-support-at-home-what-it-includes-and-how-it-works",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/getting-real-value-from-your-home-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/getting-started",
+      "destination": "/ndis/getting-started",
+      "permanent": true
+    },
+    {
+      "source": "/halve-your-out-of-pocket-a-step-by-step-comparison-guide",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/have-you-met-the-prtcas-clinical-team",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/have-you-seen-the-new-prtcas-website",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/health-tips-for-summer",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/help-shape-our-2026-roadshow-nominate-your-town-today",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/helpful-phone-numbers-for-aged-care-consumers",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-academy-is-live-start-learning-today",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-approvals-create-choice-not-commitment",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-package-inclusions-and-exclusions",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-package-levels-explained",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-package-provider-comparison",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-package-providers-10-key-questions-to-ask",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-package-providers-making-the-right-choice-for-you",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-package-providers-transitioning-guide",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-package-providers-why-do-i-need-one",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-package-update-thousands",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-packages-faqs",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-care-packages-how-do-you-get-one-and-what-is-the-cost",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/home-caring-why-its-vital-for-ageing-in-place",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/home-modifications",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/home-modifications-to-support-ageing",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/hourly-rates-too-high-five-ways-to-bring-them-down-fast",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/how-can-i-save-with-prtcas",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-can-older-people-improve-their-nutrition-intake",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/how-can-older-people-support-their-local-community",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-care-management-funding-works-under-support-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-do-i-apply-for-a-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-do-i-apply-for-support-at-home-funding",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-often-do-i-need-a-care-assessment",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-prtcas-information-sessions-can-help-your-community",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-prtcas-keeps-care-affordable-the-truth-about-loadings-and-hourly-rates",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-apply-for-support-at-home-funding",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-choose-a-home-care-package-provider",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-choose-an-aged-care-provider",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-compare-support-at-home-providers",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-find-your-own-home-care-workers",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-get-started-with-fully-coordinated-home-care",
+      "destination": "/ndis/getting-started",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-make-an-aged-care-complaint",
+      "destination": "/contact",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-prevent-falls-at-home-a-practical-guide-for-older-australians",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-reactivate-your-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-recognise-deterioration",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-resolve-your-prtcas-complaints",
+      "destination": "/contact",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-upgrade-your-support-at-home-funding",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-we-started",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-will-support-at-home-impact-remote-and-regional-clients",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/how-will-the-increase-in-the-aged-care-workers-award-impact-my-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/important-changes-to-the-support-at-home-program-annual-caps",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/inclusions-and-exclusions-use-of-home-care-packages-funds",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/income-tested-fees",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/international-day-of-older-persons",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/international-day-of-people-with-disabilities",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/international-mens-health-week",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/introducing-home-care-academy",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/introducing-the-prtcas-portal-an-online-service-platform-for-care-recipients",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/is-fully-coordinated-right-for-me-a-practical-guide-to-choosing-the-right-support-at-home-option",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/is-home-care-available-in-remote-locations",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/joes-reconciliation-from-hidden-roots-to-proud-ancestry",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/juleye-national-eye-health-awareness-month",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/keeping-an-active-lifestyle",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/keeping-your-support-at-home-care-consistent-schedules-changes-and-staying-on-track",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/learn-how-to-navigate-the-aged-care-system-with-prtcas",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/lessons-from-older-australians-wisdom-for-every-generation",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/lite-n-easy-exclusive-offer",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/lowest-contributions-explained-what-it-means-for-your-budget",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/mackay-community-and-choice-through-support-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/maintaining-independence-while-receiving-in-home-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/make-mum-and-dad-s-funding-go-further-with-smarter-rate-choices",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/make-the-switch-to-fully-coordinated",
+      "destination": "/ndis/getting-started",
+      "permanent": true
+    },
+    {
+      "source": "/managing-chronic-health-conditions-with-allied-health",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/medication-management",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/mens-health-week-2025-supporting-older-men-to-live-well",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/mobility",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/mollies-self-managed-journey",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/moving-from-home-care-to-support-at-home-what-a-journey-",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/moving-from-self-managed-to-fully-coordinated-what-changes-and-what-stays-the-same",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/my-aged-care-letters-what-do-they-mean",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/my-aged-care-nominating-a-representative",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/my-aged-care-who-are-they-and-what-do-they-do",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/national-diabetes-week-2023",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/national-pain-week-prtcas",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/national-womens-health-week",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/national-wound-awareness-week",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/need-ot-for-at-hm-get-the-assessment-you-need",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/nutrition-for-senior-australians",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/nutritious-and-simple-lunch-ideas-for-older-people",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/our-nurses-our-future-the-economic-power-of-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/5-sisterz",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/amia-care",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/aruga",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/aspire-grow",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/care-vicinity",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/cookaborough",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/find-a-carer",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/flourish-living",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/goal-connect",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/hireup",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/inclusive-carers",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/independent-living",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/mission-community-care",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/nexus",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/nurseu",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/tarrays",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-partners/ultimate-mobility",
+      "destination": "/our-partners",
+      "permanent": true
+    },
+    {
+      "source": "/our-story",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/pension-changes-in-september-and-what-they-mean-for-you",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/plena-healthcare-improving-allied-health-in-aged-care",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/preparing-for-when-your-home-care-package-starts",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/pricing-data-reveals-the-real-story-in-support-at-home",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/protect-yourself-from-scam-calls",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/protecting-your-privacy-in-aged-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/prtcas-about-us/our-premium-suppliers",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/prtcas-club-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/prtcas-connect-a-facebook-community-for-the-prtcas-care-circle",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/prtcas-is-leading-the-way-for-women-in-aged-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/prtcas-support-for-cancer-research",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/prtcas-supporting-independence-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/prtcas-supporting-your-community",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/real-client-stories-how-prtcas-makes-a-difference",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/redfeb-supporting-australian-heart-health",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/reflections-on-reconciliation-a-story-of-identity-and-culture",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/register-for-the-prtcas-portal",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/resilience-on-and-off-the-field-from-cricket-to-home-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/riding-the-waves-normans-story-as-a-marine-rescue-nsw-volunteer",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/roadshow",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/same-day-sign-on",
+      "destination": "/ndis/getting-started",
+      "permanent": true
+    },
+    {
+      "source": "/same-day-sign-on-approved-today-supported-tomorrow",
+      "destination": "/ndis/getting-started",
+      "permanent": true
+    },
+    {
+      "source": "/see-what-care-really-costs-before-you-commit",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/self-managed-home-care-packages-explained",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/self-management-checklist",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/self-management-the-smart-way-to-stretch-your-support-at-home-budget-further",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/self-managing-your-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/services-pricing",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/services/fully-coordinated",
+      "destination": "/ndis",
+      "permanent": true
+    },
+    {
+      "source": "/services/self-managed",
+      "destination": "/ndis",
+      "permanent": true
+    },
+    {
+      "source": "/share-the-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/share-the-care-refer-a-friend-to-prtcas",
+      "destination": "/contact",
+      "permanent": true
+    },
+    {
+      "source": "/share-the-care/terms-and-conditions",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/single-assessment-system-how-are-aged-care-assessments-changing",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/statements-explained",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/staying-strong-tips-to-cultivate-resilience",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/stress-management-for-seniors",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/struggling-to-understand-support-at-home-view-our-case-studies",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/supplier-resources",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-2026-what-s-new-at-prtcas",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-billing-changes-what-you-need-to-know",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-classifications-1-8-funding-amounts-and-services-explained",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-costs-and-contributions-what-will-you-pay-",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-delay-explained-what-the-november-update-means-for-you",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-explained-common-questions",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-how-will-it-change-aged-care-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-how-will-it-impact-your-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-is-here-time-to-sign-up-for-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-is-pressuring-small-providers",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-key-information-for-care-recipients",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-program-complete-2026-guide",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-quarterly-calculator-check-your-funding-and-contributions",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-service-list-and-support-plan",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-services-what-is-available",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-terms-you-need-to-know",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-the-facts",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-vs-home-care-packages",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-at-home-what-does-it-mean-for-aged-care-recipients",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/support-to-live-well-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/swift-switch",
+      "destination": "/ndis/getting-started",
+      "permanent": true
+    },
+    {
+      "source": "/switching-support-at-home-providers-your-guide-to-moving-to-fully-coordinated",
+      "destination": "/ndis/getting-started",
+      "permanent": true
+    },
+    {
+      "source": "/take-prtcas-of-yourself",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/terms-and-conditions/community-champions",
+      "destination": "/terms-and-conditions",
+      "permanent": true
+    },
+    {
+      "source": "/terms-and-conditions/seniors-card-offer",
+      "destination": "/terms-and-conditions",
+      "permanent": true
+    },
+    {
+      "source": "/terms-and-conditions/terms-of-use",
+      "destination": "/terms-and-conditions",
+      "permanent": true
+    },
+    {
+      "source": "/testimonials",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-aged-care-volunteer-visitors-scheme-acvvs",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-difference-between-a-geriatrician-and-a-gp",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-difference-between-a-home-care-package-retirement-home-and-nursing-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-difference-between-home-care-packages-hcp-and-the-commonwealth-home-support-programme-chsp",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-difference-between-self-managed-and-fully-managed-home-care-packages",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-importance-of-ageing-in-place",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-importance-of-an-advance-health-directive",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-importance-of-oral-health-in-older-australians",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-importance-of-personalised-care-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-importance-of-stroke-awareness",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-restorative-care-pathway-is-it-just-for-falls",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/the-role-of-home-care-in-supporting-mental-health-and-ageing",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/the-role-of-neighbours-in-senior-support",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-top-five-biggest-aged-care-myths-revealed",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-top-six-benefits-of-sleep-for-older-australians",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/the-truth-about-support-at-home-prices-and-fees",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/tips-to-improve-sleep-habits-as-you-age",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/top-five-mistakes-to-avoid-when-transitioning-to-support-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/understanding-fees-under-support-at-home",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/understanding-support-at-home-eligibility-with-prtcas",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/understanding-support-at-home-quarterly-budgets",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/understanding-the-2024-home-care-package-funding-increase",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/unspent-support-at-home-funds-before-30-june",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/using-assistive-technology-for-carer-support",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/using-modern-technology-in-home-care",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/validated-assessment-tools",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/welcome-to-support-at-home-with-prtcas",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-are-care-providers",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-are-home-care-package-unspent-funds",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-are-my-aged-care-options-in-australia",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-are-the-aged-care-quality-standards",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-are-the-five-main-advantages-of-self-management",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-are-the-new-service-categories-under-support-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-are-the-strengthened-quality-standards-in-aged-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-can-home-care-package-funds-be-used-for",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-can-i-learn-at-a-prtcas-information-session-",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-community-services-are-available-to-older-australians",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-does-a-care-partner-actually-do-under-support-at-home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-does-grandfathered-client-mean",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-does-hybrid-client-mean",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-happens-during-an-aged-care-assessment-for-support-at-home-",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-impacts-the-cost-of-home-care",
+      "destination": "/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-a-care-plan",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-a-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-a-home-care-package-acat-assessment",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-a-home-care-package-prtcas-explains",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-careseekers",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-opan-and-aged-care-advocacy",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-respite-care-short-term-support-in-aged-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-the-at-hm-scheme-for-care-recipients",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-the-restorative-care-pathway-under-support-at-home-",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-the-role-of-the-care-team-in-your-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-the-seniors-connected-program",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-the-transition-care-program",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-your-home-care-package-budget",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-is-your-right-to-dignity-of-risk",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-isn-t-funded-under-support-at-home-",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-qualifications-do-my-carers-need",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/what-to-do-while-waiting-for-your-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/what-type-of-self-management-is-best-for-me",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/when-i-needed-help-fast-prtcas-acted-fast",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/when-will-i-get-my-home-care-package-the-national-priority-system",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/who-is-eligible-for-a-home-care-package",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/who-is-fully-coordinated-care-best-for-",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/why-acting-quickly-on-the-new-home-care-packages-is-crucial",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/why-having-a-guide-through-aged-care-changes-everything",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/why-more-australians-are-choosing-in-home-care-over-residential-aged-care",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/why-physiotherapy-is-so-important-for-older-australians",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/workers-compensation-cover",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/world-alzheimers-day",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/world-diabetes-day",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/world-elder-abuse-awareness-day",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/world-hearing-day-2024",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/world-patient-safety-day",
+      "destination": "/",
+      "permanent": true
+    }
+  ],
   "rewrites": [
-    { "source": "/sitemap.xml", "destination": "https://vdvjthiuabourrnhmgjr.supabase.co/functions/v1/sitemap-xml" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/sitemap.xml",
+      "destination": "https://vdvjthiuabourrnhmgjr.supabase.co/functions/v1/sitemap-xml"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
     {
@@ -15,9 +1538,18 @@
           "key": "Content-Security-Policy",
           "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.sentry.io https://*.ingest.sentry.io https://api.stripe.com; frame-src 'self' https://js.stripe.com https://hooks.stripe.com; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         },
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
         {
           "key": "Permissions-Policy",
           "value": "geolocation=(self), microphone=(), camera=(self), payment=(self)"
@@ -27,7 +1559,10 @@
     {
       "source": "/assets/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     }
   ]
