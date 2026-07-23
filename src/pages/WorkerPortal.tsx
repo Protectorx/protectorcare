@@ -28,6 +28,7 @@ import WorkerUnavailabilityTab from "@/components/worker/WorkerUnavailabilityTab
 import WorkerLeaveTab from "@/components/worker/WorkerLeaveTab";
 import WorkerPayslipsTab from "@/components/worker/WorkerPayslipsTab";
 import WorkerExpensesTab from "@/components/worker/WorkerExpensesTab";
+import WorkerDocumentsTab from "@/components/worker/WorkerDocumentsTab";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
 import MessagingCenter from "@/components/MessagingCenter";
@@ -1067,6 +1068,9 @@ export default function WorkerPortal() {
           <TabsTrigger value="payslips" className="gap-1.5 text-xs">
             <Wallet className="h-3.5 w-3.5" /> Payslips
           </TabsTrigger>
+          <TabsTrigger value="documents" className="gap-1.5 text-xs">
+            <FileText className="h-3.5 w-3.5" /> Documents
+          </TabsTrigger>
           <TabsTrigger value="skills" className="gap-1.5 text-xs">
             <Award className="h-3.5 w-3.5" /> My Skills
           </TabsTrigger>
@@ -1304,6 +1308,10 @@ export default function WorkerPortal() {
 
         <TabsContent value="payslips">
           <WorkerPayslipsTab employeeId={currentEmployee?.id} tenantId={tenantId} />
+        </TabsContent>
+
+        <TabsContent value="documents">
+          <WorkerDocumentsTab employeeId={currentEmployee?.id} tenantId={tenantId} />
         </TabsContent>
 
         {/* Referrals Tab */}
