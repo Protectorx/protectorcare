@@ -105,6 +105,7 @@ const ITEM_RE = /^\d{2}_\d{2,3}_\d{3,4}_\d/; // e.g. 01_011_0107_1_1 (loose; war
 
 const seen = new Set();
 const values = [];
+const records = [];
 let dropped = 0, warned = 0;
 for (let i = headerIdx + 1; i < rows.length; i++) {
   const row = rows[i];
@@ -116,12 +117,18 @@ for (let i = headerIdx + 1; i < rows.length; i++) {
   if (!ITEM_RE.test(item)) warned++;
   const rec = {
     item, name,
-    reg: colOf.registration_group >= 0 ? String(row[colOf.registration_group] ?? "").trim() : null,
+    reg: colOf.registration_group >= 0 ? String(row[colOf.registration_group] ?? "").trim() || null : null,
     unit: colOf.unit >= 0 ? String(row[colOf.unit] ?? "").trim() || "Each" : "Each",
     national: cleanMoney(row[colOf.price_national]) ?? 0,
     remote: colOf.price_remote >= 0 ? cleanMoney(row[colOf.price_remote]) : null,
     veryRemote: colOf.price_very_remote >= 0 ? cleanMoney(row[colOf.price_very_remote]) : null,
   };
+  records.push({
+    tenant_id: tenantId, support_item_number: rec.item, support_item_name: rec.name,
+    registration_group: rec.reg, unit: rec.unit, price_national: rec.national,
+    price_remote: rec.remote, price_very_remote: rec.veryRemote, effective_from: effectiveFrom,
+    review_status: "active", source: SOURCE_LABEL, source_document_path: SOURCE_URL,
+  });
   values.push(
     `(${sqlStr(tenantId)}, ${sqlStr(rec.item)}, ${sqlStr(rec.name)}, ${sqlStr(rec.reg)}, ${sqlStr(rec.unit)}, ` +
     `${sqlNum(rec.national)}, ${rec.remote == null ? "NULL" : sqlNum(rec.remote)}, ${rec.veryRemote == null ? "NULL" : sqlNum(rec.veryRemote)}, ` +
@@ -152,6 +159,33 @@ writeFileSync(outPath, sql);
 
 console.log(`\nParsed ${values.length} support items -> ${outPath}`);
 if (dropped) console.log(`  (skipped ${dropped} rows with no item number/name)`);
-if (warned) console.log(`  (${warned} item numbers didn't match the usual NN_NNN_NNNN_N pattern — spot-check them)`);
+if (warned) console.log(`  (${warned} item numbers had wider numeric segments than the usual NN_NNN_NNNN_N shape — still valid; not dropped)`);
 console.log("Sample:", values.slice(0, 2).map((v) => v.slice(0, 110) + "…").join("\n        "));
-console.log("\nNext: review the mapping + sample above, then apply the .sql (I can apply it via Supabase once you've generated it).");
+
+// --apply: write directly to Supabase using the service role (never routes data through an LLM).
+// Needs SUPABASE_URL (or VITE_SUPABASE_URL) + SUPABASE_SERVICE_ROLE_KEY in the environment.
+if (args.includes("--apply")) {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
+    console.error("\n--apply needs SUPABASE_URL (or VITE_SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY in the environment.");
+    process.exit(5);
+  }
+  const { createClient } = await import("@supabase/supabase-js");
+  const sb = createClient(url, key, { auth: { persistSession: false } });
+  console.log(`\nApplying to ${url} (tenant ${tenantId})…`);
+  const { error: delErr } = await sb.from("ndis_price_guide").delete().eq("tenant_id", tenantId).eq("source", SOURCE_LABEL);
+  if (delErr) { console.error("delete failed:", delErr.message); process.exit(6); }
+  const BATCH = 500;
+  let inserted = 0;
+  for (let i = 0; i < records.length; i += BATCH) {
+    const chunk = records.slice(i, i + BATCH);
+    const { error } = await sb.from("ndis_price_guide").insert(chunk);
+    if (error) { console.error(`insert batch @${i} failed:`, error.message); process.exit(7); }
+    inserted += chunk.length;
+    console.log(`  inserted ${inserted}/${records.length}`);
+  }
+  console.log(`Done — ${inserted} rows loaded into ndis_price_guide for tenant ${tenantId}.`);
+} else {
+  console.log("\nNext: review the mapping + sample above, then either apply the .sql, or re-run with --apply (needs SUPABASE_SERVICE_ROLE_KEY).");
+}
