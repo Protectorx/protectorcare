@@ -63,73 +63,37 @@ Deno.serve(async (req) => {
     }
     if (!uid) return json(400, { error: "Could not invite or locate an account for this email" });
 
-    // F1 (Care Sentinel 2026-07-23): an existing account may only be auto-attached if it is genuinely
-    // unclaimed. Never graft a participant/family-portal account, or a user who already holds a role or
-    // another entity's membership, onto this business — that needs the person's own consent, not a
-    // unilateral owner invite. Fresh invites (invited=true) are new accounts and always safe.
-    if (!invited) {
-      const [{ data: roleRows }, { data: fpu }, { data: otherMem }] = await Promise.all([
-        admin.from("user_roles").select("role").eq("user_id", uid),
-        admin.from("family_portal_users").select("id").eq("user_id", uid).limit(1),
-        admin.from("business_entity_members").select("entity_id").eq("user_id", uid).neq("entity_id", entityId).limit(1),
-      ]);
-      if ((roleRows?.length ?? 0) > 0 || (fpu?.length ?? 0) > 0 || (otherMem?.length ?? 0) > 0) {
-        return json(409, { error: "This email is already registered to another account and can't be added automatically. Contact ProtectorCare to link an existing worker." });
+    // F1 (Care Sentinel 2026-07-23) — consent handshake. A brand-new account (invited=true) was created
+    // BY this invite, so account creation is the consent → provision immediately. An EXISTING account is
+    // never grafted: it gets a pending invitation and must accept before any role/membership/tenant change.
+    if (invited) {
+      const { data: kind, error: provErr } = await admin.rpc("_provision_entity_worker", {
+        _entity_id: entityId, _user_id: uid, _full_name: fullName, _email: email, _worker_role: workerRole,
+      });
+      if (provErr) {
+        const m = provErr.message || "";
+        const msg = m.includes("provider_not_linked") ? "Provider record not linked yet — contact ProtectorCare"
+          : m.includes("workspace_not_ready") ? "Your workspace isn't ready yet — contact ProtectorCare"
+          : "Could not add worker";
+        return json(400, { error: msg });
       }
+      return json(200, { ok: true, worker_kind: kind, email, pending: false });
     }
 
-    let workerKind: "employee" | "member";
-    if (entity.entity_type === "provider") {
-      if (!entity.provider_id) return json(400, { error: "Provider record not linked yet — contact ProtectorCare" });
-      if (!workspaceTenant) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
-      workerKind = "employee";
-      const { data: existingEmp } = await admin.from("employees").select("id")
-        .eq("tenant_id", workspaceTenant).eq("email", email).is("deleted_at", null).maybeSingle();
-      if (existingEmp) {
-        await admin.from("employees").update({ provider_id: entity.provider_id, user_id: uid, is_active: true }).eq("id", existingEmp.id);
-      } else {
-        const { error: empErr } = await admin.from("employees").insert({
-          tenant_id: workspaceTenant, provider_id: entity.provider_id, user_id: uid,
-          full_name: fullName || email, email, department: "Support worker", is_active: true, // onboarding_status defaults to 'not_started'
-        });
-        if (empErr) return json(500, { error: "Could not add worker", detail: empErr.message });
-      }
-      await admin.from("user_roles").upsert({ user_id: uid, role: "employee" }, { onConflict: "user_id,role", ignoreDuplicates: true });
-      // Place the worker in the subcontractor's workspace so their worker portal resolves there.
-      await admin.from("profiles").update({ tenant_id: workspaceTenant }).eq("id", uid).is("tenant_id", null);
-      // First-class business_entity member (role provider_worker) — participant visibility + care
-      // delivery via the entity RPCs, unified with PM/SC workers. Sensitive authorities (family
-      // approval, PM invoice decisions) are owner/admin-only, so this grants no business decisions.
-      await admin.from("business_entity_members").upsert({ entity_id: entityId, user_id: uid, role: "provider_worker", active: true }, { onConflict: "entity_id,user_id" });
-    } else {
-      workerKind = "member";
-      if (!workspaceTenant) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
-      const role = workerRole || (entity.entity_type === "plan_management" ? "pm_worker" : "sc_worker");
-      // 1. Business-entity member — scoped access to the engaged participants via the entity RPCs.
-      const { error: memErr } = await admin.from("business_entity_members")
-        .upsert({ entity_id: entityId, user_id: uid, role, active: true }, { onConflict: "entity_id,user_id" });
-      if (memErr) return json(500, { error: "Could not add worker", detail: memErr.message });
-      await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
-      // 2. Staff of the subcontractor's OWN workspace tenant — mirrors provider workers, so PM/SC teams
-      //    live inside the business (HR, worker portal, own-tenant app access), not as tenant-less members.
-      const { data: existingEmp } = await admin.from("employees").select("id")
-        .eq("tenant_id", workspaceTenant).eq("email", email).is("deleted_at", null).maybeSingle();
-      if (existingEmp) {
-        await admin.from("employees").update({ user_id: uid, is_active: true }).eq("id", existingEmp.id);
-      } else {
-        const { error: empErr } = await admin.from("employees").insert({
-          tenant_id: workspaceTenant, user_id: uid, full_name: fullName || email, email,
-          department: entity.entity_type === "plan_management" ? "Plan management" : "Support coordination", is_active: true,
-        });
-        if (empErr) return json(500, { error: "Could not add worker", detail: empErr.message });
-      }
-      await admin.from("user_roles").upsert({ user_id: uid, role: "employee" }, { onConflict: "user_id,role", ignoreDuplicates: true });
-      await admin.from("profiles").update({ tenant_id: workspaceTenant }).eq("id", uid).is("tenant_id", null);
+    // Existing account → pending invitation (one live invite per entity+email). No roles/membership/
+    // tenant change happens until the invitee accepts via accept_entity_worker_invitation.
+    if (!workspaceTenant) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
+    const { data: existingInv } = await admin.from("entity_worker_invitations").select("id")
+      .eq("entity_id", entityId).eq("email", email).eq("status", "pending").maybeSingle();
+    if (!existingInv) {
+      const { error: invErr } = await admin.from("entity_worker_invitations").insert({
+        entity_id: entityId, workspace_tenant_id: workspaceTenant, email, full_name: fullName,
+        worker_role: workerRole, invitee_user_id: uid, invited_by: callerId,
+      });
+      if (invErr) return json(500, { error: "Could not send invitation", detail: invErr.message });
     }
-    if (fullName) await admin.from("profiles").update({ full_name: fullName, updated_at: new Date().toISOString() }).eq("id", uid);
-
-    // Generic response — never leak whether the email already had an account (enumeration oracle).
-    return json(200, { ok: true, worker_kind: workerKind, email });
+    // Generic response either way — never leak whether the email already had an account (enumeration oracle).
+    return json(200, { ok: true, email, pending: true });
   } catch (err) {
     console.error("[invite-entity-worker] fatal", (err as Error).message);
     return json(500, { error: "Internal server error" });

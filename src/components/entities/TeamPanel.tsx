@@ -36,8 +36,28 @@ export default function TeamPanel({ entityId, entityType }: { entityId: string; 
     mutationFn: async () => {
       const { data, error } = await supabase.functions.invoke("invite-entity-worker", { body: { entity_id: entityId, email: form.email.trim(), full_name: form.full_name.trim() || undefined } });
       if (error || (data as { error?: string })?.error) throw new Error((data as { error?: string })?.error || error?.message || "Invite failed");
+      return data as { pending?: boolean };
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["my_team", entityId] }); setOpen(false); setForm({ email: "", full_name: "" }); toast.success("Worker invited — they'll get a set-password email."); },
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: ["my_team", entityId] });
+      qc.invalidateQueries({ queryKey: ["entity_invitations", entityId] });
+      setOpen(false); setForm({ email: "", full_name: "" });
+      toast.success(data?.pending
+        ? "Invitation sent — they'll accept it from their own account before joining."
+        : "Worker added — they'll get a set-password email.");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  type Inv = { id: string; email: string; full_name: string | null; worker_role: string | null; status: string; invited_at: string; expires_at: string };
+  const { data: invites = [] } = useQuery({
+    queryKey: ["entity_invitations", entityId],
+    queryFn: async () => { const { data, error } = await dbRpc<Inv[]>("get_entity_worker_invitations", { _entity_id: entityId }); if (error) throw new Error(error.message); return data ?? []; },
+  });
+  const pending = invites.filter((i) => i.status === "pending");
+  const revoke = useMutation({
+    mutationFn: async (id: string) => { const { error } = await dbRpc("revoke_entity_worker_invitation", { _invitation_id: id }); if (error) throw new Error(error.message); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["entity_invitations", entityId] }); toast.success("Invitation revoked"); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -81,6 +101,17 @@ export default function TeamPanel({ entityId, entityType }: { entityId: string; 
             )}
           </div>
         ))}
+        {pending.length > 0 && (
+          <div className="px-4 py-2.5 bg-muted/30">
+            <p className="text-[11px] font-medium text-muted-foreground mb-1.5">Awaiting acceptance ({pending.length})</p>
+            {pending.map((i) => (
+              <div key={i.id} className="flex items-center justify-between gap-2 py-1">
+                <span className="text-xs truncate text-muted-foreground">{i.email}{i.full_name ? ` · ${i.full_name}` : ""}</span>
+                <Button size="sm" variant="ghost" className="h-6 text-[11px] shrink-0" disabled={revoke.isPending} onClick={() => revoke.mutate(i.id)}>Revoke</Button>
+              </div>
+            ))}
+          </div>
+        )}
       </CardContent>
     </Card>
   );

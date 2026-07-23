@@ -11,6 +11,7 @@ import { GlobalControlWizard } from "@/components/admin/GlobalControlWizard";
 import { DeletionRecoveryBanner } from "@/components/admin/DeletionRecoveryBanner";
 import { DemoModeBanner } from "@/components/DemoModeBanner";
 import { BetaIntegrationsBanner } from "@/components/BetaIntegrationsBanner";
+import { WorkerInvitationsBanner } from "@/components/entities/WorkerInvitationsBanner";
 import { usePresence } from "@/hooks/use-presence";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNetworkStatus } from "@/hooks/use-network-status";
@@ -65,6 +66,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             <DeletionRecoveryBanner />
             <DemoModeBanner />
             <BetaIntegrationsBanner />
+            <WorkerInvitationsBanner />
             {staleCacheWarning && !isOnline && (
               <div className="flex items-center gap-2 px-4 py-2 bg-amber-500/10 border-b border-amber-500/20 text-xs text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="h-3.5 w-3.5" />
