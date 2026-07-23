@@ -89,6 +89,8 @@ const PublicKnowledgeHub = lazy(() => import("./pages/public/KnowledgeHub"));
 const PublicKnowledgeHubArticle = lazy(() => import("./pages/public/KnowledgeHubArticle"));
 const KnowledgeIndex = lazy(() => import("./pages/public/KnowledgeIndex"));
 const KnowledgeArticle = lazy(() => import("./pages/public/KnowledgeArticle"));
+const JobListings = lazy(() => import("./pages/public/JobListings"));
+const JobDetail = lazy(() => import("./pages/public/JobDetail"));
 const Planning = lazy(() => import("./pages/Planning"));
 const FieldService = lazy(() => import("./pages/FieldService"));
 const OnboardingApprovals = lazy(() => import("./pages/OnboardingApprovals"));
@@ -230,7 +232,7 @@ function MobileRedirector() {
     if (path.startsWith("/accept-invite")) return;
     if (["/family", "/client", "/entity", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
-    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p))) return;
+    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs/","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p))) return;
     if (forceDesktop) return;
     if (!isMobileDevice()) return;
 
@@ -299,6 +301,8 @@ const App = () => (
                   <Route path="/provider-invoice" element={<LP><PublicContentPage slug="provider-invoice" /></LP>} />
                   <Route path="/participants-hub" element={<LP><PublicContentPage slug="participants-hub" /></LP>} />
                   <Route path="/careers" element={<LP><PublicContentPage slug="careers" /></LP>} />
+                  <Route path="/jobs/listings" element={<LP><JobListings /></LP>} />
+                  <Route path="/jobs/listings/:slug" element={<LP><JobDetail /></LP>} />
                   <Route path="/refer" element={<LP><PublicContentPage slug="refer" /></LP>} />
                   {/* Participant + provider intake / action pages */}
                   <Route path="/reimbursement" element={<LP><PublicContentPage slug="reimbursement" /></LP>} />

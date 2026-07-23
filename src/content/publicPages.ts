@@ -207,9 +207,18 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     title: "Careers",
     description: "Join a team that puts participants first.",
     eyebrow: "Company",
-    intro: "We're building a fairer way to deliver NDIS supports. If that sounds like you, we'd love to hear from you.",
-    sections: [{ heading: "Get in touch", body: ["We're always interested in qualified plan managers and support coordinators. Send us your details via our contact page."] }],
-    cta: { label: "Contact us", to: "/contact" },
+    intro: "We're building a fairer way to deliver NDIS and aged care supports. Explore our current openings or get in touch if you don't see the right role yet.",
+    sections: [
+      {
+        heading: "Open roles",
+        body: ["Browse our current job listings across care coordination, clinical, finance, digital and operations teams."],
+      },
+      {
+        heading: "Don't see a fit?",
+        body: ["We're always interested in qualified plan managers, support coordinators and care professionals. Send us your details via our contact page."],
+      },
+    ],
+    cta: { label: "View open roles", to: "/jobs/listings" },
   },
   refer: {
     title: "Refer a participant",
