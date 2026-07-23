@@ -26,6 +26,7 @@ import { processSyncQueue } from "@/lib/offline/sync-engine";
 import WorkerTimesheetsTab from "@/components/worker/WorkerTimesheetsTab";
 import WorkerUnavailabilityTab from "@/components/worker/WorkerUnavailabilityTab";
 import WorkerLeaveTab from "@/components/worker/WorkerLeaveTab";
+import WorkerPayslipsTab from "@/components/worker/WorkerPayslipsTab";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
 import MessagingCenter from "@/components/MessagingCenter";
@@ -499,106 +500,8 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
   );
 }
 
-/* ─── Worker Payslips Sub-Tab ─── */
-function WorkerPayslipsTab({ employeeId, tenantId }: { employeeId?: string; tenantId?: string | null }) {
-  const { data: payslips = [], isLoading } = useQuery({
-    queryKey: ["worker_payslips", employeeId],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("payslips")
-        .select("*")
-        .eq("employee_id", employeeId!)
-        .order("period_end", { ascending: false })
-        .limit(20);
-      return data;
-    },
-    enabled: !!employeeId,
-  });
-
-  const { data: shiftPayRecords = [] } = useQuery({
-    queryKey: ["worker_shift_pay", employeeId],
-    queryFn: async () => {
-      const { data, error } = await dbUntyped.from("shift_pay")
-        .select("*, client_shifts(shift_date, clients(name))")
-        .eq("employee_id", employeeId!)
-        .order("created_at", { ascending: false })
-        .limit(20);
-      return data || [];
-    },
-    enabled: !!employeeId,
-  });
-
-  return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center gap-2"><Wallet className="h-4 w-4" /> Shift Pay Records</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Date</TableHead>
-                <TableHead>Client</TableHead>
-                <TableHead>Hours</TableHead>
-                <TableHead>Rate</TableHead>
-                <TableHead>Pay</TableHead>
-                <TableHead>Type</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shiftPayRecords.length === 0 ? (
-                <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">No shift pay records</TableCell></TableRow>
-              ) : shiftPayRecords.map((sp: any) => (
-                <TableRow key={sp.id}>
-                  <TableCell className="text-sm">{sp.client_shifts?.shift_date || "—"}</TableCell>
-                  <TableCell className="text-sm">{sp.client_shifts?.clients?.name || "—"}</TableCell>
-                  <TableCell>{sp.hours_worked}h</TableCell>
-                  <TableCell>${Number(sp.hourly_rate).toFixed(2)}</TableCell>
-                  <TableCell className="font-medium">${Number(sp.pay_amount).toFixed(2)}</TableCell>
-                  <TableCell><Badge variant="secondary" className="text-[10px]">{sp.pay_type}</Badge></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center gap-2"><FileText className="h-4 w-4" /> Payslips</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Period</TableHead>
-                <TableHead>Gross</TableHead>
-                <TableHead>Deductions</TableHead>
-                <TableHead>Net</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading ? (
-                <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
-              ) : payslips.length === 0 ? (
-                <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">No payslips yet</TableCell></TableRow>
-              ) : payslips.map((ps: any) => (
-                <TableRow key={ps.id}>
-                  <TableCell className="text-sm">{ps.period_start} → {ps.period_end}</TableCell>
-                  <TableCell>${Number(ps.gross_salary).toFixed(2)}</TableCell>
-                  <TableCell>${Number(ps.deductions).toFixed(2)}</TableCell>
-                  <TableCell className="font-medium">${Number(ps.net_salary).toFixed(2)}</TableCell>
-                  <TableCell><Badge variant={ps.status === "paid" ? "default" : "secondary"}>{ps.status}</Badge></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
+/* WorkerPayslipsTab extracted to @/components/worker/WorkerPayslipsTab.tsx (real payslips from
+   payroll_entries + generate-payslip PDF + FY income statement). */
 
 /* ─── Referrals Tab ─── */
 function WorkerReferralsTab({ tenantId, userId }: { tenantId?: string | null; userId?: string }) {
