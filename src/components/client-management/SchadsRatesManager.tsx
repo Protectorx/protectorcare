@@ -38,6 +38,10 @@ export default function SchadsRatesManager() {
     mutationFn: async () => {
       const rows = DEFAULT_SCHADS_RATES.map(r => ({
         tenant_id: tenantId!,
+        // Legacy placeholder scale — the real award set is loaded separately and managed via Award Cutover.
+        stream: "legacy_placeholder",
+        employment_type: "full_time_part_time",
+        source: "legacy",
         classification_level: r.level,
         pay_point: r.point,
         description: r.desc,
@@ -63,6 +67,12 @@ export default function SchadsRatesManager() {
     mutationFn: async () => {
       await insertMutation("schads_pay_rates", {
         tenant_id: tenantId!,
+        // A manually-added rate is a tenant override on the legacy scale (the annual award-refresh job
+        // leaves source='tenant_override' rows untouched). Full stream/employment_type awareness here
+        // is tracked as SCHADS backlog.
+        stream: "legacy_placeholder",
+        employment_type: "full_time_part_time",
+        source: "tenant_override",
         ...form,
       });
     },
