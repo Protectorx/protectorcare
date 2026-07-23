@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import {
   CalendarDays, Clock, MapPin, LogIn, LogOut, Shield, CheckCircle2,
   User, AlertTriangle, FileText, Heart, Award, ChevronRight, Wallet, Download,
-  Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff, Plane, Receipt,
+  Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff, Plane, Receipt, Megaphone,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite } from "@/lib/offline/sync-queue";
@@ -29,6 +29,7 @@ import WorkerLeaveTab from "@/components/worker/WorkerLeaveTab";
 import WorkerPayslipsTab from "@/components/worker/WorkerPayslipsTab";
 import WorkerExpensesTab from "@/components/worker/WorkerExpensesTab";
 import WorkerDocumentsTab from "@/components/worker/WorkerDocumentsTab";
+import WorkerShiftOffersTab from "@/components/worker/WorkerShiftOffersTab";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import PreShiftComplianceDialog from "@/components/compliance/PreShiftComplianceDialog";
 import MessagingCenter from "@/components/MessagingCenter";
@@ -1044,6 +1045,9 @@ export default function WorkerPortal() {
           <TabsTrigger value="upcoming" className="gap-1.5 text-xs">
             <ChevronRight className="h-3.5 w-3.5" /> Upcoming
           </TabsTrigger>
+          <TabsTrigger value="offers" className="gap-1.5 text-xs">
+            <Megaphone className="h-3.5 w-3.5" /> Offers
+          </TabsTrigger>
           <TabsTrigger value="compliance" className="gap-1.5 text-xs">
             <Shield className="h-3.5 w-3.5" /> Compliance
           </TabsTrigger>
@@ -1312,6 +1316,10 @@ export default function WorkerPortal() {
 
         <TabsContent value="documents">
           <WorkerDocumentsTab employeeId={currentEmployee?.id} tenantId={tenantId} />
+        </TabsContent>
+
+        <TabsContent value="offers">
+          <WorkerShiftOffersTab employeeId={currentEmployee?.id} />
         </TabsContent>
 
         {/* Referrals Tab */}
