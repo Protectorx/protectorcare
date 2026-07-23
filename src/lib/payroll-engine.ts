@@ -1,7 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
-import { getSchadsRate, getDayType, calculateSchadsPay, type SchadsPayResult } from "@/lib/schads-engine";
+import { getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness, type SchadsPayResult } from "@/lib/schads-engine";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { calculatePAYGTax } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -18,6 +18,9 @@ interface PayrollConfig {
   periodsPerYear?: number; // 26 fortnightly, 52 weekly, 12 monthly
   superRate?: number;
   defaultHourlyRate?: number;
+  // Escape hatch: allow a pay run while the tenant is still on provisional (legacy/invented) SCHADS
+  // rates. Off by default — the guard blocks these runs so real pay is never priced on invented rates.
+  allowLegacyRates?: boolean;
 }
 
 interface EmployeePayBreakdown {
@@ -48,6 +51,21 @@ export async function generateSchadsPayrollRun(
   const periodsPerYear = config.periodsPerYear ?? 26; // fortnightly default
   const superRate = config.superRate ?? DEFAULT_SUPER_RATE;
   const defaultRate = config.defaultHourlyRate ?? 30;
+
+  // GUARD: never price a real pay run on the provisional (invented) legacy rates. A tenant must be
+  // cut over to the real SCHADS award set (its legacy rows retired, award rows active) before payroll
+  // runs. Explicit override via config.allowLegacyRates for exceptional cases.
+  if (!config.allowLegacyRates) {
+    const readiness = await getTenantRateReadiness(tenantId);
+    if (!readiness.cutOver) {
+      throw new Error(
+        `Payroll blocked — ${readiness.reason}. ` +
+        `Complete the SCHADS award cutover for this organisation before running pay ` +
+        `(${readiness.legacyActive} legacy rate rows still active). ` +
+        `To proceed anyway, re-run with allowLegacyRates.`
+      );
+    }
+  }
 
   // 1. Fetch attendance records. Care work (NDIS + aged care) records worked
   //    hours in `client_attendance` (geofenced shift check-in/out), while the

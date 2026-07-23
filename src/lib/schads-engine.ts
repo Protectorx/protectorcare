@@ -185,6 +185,38 @@ export async function getSchadsRate(
   return data;
 }
 
+// ─── Award cutover readiness (payroll guard) ──────────────────────────────────
+// A tenant is "cut over" only when its *active* SCHADS rates are the real award set. Until then it is
+// still resolving the invented `legacy_placeholder` rows and must NOT run real payroll.
+export interface RateReadiness {
+  cutOver: boolean;              // safe to run award-priced payroll
+  awardActive: number;          // active source='award_default' rows
+  legacyActive: number;         // active source='legacy' rows (invented placeholder)
+  reason: string;
+}
+
+/** Pure classifier — decide cutover state from the tenant's active-rate source counts. */
+export function computeRateReadiness(rows: { source: string | null; is_active: boolean }[]): RateReadiness {
+  const active = rows.filter((r) => r.is_active);
+  const awardActive = active.filter((r) => r.source === "award_default").length;
+  const legacyActive = active.filter((r) => r.source === "legacy").length;
+  if (legacyActive > 0) {
+    return { cutOver: false, awardActive, legacyActive,
+      reason: "still resolving provisional (non-award) legacy rates — complete the award cutover before running pay" };
+  }
+  if (awardActive === 0) {
+    return { cutOver: false, awardActive, legacyActive, reason: "no active SCHADS award rates configured for this tenant" };
+  }
+  return { cutOver: true, awardActive, legacyActive, reason: "on award rates" };
+}
+
+/** Fetch + classify a tenant's SCHADS rate cutover readiness. */
+export async function getTenantRateReadiness(tenantId: string): Promise<RateReadiness> {
+  const { data } = await dbUntyped.from("schads_pay_rates")
+    .select("source, is_active").eq("tenant_id", tenantId);
+  return computeRateReadiness((data ?? []) as { source: string | null; is_active: boolean }[]);
+}
+
 /**
  * Calculate SCHADS pay for a shift
  */

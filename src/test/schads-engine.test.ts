@@ -10,6 +10,7 @@ import {
   getDayType,
   getTimeband,
   calculateSchadsPay,
+  computeRateReadiness,
   type SchadsRate,
 } from "@/lib/schads-engine";
 
@@ -241,5 +242,32 @@ describe("calculateSchadsPay — casual loading not double-counted", () => {
     const r = calculateSchadsPay(SACS_L1_CASUAL, 4, "saturday", "09:00", "13:00", 7.6, false, false, true, 0.25);
     // 34.44 × 1.40 = 48.216 ≈ the guide's casual Saturday cell 48.21 (= 27.55 FT × 1.75)
     expect(r!.effectiveRate).toBeCloseTo(48.22, 1);
+  });
+});
+
+// ─── payroll guard: never run pay on provisional (invented) legacy rates ───────
+describe("computeRateReadiness — payroll cutover guard", () => {
+  it("blocks while any legacy rate is still active", () => {
+    const r = computeRateReadiness([
+      { source: "legacy", is_active: true },
+      { source: "award_default", is_active: false },
+    ]);
+    expect(r.cutOver).toBe(false);
+    expect(r.legacyActive).toBe(1);
+  });
+
+  it("is ready once award rows are active and no legacy remain", () => {
+    const r = computeRateReadiness([
+      { source: "legacy", is_active: false },
+      { source: "award_default", is_active: true },
+      { source: "award_default", is_active: true },
+    ]);
+    expect(r.cutOver).toBe(true);
+    expect(r.awardActive).toBe(2);
+  });
+
+  it("blocks when there are no active award rates at all", () => {
+    const r = computeRateReadiness([{ source: "award_default", is_active: false }]);
+    expect(r.cutOver).toBe(false);
   });
 });
