@@ -210,3 +210,36 @@ describe("calculateSchadsPay — breakdown string", () => {
     expect(result!.breakdown).toContain("OT");
   });
 });
+
+// ─── casual-stream award rates: 25% is embedded, must NOT be re-applied ────────
+describe("calculateSchadsPay — casual loading not double-counted", () => {
+  // A real casual-stream award row: base already = FT × 1.25, multipliers de-rated.
+  const SACS_L1_CASUAL: SchadsRate = {
+    id: "test-sacs-l1-casual",
+    classification_level: 1,
+    pay_point: 1,
+    description: "Level 1 - pay point 1",
+    stream: "sacs",
+    employment_type: "casual",
+    base_hourly_rate: 34.44, // = 27.55 FT × 1.25
+    saturday_multiplier: 1.4, sunday_multiplier: 1.8, public_holiday_multiplier: 2.2,
+    evening_loading: 0.10, night_loading: 0.12,
+    overtime_first_2h_multiplier: 1.4, overtime_after_2h_multiplier: 1.8,
+    sleepover_allowance: 62.87, broken_shift_allowance: 21.81,
+  };
+
+  it("weekday pay uses the embedded casual base, not base +25% again", () => {
+    // isCasual=true would, on an FT rate, add 25%. On a casual-stream rate it must be a no-op.
+    const r = calculateSchadsPay(SACS_L1_CASUAL, 7.6, "weekday", "09:00", "17:00", 7.6, false, false, true, 0.25);
+    expect(r!.effectiveRate).toBeCloseTo(34.44, 2);          // NOT 34.44 × 1.25
+    expect(r!.basePay).toBeCloseTo(34.44 * 7.6, 2);
+    expect(r!.breakdown).toContain("award rate");
+    expect(r!.breakdown).not.toContain("+25%");
+  });
+
+  it("Saturday uses the de-rated casual multiplier once (≈ FT base × 1.75)", () => {
+    const r = calculateSchadsPay(SACS_L1_CASUAL, 4, "saturday", "09:00", "13:00", 7.6, false, false, true, 0.25);
+    // 34.44 × 1.40 = 48.216 ≈ the guide's casual Saturday cell 48.21 (= 27.55 FT × 1.75)
+    expect(r!.effectiveRate).toBeCloseTo(48.22, 1);
+  });
+});

@@ -21,6 +21,9 @@ export interface SchadsRate {
   classification_level: number;
   pay_point: number;
   description: string;
+  // Award dimensions (Part B). Optional so legacy/pre-migration rows still type-check.
+  stream?: string | null;
+  employment_type?: string | null;
   base_hourly_rate: number;
   saturday_multiplier: number;
   sunday_multiplier: number;
@@ -159,19 +162,26 @@ export function computeLoadingMinutes(
 export async function getSchadsRate(
   tenantId: string,
   level: number,
-  payPoint: number = 1
+  payPoint: number = 1,
+  opts?: { stream?: string | null; employmentType?: string | null }
 ): Promise<SchadsRate | null> {
-  const { data } = await dbUntyped.from("schads_pay_rates")
+  // Stream/employment_type are optional for backward-compatibility during the award cutover:
+  // award rows are is_active=false until a tenant is cut over, so a caller that doesn't yet pass a
+  // stream keeps resolving the single is_active=true legacy row exactly as before. Once an employee
+  // is remapped (stream + employment_type known) and their tenant activated, the caller passes both
+  // and resolves the real award row. IMPORTANT: post-cutover every caller MUST pass a stream — with
+  // multiple active streams per (level, pay_point), an unqualified lookup is ambiguous.
+  let q = dbUntyped.from("schads_pay_rates")
     .select("*")
     .eq("tenant_id", tenantId)
     .eq("classification_level", level)
     .eq("pay_point", payPoint)
     .eq("is_active", true)
-    .lte("effective_from", new Date().toISOString().split("T")[0])
-    .order("effective_from", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .lte("effective_from", new Date().toISOString().split("T")[0]);
+  if (opts?.stream) q = q.eq("stream", opts.stream);
+  if (opts?.employmentType) q = q.eq("employment_type", opts.employmentType);
 
+  const { data } = await q.order("effective_from", { ascending: false }).limit(1).maybeSingle();
   return data;
 }
 
@@ -208,7 +218,11 @@ export function calculateSchadsPay(
   // NOTE: the exact casual OT treatment and per-day casual schedule must be
   // validated against the current Fair Work SCHADS determination before relying
   // on this for pay runs. OT below is left on the base rate (not compounded).
-  const casualComponent = isCasual ? casualLoading : 0;
+  // CRITICAL: casual-stream award rates already embed the 25% loading (base = FT × 1.25, with
+  // de-rated penalty multipliers), so the 25% must NEVER be re-applied on those rows. For FT-PT /
+  // legacy rows the additive 25% still applies (preserves pre-cutover behaviour).
+  const casualEmbedded = rate.employment_type === "casual";
+  const casualComponent = (isCasual && !casualEmbedded) ? casualLoading : 0;
 
   // Time-of-day loading — windowed.
   //
@@ -270,7 +284,8 @@ export function calculateSchadsPay(
   const parts: string[] = [];
   parts.push(`L${rate.classification_level}.${rate.pay_point}: ${normalHours.toFixed(1)}h × $${effectiveRate.toFixed(2)}`);
   if (dayType !== "weekday") parts.push(`${dayType} penalty ×${penaltyMultiplier}`);
-  if (isCasual) parts.push(`casual +${(casualLoading * 100).toFixed(0)}%`);
+  if (isCasual && !casualEmbedded) parts.push(`casual +${(casualLoading * 100).toFixed(0)}%`);
+  else if (casualEmbedded) parts.push(`casual (award rate)`);
   if (loadingAmount > 0) parts.push(`${timeband} loading +$${loadingAmount.toFixed(2)}`);
   if (overtimeHours > 0) parts.push(`OT ${overtimeHours.toFixed(1)}h +$${overtimeAmount.toFixed(2)}`);
   if (allowanceAmount > 0) parts.push(`Allowances +$${allowanceAmount.toFixed(2)}`);
