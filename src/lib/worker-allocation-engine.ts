@@ -110,6 +110,27 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
     busyMap.set(s.employee_id, list);
   }
 
+  // 4b. Workers who are unavailable (recurring/one-off) or on approved leave for this slot — exclude.
+  const conflictedSet = new Set<string>();
+  const { data: unavail } = await dbUntyped
+    .from("worker_unavailability")
+    .select("employee_id, is_recurring, day_of_week, start_date, end_date, start_time, end_time")
+    .eq("tenant_id", tenantId);
+  for (const u of (unavail as any[]) || []) {
+    const dayMatch = u.is_recurring
+      ? u.day_of_week === dayOfWeek
+      : !!u.start_date && shiftDate >= u.start_date && shiftDate <= (u.end_date || u.start_date);
+    if (!dayMatch) continue;
+    const timeMatch = !u.start_time || !u.end_time || (startTime < u.end_time && endTime > u.start_time);
+    if (timeMatch) conflictedSet.add(u.employee_id);
+  }
+  const { data: approvedLeave } = await dbUntyped
+    .from("leave_requests")
+    .select("employee_id")
+    .eq("tenant_id", tenantId).eq("status", "approved")
+    .lte("start_date", shiftDate).gte("end_date", shiftDate);
+  for (const l of (approvedLeave as any[]) || []) conflictedSet.add(l.employee_id);
+
   // 5. Fetch skills for all employees if required
   const skillMap = new Map<string, Set<string>>();
   if (requiredSkills.length > 0) {
@@ -135,6 +156,7 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
     const busy = busyMap.get(emp.id) || [];
     const hasConflict = busy.some(b => b.start < endTime && b.end > startTime);
     if (hasConflict) continue; // Skip entirely — can't work this shift
+    if (conflictedSet.has(emp.id)) continue; // unavailable or on approved leave for this slot
 
     // Availability score (20 pts)
     const avail = availMap.get(emp.id);
