@@ -99,6 +99,12 @@ d("Timesheet submit→approve workflow", () => {
     expect(mErr, "manager review failed").toBeNull();
     const { data: fin } = await ctx.admin.from("worker_timesheets").select("status").eq("id", hdr.id).single();
     expect(fin.status).toBe("approved");
+
+    // approval locks the week's attendance — the worker can no longer edit it
+    await A.from("client_attendance").update({ notes: "tamper" }).eq("employee_id", ctx.empA);
+    const { data: att } = await ctx.admin.from("client_attendance").select("notes, is_locked").eq("employee_id", ctx.empA).limit(1).single();
+    expect(att.is_locked, "attendance not locked after approval").toBe(true);
+    expect(att.notes, "worker edited locked attendance after approval").not.toBe("tamper");
   });
 
   it("worker B cannot see worker A's timesheet", async () => {
