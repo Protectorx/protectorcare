@@ -36,7 +36,7 @@ import { checkGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
 import { hasBlockingExpiredDocuments } from "@/lib/document-compliance";
 import WorkerSupportTickets from "@/components/WorkerSupportTickets";
 import { format, isToday, isTomorrow, parseISO, differenceInMinutes } from "date-fns";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 
 /* ─── SLA Countdown ─── */
 function SlaCountdown({ shiftDate, endTime }: { shiftDate: string; endTime: string }) {
@@ -315,6 +315,15 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const cancelChange = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await dbRpc("cancel_profile_change", { p_id: id, p_reason: null });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["my_change_requests"] }); toast.success("Queued change cancelled."); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   // Check for incomplete profile
   const missingFields: string[] = [];
   if (!employee.bank_bsb && !employee.bank_account_number_mask) missingFields.push("Bank Details");
@@ -489,24 +498,38 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
                   <TableHead>Section</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Submitted</TableHead>
-                  <TableHead>Notes</TableHead>
+                  <TableHead>Takes effect</TableHead>
+                  <TableHead></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {changeRequests.map((cr: any) => (
-                  <TableRow key={cr.id}>
-                    <TableCell className="capitalize text-sm">{(cr.field_section || "").replace(/_/g, " ")}</TableCell>
-                    <TableCell>
-                      <Badge variant={cr.status === "approved" ? "default" : cr.status === "rejected" ? "destructive" : "secondary"}>
-                        {cr.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {cr.created_at ? format(parseISO(cr.created_at), "dd MMM yyyy") : "—"}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{cr.review_notes || "—"}</TableCell>
-                  </TableRow>
-                ))}
+                {changeRequests.map((cr: any) => {
+                  const queued = cr.status === "approved" && cr.effective_at && new Date(cr.effective_at).getTime() > Date.now();
+                  const statusLabel = queued ? "queued (24h)" : cr.status === "approved" ? "applied" : cr.status;
+                  return (
+                    <TableRow key={cr.id}>
+                      <TableCell className="capitalize text-sm">{(cr.field_section || "").replace(/_/g, " ")}</TableCell>
+                      <TableCell>
+                        <Badge variant={cr.status === "rejected" || cr.status === "cancelled" ? "destructive" : queued ? "secondary" : cr.status === "applied" || cr.status === "approved" ? "default" : "secondary"}>
+                          {statusLabel}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {cr.created_at ? format(parseISO(cr.created_at), "dd MMM yyyy") : "—"}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {queued && cr.effective_at ? format(parseISO(cr.effective_at), "dd MMM HH:mm") : "—"}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {queued && (
+                          <Button size="sm" variant="outline" className="h-7" disabled={cancelChange.isPending} onClick={() => cancelChange.mutate(cr.id)}>
+                            Cancel
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </CardContent>
