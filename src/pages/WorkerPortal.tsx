@@ -21,6 +21,10 @@ import {
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite } from "@/lib/offline/sync-queue";
+import { OfflineIndicator } from "@/components/OfflineIndicator";
+import { useNetworkStatus } from "@/hooks/use-network-status";
+import { cacheWorkerShifts, readWorkerShifts, cacheWorkerAttendance, readWorkerAttendance, getWorkerCacheStamp, clearWorkerCache } from "@/lib/offline/worker-cache";
+import { RequiresOnline } from "@/components/worker/RequiresOnline";
 import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import WorkerTimesheetsTab from "@/components/worker/WorkerTimesheetsTab";
@@ -688,6 +692,15 @@ function WorkerReferralsTab({ tenantId, userId }: { tenantId?: string | null; us
 }
 
 /* ─── Main Portal ─── */
+function formatCacheAge(iso: string): string {
+  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 1) return "moments ago";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.round(hrs / 24)}d ago`;
+}
+
 export default function WorkerPortal() {
   const { tenantId, user, profile, roles, signOut } = useAuth();
   const qc = useQueryClient();
@@ -725,35 +738,49 @@ export default function WorkerPortal() {
     onError: (e: any) => toast.error(e.message ?? "Submit failed"),
   });
 
-  // Fetch assigned shifts
+  // Fetch assigned shifts — online-first, falling back to the worker-scoped offline cache.
   const { data: myShifts = [] } = useQuery({
     queryKey: ["worker_shifts", currentEmployee?.id, tenantId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("client_shifts")
-        .select("*, clients(name, segment)")
-        .eq("employee_id", currentEmployee!.id)
-        .in("status", ["scheduled", "approved", "completed"])
-        .order("shift_date", { ascending: true })
-        .limit(50);
-      return data as any[];
+      if (navigator.onLine) {
+        const { data, error } = await supabase
+          .from("client_shifts")
+          .select("*, clients(name, segment)")
+          .eq("employee_id", currentEmployee!.id)
+          .in("status", ["scheduled", "approved", "completed"])
+          .order("shift_date", { ascending: true })
+          .limit(50);
+        if (!error && data) { await cacheWorkerShifts(currentEmployee!.id, data); return data as any[]; }
+      }
+      return await readWorkerShifts(currentEmployee!.id);
     },
     enabled: !!currentEmployee?.id,
   });
 
-  // Fetch my attendance records
+  // Fetch my attendance records — online-first, cache fallback.
   const { data: myAttendance = [] } = useQuery({
     queryKey: ["worker_attendance", currentEmployee?.id, tenantId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("client_attendance")
-        .select("*, clients(name)")
-        .eq("employee_id", currentEmployee!.id)
-        .order("check_in", { ascending: false })
-        .limit(20);
-      return data as any[];
+      if (navigator.onLine) {
+        const { data, error } = await supabase
+          .from("client_attendance")
+          .select("*, clients(name)")
+          .eq("employee_id", currentEmployee!.id)
+          .order("check_in", { ascending: false })
+          .limit(20);
+        if (!error && data) { await cacheWorkerAttendance(currentEmployee!.id, data); return data as any[]; }
+      }
+      return await readWorkerAttendance(currentEmployee!.id);
     },
     enabled: !!currentEmployee?.id,
+  });
+
+  // Offline staleness — honest banner showing how old the cached copy is.
+  const { isOnline } = useNetworkStatus();
+  const { data: cacheStamp } = useQuery({
+    queryKey: ["worker_cache_stamp", isOnline],
+    queryFn: () => getWorkerCacheStamp(),
+    enabled: !isOnline,
   });
 
   // Fetch my skills/certifications
@@ -940,6 +967,7 @@ export default function WorkerPortal() {
           )}
         </div>
         <div className="flex items-center gap-2">
+          <OfflineIndicator />
           {openRecord ? (
             <Button variant="destructive" size="lg" onClick={() => checkOut.mutate(openRecord.id)} disabled={checkOut.isPending}>
               <LogOut className="h-4 w-4 mr-2" />Check Out
@@ -951,11 +979,21 @@ export default function WorkerPortal() {
           ) : null}
           {/* Sign out — visible to every role so a support worker is never trapped
               (this portal renders outside the sidebar layout). */}
-          <Button variant="outline" size="sm" onClick={() => signOut()}>
+          <Button variant="outline" size="sm" onClick={async () => { await clearWorkerCache(); signOut(); }}>
             <LogOut className="h-4 w-4 mr-1" />Sign out
           </Button>
         </div>
       </div>
+
+      {/* Offline staleness — honest about serving a cached copy */}
+      {!isOnline && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-900 dark:text-amber-200 flex items-center gap-2">
+          <CalendarOff className="h-4 w-4 shrink-0" />
+          <span>
+            You're offline — showing your saved schedule{cacheStamp ? ` from ${formatCacheAge(cacheStamp)}` : ""}. Clock-ons are saved and sync automatically when you're back online.
+          </span>
+        </div>
+      )}
 
       {/* Active Check-In Card */}
       {openRecord && (
@@ -1295,31 +1333,31 @@ export default function WorkerPortal() {
 
         {/* Payslips Tab */}
         <TabsContent value="timesheets">
-          <WorkerTimesheetsTab employeeId={currentEmployee?.id} />
+          <RequiresOnline label="Timesheets"><WorkerTimesheetsTab employeeId={currentEmployee?.id} /></RequiresOnline>
         </TabsContent>
 
         <TabsContent value="unavailability">
-          <WorkerUnavailabilityTab employeeId={currentEmployee?.id} tenantId={tenantId} />
+          <RequiresOnline label="Unavailability"><WorkerUnavailabilityTab employeeId={currentEmployee?.id} tenantId={tenantId} /></RequiresOnline>
         </TabsContent>
 
         <TabsContent value="leave">
-          <WorkerLeaveTab employee={currentEmployee} employeeId={currentEmployee?.id} />
+          <RequiresOnline label="Leave"><WorkerLeaveTab employee={currentEmployee} employeeId={currentEmployee?.id} /></RequiresOnline>
         </TabsContent>
 
         <TabsContent value="expenses">
-          <WorkerExpensesTab employeeId={currentEmployee?.id} tenantId={tenantId} />
+          <RequiresOnline label="Expenses"><WorkerExpensesTab employeeId={currentEmployee?.id} tenantId={tenantId} /></RequiresOnline>
         </TabsContent>
 
         <TabsContent value="payslips">
-          <WorkerPayslipsTab employeeId={currentEmployee?.id} tenantId={tenantId} />
+          <RequiresOnline label="Payslips"><WorkerPayslipsTab employeeId={currentEmployee?.id} tenantId={tenantId} /></RequiresOnline>
         </TabsContent>
 
         <TabsContent value="documents">
-          <WorkerDocumentsTab employeeId={currentEmployee?.id} tenantId={tenantId} />
+          <RequiresOnline label="Documents"><WorkerDocumentsTab employeeId={currentEmployee?.id} tenantId={tenantId} /></RequiresOnline>
         </TabsContent>
 
         <TabsContent value="offers">
-          <WorkerShiftOffersTab employeeId={currentEmployee?.id} />
+          <RequiresOnline label="Shift offers"><WorkerShiftOffersTab employeeId={currentEmployee?.id} /></RequiresOnline>
         </TabsContent>
 
         {/* Referrals Tab */}
