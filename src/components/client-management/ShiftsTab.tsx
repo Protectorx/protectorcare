@@ -11,14 +11,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Plus, Check, X, Shield, Lock, DollarSign, Printer } from "lucide-react";
+import { Plus, Check, X, Shield, Lock, DollarSign, Printer, AlertTriangle } from "lucide-react";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
 import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
 import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 
 function calcHours(start: string, end: string): number {
   const [sh, sm] = start.split(":").map(Number);
@@ -57,6 +57,20 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
   });
 
   const isBlocked = !!(childcare && rosterCheck.data && !rosterCheck.data.ok);
+
+  // General availability/leave conflict for the selected worker (warn + override, doesn't block).
+  const { data: rosterConflict } = useQuery({
+    queryKey: ["roster_conflict", form.employee_id, form.shift_date, form.start_time, form.end_time],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<{ unavailable: boolean; on_leave: boolean }>("worker_roster_conflicts", {
+        _employee_id: form.employee_id, _date: form.shift_date, _start: form.start_time || null, _end: form.end_time || null,
+      });
+      if (error) throw error;
+      return (data ?? null) as { unavailable: boolean; on_leave: boolean } | null;
+    },
+    enabled: !!form.employee_id && !!form.shift_date,
+  });
+  const conflictLabel = rosterConflict?.on_leave ? "on approved leave" : rosterConflict?.unavailable ? "marked unavailable" : null;
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients", tenantId],
@@ -260,6 +274,12 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                     }}
                     isOverriding={createWithOverride.isPending}
                   />
+                )}
+                {conflictLabel && (
+                  <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>This worker is <b>{conflictLabel}</b> for this shift. You can still assign them — check first.</span>
+                  </div>
                 )}
                 <Button
                   onClick={() => create.mutate()}
