@@ -7,57 +7,57 @@
     },
     {
       "source": "/2025-aged-care-reforms-what-you-need-to-know",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/5-questions-to-ask-your-home-care-provider",
-      "destination": "/",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
       "source": "/5-steps-to-switch-home-care-package-provider",
-      "destination": "/ndis/getting-started",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
       "source": "/a-guide-to-getting-help-when-you-re-the-helper",
-      "destination": "/",
+      "destination": "/knowledge/short-term-accommodation-and-respite-ndis",
       "permanent": true
     },
     {
       "source": "/a-guide-to-level-1-home-care-packages",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/a-guide-to-level-2-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/a-guide-to-level-3-home-care-packages",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/a-guide-to-level-4-home-care-packages",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/act-now-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/aged-care-volunteers-what-is-the-acvvs-volunteer-scheme",
-      "destination": "/",
+      "destination": "/knowledge/social-and-community-participation-ndis",
       "permanent": true
     },
     {
       "source": "/ageing-well-the-power-of-exercise-for-seniors",
-      "destination": "/knowledge",
+      "destination": "/knowledge/staying-active-and-preventing-falls-with-disability",
       "permanent": true
     },
     {
@@ -67,7 +67,7 @@
     },
     {
       "source": "/allied-health-under-support-at-home-what-you-need-to-know",
-      "destination": "/knowledge",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
       "permanent": true
     },
     {
@@ -77,12 +77,12 @@
     },
     {
       "source": "/arthritis-friendly-home-modifications-for-ageing-at-home",
-      "destination": "/knowledge",
+      "destination": "/knowledge/staying-active-and-preventing-falls-with-disability",
       "permanent": true
     },
     {
       "source": "/assistive-technology-and-home-modifications-at-hm-scheme-explained",
-      "destination": "/knowledge",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
       "permanent": true
     },
     {
@@ -97,12 +97,12 @@
     },
     {
       "source": "/breaking-20000-new-home-care-packages-now-available",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/cairns-living-well-and-staying-local-with-support-at-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -112,7 +112,7 @@
     },
     {
       "source": "/carer-gateway-support-for-carers",
-      "destination": "/knowledge",
+      "destination": "/knowledge/short-term-accommodation-and-respite-ndis",
       "permanent": true
     },
     {
@@ -127,7 +127,7 @@
     },
     {
       "source": "/commonwealth-home-support-programme-and-home-care-packages",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -142,17 +142,17 @@
     },
     {
       "source": "/compare-home-care-rates",
-      "destination": "/pricing",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
       "source": "/compare-home-care-rates-detailed",
-      "destination": "/pricing",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
       "source": "/creating-vibrant-communities-the-therapeutic-power-of-art-for-seniors",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -162,7 +162,7 @@
     },
     {
       "source": "/diabetes-support-resources-for-senior-australians",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -177,7 +177,7 @@
     },
     {
       "source": "/discover-the-benefits-of-in-home-care-its-support-worth-sharing",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -202,7 +202,7 @@
     },
     {
       "source": "/events-for-seniors-how-to-get-involved",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -227,7 +227,7 @@
     },
     {
       "source": "/falls-prevention-and-our-ongoing-wellbeing",
-      "destination": "/knowledge",
+      "destination": "/knowledge/staying-active-and-preventing-falls-with-disability",
       "permanent": true
     },
     {
@@ -237,12 +237,12 @@
     },
     {
       "source": "/federal-budget-2024-key-investments-to-improve-aged-care-quality",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/find-a-carer-a-marketplace-for-support-services",
-      "destination": "/knowledge",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
@@ -257,12 +257,12 @@
     },
     {
       "source": "/five-common-causes-of-sleep-problems-in-seniors",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/five-steps-to-accessing-home-care-package-program",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -277,17 +277,17 @@
     },
     {
       "source": "/fully-coordinated-support-at-home-what-it-includes-and-how-it-works",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/getting-real-value-from-your-home-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/getting-started",
-      "destination": "/ndis/getting-started",
+      "destination": "/knowledge/getting-started-with-the-ndis",
       "permanent": true
     },
     {
@@ -317,62 +317,62 @@
     },
     {
       "source": "/helpful-phone-numbers-for-aged-care-consumers",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-academy-is-live-start-learning-today",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-approvals-create-choice-not-commitment",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-package-inclusions-and-exclusions",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-package-levels-explained",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-package-provider-comparison",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-package-providers-10-key-questions-to-ask",
-      "destination": "/",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
       "source": "/home-care-package-providers-making-the-right-choice-for-you",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-package-providers-transitioning-guide",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-package-providers-why-do-i-need-one",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-package-update-thousands",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/home-care-packages-faqs",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -387,12 +387,12 @@
     },
     {
       "source": "/home-modifications",
-      "destination": "/knowledge",
+      "destination": "/knowledge/home-modifications-under-the-ndis",
       "permanent": true
     },
     {
       "source": "/home-modifications-to-support-ageing",
-      "destination": "/knowledge",
+      "destination": "/knowledge/home-modifications-under-the-ndis",
       "permanent": true
     },
     {
@@ -407,7 +407,7 @@
     },
     {
       "source": "/how-can-older-people-improve-their-nutrition-intake",
-      "destination": "/knowledge",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
       "permanent": true
     },
     {
@@ -417,22 +417,22 @@
     },
     {
       "source": "/how-care-management-funding-works-under-support-at-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/how-do-i-apply-for-a-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/how-do-i-apply-for-support-at-home-funding",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/how-often-do-i-need-a-care-assessment",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -447,47 +447,47 @@
     },
     {
       "source": "/how-to-apply-for-support-at-home-funding",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/how-to-choose-a-home-care-package-provider",
-      "destination": "/",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
       "source": "/how-to-choose-an-aged-care-provider",
-      "destination": "/",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
       "source": "/how-to-compare-support-at-home-providers",
-      "destination": "/",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
       "source": "/how-to-find-your-own-home-care-workers",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/how-to-get-started-with-fully-coordinated-home-care",
-      "destination": "/ndis/getting-started",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/how-to-make-an-aged-care-complaint",
-      "destination": "/contact",
+      "destination": "/knowledge/your-rights-and-making-a-complaint-ndis",
       "permanent": true
     },
     {
       "source": "/how-to-prevent-falls-at-home-a-practical-guide-for-older-australians",
-      "destination": "/knowledge",
+      "destination": "/knowledge/staying-active-and-preventing-falls-with-disability",
       "permanent": true
     },
     {
       "source": "/how-to-reactivate-your-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -497,12 +497,12 @@
     },
     {
       "source": "/how-to-resolve-your-prtcas-complaints",
-      "destination": "/contact",
+      "destination": "/knowledge/your-rights-and-making-a-complaint-ndis",
       "permanent": true
     },
     {
       "source": "/how-to-upgrade-your-support-at-home-funding",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -512,22 +512,22 @@
     },
     {
       "source": "/how-will-support-at-home-impact-remote-and-regional-clients",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/how-will-the-increase-in-the-aged-care-workers-award-impact-my-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/important-changes-to-the-support-at-home-program-annual-caps",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/inclusions-and-exclusions-use-of-home-care-packages-funds",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -552,7 +552,7 @@
     },
     {
       "source": "/introducing-home-care-academy",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -562,12 +562,12 @@
     },
     {
       "source": "/is-fully-coordinated-right-for-me-a-practical-guide-to-choosing-the-right-support-at-home-option",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/is-home-care-available-in-remote-locations",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -587,12 +587,12 @@
     },
     {
       "source": "/keeping-your-support-at-home-care-consistent-schedules-changes-and-staying-on-track",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/learn-how-to-navigate-the-aged-care-system-with-prtcas",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -612,27 +612,27 @@
     },
     {
       "source": "/mackay-community-and-choice-through-support-at-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/maintaining-independence-while-receiving-in-home-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/make-mum-and-dad-s-funding-go-further-with-smarter-rate-choices",
-      "destination": "/",
+      "destination": "/pricing",
       "permanent": true
     },
     {
       "source": "/make-the-switch-to-fully-coordinated",
-      "destination": "/ndis/getting-started",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/managing-chronic-health-conditions-with-allied-health",
-      "destination": "/knowledge",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
       "permanent": true
     },
     {
@@ -652,32 +652,32 @@
     },
     {
       "source": "/mollies-self-managed-journey",
-      "destination": "/",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
       "source": "/moving-from-home-care-to-support-at-home-what-a-journey-",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/moving-from-self-managed-to-fully-coordinated-what-changes-and-what-stays-the-same",
-      "destination": "/",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
       "source": "/my-aged-care-letters-what-do-they-mean",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/my-aged-care-nominating-a-representative",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/my-aged-care-who-are-they-and-what-do-they-do",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -702,12 +702,12 @@
     },
     {
       "source": "/need-ot-for-at-hm-get-the-assessment-you-need",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/nutrition-for-senior-australians",
-      "destination": "/knowledge",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
       "permanent": true
     },
     {
@@ -752,7 +752,7 @@
     },
     {
       "source": "/our-partners/find-a-carer",
-      "destination": "/our-partners",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
@@ -762,7 +762,7 @@
     },
     {
       "source": "/our-partners/goal-connect",
-      "destination": "/our-partners",
+      "destination": "/knowledge/social-and-community-participation-ndis",
       "permanent": true
     },
     {
@@ -777,7 +777,7 @@
     },
     {
       "source": "/our-partners/independent-living",
-      "destination": "/our-partners",
+      "destination": "/knowledge/living-well-and-independently-at-home-ndis",
       "permanent": true
     },
     {
@@ -817,17 +817,17 @@
     },
     {
       "source": "/plena-healthcare-improving-allied-health-in-aged-care",
-      "destination": "/knowledge",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
       "permanent": true
     },
     {
       "source": "/preparing-for-when-your-home-care-package-starts",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/pricing-data-reveals-the-real-story-in-support-at-home",
-      "destination": "/pricing",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -837,7 +837,7 @@
     },
     {
       "source": "/protecting-your-privacy-in-aged-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -852,12 +852,12 @@
     },
     {
       "source": "/prtcas-connect-a-facebook-community-for-the-prtcas-care-circle",
-      "destination": "/",
+      "destination": "/knowledge/social-and-community-participation-ndis",
       "permanent": true
     },
     {
       "source": "/prtcas-is-leading-the-way-for-women-in-aged-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -897,12 +897,12 @@
     },
     {
       "source": "/resilience-on-and-off-the-field-from-cricket-to-home-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/riding-the-waves-normans-story-as-a-marine-rescue-nsw-volunteer",
-      "destination": "/",
+      "destination": "/knowledge/social-and-community-participation-ndis",
       "permanent": true
     },
     {
@@ -912,12 +912,12 @@
     },
     {
       "source": "/same-day-sign-on",
-      "destination": "/ndis/getting-started",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/same-day-sign-on-approved-today-supported-tomorrow",
-      "destination": "/ndis/getting-started",
+      "destination": "/",
       "permanent": true
     },
     {
@@ -927,27 +927,27 @@
     },
     {
       "source": "/self-managed-home-care-packages-explained",
-      "destination": "/",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
       "source": "/self-management-checklist",
-      "destination": "/",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
       "source": "/self-management-the-smart-way-to-stretch-your-support-at-home-budget-further",
-      "destination": "/",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
       "source": "/self-managing-your-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/services-pricing",
-      "destination": "/pricing",
+      "destination": "/",
       "permanent": true
     },
     {
@@ -957,7 +957,7 @@
     },
     {
       "source": "/services/self-managed",
-      "destination": "/ndis",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
@@ -967,7 +967,7 @@
     },
     {
       "source": "/share-the-care-refer-a-friend-to-prtcas",
-      "destination": "/contact",
+      "destination": "/",
       "permanent": true
     },
     {
@@ -977,12 +977,12 @@
     },
     {
       "source": "/single-assessment-system-how-are-aged-care-assessments-changing",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/statements-explained",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -992,12 +992,12 @@
     },
     {
       "source": "/stress-management-for-seniors",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/struggling-to-understand-support-at-home-view-our-case-studies",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1007,22 +1007,22 @@
     },
     {
       "source": "/support-at-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-2026-what-s-new-at-prtcas",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-billing-changes-what-you-need-to-know",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-classifications-1-8-funding-amounts-and-services-explained",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1032,42 +1032,42 @@
     },
     {
       "source": "/support-at-home-delay-explained-what-the-november-update-means-for-you",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-explained-common-questions",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-how-will-it-change-aged-care-at-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-how-will-it-impact-your-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-is-here-time-to-sign-up-for-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-is-pressuring-small-providers",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-key-information-for-care-recipients",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-program-complete-2026-guide",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1077,32 +1077,32 @@
     },
     {
       "source": "/support-at-home-service-list-and-support-plan",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-services-what-is-available",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-terms-you-need-to-know",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-the-facts",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-vs-home-care-packages",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/support-at-home-what-does-it-mean-for-aged-care-recipients",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1112,12 +1112,12 @@
     },
     {
       "source": "/swift-switch",
-      "destination": "/ndis/getting-started",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/switching-support-at-home-providers-your-guide-to-moving-to-fully-coordinated",
-      "destination": "/ndis/getting-started",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
       "permanent": true
     },
     {
@@ -1147,7 +1147,7 @@
     },
     {
       "source": "/the-aged-care-volunteer-visitors-scheme-acvvs",
-      "destination": "/",
+      "destination": "/knowledge/social-and-community-participation-ndis",
       "permanent": true
     },
     {
@@ -1157,17 +1157,17 @@
     },
     {
       "source": "/the-difference-between-a-home-care-package-retirement-home-and-nursing-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/the-difference-between-home-care-packages-hcp-and-the-commonwealth-home-support-programme-chsp",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/the-difference-between-self-managed-and-fully-managed-home-care-packages",
-      "destination": "/",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
@@ -1197,22 +1197,22 @@
     },
     {
       "source": "/the-restorative-care-pathway-is-it-just-for-falls",
-      "destination": "/knowledge",
+      "destination": "/knowledge/staying-active-and-preventing-falls-with-disability",
       "permanent": true
     },
     {
       "source": "/the-role-of-home-care-in-supporting-mental-health-and-ageing",
-      "destination": "/knowledge",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
       "permanent": true
     },
     {
       "source": "/the-role-of-neighbours-in-senior-support",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/the-top-five-biggest-aged-care-myths-revealed",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1232,7 +1232,7 @@
     },
     {
       "source": "/top-five-mistakes-to-avoid-when-transitioning-to-support-at-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1242,42 +1242,42 @@
     },
     {
       "source": "/understanding-support-at-home-eligibility-with-prtcas",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/understanding-support-at-home-quarterly-budgets",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/understanding-the-2024-home-care-package-funding-increase",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/unspent-support-at-home-funds-before-30-june",
-      "destination": "/",
+      "destination": "/knowledge/making-your-ndis-budget-last",
       "permanent": true
     },
     {
       "source": "/using-assistive-technology-for-carer-support",
-      "destination": "/knowledge",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
       "permanent": true
     },
     {
       "source": "/using-modern-technology-in-home-care",
-      "destination": "/knowledge",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/validated-assessment-tools",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/welcome-to-support-at-home-with-prtcas",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1287,37 +1287,37 @@
     },
     {
       "source": "/what-are-home-care-package-unspent-funds",
-      "destination": "/",
+      "destination": "/knowledge/making-your-ndis-budget-last",
       "permanent": true
     },
     {
       "source": "/what-are-my-aged-care-options-in-australia",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-are-the-aged-care-quality-standards",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-are-the-five-main-advantages-of-self-management",
-      "destination": "/",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
       "source": "/what-are-the-new-service-categories-under-support-at-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-are-the-strengthened-quality-standards-in-aged-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-can-home-care-package-funds-be-used-for",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1332,7 +1332,7 @@
     },
     {
       "source": "/what-does-a-care-partner-actually-do-under-support-at-home",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1347,7 +1347,7 @@
     },
     {
       "source": "/what-happens-during-an-aged-care-assessment-for-support-at-home-",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1362,17 +1362,17 @@
     },
     {
       "source": "/what-is-a-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-is-a-home-care-package-acat-assessment",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-is-a-home-care-package-prtcas-explains",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1382,32 +1382,32 @@
     },
     {
       "source": "/what-is-opan-and-aged-care-advocacy",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-is-respite-care-short-term-support-in-aged-care",
-      "destination": "/",
+      "destination": "/knowledge/short-term-accommodation-and-respite-ndis",
       "permanent": true
     },
     {
       "source": "/what-is-the-at-hm-scheme-for-care-recipients",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-is-the-restorative-care-pathway-under-support-at-home-",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-is-the-role-of-the-care-team-in-your-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-is-the-seniors-connected-program",
-      "destination": "/",
+      "destination": "/knowledge/social-and-community-participation-ndis",
       "permanent": true
     },
     {
@@ -1417,7 +1417,7 @@
     },
     {
       "source": "/what-is-your-home-care-package-budget",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1427,22 +1427,22 @@
     },
     {
       "source": "/what-isn-t-funded-under-support-at-home-",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-qualifications-do-my-carers-need",
-      "destination": "/knowledge",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/what-to-do-while-waiting-for-your-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/what-type-of-self-management-is-best-for-me",
-      "destination": "/",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
       "permanent": true
     },
     {
@@ -1452,12 +1452,12 @@
     },
     {
       "source": "/when-will-i-get-my-home-care-package-the-national-priority-system",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/who-is-eligible-for-a-home-care-package",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
@@ -1467,22 +1467,22 @@
     },
     {
       "source": "/why-acting-quickly-on-the-new-home-care-packages-is-crucial",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/why-having-a-guide-through-aged-care-changes-everything",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/why-more-australians-are-choosing-in-home-care-over-residential-aged-care",
-      "destination": "/",
+      "destination": "/ndis",
       "permanent": true
     },
     {
       "source": "/why-physiotherapy-is-so-important-for-older-australians",
-      "destination": "/",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
       "permanent": true
     },
     {
