@@ -24,7 +24,7 @@ const NDIS = [
 const TOP = [
   { to: "/about-us", label: "About" },
   { to: "/pricing", label: "Pricing" },
-  { to: "/knowledge-hub", label: "Knowledge Hub" },
+  { to: "/knowledge", label: "Knowledge Hub" },
   { to: "/events", label: "Events" },
   { to: "/contact", label: "Contact" },
 ];
