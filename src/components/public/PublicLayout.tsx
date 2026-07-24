@@ -20,6 +20,16 @@ const NDIS = [
   { to: "/ndis/support-categories", label: "Support Categories" },
   { to: "/ndis/plan-budget-calculator", label: "Plan Budget Calculator" },
   { to: "/ndis/reviews-and-reassessments", label: "Reviews & Reassessments" },
+  { to: "/faqs", label: "FAQs" },
+];
+// Cornerstone guides from the Knowledge Hub — surfaced in the footer for discovery + internal linking.
+const GUIDES = [
+  { to: "/knowledge/getting-started-with-the-ndis", label: "Getting started with the NDIS" },
+  { to: "/knowledge/ndis-plan-management-vs-self-vs-agency-managed", label: "Plan-managed vs self vs agency" },
+  { to: "/knowledge/what-does-an-ndis-support-coordinator-do", label: "What a support coordinator does" },
+  { to: "/knowledge/ndis-core-capacity-capital-supports-explained", label: "Core, Capacity & Capital budgets" },
+  { to: "/knowledge/how-to-choose-an-ndis-provider", label: "How to choose a provider" },
+  { to: "/knowledge", label: "All guides →" },
 ];
 const TOP = [
   { to: "/about-us", label: "About" },
@@ -39,11 +49,13 @@ const PARTICIPANTS = [
   { to: "/feedback", label: "Feedback" },
 ];
 const PROVIDERS_COMPANY = [
-  { to: "/provider-resources", label: "Provider resources" },
-  { to: "/provider-invoice", label: "Submit an invoice" },
+  { to: "/about-us", label: "About us" },
   { to: "/our-team", label: "Our team" },
   { to: "/our-partners", label: "Our partners" },
+  { to: "/provider-resources", label: "Provider resources" },
+  { to: "/provider-invoice", label: "Submit an invoice" },
   { to: "/careers", label: "Careers" },
+  { to: "/events", label: "Events" },
   { to: "/refer", label: "Refer a participant" },
 ];
 const LEGAL = [
@@ -155,14 +167,18 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
 
       <footer className="border-t border-border bg-secondary/40">
         <div className="mx-auto max-w-6xl px-4 py-10">
-          <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-6">
-            <div className="sm:col-span-2 lg:col-span-1">
-              <p className="text-sm font-semibold">Protector &amp; Care Advocacy Services Pty Ltd</p>
-              <p className="mt-1 text-xs text-muted-foreground">ABN 67 679 017 488</p>
-              <p className="mt-3 text-xs text-muted-foreground">Registered NDIS provider. NDIS plan management and support coordination across Australia.</p>
-            </div>
+          <div className="mb-10 max-w-2xl">
+            <p className="text-sm font-semibold">Protector &amp; Care Advocacy Services Pty Ltd</p>
+            <p className="mt-1 text-xs text-muted-foreground">ABN 67 679 017 488 · Registered NDIS provider</p>
+            <p className="mt-3 text-sm text-muted-foreground">Plan management and support coordination across Australia — fair, transparent and participant-first. Our payment engine is deliberately neutral about who provides your supports, so your choice stays yours.</p>
+            <p className="mt-3 text-xs text-muted-foreground">
+              General enquiries: <a className="underline hover:text-foreground" href="mailto:hello@prtcas.com.au">hello@prtcas.com.au</a>
+            </p>
+          </div>
+          <div className="grid gap-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
             <FooterCol title="Services" links={SERVICES} />
             <FooterCol title="NDIS" links={NDIS} />
+            <FooterCol title="Guides" links={GUIDES} />
             <FooterCol title="Participants" links={PARTICIPANTS} />
             <FooterCol title="Providers & company" links={PROVIDERS_COMPANY} />
             <FooterCol title="Legal & governance" links={LEGAL} />
