@@ -200,7 +200,7 @@ export default function SocialMarketing() {
                   )}
                   <div className="flex items-center gap-4 mt-3 text-xs text-muted-foreground border-t pt-2">
                     <span className="flex items-center gap-1"><ThumbsUp className="h-3 w-3" />{p.engagement_count ?? 0}</span>
-                    <span className="text-muted-foreground/60">{new Date(p.created_at).toLocaleDateString()}</span>
+                    <span className="text-muted-foreground">{new Date(p.created_at).toLocaleDateString()}</span>
                   </div>
                 </CardContent>
               </Card>

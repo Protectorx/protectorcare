@@ -336,7 +336,7 @@ export default function FamilyPortal() {
                 been entered incorrectly.
               </p>
               {(error as Error)?.message && (error as Error).message !== "Invalid token" && (
-                <p className="text-xs text-muted-foreground/80 mt-2">{(error as Error).message}</p>
+                <p className="text-xs text-muted-foreground mt-2">{(error as Error).message}</p>
               )}
               <Button className="mt-6" onClick={handleSignOut}>
                 Try a different token
