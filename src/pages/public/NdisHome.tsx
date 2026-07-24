@@ -47,6 +47,11 @@ export default function NdisHome() {
       <Helmet>
         <title>Protector &amp; Care — NDIS Plan Management &amp; Support Coordination</title>
         <meta name="description" content="Registered NDIS provider offering plan management, support coordination and self-managed support across Australia. Fair, transparent, and participant-first." />
+        <link rel="canonical" href="https://prtcas.com.au" />
+        <meta property="og:type" content="website" />
+        <meta property="og:url" content="https://prtcas.com.au" />
+        <meta property="og:title" content="Protector &amp; Care — NDIS Plan Management &amp; Support Coordination" />
+        <meta property="og:description" content="Registered NDIS provider offering plan management, support coordination and self-managed support across Australia. Fair, transparent, and participant-first." />
       </Helmet>
 
       {/* Hero */}
