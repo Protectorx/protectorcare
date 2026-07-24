@@ -1524,6 +1524,2726 @@
       "source": "/world-patient-safety-day",
       "destination": "/",
       "permanent": true
+    },
+    {
+      "source": "/knowledge/izzy-wheels-turns-wheelchairs-fashion-statement",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/neurostimulation-edge-cure-spinal-cord-injuries",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/85-diabetes-related-amputations-can-be-prevented",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/travelling-secrets-special-needs-mum",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/inclusive-playgrounds",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/accessible-beaches-australia",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/songs-helped-people-deal-their-mental-health",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/dear-teacher",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/autism-and-ndis-webinar-follow-links",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/power-cricket",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-autism-and-ndis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/peer-connect-find-peer-network",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/making-friends-can-be-tough",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/getting-sleep-fibromyalgia",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/50-mums-50-kids-one-extra-chromosome",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/transitioning-early-intervention-ecei-ndis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-how-plan-manage-or-self-manage-45-minutes",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/my-child-has-been-diagnosed-adhd-now-what",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-travel-kids-autism-spectrum",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-include-incontinence-supports-my-ndis-plan",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/physiotherapists-my-ndis-plan",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/getting-your-ndis-plan-started",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-adhd-navigating-your-way-through-maze",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/57-self-care-ideas-bad-mental-health-day",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/be-your-own-kind-normal",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-support-coordination-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-support-coordinators-want-ndis-service-providers",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-post-school-options-webinar-resources",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/resources-post-school-options-webinar",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/start-your-own-business-no-ndis-funding-needed",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/start-up-your-own-business",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/4-things-you-absolutely-have-do-when-you-receive-your-ndis-plan",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/disability-housing-options",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-get-music-therapy-my-ndis-plan",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/sex-and-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-ndis-goal-setting-and-its-connection-your-plan",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-self-management-vs-plan-management-guide",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/tips-ndis-goal-setting",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/writing-reports-ndis-access-and-reviews-help-doctors-therapists-and-families",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-choose-great-plan-manager",
+      "destination": "/knowledge/what-plan-management-actually-does",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/im-self-managing-what-can-i-spend-my-ndis-funds",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/where-find-multilingual-ndis-information",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-organising-my-ndis-supports",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/top-5-tips-consider-buying-your-ndis-insurance",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/sand-play-therapy-myth-or-magic",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-national-disability-insurance-scheme-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/do-i-need-ndis-service-agreement",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/podcast-my-child-has-been-diagnosed-autism",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/respite-mental-health-carers",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-transport-questions-answered",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/autism-diagnosis-and-ndis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-it-feels-have-autism",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/getting-paid-under-ndis-gardeners-cleaners-support-workers",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-market-your-ndis-services",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/repairs-assistive-technology-under-ndis",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/find-inclusive-sport-nsw",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-resources-organising-my-ndis-supports-webinar",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-and-domestic-violence",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/find-music-therapist",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/children-adhd-help-australian-parents-and-teachers",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/insurance-ndis-service-providers",
+      "destination": "/knowledge/ndis-service-agreements-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-access-ndis-children-under-9-early-childhood-approach",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/replacing-assistive-technology",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-low-cost-assistive-technology",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/when-do-i-need-disability-advocate-ndis",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-does-autism-assessment-involve",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ttp-ndis-service-providers",
+      "destination": "/knowledge/ndis-service-agreements-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/self-managing-what-records-must-i-keep",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/disability-travel-concessions",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-include-my-ndis-invoice",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/temple-grandin-autism-has-made-her-famous-animal-expert",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/consumers-disability-your-rights",
+      "destination": "/knowledge/specialist-disability-accommodation-sda-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/companion-card",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/50-ideas-young-people-additional-needs",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/lego-helps-builds-new-skills-kids-autism",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-how-your-ndis-audit-can-drive-revenue",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/sensory-friendly-movie-sessions-children-autism",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/find-your-state-based-autism-association",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-personal-accident-insurance",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/autism-or-adhd-which-phrase-will-pay",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/adhd-resources-teachers",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/review-aat-decisions-and-their-affect-ndis",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/why-it-reasonable-and-necessary-ndis-support-peoples-sex-lives",
+      "destination": "/knowledge/what-reasonable-and-necessary-means-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-it-feels-be-special-needs-dad",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/resources-fathers",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/adhd-parent-checklist",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ndis-social-community-participation-funding-updated-nov-2025",
+      "destination": "/knowledge/social-and-community-participation-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/visuals-help-explain-medical-procedures-children-and-adults",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/resources-teachers-parents-and-children-disability",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-do-you-keep-your-support-workers-connected",
+      "destination": "/knowledge/understanding-support-categories",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/support-carers",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/autism-adults-late-diagnosis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/transcript-webinar-adhd-navigating-maze",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-transcript-how-your-ndis-audit-can-drive-revenue",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-does-ndis-provider-handle-cancellations-and-no-shows",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-can-ndis-service-providers-charge-emails-reports-and-phone-calls",
+      "destination": "/knowledge/ndis-service-agreements-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/dad-film-about-dads-and-autism-diagnosis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/parenting-intellectual-disability",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-self-management-how-employ-your-own-support-workers",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-be-ndis-sole-trader-contractor-or-independent-support-worker-abn",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/will-ndis-pay-my-support-worker-overseas",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/isp-vs-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/resources-webinar-children-developmental-delays-autism-and-ndis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/sound-shirt-lets-deaf-people-feel-music-their-skin",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/valuable-tips-self-management",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-children-developmental-delays-autism-and-ndis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-plan-management-how-hire-your-own-support-worker-abn",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/insurance-for-ndis-support-coordinators",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-do-i-activate-my-ndis-plan-and-access-ndis-portal",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/insurance-ndis-providers-soletraders-support-workers-support-coordinators",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/things-do-support-worker",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-difference-between-sda-and-sil-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-can-i-make-complaint-about-ndis-provider",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-must-my-ndis-service-agreement-include",
+      "destination": "/knowledge/ndis-service-agreements-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-understanding-and-passing-ndis-audits",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-use-ndis-funding-start-your-own-business",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/insurance-for-disability-care-providers-0",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/disability-care-workers-need-be-protected-insurance",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/whos-who-ndis-zoo",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-much-does-it-cost-be-ndis-provider",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/audit-webinar-info-package",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-travel-transport-funding-participants-guide",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/insurance-aged-care-workers-and-companies",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/does-personal-accident-insurance-cover-covid-19-corona-virus",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-service-provider-business-insurance",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-small-business-owner-management-liability-insurance",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cyber-risk-insurance-can-protect-your-ndis-business",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-disability-accommodation",
+      "destination": "/knowledge/specialist-disability-accommodation-sda-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/find-insurance",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/4-steps-ndis-housing-success",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/setting-ndis-housing-goals",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/disability-housing-options-what-are-they",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/things-do-support-worker-during-isolation",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/disability-housing-find-house-and-get-it",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/disability-housing-moving-out",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-individual-living-optionsilo",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/common-insurance-for-ndis-service-providers",
+      "destination": "/knowledge/ndis-service-agreements-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-buy-ipad-using-ndis-funding-covid19",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/individual-living-options-ilos",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/service-providers-outcomes-report-template",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-support-coordination-all-you-need-know",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-mental-heath-funding-faq",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ilos-ndis-price-guide",
+      "destination": "/knowledge/ndis-price-guide-and-price-limits-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ilos-landing-page",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/specialist-disability-accommodation-sda",
+      "destination": "/knowledge/specialist-disability-accommodation-sda-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/adhd-tutoring-can-it-help-my-child",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/choosing-self-manage-mums-guide",
+      "destination": "/knowledge/what-plan-management-actually-does",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-goal-setting-your-child",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/are-you-hiring-contractors-your-ndis-business",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-recovery-coach-under-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-are-low-risk-and-high-risk-ndis-registration-groups",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/adhd-what-where-how-who",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-much-can-provider-charge-travel-ndis",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-support-pwc-abilities-and-families",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ndis-sles-funding-and-des-funding-and-who-eligible-it",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/support-your-disabilities-inclusion-program",
+      "destination": "/knowledge/understanding-support-categories",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/why-online-therapy-should-be-your-first-choice",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-wear-your-face-mask-properly",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/mask-wearing-help-young-people-autism",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/toileting-cue-cards",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/schizophrenia-recovery-coaching-and-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/tips-and-tricks-managing-incontinence",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/truth-about-recovery-coaching",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/effects-covid-19-autistic-people",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/free-webinar-support-coordination-success-building-capacity-networks",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-prepare-your-ndis-plan-reassessment-previously-called-plan-review",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ndis-worker-screening-database",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/support-support-coordinators",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/crisis-and-emergency-support",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/introduction-autism-grandparents",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/managing-puberty-parents-planet-puberty",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/sda-your-own-home-your-new-future",
+      "destination": "/knowledge/home-modifications-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/inclusive-holiday-camp-options",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-do-school-holidays",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/supported-independent-living-sil-how-get-moving-when-youre-ready-move-out",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/supported-independent-living-ndis-and-after",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-much-can-ndis-provider-charge-travel",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-get-support-worker-parking-permit-nsw",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/providing-ndis-support-cald-community",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/when-do-i-have-wear-mask",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/online-therapy-how-does-it-work-and-will-it-work-me",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-do-school-holidays-0",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-positive-behaviour-support-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/positive-behaviour-support-practice",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/questions-asked-our-positive-behaviour-support-pbs-webinar",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-get-positive-behaviour-support-pbs-my-ndis-plan",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-and-age-care",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/aboriginal-community-controlled-health-organisations-accho",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-remote-community-connectors-rcc",
+      "destination": "/knowledge/social-and-community-participation-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/telehealth-services-rural-and-remote-areas-cost-and-opportunity",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/claiming-covid-related-expenses",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/registered-ndis-providers-vs-unregistered-providers",
+      "destination": "/knowledge/registered-vs-unregistered-ndis-providers",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/toe-walking-what-every-parent-needs-know",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-can-exercise-physiology-help-me",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-art-therapy",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-much-does-ndis-therapy-cost",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/national-guideline-supporting-autistic-children-their-families",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-are-capacity-building-supports-my-ndis-plan",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-cb-daily-activities-improved-daily-living-skills",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/latest-ndis-quarterly-report",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-data-tool-getting-participant-information-you-need",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-providers-what-payment-process-and-how-get-paid-quickly",
+      "destination": "/knowledge/registered-vs-unregistered-ndis-providers",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/introducing-plan-hero-plan-management",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ndis-key-worker-role-disability",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-much-can-provider-charge-teletherapy",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ndis-therapy-assistant-how-much-therapy-assistant",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/when-do-i-need-report-incident-ndis-commission",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/registering-ndis-provider-can-i-deliver-service",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/where-get-autism-assessment",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-self-management-how-hire-your-own-support-worker-abn",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-talk-about-autism",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/creating-goals-ndis-understands-and-funds-social-community-participation",
+      "destination": "/knowledge/social-and-community-participation-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/importance-insurance-ndis-workers",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/positive-behaviour-supports-ndis",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/wheelchair-friendly-activities-brisbane",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-positive-behaviour-supports-deep-dive",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-respite-or-short-term-accommodation-sta-ndis",
+      "destination": "/knowledge/short-term-accommodation-and-respite-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-much-therapy-right-amount-therapy",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-are-autism-social-stories-and-how-can-i-use-them-support-my-autistic-child",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/autism-what-can-i-claim-medicare-and-other-govt-schemes",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/top-tips-writing-social-story-your-autistic-child",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/actually-autistic-what-its-actually-be-autistic",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/find-social-options-young-autistic-and-neurodivergent-people",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/therapies-and-supports-autistic-children",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/lets-go-beach-need-beach-wheelchairs",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-autism-intro-neurotypical-kids-and-adults",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-demystifying-autism-assessments",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-personal-accident-illness-insurance-can-protect-ndis-workers",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/10-ways-kickstart-your-ndis-business",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-data-tool-getting-the-participant-information-you-need",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/when-do-i-need-report-incident-ndis-commission-0",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-top-3-missed-ndis-sales-opportunities",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-using-social-media-market-ndis-provider-services",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-guide-mummies-and-everyone-else",
+      "destination": "/knowledge/ndis-price-guide-and-price-limits-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/students-additional-needs-tips-thriving-vs-surviving",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/different-levels-ndis-assistive-technology",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/purchasing-low-cost-assistive-technology-and-consumables",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/can-i-hire-support-worker-using-my-capacity-building-therapy-funding",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/i-have-physical-disability-how-do-i-get-ndis-help",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-dictionary-what-does-word-mean",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/will-online-therapy-work-my-child",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/assistive-technology-how-do-i-get-what-i-need",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/decoding-allied-health-finding-therapist-right-me",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/im-school-leaver-disability-what-are-my-options",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/experimental-implant-gives-new-hope-those-spinal-cord-injury",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-are-core-supports-my-ndis-plan",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/support-worker-me",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/search-latest-ndis-prices-easily",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/do-i-need-cyber-insurance-guide-ndis-businesses",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/finding-right-support-worker-me",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/have-your-say-how-ndis-pays-providers-now-and-future",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-provider-growth-webinar-series",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/accessing-therapy-services-ndis-what-expect",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/writing-reports-ndis-access-and-plan-reviews-reassessments",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-mental-health-funding-help-health-professionals",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/injured-adelaide-man-educates-children-about-dangers-jetty-jumping",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/who-can-help-me-apply-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/accessing-ndis-mental-health-or-psychosocial-disability",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-functional-capacity-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-apply-ndis-autism",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-using-ndis-therapy-funding-reach-your-ndis-goals",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-providers-legal-support-and-advice",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-support-can-i-get-home",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-pace-top-5-things-you-need-know",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/who-eligible-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/will-ndis-pay-rent",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/benefits-social-media-people-disability",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/will-ndis-pay-laptop-or-ipad",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/will-ndis-pay-gym-membership",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/will-ndis-pay-swimming-lessons-children",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-can-i-buy-my-ndis-funding",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-find-ndis-clients",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-difference-between-occupational-therapy-and-physiotherapy-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/managing-ndis-complaints-guide-ndis-providers",
+      "destination": "/knowledge/ndis-price-guide-and-price-limits-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/physiotherapy-funded-cerebral-palsy-ndis",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cerebral-palsy-and-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/wife-who-has-anxiety-and-depression-your-husband",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-pace-changes-your-plan-support-categories",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-being-rorted-not-autistic-people-me",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cerebral-palsy-and-sil-back-basics",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cerebral-palsy-expectations-sil-and-my-ndis-plan",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/mental-health-crisis-support",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-get-funding-sil-cerebral-palsy",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/gst-free-ndis-services-must-have-service-agreement",
+      "destination": "/knowledge/ndis-service-agreements-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cerebral-palsy-early-diagnosis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-pace-ndis-providers-top-5-things-you-need-know",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cerebral-palsy-and-assistive-technology-ndis-guide",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/woman-disability-gets-real-about-dating-and-sex",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/telehealth-online-therapy-making-it-work-me",
+      "destination": "/knowledge/home-modifications-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-deliver-sil-ndis-legal-considerations",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-cerebral-palsy-series-navigating-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-acquired-brain-injury",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/accessing-ndis-acquired-brain-injury",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-achieve-my-ndis-goals-while-waiting-ot",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/acquired-brain-injury-and-assistive-technology-ndis",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/supported-independent-living-and-acquired-brain-injury",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-maximise-your-sil-funding-acquired-brain-injury",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/where-find-accessible-beaches-across-australia",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/i-have-anxiety-and-these-are-thoughts-i-have",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-provider-toolkit",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/acquired-brain-injury-series-navigating-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/acquired-brain-injury-how-get-funding-supported-independent-living-sil",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-spinal-cord-injury",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-accessing-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ndis-functional-capacity-assessment",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/can-ndis-functional-capacity-assessment-be-completed-online",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/who-can-deliver-positive-behaviour-support-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-disability-rights-act",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/disability-royal-commission-final-report",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/17-people-describe-what-its-have-bipolar-disorder",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/use-a-trusted-ndis-registration-expert",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-and-assistive-technology-ndis",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-and-supported-independent-living-sil-living-alone-or-others",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/your-pregnancy-your-choices-resources-pregnant-women-intellectual-disability",
+      "destination": "/knowledge/specialist-disability-accommodation-sda-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/do-you-need-ndis-navigator",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-how-get-funding-supported-independent-living-sil",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-and-specialist-disability-accommodation-sda",
+      "destination": "/knowledge/specialist-disability-accommodation-sda-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-apply-ndis",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-harnessing-neurodivergent-workforce-can-give-you-competitive-advantage",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-and-short-term-accommodation-sta",
+      "destination": "/knowledge/short-term-accommodation-and-respite-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/my-brother-has-mental-health-illness-stop-asking-if-hes-better",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-support-can-i-receive-spinal-cord-injury",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-can-i-connect-support-coordinators-ndis-lacs-and-local-councils",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-help-guide-autistic-teens-about-sex",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-how-find-ndis-clients-and-keep-them",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/centro-assist-removing-burden-ndis-compliance",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-employment-legal-services",
+      "destination": "/knowledge/ndis-employment-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-housing-and-support-tips",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-intellectual-disability",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/resolv-helping-sil-providers-become-profitable",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/23-signs-you-grew-depression",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-find-ndis-participants",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/intellectual-disability-ndis",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-start-your-own-ndis-business",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/intellectual-disability-how-get-funding-supported-independent-living-sil",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-maximise-your-sil-funding-intellectual-disability",
+      "destination": "/knowledge/specialist-disability-accommodation-sda-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/team-hero-arabic-cartoon-about-children-disabilities",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/intellectual-disability-and-assistive-technology-ndis",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/intellectual-disability-and-capacity-building",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cerebral-palsy-and-assistive-technology-ndis",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/intellectual-disability-sda-option-me",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/new-technology-allows-woman-make-music-her-eyes",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/finding-right-sil-provider-me",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/intellectual-disability-finding-supported-independent-living-sil",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-finding-supported-independent-living-sil",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/spinal-cord-injury-ndis-resources",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/whats-difference-between-capacity-building-and-core-my-ndis-plan",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/perspectives-mandatory-ndis-provider-registration",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/tourette-syndrome",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/best-app-record-epilepsy-seizures",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/must-i-charge-gst-services-ndis-clients",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-its-have-high-functioning-anxiety",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-pricing-review-new-pricing-rules",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-review-summary",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-pace-difference-between-capacity-building-and-core-my-ndis-pace-plan",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/pace-support-coordinators",
+      "destination": "/knowledge/what-plan-management-actually-does",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/best-app-taking-case-notes-ndis-support-coordinators",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/breaking-news-new-2024-pricing-arrangements-and-price-limits-price-guide",
+      "destination": "/knowledge/ndis-price-guide-and-price-limits-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/support-coordination-how-increase-billable-hours",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/aboriginal-and-torres-strait-islander-participant-information-pack",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/specialist-disability-accommodation-sda-pricing",
+      "destination": "/knowledge/specialist-disability-accommodation-sda-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/evidence-music-therapy",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-choose-ndis-provider",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-will-ndis-support-coordinator-do-me",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-get-copy-your-ndis-plan",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/become-home-or-age-care-provider",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/am-i-eligible-supported-disability-accommodation-sda",
+      "destination": "/knowledge/specialist-disability-accommodation-sda-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/top-10-things-check-your-ndis-service-agreement-you-sign-it",
+      "destination": "/knowledge/ndis-service-agreements-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-does-ndis-support-coordinator-do",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/support-worker-safety-101-checklist-supporting-participants-behaviours-concern",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/pace-update-new-reporting-templates-support-coordinators",
+      "destination": "/knowledge/what-plan-management-actually-does",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/difference-between-counselling-and-psychology-ndis",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/autism-and-ndis-webinar-useful-links",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-do-when-ndis-participant-passes-away",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-provider-schedule-supports-template",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/have-provider-claims-changed-ndis-pace-plans",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/tips-connecting-new-customers",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-change-ndis-plan-managers",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-choose-best-plan-manager",
+      "destination": "/knowledge/what-plan-management-actually-does",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/mandatory-provider-registration-new-regulations",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-trauma-informed-care-and-trauma-sensitive-language-leads-improved-participant-outcomes",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/workshop-how-support-autistic-participants-and-staff-neuro-affirming-way",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/workshop-trauma-informed-care-and-trauma-sensitive-language",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cure-me-no-thanks",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/should-self-managed-participants-use-ndis-worker-screening-check",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-replacement-support-and-how-apply",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/equine-therapy-allowed-ndis",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-protect-your-sil-business-serious-legal-and-financial-risk",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/workshop-thriving-not-just-surviving-ndis-provider-insights-and-inspiration",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/custom-ndis-insurance-for-high-risk-services",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/top-10-things-know-about-national-autism-strategy-2025-2031",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-how-smash-your-ndis-plan-meeting",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-impairment-notice-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/fathers-tireless-fight-son-autism-driven-unconditional-love",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-add-staff-your-ndis-myplace-provider-portal",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-scams-what-they-look-and-what-do-if-you-got-caught",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/can-ndis-change-way-i-manage-my-plan-without-asking-me",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/top-10-things-ndis-providers-need-know-about-new-ndis-support-lists",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/meet-wheelchair-climbs-stairs",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/support-parents-children-under-9-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/preparing-your-ndis-plan-meeting",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/understanding-my-ndis-plan",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/understanding-assistive-technology",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/cerebral-palsy-understanding-sil-your-ndis-plan",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/16-people-reveal-what-its-having-chronic-illness-your-20s",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/understanding-supported-independent-living-and-intellectual-disability",
+      "destination": "/knowledge/supported-independent-living-sil-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-can-i-check-if-ndis-provider-has-been-banned-or-fined",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-happens-if-my-ndis-application-denied",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-understand-your-ndis-plan-funding-categories",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-stated-support-and-flexible-support-my-ndis-plan",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/understanding-your-ndis-pace-plan",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ndis-plan-management",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-do-i-use-my-ndis-plan-core-supports-funding",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/restrictive-practices-children-and-young-participants-ndis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-are-restrictive-practices-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-we-can-learn-john-legend-about-supporting-partner-depression",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/restrictive-practices-when-transporting-children-and-young-people",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-funding-periods-what-providers-need-know-immediately",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/opportunities-join-ndia-apply-2026-ndia-graduate-program",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/benefits-online-therapy-telehealth",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/breaking-news-2025-ndis-annual-pricing-review",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/whats-ndis-list-approved-supports",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-can-i-spend-my-ndis-funding",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-support-worker-rates",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/plan-manager-vs-support-coordinator-vs-local-area-coordinator-lac",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-manage-your-ndis-plan",
+      "destination": "/knowledge/making-your-ndis-budget-last",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-my-dad-taught-me-about-judging-others-disabilities",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-much-travel-can-my-ndis-therapist-charge-me",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-therapy-providers-need-know-about-latest-changes",
+      "destination": "/knowledge/registered-vs-unregistered-ndis-providers",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-ndis-check-call",
+      "destination": "/knowledge/ndis-service-agreements-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-become-ndis-registered-provider",
+      "destination": "/knowledge/how-to-choose-an-ndis-provider",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/where-buy-and-sell-second-hand-disability-equipment",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/im-self-managing-can-i-buy",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-can-i-spend-my-ndis-funds-using-ndis-support-lists",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-cant-be-funded-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-reasonable-and-necessary-under-ndis",
+      "destination": "/knowledge/what-reasonable-and-necessary-means-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-goals-intellectual-disability",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/15-fast-facts-about-cerebral-palsy",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/help-writing-goals-ndis-plan",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/top-8-things-you-need-know-about-ndis-support-lists",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-find-occupational-therapy-ot-ndis",
+      "destination": "/knowledge/allied-health-and-therapy-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/difference-between-core-and-capacity-building-ndis",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-find-physiotherapy-ndis",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/knowing-your-rights-ndis-guide-participants-and-carers",
+      "destination": "/knowledge/your-rights-and-making-a-complaint-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-find-school-thats-right-my-autistic-child",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/autism-school-choice-checklist-parents",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/updates-govt-2b-plan-move-kids-autism-developmental-delay-ndis",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-helping-you-understand-ndis-2025",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-hyperfixation-helps-me-cope-anxiety-and-depression",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-difference-between-psychology-and-positive-behaviour-support-ndis",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/when-should-i-share-my-ndis-plan",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/breaking-news-music-and-art-therapy-prices-finally-set",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-understand-ndis-mmm-pricing-updated-1-october-2025",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-choose-ndis-plan-manager",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/webinar-ndis-confidence-learn-how-use-your-ndis-funds-effectively-and-safely",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/new-update-ndis-pricing-arrangements-and-price-limits-october-2025",
+      "destination": "/knowledge/ndis-price-guide-and-price-limits-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-worker-screening-check-all-you-need-know",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/why-cyber-insurance-critical-ndis-businesses",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/self-doubt-depression",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-get-started-ndis-sole-trader-victoria",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/providers-have-your-say-2025-2026-ndis-pricing-review",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/why-online-therapy-one-best-ways-get-your-therapy-started",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/online-therapy-effective-face-face",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/they-calling-it-robo-plan-what-we-know-and-dont",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-pricing-under-review-have-your-say",
+      "destination": "/knowledge/home-modifications-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/5-reasons-love-personal-accident-illness-insurance-ndis-providers",
+      "destination": "/knowledge/registered-vs-unregistered-ndis-providers",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-framework-planning-plain-english-explanation",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-funding-periods-what-you-need-know",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/government-funded-aged-care-chsp-support-home-and-whos-eligible-2026",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-it-was-hearing-those-2-words-bipolar-disorder",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/aged-care-quality-standards-2025-accreditation-requirements-providers-and-what-families-should-know",
+      "destination": "/knowledge/registered-vs-unregistered-ndis-providers",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-providers-respecting-participant-communication-preferences-not-optional",
+      "destination": "/knowledge/registered-vs-unregistered-ndis-providers",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/new-aged-care-act-what-families-and-providers-need-know",
+      "destination": "/knowledge/registered-vs-unregistered-ndis-providers",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/understanding-home-care-packages-and-funding-options-2026",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/unused-ndis-therapy-funding-what-do-risks-and-impact-your-next-plan",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/50-fun-and-cheap-things-do-school-holidays",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/2026-ndis-reform-explained-eligibility-changes-funding-cuts-what-families-need-know",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/inclusive-employment-australia-new-program-replacing-des",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/new-financial-year-new-risks-simple-insurance-check-ndis-providers",
+      "destination": "/knowledge/assistive-technology-under-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/shadows-anxiety-and-depression",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-apply-my-aged-care-quickstart-guide",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/my-aged-care-help-parents-and-carers",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/my-aged-care-fees-and-contributions",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-my-my-aged-care-home-care-package-affected",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/staying-safe-my-aged-care-scams",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/support-home-what-help-you-actually-get-levels-1-8",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/my-aged-care-assessments-what-happens",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/choice-dignity-respect-your-rights-my-aged-care-easy-read",
+      "destination": "/knowledge/your-rights-and-making-a-complaint-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/questions-ask-when-choosing-my-aged-care-provider",
+      "destination": "/knowledge/choosing-a-provider-your-rights",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-change-my-aged-care-providers-if-you-are-not-happy",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-my-children-parents-husband-and-friends-helped-me-through-depression",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/waiting-your-my-aged-care",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/your-my-aged-care-journey-overview",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/my-aged-care-changes-cost-personal-care-1-october-2026",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/residential-care-moving-aged-care-home-costs-and-what-expect",
+      "destination": "/knowledge/ndis-plan-reviews-and-reassessments",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-does-mean-my-aged-care",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/my-aged-care-overview-2026",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/new-update-ndis-pricing-arrangements-and-price-limits-july-2026",
+      "destination": "/knowledge/ndis-price-guide-and-price-limits-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-online-speech-therapy-and-how-does-it-work",
+      "destination": "/knowledge/what-does-an-ndis-support-coordinator-do",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-online-speech-therapy-fits-busy-family-life",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/how-write-ndis-carer-statement-template-and-guide",
+      "destination": "/knowledge/ndis-price-guide-and-price-limits-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/7-things-i-wish-id-known-when-i-was-battling-depression",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/should-you-be-swapping-anti-depressant-probiotic",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/30-things-people-dont-realise-youre-doing-because-your-depression",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/why-im-studying-be-physical-therapist-cerebral-palsy",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/misconceptions-i-suffer-person-dwarfism",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/insurance-aged-care-providers",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/why-birthdays-can-be-difficult-when-youre-chronically-ill",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/research-shows-people-can-relearn-movement-after-spinal-cord-injury",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/age-anxiety",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/art-can-heal-soul",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/we-need-talk-about-ptsd-nicu-parents",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/when-little-girl-saw-my-wheelchair-and-asked-can-we-pray-you",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/when-should-i-share-my-ndis-plan-old",
+      "destination": "/knowledge/ndis-plan-management-vs-self-vs-agency-managed",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/art-heart",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/mom-shares-moving-story-about-having-child-down-syndrome",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/those-who-have-been-confused-because-i-dont-look-sick",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/20-photos-people-chronic-illness-want-post-facebook-dont",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-good-day-looks-someone-anxiety",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/come-dance-me",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/danger-high-functioning-depression-told-college-student",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/hawk-can-soar",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/speechless-changing-face-disability-hollywood",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/teen-creates-apps-help-people-special-needs",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/carly-findlay-appears-tv-address-hurtful-questions",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/4-ways-be-good-friend-someone-dealing-health-issue",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/3-dos-and-donts-about-starting-conversation-about-mental-health",
+      "destination": "/knowledge/psychosocial-disability-and-mental-health-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-i-find-more-supportive-statement-just-stay-positive",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/world-where-anxiety-means-weak-gina-rodriguez-fights-back",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/anxiety-self-test",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/why-speak",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/lymphoedema-my-ndis-funding",
+      "destination": "/knowledge/ndis-transport-funding-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/fact-sheet-lymphoedema",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/fact-sheet-anxiety",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/stimming-do-we-all-do-it",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/22-signs-depression-might-be-coming-back",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/ndis-appeals",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/immersion-therapy-what-it-and-how-can-it-help",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/adhd",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/funding-carers-different-types-government-payments",
+      "destination": "/knowledge/ndis-core-capacity-capital-supports-explained",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/protective-gear-self-harming",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/autism-and-ndis",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/what-you-should-know-about-special-needs-parents",
+      "destination": "/knowledge/ndis-for-children-early-childhood-approach",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/dyslexia-facts-and-it-can-be-your-advantage",
+      "destination": "/knowledge/getting-started-with-the-ndis",
+      "permanent": true
     }
   ],
   "rewrites": [
