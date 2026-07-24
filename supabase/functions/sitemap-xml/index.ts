@@ -12,6 +12,27 @@ const CORE_PAGES: Array<{ path: string; priority: string; changefreq: string }> 
   { path: "/", priority: "1.0", changefreq: "weekly" },
   { path: "/knowledge", priority: "0.9", changefreq: "weekly" },
   { path: "/pricing", priority: "0.8", changefreq: "monthly" },
+  // Services
+  { path: "/services/support-coordination", priority: "0.8", changefreq: "monthly" },
+  { path: "/services/plan-management", priority: "0.8", changefreq: "monthly" },
+  { path: "/services/self-managed-support", priority: "0.8", changefreq: "monthly" },
+  // NDIS guides
+  { path: "/ndis/getting-started", priority: "0.7", changefreq: "monthly" },
+  { path: "/ndis/plan-management-types", priority: "0.7", changefreq: "monthly" },
+  { path: "/ndis/support-categories", priority: "0.7", changefreq: "monthly" },
+  { path: "/ndis/plan-budget-calculator", priority: "0.7", changefreq: "monthly" },
+  { path: "/ndis/reviews-and-reassessments", priority: "0.7", changefreq: "monthly" },
+  // Company & participant-facing
+  { path: "/about-us", priority: "0.6", changefreq: "monthly" },
+  { path: "/our-team", priority: "0.5", changefreq: "monthly" },
+  { path: "/our-partners", priority: "0.6", changefreq: "monthly" },
+  { path: "/participants-hub", priority: "0.6", changefreq: "monthly" },
+  { path: "/provider-resources", priority: "0.5", changefreq: "monthly" },
+  { path: "/faqs", priority: "0.6", changefreq: "monthly" },
+  { path: "/careers", priority: "0.5", changefreq: "weekly" },
+  { path: "/events", priority: "0.4", changefreq: "weekly" },
+  { path: "/conflict-of-interest", priority: "0.5", changefreq: "yearly" },
+  { path: "/contact", priority: "0.6", changefreq: "yearly" },
 ];
 
 const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
