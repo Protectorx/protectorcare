@@ -168,26 +168,26 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
       <footer className="border-t border-border bg-secondary/40">
         <div className="mx-auto max-w-6xl px-4 py-10">
           <div className="mb-10 max-w-2xl">
-            <p className="text-sm font-semibold">Protector &amp; Care Advocacy Services Pty Ltd</p>
-            <p className="mt-1 text-xs text-muted-foreground">ABN 67 679 017 488 · Registered NDIS provider</p>
-            <p className="mt-3 text-sm text-muted-foreground">Plan management and support coordination across Australia — fair, transparent and participant-first. Our payment engine is deliberately neutral about who provides your supports, so your choice stays yours.</p>
-            <p className="mt-3 text-xs text-muted-foreground">
-              General enquiries: <a className="underline hover:text-foreground" href="mailto:hello@prtcas.com.au">hello@prtcas.com.au</a>
+            <p className="text-sm font-semibold text-foreground">Protector &amp; Care Advocacy Services Pty Ltd</p>
+            <p className="mt-1 text-xs text-foreground/70">ABN 67 679 017 488 · Registered NDIS provider</p>
+            <p className="mt-3 text-sm leading-relaxed text-foreground/80">Plan management and support coordination across Australia — fair, transparent and participant-first. Our payment engine is deliberately neutral about who provides your supports, so your choice stays yours.</p>
+            <p className="mt-3 text-sm text-foreground/80">
+              General enquiries: <a className="font-medium text-primary underline hover:no-underline" href="mailto:hello@prtcas.com.au">hello@prtcas.com.au</a>
             </p>
           </div>
-          <div className="grid gap-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
-            <FooterCol title="Services" links={SERVICES} />
-            <FooterCol title="NDIS" links={NDIS} />
-            <FooterCol title="Guides" links={GUIDES} />
-            <FooterCol title="Participants" links={PARTICIPANTS} />
-            <FooterCol title="Providers & company" links={PROVIDERS_COMPANY} />
-            <FooterCol title="Legal & governance" links={LEGAL} />
+          <div className="grid gap-x-8 gap-y-10 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
+            <FooterCol title="Services" description="How we help you run your NDIS plan." links={SERVICES} />
+            <FooterCol title="NDIS" description="Understand the scheme, step by step." links={NDIS} />
+            <FooterCol title="Guides" description="Plain-English answers from our Knowledge Hub." links={GUIDES} />
+            <FooterCol title="Participants" description="Everyday tasks, requests and support." links={PARTICIPANTS} />
+            <FooterCol title="Providers & company" description="Work with us, or get to know us." links={PROVIDERS_COMPANY} />
+            <FooterCol title="Legal & governance" description="Our policies and how to raise concerns." links={LEGAL} />
           </div>
-          <div className="mt-8 flex flex-col gap-3 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+          <div className="mt-10 flex flex-col gap-3 border-t border-border pt-6 text-xs text-foreground/70 sm:flex-row sm:items-center sm:justify-between">
             <p>© {new Date().getFullYear()} Protector &amp; Care Advocacy Services Pty Ltd. All rights reserved.</p>
             <p className="inline-flex items-center gap-1.5">
               <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-              NDIS Commission complaints: <a className="underline hover:text-foreground" href="tel:1800035544">1800 035 544</a>
+              NDIS Commission complaints: <a className="font-medium text-primary underline hover:no-underline" href="tel:1800035544">1800 035 544</a>
             </p>
           </div>
         </div>
@@ -209,14 +209,15 @@ function MobileGroup({ label, items, onNavigate }: { label: string; items: { to:
   );
 }
 
-function FooterCol({ title, links }: { title: string; links: { to: string; label: string }[] }) {
+function FooterCol({ title, description, links }: { title: string; description?: string; links: { to: string; label: string }[] }) {
   return (
     <div>
-      <p className="text-sm font-semibold">{title}</p>
-      <ul className="mt-3 space-y-2">
+      <p className="text-sm font-semibold text-foreground">{title}</p>
+      {description && <p className="mt-1 text-xs leading-snug text-foreground/70">{description}</p>}
+      <ul className="mt-3 space-y-2.5">
         {links.map((l) => (
           <li key={l.to}>
-            <Link to={l.to} className="text-xs text-muted-foreground hover:text-foreground hover:underline">{l.label}</Link>
+            <Link to={l.to} className="text-sm text-foreground/85 hover:text-primary hover:underline">{l.label}</Link>
           </li>
         ))}
       </ul>
