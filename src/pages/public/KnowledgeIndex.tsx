@@ -45,7 +45,7 @@ export default function KnowledgeIndex() {
       <div className="mx-auto max-w-4xl px-4 py-14">
         <p className="text-sm font-semibold uppercase tracking-wide text-primary">Help</p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">NDIS Knowledge Hub</h1>
-        <p className="mt-4 max-w-2xl text-lg text-muted-foreground">Plain-language guides to help NDIS participants across Australia understand and make the most of a plan.</p>
+        <p className="mt-4 max-w-2xl text-lg leading-relaxed text-foreground/80">Plain-language guides to help NDIS participants across Australia understand and make the most of a plan.</p>
 
         <form onSubmit={submitSearch} className="mt-8 flex gap-2" role="search" aria-label="Search articles">
           <div className="relative flex-1">
@@ -75,7 +75,7 @@ export default function KnowledgeIndex() {
                 <Link to={`/knowledge/${a.slug}`} className="group flex h-full flex-col rounded-lg border border-border bg-card p-6 transition hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {a.category && <span className="text-xs font-semibold uppercase tracking-wide text-primary">{a.category}</span>}
                   <h2 className="mt-2 text-lg font-semibold group-hover:text-primary">{a.title}</h2>
-                  <p className="mt-1 flex-1 text-sm text-muted-foreground">{a.excerpt}</p>
+                  <p className="mt-1 flex-1 text-sm text-foreground/80">{a.excerpt}</p>
                   <span className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary">Read <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden="true" /></span>
                 </Link>
               </li>

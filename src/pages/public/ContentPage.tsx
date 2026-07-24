@@ -31,7 +31,7 @@ export default function ContentPage({ slug }: { slug: string }) {
         <header>
           {page.eyebrow && <p className="text-sm font-semibold uppercase tracking-wide text-primary">{page.eyebrow}</p>}
           <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{page.title}</h1>
-          <p className="mt-4 text-lg text-muted-foreground">{page.intro}</p>
+          <p className="mt-4 text-lg leading-relaxed text-foreground/80">{page.intro}</p>
         </header>
 
         <div className="mt-10 space-y-10">
@@ -39,12 +39,12 @@ export default function ContentPage({ slug }: { slug: string }) {
             <section key={i} aria-labelledby={s.heading ? `sec-${i}` : undefined}>
               {s.heading && <h2 id={`sec-${i}`} className="text-xl font-semibold tracking-tight">{s.heading}</h2>}
               {s.body?.map((p, j) => (
-                <p key={j} className="mt-3 text-muted-foreground leading-relaxed">{p}</p>
+                <p key={j} className="mt-3 text-foreground/90 leading-relaxed">{p}</p>
               ))}
               {s.bullets && (
                 <ul className="mt-3 space-y-2">
                   {s.bullets.map((b, j) => (
-                    <li key={j} className="flex gap-2 text-muted-foreground">
+                    <li key={j} className="flex gap-2 text-foreground/90">
                       <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
                       <span>{b}</span>
                     </li>

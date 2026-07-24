@@ -67,7 +67,7 @@ export default function NdisHome() {
             <p className="mt-3 text-xl font-semibold text-primary">
               Your plan. Your choice. Your platform.
             </p>
-            <p className="mt-4 text-lg text-muted-foreground">
+            <p className="mt-4 text-lg leading-relaxed text-foreground/80">
               Protector &amp; Care is the online platform for your NDIS participants — view your budget, statements and providers, request reimbursements, and sign your agreements, all in one place. We manage your funding and help you find the right supports, so you can focus on your goals, not paperwork.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
