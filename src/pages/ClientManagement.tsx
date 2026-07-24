@@ -32,6 +32,7 @@ import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
+import { CareMinutesTab } from "@/components/client-management/CareMinutesTab";
 import BusinessEntitiesAdmin from "@/components/entities/BusinessEntitiesAdmin";
 import ParticipantEngagementsTab from "@/components/entities/ParticipantEngagementsTab";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
@@ -51,6 +52,7 @@ interface NavItem {
   label: string;
   icon: React.ElementType;
   ndisOnly?: boolean;
+  agedCareOnly?: boolean;
 }
 
 interface NavGroup {
@@ -83,6 +85,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
       { id: "emar", label: "eMAR", icon: Pill },
+      { id: "care_minutes", label: "Care Minutes", icon: Clock, agedCareOnly: true },
       { id: "notes", label: "Notes", icon: FileText },
       { id: "note_review", label: "Note Review", icon: Sparkles },
       { id: "skills", label: "Carer Skills", icon: Award },
@@ -211,6 +214,7 @@ export default function ClientManagement() {
       case "incidents": return <IncidentsTab />;
       case "restrictive_practices": return <RestrictivePracticeTab />;
       case "emar": return <EMARTab />;
+      case "care_minutes": return <CareMinutesTab />;
       case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <HCPPriceGuide />;
       case "ndis_bookings": return <NDISServiceBookings />;
       case "ndis_claims": return <NDISClaimsManager />;
@@ -283,6 +287,7 @@ export default function ClientManagement() {
             {NAV_GROUPS.map((group) => {
               const visibleItems = group.items.filter(
                 (item) => (!item.ndisOnly || segment === "ndis")
+                  && (!item.agedCareOnly || segment === "aged_care")
                   && !(isSubcontractor && UMBRELLA_ONLY_TABS.has(item.id))
               );
               if (visibleItems.length === 0) return null;
