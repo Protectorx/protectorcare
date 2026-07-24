@@ -71,7 +71,7 @@ export default function JobDetail() {
         </header>
 
         <div
-          className="prose prose-slate mt-10 max-w-none prose-headings:tracking-tight prose-a:text-primary prose-li:my-1"
+          className="prose dark:prose-invert mt-10 max-w-none prose-headings:tracking-tight prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-a:text-primary prose-li:my-1"
           dangerouslySetInnerHTML={{ __html: job.descriptionHtml }}
         />
 

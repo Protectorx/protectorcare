@@ -92,7 +92,7 @@ export default function KnowledgeArticle() {
         )}
 
         {/* Enriched, first-party, admin-reviewed HTML from the enrichment pipeline. */}
-        <div className="prose prose-slate mt-10 max-w-none prose-headings:tracking-tight prose-a:text-primary" dangerouslySetInnerHTML={{ __html: article.content_html ?? "" }} />
+        <div className="prose dark:prose-invert mt-10 max-w-none prose-headings:tracking-tight prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-a:text-primary" dangerouslySetInnerHTML={{ __html: article.content_html ?? "" }} />
 
         <div className="mt-12 rounded-lg border border-border bg-primary/5 p-6">
           <h2 className="text-lg font-semibold">Questions about your NDIS plan?</h2>
