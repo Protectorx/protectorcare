@@ -48,6 +48,15 @@ const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations"]);
 // module marketplace. Onboarded Professional-plan tenants never see or reach it.
 const PLATFORM_ONLY_QUICK_LINKS = new Set(["app-store"]);
 
+// Sidebar-body modules restricted to the PRTCAS umbrella tenant. The Install Wizard is a
+// platform-operator setup tool (super_admin) — onboarded Professional-plan tenants don't get it.
+const PLATFORM_ONLY_MODULE_IDS = new Set(["install"]);
+
+// Modules that are real features but NOT top-level sidebar destinations. Family portal access is
+// managed inside a client's record (Client Management → Family Portal tab), so the standalone tile
+// (which linked staff OUT to the public token-entry page) is hidden from the sidebar body.
+const SIDEBAR_HIDDEN_MODULE_IDS = new Set(["family-portal"]);
+
 function isDevBypass(): boolean {
   if (typeof window === "undefined") return false;
   if (import.meta.env.PROD) return false;
@@ -200,6 +209,8 @@ export function AppSidebar() {
       // tenant has it enabled, so they can review everything.
       .filter((m) => m.status === "installed" && (isReadOnly || isModuleEnabled(m.id)))
       .filter((m) => !TENANT_MENU_IDS.includes(m.id))
+      .filter((m) => !SIDEBAR_HIDDEN_MODULE_IDS.has(m.id))
+      .filter((m) => tenant?.is_platform || !PLATFORM_ONLY_MODULE_IDS.has(m.id))
       .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id));
     if (visible.length === 0) return null;
 
@@ -524,14 +535,7 @@ export function AppSidebar() {
                       <span className="text-xs font-semibold text-sidebar-accent-foreground truncate">
                         {tenantName}
                       </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-sidebar-muted">
-                          {tenantPlan}
-                        </span>
-                        <span onClick={(e) => e.stopPropagation()}>
-                          <SegmentSwitcher />
-                        </span>
-                      </div>
+                      <span className="text-[10px] text-sidebar-muted">{tenantPlan}</span>
                     </div>
                     <ChevronDown
                       className={`h-3.5 w-3.5 shrink-0 text-sidebar-muted transition-transform duration-200 ${tenantMenuOpen ? "rotate-180" : ""}`}
@@ -540,6 +544,13 @@ export function AppSidebar() {
                 )}
               </div>
             </CollapsibleTrigger>
+            {/* Segment switcher is its OWN dropdown button, so it must sit OUTSIDE the trigger
+                button above — nesting a <button> inside the trigger <button> is invalid DOM. */}
+            {!collapsed && (
+              <div className="px-2 pb-1">
+                <SegmentSwitcher />
+              </div>
+            )}
           </Collapsible>
         </div>
       </SidebarFooter>

@@ -72,12 +72,12 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
           <h2 className="text-xl font-bold">{e.trading_name || e.legal_name || "Your business"}</h2>
           <Badge variant={e.onboarding_status === "submitted" ? "default" : "secondary"}>{STATUS_LABEL[e.onboarding_status] || e.onboarding_status}</Badge>
         </div>
-        <p className="text-sm text-muted-foreground mt-1">Complete your business details and compliance documents. Once everything's in, it's submitted to ProtectorCare for review automatically.</p>
+        <p className="text-sm text-muted-foreground mt-1">Complete your business details and compliance documents. Once everything's in, it's submitted to Protector & Care for review automatically.</p>
         <div className="mt-3"><Progress value={pct} className="h-2" /><p className="text-[11px] text-muted-foreground mt-1">{doneItems} of {totalItems} required items complete</p></div>
       </div>
 
       {e.onboarding_status === "submitted" && (
-        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm flex items-start gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" /><p>Submitted — ProtectorCare is reviewing your application. You can still update information here until it's approved.</p></div>
+        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm flex items-start gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" /><p>Submitted — Protector & Care is reviewing your application. You can still update information here until it's approved.</p></div>
       )}
       {e.onboarding_status === "changes_requested" && e.review_notes && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm flex items-start gap-2"><AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" /><div><p className="font-medium">Changes requested</p><p className="text-muted-foreground">{e.review_notes}</p></div></div>
@@ -116,7 +116,7 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
         </CardContent>
       </Card>
 
-      <p className="text-xs text-muted-foreground">Documents are stored privately and shared only with ProtectorCare for verification. The subcontractor agreement can be signed electronically; the statutory declaration must be witnessed by a third party and uploaded as a signed copy.</p>
+      <p className="text-xs text-muted-foreground">Documents are stored privately and shared only with Protector & Care for verification. The subcontractor agreement can be signed electronically; the statutory declaration must be witnessed by a third party and uploaded as a signed copy.</p>
     </div>
   );
 }

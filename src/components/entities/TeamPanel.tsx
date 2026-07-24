@@ -78,7 +78,7 @@ export default function TeamPanel({ entityId, entityType }: { entityId: string; 
           <DialogTrigger asChild><Button size="sm" className="h-7 text-xs"><UserPlus className="h-3.5 w-3.5 mr-1" /> Invite {isProvider ? "support worker" : "worker"}</Button></DialogTrigger>
           <DialogContent className="max-w-md">
             <DialogHeader><DialogTitle>Invite a {isProvider ? "support worker" : "worker"}</DialogTitle></DialogHeader>
-            <p className="text-xs text-muted-foreground">{isProvider ? "They'll join your team and set up a worker account — no ProtectorCare approval needed. You're responsible for their compliance." : "They'll get scoped portal access to your engaged participants. No ProtectorCare approval needed."}</p>
+            <p className="text-xs text-muted-foreground">{isProvider ? "They'll join your team and set up a worker account — no Protector & Care approval needed. You're responsible for their compliance." : "They'll get scoped portal access to your engaged participants. No Protector & Care approval needed."}</p>
             <div className="space-y-3">
               <div className="space-y-1"><Label className="text-xs">Email *</Label><Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} /></div>
               <div className="space-y-1"><Label className="text-xs">Full name</Label><Input value={form.full_name} onChange={(e) => setForm((f) => ({ ...f, full_name: e.target.value }))} /></div>

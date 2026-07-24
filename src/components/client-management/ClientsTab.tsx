@@ -345,7 +345,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                 <TableCell>
                   <div>
                     <span className="font-medium">{c.name}</span>
-                    {isMirror && <Badge variant="outline" className="ml-2 text-[10px] align-middle">ProtectorCare participant</Badge>}
+                    {isMirror && <Badge variant="outline" className="ml-2 text-[10px] align-middle">Protector & Care participant</Badge>}
                     {c.primary_disability && <span className="block text-xs text-muted-foreground">{c.primary_disability}</span>}
                   </div>
                 </TableCell>
@@ -367,7 +367,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                       </Button>
                     ) : (
                       <Button variant="ghost" size="icon" disabled={isMirror || !c.email || invite.isPending}
-                        title={isMirror ? "ProtectorCare manages this participant's portal access" : c.email ? "Invite client to the portal" : "Add an email to this client first"}
+                        title={isMirror ? "Protector & Care manages this participant's portal access" : c.email ? "Invite client to the portal" : "Add an email to this client first"}
                         onClick={() => invite.mutate(c.id)}>
                         {invite.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
                       </Button>
@@ -390,7 +390,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                             </span>
                           </TooltipTrigger>
                           <TooltipContent side="left" className="max-w-xs">
-                            This is a ProtectorCare participant you're engaged to deliver for. Their record is read-only here — you can roster shifts, log notes and run payroll, but their identity is managed by ProtectorCare.
+                            This is a Protector & Care participant you're engaged to deliver for. Their record is read-only here — you can roster shifts, log notes and run payroll, but their identity is managed by Protector & Care.
                           </TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
@@ -413,7 +413,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                           </TooltipTrigger>
                           <TooltipContent side="left" className="max-w-xs">
                             {isMirror
-                              ? "This ProtectorCare participant can't be deleted here — they're removed automatically if the engagement ends."
+                              ? "This Protector & Care participant can't be deleted here — they're removed automatically if the engagement ends."
                               : "Client deletion is reserved for the workspace owner or company admin. Archive the client instead, or contact your account owner."}
                           </TooltipContent>
                         </Tooltip>

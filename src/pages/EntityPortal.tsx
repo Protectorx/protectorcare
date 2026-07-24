@@ -102,7 +102,7 @@ export default function EntityPortal() {
       {!tenant && (
       <div className="border-b bg-card">
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-primary" /><span className="font-semibold">ProtectorCare — Partner portal</span></div>
+          <div className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-primary" /><span className="font-semibold">Protector & Care — Partner portal</span></div>
           <div className="flex items-center gap-3">
             <span className="text-sm text-muted-foreground hidden sm:inline">{profile?.full_name}</span>
             <Button variant="ghost" size="sm" onClick={async () => { await signOut(); navigate("/login"); }}><LogOut className="h-4 w-4 mr-1" /> Sign out</Button>
@@ -118,7 +118,7 @@ export default function EntityPortal() {
           <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Your business</CardTitle></CardHeader>
           <CardContent>
             {le ? <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-            : entities.length === 0 ? <p className="text-sm text-muted-foreground">No active entity membership. Contact ProtectorCare if you believe this is an error.</p>
+            : entities.length === 0 ? <p className="text-sm text-muted-foreground">No active entity membership. Contact Protector & Care if you believe this is an error.</p>
             : entities.map((e) => (
               <div key={e.entity_id} className="flex items-center justify-between py-1.5 first:pt-0">
                 <div>
@@ -181,7 +181,7 @@ export default function EntityPortal() {
 
         {ownedEntity && <TeamPanel entityId={ownedEntity.entity_id} entityType={ownedEntity.entity_type} />}
 
-        <p className="text-xs text-muted-foreground text-center">You see only the participants engaged with your business. ProtectorCare is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
+        <p className="text-xs text-muted-foreground text-center">You see only the participants engaged with your business. Protector & Care is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
         </>}
       </div>
 
@@ -232,7 +232,7 @@ export default function EntityPortal() {
               <div className="pt-2 border-t">
                 <ParticipantCareLog participantId={detail.participant_id} />
               </div>
-              <p className="text-[11px] text-muted-foreground pt-1">Scoped summary only. For full plan documents, contact ProtectorCare.</p>
+              <p className="text-[11px] text-muted-foreground pt-1">Scoped summary only. For full plan documents, contact Protector & Care.</p>
             </div>
           )}
         </DialogContent>

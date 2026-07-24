@@ -120,7 +120,7 @@ export default function ClientPortal() {
           <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
             <Shield className="h-4 w-4 text-primary-foreground" />
           </div>
-          <span className="font-bold text-lg text-foreground">ProtectorCare</span>
+          <span className="font-bold text-lg text-foreground">Protector & Care</span>
           <Badge variant="outline">Client Portal</Badge>
         </div>
         {user && <Button variant="outline" size="sm" onClick={handleSignOut}><LogOut className="h-3.5 w-3.5 mr-1" /> Sign Out</Button>}
@@ -131,7 +131,7 @@ export default function ClientPortal() {
   if (!user) {
     return (
       <div className="min-h-screen bg-background">
-        <Helmet><title>Client Portal — ProtectorCare</title></Helmet>
+        <Helmet><title>Client Portal — Protector & Care</title></Helmet>
         {Header}
         <div className="mx-auto max-w-md px-4 py-16 text-center space-y-4">
           <h1 className="text-lg font-semibold">Please sign in</h1>
@@ -145,7 +145,7 @@ export default function ClientPortal() {
   if (error) {
     return (
       <div className="min-h-screen bg-background">
-        <Helmet><title>Client Portal — ProtectorCare</title></Helmet>
+        <Helmet><title>Client Portal — Protector & Care</title></Helmet>
         {Header}
         <div className="mx-auto max-w-md px-4 py-16">
           <Card className="border-destructive/30">
@@ -167,7 +167,7 @@ export default function ClientPortal() {
 
   return (
     <div className="min-h-screen bg-background">
-      <Helmet><title>Client Portal — ProtectorCare</title></Helmet>
+      <Helmet><title>Client Portal — Protector & Care</title></Helmet>
       {Header}
       <div className="mx-auto max-w-4xl px-4 py-6 space-y-6">
         {isLoading ? (
