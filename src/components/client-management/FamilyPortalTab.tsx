@@ -31,7 +31,8 @@ export default function FamilyPortalTab() {
   const { data: clients } = useQuery({
     queryKey: ["clients-list"],
     queryFn: async () => {
-      const { data } = await supabase.from("clients").select("id, name").order("name");
+      const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -39,9 +40,10 @@ export default function FamilyPortalTab() {
   const { data: portalUsers, isLoading } = useQuery({
     queryKey: ["family-portal-users"],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("family_portal_users")
+      const { data, error } = await dbUntyped.from("family_portal_users")
         .select("*, clients(name)")
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
   });
@@ -50,12 +52,13 @@ export default function FamilyPortalTab() {
   const { data: shiftHistory = [] } = useQuery({
     queryKey: ["family-shift-history", selectedClient],
     queryFn: async () => {
-      const { data } = await supabase.from("client_shifts")
+      const { data, error } = await supabase.from("client_shifts")
         .select("id, shift_date, start_time, end_time, status, employees(full_name), notes")
         .eq("client_id", selectedClient)
         .eq("status", "completed")
         .order("shift_date", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!selectedClient,
@@ -68,13 +71,14 @@ export default function FamilyPortalTab() {
   const { data: upcomingShifts = [] } = useQuery({
     queryKey: ["family-upcoming-shifts", selectedClient],
     queryFn: async () => {
-      const { data } = await supabase.from("client_shifts")
+      const { data, error } = await supabase.from("client_shifts")
         .select("id, shift_date, start_time, end_time, status, employees(full_name)")
         .eq("client_id", selectedClient)
         .gte("shift_date", todayStr)
         .lte("shift_date", nextWeekStr)
         .in("status", ["scheduled", "approved"])
         .order("shift_date");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!selectedClient,
@@ -87,8 +91,9 @@ export default function FamilyPortalTab() {
       // invoices have no client_id column; a client_shift invoice links to the
       // client via source_id -> client_shifts.id. Resolve this client's shift ids
       // first, then scope — otherwise this showed every client's invoices.
-      const { data: shiftRows } = await supabase.from("client_shifts")
+      const { data: shiftRows, error: shiftError } = await supabase.from("client_shifts")
         .select("id").eq("client_id", selectedClient);
+      if (shiftError) throw shiftError;
       const shiftIds = (shiftRows || []).map((s: any) => s.id);
       if (shiftIds.length === 0) return [];
       const { data, error } = await supabase.from("invoices")
@@ -108,10 +113,11 @@ export default function FamilyPortalTab() {
   const { data: feedbackRecords = [] } = useQuery({
     queryKey: ["family-feedback", selectedClient],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("family_portal_feedback")
+      const { data, error } = await dbUntyped.from("family_portal_feedback")
         .select("*, client_shifts(shift_date, employees(full_name))")
         .eq("client_id", selectedClient)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!selectedClient,

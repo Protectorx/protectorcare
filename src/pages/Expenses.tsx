@@ -77,6 +77,7 @@ export default function Expenses() {
         .select("*, employees(full_name)")
         .order("expense_date", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenant,
@@ -85,7 +86,8 @@ export default function Expenses() {
   const { data: employees = [] } = useQuery({
     queryKey: ["employees_list"],
     queryFn: async () => {
-      const { data } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).eq("is_active", true).order("full_name");
+      const { data, error } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).eq("is_active", true).order("full_name");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,

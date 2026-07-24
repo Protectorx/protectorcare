@@ -53,14 +53,14 @@ export default function HR() {
 
   const { data: dbEmployees = [], isLoading } = useQuery({
     queryKey: ["employees"],
-    queryFn: async () => { const { data, error } = await supabase.from("employees").select("*").is("deleted_at", null).order("full_name").limit(50); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("employees").select("*").is("deleted_at", null).order("full_name").limit(50); if (error) throw error; return data; },
     enabled: !!tenant && !demo,
     staleTime: 30_000,
   });
 
   const { data: dbLeaves = [] } = useQuery({
     queryKey: ["leave_requests"],
-    queryFn: async () => { const { data, error } = await supabase.from("leave_requests").select("*, employees(full_name)").order("created_at", { ascending: false }).limit(50); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("leave_requests").select("*, employees(full_name)").order("created_at", { ascending: false }).limit(50); if (error) throw error; return data; },
     enabled: !!tenant && !demo,
     staleTime: 30_000,
   });

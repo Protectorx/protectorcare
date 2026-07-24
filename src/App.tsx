@@ -228,9 +228,9 @@ function MobileRedirector() {
     // on phones by logged-out or token-authed visitors (no Supabase user).
     if (path.startsWith("/sign/")) return;
     if (path.startsWith("/accept-invite")) return;
-    if (["/family", "/client", "/entity", "/auditor", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
+    if (["/family", "/family-portal", "/client", "/entity", "/auditor", "/auditor-portal", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
-    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services/","/ndis","/knowledge-hub","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs/","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p))) return;
+    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services","/ndis","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p + "/"))) return;
     if (forceDesktop) return;
     if (!isMobileDevice()) return;
 
@@ -316,7 +316,7 @@ const App = () => (
                   <Route path="/signup" element={<Signup />} />
                   <Route path="/join" element={<JoinPortal />} />
                   <Route path="/accept-invite/:id" element={<LP><AcceptInvite /></LP>} />
-                  <Route path="/sign/:token" element={<SignDocument />} />
+                  <Route path="/sign/:token" element={<LP><SignDocument /></LP>} />
                   {/* Public NDIS pricing (participant-facing). SaaS seat pricing lives under /software. */}
                   <Route path="/pricing" element={<LP><PublicContentPage slug="pricing" /></LP>} />
                   <Route path="/software/pricing" element={<Pricing />} />
@@ -428,7 +428,7 @@ const App = () => (
                   <Route path="/discuss" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
                   <Route path="/knowledge-base" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
                   <Route path="/helpdesk" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
-                  <Route path="/install" element={<ProtectedRoute><LP><Install /></LP></ProtectedRoute>} />
+                  <Route path="/install" element={<ProtectedRoute requiredRoles={["company_admin", "platform_admin"]}><LP><Install /></LP></ProtectedRoute>} />
 
                   <Route path="*" element={<NotFound />} />
                 </Routes>

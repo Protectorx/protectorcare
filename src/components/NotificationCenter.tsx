@@ -42,12 +42,17 @@ export function NotificationCenter() {
     if (!user) return;
 
     const fetchNotifications = async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("notifications")
         .select("*")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) {
+        // Keep whatever we already have rather than rendering a false empty state.
+        console.error("Failed to load notifications:", error);
+        return;
+      }
       if (data) setNotifications(data as Notification[]);
     };
 

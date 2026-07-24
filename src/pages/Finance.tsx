@@ -91,6 +91,7 @@ export default function Finance() {
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       if (!data || data.length === 0) return [];
 
       const ids = data.map((inv: any) => inv.id);

@@ -73,7 +73,7 @@ async function emailAccessCode(
   const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const { data: tenant } = await supabase.from("tenants").select("name").eq("id", tenantId).maybeSingle();
   const tenantName = tenant?.name || "ProtectorCare";
-  const originBase = Deno.env.get("PUBLIC_APP_URL") || Deno.env.get("APP_URL") || Deno.env.get("PUBLIC_SITE_ORIGIN") || "";
+  const originBase = Deno.env.get("PUBLIC_APP_URL") || Deno.env.get("APP_URL") || Deno.env.get("PUBLIC_SITE_ORIGIN") || "https://prtcas.com.au";
   const link = `${originBase}/family-portal?token=${encodeURIComponent(token)}`;
   const html = `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto"><h2 style="color:#2563eb">${esc(tenantName)} — Family Portal access</h2><p>Hi ${esc(name)},</p><p>Your access to ${esc(clientName)}'s care information is ready.</p><p><a href="${esc(link)}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Open the Family Portal</a></p><p style="font-size:12px;color:#6b7280">Or paste this access code: <code>${esc(token)}</code></p><p style="font-size:12px;color:#9ca3af">Access is read-only and can be revoked at any time.</p></div>`;
   await supabase.rpc("enqueue_email", {

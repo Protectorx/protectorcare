@@ -1,4 +1,5 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 // enqueue-ccs-claims — compute CCS subsidy & gap and enqueue rows in
 // childcare_ccs_claim_queue. Two entry modes:
 //
@@ -213,8 +214,10 @@ serveWithSentry("enqueue-ccs-claims", async (req) => {
 
   const adminClient = createClient(supabaseUrl, serviceKey);
   const internalTrigger = req.headers.get("X-Internal-Trigger");
-  const isInternal = internalTrigger === "attendance_signed_out"
-    && authHeader.replace(/^Bearer\s+/i, "") === serviceKey;
+  // isServiceRoleAuth: shared verified-JWT claims check (verify_jwt=true) — the DB
+  // attendance trigger sends the vault service-role key, which differs from the runtime
+  // env key, so the previous exact-match rejected every trigger-driven enqueue.
+  const isInternal = internalTrigger === "attendance_signed_out" && isServiceRoleAuth(req);
 
   let body: { centre_id?: string; week_start?: string; booking_id?: string; mode?: string };
   try { body = await req.json(); } catch { return jsonResponse({ error: "Invalid JSON" }, 400); }

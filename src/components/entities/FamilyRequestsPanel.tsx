@@ -15,7 +15,7 @@ export default function FamilyRequestsPanel() {
 
   const { data: reqs = [], isLoading } = useQuery({
     queryKey: ["entity_family_requests"],
-    queryFn: async (): Promise<Req[]> => { const { data } = await dbRpc<Req[]>("get_entity_family_requests"); return data ?? []; },
+    queryFn: async (): Promise<Req[]> => { const { data, error } = await dbRpc<Req[]>("get_entity_family_requests"); if (error) throw error; return data ?? []; },
   });
 
   const decide = useMutation({

@@ -281,6 +281,8 @@ export default function Dashboard() {
         supabase.from("client_shifts").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId!),
         supabase.from("client_shifts").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId!).eq("compliance_status", "completed"),
       ]);
+      if (totalRes.error) throw totalRes.error;
+      if (completedRes.error) throw completedRes.error;
       const total = totalRes.count || 0;
       const completed = completedRes.count || 0;
       return {

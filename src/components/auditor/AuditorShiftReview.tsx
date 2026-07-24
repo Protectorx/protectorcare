@@ -55,11 +55,12 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
   const { data: shift, isLoading: shiftLoading } = useQuery({
     queryKey: ["auditor-shift-detail", shiftId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("client_shifts")
         .select("*, clients(name, email, phone), employees(full_name, email)")
         .eq("id", shiftId)
         .single();
+      if (error) throw error;
       return data;
     },
   });
@@ -68,11 +69,12 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
   const { data: attendance } = useQuery({
     queryKey: ["auditor-shift-attendance", shiftId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("client_attendance")
         .select("*")
         .eq("shift_id", shiftId)
         .maybeSingle();
+      if (error) throw error;
       return data;
     },
   });
@@ -81,11 +83,12 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
   const { data: shiftIncidents } = useQuery({
     queryKey: ["auditor-shift-incidents", shiftId, tenantId],
     queryFn: async () => {
-      const { data } = await (dbUntyped
+      const { data, error } = await (dbUntyped
         .from("incidents"))
         .select("*")
         .eq("tenant_id", tenantId)
         .eq("shift_id", shiftId);
+      if (error) throw error;
       return data || [];
     },
   });

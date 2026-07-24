@@ -50,7 +50,8 @@ export default function RosteringTab() {
   const { data: templates } = useQuery({
     queryKey: ["roster-templates"],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("roster_templates").select("*").eq("is_active", true).order("name");
+      const { data, error } = await dbUntyped.from("roster_templates").select("*").eq("is_active", true).order("name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -59,10 +60,11 @@ export default function RosteringTab() {
     queryKey: ["roster-template-shifts", selectedTemplate],
     enabled: !!selectedTemplate,
     queryFn: async () => {
-      const { data } = await dbUntyped.from("roster_template_shifts")
+      const { data, error } = await dbUntyped.from("roster_template_shifts")
         .select("*, clients(name), employees(full_name)")
         .eq("template_id", selectedTemplate)
         .order("day_of_week");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -70,7 +72,8 @@ export default function RosteringTab() {
   const { data: clients } = useQuery({
     queryKey: ["clients-list"],
     queryFn: async () => {
-      const { data } = await supabase.from("clients").select("id, name").order("name");
+      const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -78,7 +81,8 @@ export default function RosteringTab() {
   const { data: employees } = useQuery({
     queryKey: ["employees-list"],
     queryFn: async () => {
-      const { data } = await supabase.from("employees").select("id, full_name").eq("is_active", true).order("full_name");
+      const { data, error } = await supabase.from("employees").select("id, full_name").eq("is_active", true).order("full_name");
+      if (error) throw error;
       return data || [];
     },
   });

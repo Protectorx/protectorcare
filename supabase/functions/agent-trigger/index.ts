@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -111,15 +112,11 @@ serveWithSentry("agent-trigger", async (req) => {
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const aiKey = Deno.env.get("ANTHROPIC_API_KEY");
 
-    // Validate Authorization — only the service-role key.
-    // Constant-time compare so wrong-key attempts can't be timed.
-    const authHeader = req.headers.get("Authorization") ?? "";
-    const expectedAuth = `Bearer ${serviceKey}`;
-    let _diff = authHeader.length ^ expectedAuth.length;
-    for (let i = 0; i < Math.min(authHeader.length, expectedAuth.length); i++) {
-      _diff |= authHeader.charCodeAt(i) ^ expectedAuth.charCodeAt(i);
-    }
-    if (_diff !== 0) {
+    // Validate Authorization — service-role callers only. Uses the shared verified-JWT
+    // claims check (verify_jwt=true) so the pg_cron/DB-trigger vault key works even though
+    // it differs from the runtime env key — the exact-match-only version 401'd EVERY
+    // system_events dispatch since the vault/env keys diverged.
+    if (!isServiceRoleAuth(req)) {
       log.warn("unauthorized_request_rejected");
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },

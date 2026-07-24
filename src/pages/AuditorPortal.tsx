@@ -96,7 +96,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
   const tenantId = assignment?.tenant_id;
 
   // Dashboard stats
-  const { data: shifts } = useQuery({
+  const { data: shifts, isError: shiftsError } = useQuery({
     queryKey: ["auditor-shifts", tenantId, dateFilter, clientFilter, workerFilter],
     queryFn: async () => {
       let q = supabase
@@ -120,61 +120,67 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     enabled: !!tenantId,
   });
 
-  const { data: incidents } = useQuery({
+  const { data: incidents, isError: incidentsError } = useQuery({
     queryKey: ["auditor-incidents", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("incidents")
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(100);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
   });
 
-  const { data: overrides } = useQuery({
+  const { data: overrides, isError: overridesError } = useQuery({
     queryKey: ["auditor-overrides", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("compliance_overrides")
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(100);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
   });
 
-  const { data: escalations } = useQuery({
+  const { data: escalations, isError: escalationsError } = useQuery({
     queryKey: ["auditor-escalations", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("system_escalations")
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(100);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
   });
 
-  const { data: existingAudits } = useQuery({
+  const { data: existingAudits, isError: auditsError } = useQuery({
     queryKey: ["auditor-existing-results", tenantId, user?.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("audit_results")
         .select("*")
         .eq("tenant_id", tenantId!)
         .eq("auditor_user_id", user!.id)
         .order("completed_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId && !!user?.id,
   });
+
+  const hasLoadError = shiftsError || incidentsError || overridesError || escalationsError || auditsError;
 
   // Log view actions
   const logView = (entityType: string, entityId: string) => {
@@ -297,6 +303,15 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
             <LogOut className="h-4 w-4 mr-1" />Sign out
           </Button>
         </div>
+
+        {hasLoadError && (
+          <Card className="border-destructive bg-destructive/10">
+            <CardContent className="pt-4 pb-3 flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+              <p className="text-sm font-medium text-destructive">Some audit data failed to load. The figures below may be incomplete — do not treat this tenant as compliant based on this view. Refresh to retry.</p>
+            </CardContent>
+          </Card>
+        )}
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList>

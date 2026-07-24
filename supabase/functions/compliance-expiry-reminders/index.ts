@@ -6,6 +6,7 @@
 // Body: none. Triggered daily by pg_cron (or callable manually with the service-role key).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
 const SENDER_DOMAIN = "notify.prtcas.com.au";
 const corsHeaders = {
@@ -24,9 +25,10 @@ serveWithSentry("compliance-expiry-reminders", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   // Internal-only: this queues emails, so only the pg_cron job (which passes the service-role
-  // key) may trigger it — not the public anon key. Reject anything that isn't the service role.
-  const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-  if (!bearer || bearer !== Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")) {
+  // key) may trigger it — not the public anon key. Shared verified-JWT claims check
+  // (verify_jwt=true) — the previous exact-match against the env key 403'd every nightly
+  // cron run (the vault key differs from the runtime env key).
+  if (!isServiceRoleAuth(req)) {
     return new Response(JSON.stringify({ error: "forbidden" }), {
       status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

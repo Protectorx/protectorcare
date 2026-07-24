@@ -21,13 +21,13 @@ export default function Attendances() {
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],
-    queryFn: async () => { const { data } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).order("full_name"); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).order("full_name"); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: attendances = [], isLoading } = useQuery({
     queryKey: ["attendances"],
-    queryFn: async () => { const { data } = await supabase.from("attendances").select("*, employees(full_name)").order("check_in", { ascending: false }).limit(200); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("attendances").select("*, employees(full_name)").order("check_in", { ascending: false }).limit(200); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 

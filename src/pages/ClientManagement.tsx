@@ -120,11 +120,13 @@ export default function ClientManagement() {
   const { childcare } = useTenantCapabilities();
   // Subcontractors (business_entity members) work engaged participants but never claim against the
   // participant's plan — that's PRTCAS's. Hide the claiming/umbrella-only tabs from them.
-  const { data: myEntities } = useQuery({
+  const { data: myEntities, isLoading: entitiesLoading, isError: entitiesError } = useQuery({
     queryKey: ["cm_my_entities"],
-    queryFn: async () => { const { data } = await dbRpc<Array<{ entity_id: string }>>("get_my_entities"); return data ?? []; },
+    queryFn: async () => { const { data, error } = await dbRpc<Array<{ entity_id: string }>>("get_my_entities"); if (error) throw error; return data ?? []; },
   });
-  const isSubcontractor = (myEntities?.length ?? 0) > 0;
+  // Fail CLOSED: until entity membership is confirmed (loading or errored), treat the user as a
+  // subcontractor so the claiming/umbrella-only tabs can never flash open on a failed check.
+  const isSubcontractor = entitiesLoading || entitiesError || (myEntities?.length ?? 0) > 0;
   const { activeSegment, setActiveSegment, availableSegments } = useActiveSegment();
   const initialSegment: Segment =
     (activeSegment as Segment) || (availableSegments[0] as Segment) || "ndis";

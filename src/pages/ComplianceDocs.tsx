@@ -57,12 +57,13 @@ export default function ComplianceDocs() {
   const { data: documents = [], isLoading } = useQuery({
     queryKey: ["compliance-documents"],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("compliance_documents")
         .select("*")
         .eq("is_active", true)
         .order("sort_order", { ascending: true })
         .order("title", { ascending: true });
+      if (error) throw error;
       return data ?? [];
     },
   });
@@ -71,11 +72,12 @@ export default function ComplianceDocs() {
     queryKey: ["compliance-entitlements", user?.email],
     queryFn: async () => {
       if (!user?.email) return [];
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("compliance_doc_entitlements")
         .select("*")
         .ilike("email", user.email)
         .eq("status", "active");
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!user?.email,

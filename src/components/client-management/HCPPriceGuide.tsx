@@ -50,9 +50,10 @@ export default function HCPPriceGuide() {
   const { data: items = [], isLoading } = useQuery({
     queryKey: ["hcp-price-guide"],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("hcp_price_guide")
+      const { data, error } = await dbUntyped.from("hcp_price_guide")
         .select("*")
         .order("service_code");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,

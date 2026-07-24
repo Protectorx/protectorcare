@@ -53,7 +53,7 @@ export default function BankReconciliation() {
     // would otherwise leak cross-tenant invoices into the match UI.
     queryKey: ["invoices_for_match", tenant?.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("invoices")
         .select("id, invoice_number, total, due_date, status, partner_id")
         .eq("tenant_id", tenant!.id)
@@ -61,6 +61,7 @@ export default function BankReconciliation() {
         .in("status", ["sent", "draft", "overdue"])
         .order("due_date", { ascending: false })
         .limit(500);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,
@@ -69,12 +70,13 @@ export default function BankReconciliation() {
   const { data: payments = [] } = useQuery({
     queryKey: ["payments_for_match", tenant?.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("payments")
         .select("id, amount, method, paid_at, reference, invoice_id")
         .eq("tenant_id", tenant!.id)
         .order("paid_at", { ascending: false })
         .limit(500);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,
@@ -84,6 +86,7 @@ export default function BankReconciliation() {
     queryKey: ["reconciliations"],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("reconciliations").select("*").order("created_at", { ascending: false }).limit(500);
+      if (error) throw error;
       return (data as any[]) || [];
     },
     enabled: !!tenant,

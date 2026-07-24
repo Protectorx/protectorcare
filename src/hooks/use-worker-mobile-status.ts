@@ -19,7 +19,7 @@ export function useWorkerMobileStatus(employeeId: string | undefined) {
     queryKey: ["worker-mobile-status", employeeId],
     enabled: !!employeeId,
     queryFn: async () => {
-      const [{ data: invites }, { data: sessions }] = await Promise.all([
+      const [{ data: invites, error: invitesError }, { data: sessions, error: sessionsError }] = await Promise.all([
         supabase
           .from("worker_mobile_invites")
           .select("id, expires_at, email_sent_to, created_at, used_at")
@@ -33,6 +33,9 @@ export function useWorkerMobileStatus(employeeId: string | undefined) {
           .is("revoked_at", null)
           .gt("expires_at", new Date().toISOString()),
       ]);
+
+      if (invitesError) throw invitesError;
+      if (sessionsError) throw sessionsError;
 
       const activeSessions = sessions?.length ?? 0;
       const latest = invites?.[0];

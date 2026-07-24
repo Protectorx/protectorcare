@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -39,8 +40,11 @@ serveWithSentry("dlq-processor", async (req) => {
       return diff === 0;
     };
 
+    // isServiceRoleAuth: shared verified-JWT claims check (verify_jwt=true) — accepts the
+    // pg_cron vault service-role key, which differs from the runtime env key.
     const isAuthed =
       constTimeEq(authHeader, expectedAuth) ||
+      isServiceRoleAuth(req) ||
       (expectedCronSecret.length > 0 && constTimeEq(cronSecretHeader, expectedCronSecret));
 
     if (!isAuthed) {

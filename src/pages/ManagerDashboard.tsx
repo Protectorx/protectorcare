@@ -29,7 +29,7 @@ export default function ManagerDashboard() {
   const [overrideShiftId, setOverrideShiftId] = useState<string | null>(null);
 
   // 1. Non-compliant shifts
-  const { data: nonCompliantShifts = [], refetch: refetchShifts } = useQuery({
+  const { data: nonCompliantShifts = [], isError: shiftsError, refetch: refetchShifts } = useQuery({
     queryKey: ["manager-noncompliant", tenantId, workerFilter, clientFilter, dateFilter],
     queryFn: async () => {
       let q = dbUntyped.from("client_shifts")
@@ -42,52 +42,56 @@ export default function ManagerDashboard() {
       if (workerFilter) q = q.ilike("employees.full_name", `%${workerFilter}%`);
       if (clientFilter) q = q.ilike("clients.name", `%${clientFilter}%`);
       if (dateFilter) q = q.eq("shift_date", dateFilter);
-      const { data } = await q;
+      const { data, error } = await q;
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
   });
 
   // 2. SLA breaches
-  const { data: slaBreaches = [] } = useQuery({
+  const { data: slaBreaches = [], isError: slaError } = useQuery({
     queryKey: ["manager-sla", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("client_shifts")
+      const { data, error } = await dbUntyped.from("client_shifts")
         .select("id, shift_date, start_time, end_time, sla_breach, sla_notes_submitted_at, employees(full_name), clients(name)")
         .eq("tenant_id", tenantId)
         .eq("sla_breach", true)
         .order("shift_date", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
   });
 
   // 3. Failed sync records
-  const { data: failedSyncs = [] } = useQuery({
+  const { data: failedSyncs = [], isError: syncsError } = useQuery({
     queryKey: ["manager-sync-failed", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("client_shifts")
+      const { data, error } = await dbUntyped.from("client_shifts")
         .select("id, shift_date, sync_status, compliance_status, employees(full_name), clients(name)")
         .eq("tenant_id", tenantId)
         .eq("sync_status", "failed")
         .order("shift_date", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
   });
 
   // 4. System escalations
-  const { data: escalations = [], refetch: refetchEscalations } = useQuery({
+  const { data: escalations = [], isError: escalationsError, refetch: refetchEscalations } = useQuery({
     queryKey: ["manager-escalations", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("system_escalations")
+      const { data, error } = await dbUntyped.from("system_escalations")
         .select("*")
         .eq("tenant_id", tenantId)
         .eq("status", "open")
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -111,12 +115,23 @@ export default function ManagerDashboard() {
     escalations: escalations.length,
   };
 
+  const hasLoadError = shiftsError || slaError || syncsError || escalationsError;
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Manager Command Dashboard</h1>
         <p className="text-muted-foreground">Real-time compliance visibility and escalation management</p>
       </div>
+
+      {hasLoadError && (
+        <Card className="border-destructive bg-destructive/10">
+          <CardContent className="pt-4 pb-3 flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+            <p className="text-sm font-medium text-destructive">Some compliance data failed to load. The counts below may be incomplete — do not treat this dashboard as all clear. Refresh to retry.</p>
+          </CardContent>
+        </Card>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

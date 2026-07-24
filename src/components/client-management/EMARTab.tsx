@@ -49,7 +49,8 @@ export default function EMARTab() {
   const { data: clients } = useQuery({
     queryKey: ["clients-list"],
     queryFn: async () => {
-      const { data } = await supabase.from("clients").select("id, name").order("name");
+      const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -58,11 +59,12 @@ export default function EMARTab() {
     queryKey: ["medications", selectedClient],
     enabled: !!selectedClient,
     queryFn: async () => {
-      const { data } = await dbUntyped.from("medications")
+      const { data, error } = await dbUntyped.from("medications")
         .select("*")
         .eq("client_id", selectedClient)
         .eq("is_active", true)
         .order("medication_name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -71,11 +73,12 @@ export default function EMARTab() {
     queryKey: ["emar-records", selectedClient],
     enabled: !!selectedClient,
     queryFn: async () => {
-      const { data } = await dbUntyped.from("emar_records")
+      const { data, error } = await dbUntyped.from("emar_records")
         .select("*, medications(medication_name, dosage)")
         .eq("client_id", selectedClient)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data || [];
     },
   });

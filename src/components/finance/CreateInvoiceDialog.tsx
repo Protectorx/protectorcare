@@ -232,13 +232,14 @@ export default function CreateInvoiceDialog({
   const { data: partners = [] } = useQuery({
     queryKey: ["partners_for_invoice"],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("partners")
         .select("id, name, email, phone")
         .eq("tenant_id", tenant!.id)
         .is("deleted_at", null)
         .order("name")
         .limit(200);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant && open,
@@ -247,13 +248,14 @@ export default function CreateInvoiceDialog({
   const { data: clients = [] } = useQuery({
     queryKey: ["clients_for_invoice"],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("clients")
         .select("id, name, email, phone, company")
         .eq("tenant_id", tenant!.id)
         .is("deleted_at", null)
         .order("name")
         .limit(200);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant && open,

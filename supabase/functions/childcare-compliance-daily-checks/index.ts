@@ -2,6 +2,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // childcare-compliance-daily-checks
 // Idempotent within a UTC day via daily_run_id.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -174,12 +175,12 @@ serveWithSentry("childcare-compliance-daily-checks", async (req) => {
   // role over ALL tenants (bulk-expires qualifications, fans out system_events).
   // It is a cron job, not a user action — require the service-role key or the
   // cron secret so any logged-in user can't trigger the sweep on demand.
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   const cronSecret = Deno.env.get("DLQ_CRON_SECRET") ?? ""; // shared cron secret
-  const authHeader = req.headers.get("Authorization") ?? "";
   const cronSecretHeader = req.headers.get("X-Cron-Secret") ?? "";
+  // isServiceRoleAuth: shared verified-JWT claims check (verify_jwt=true) — the previous
+  // exact-match against the env key 401'd every cron run since the vault/env keys diverged.
   const isAuthed =
-    (serviceKey.length > 0 && constEq(authHeader, `Bearer ${serviceKey}`)) ||
+    isServiceRoleAuth(req) ||
     (cronSecret.length > 0 && constEq(cronSecretHeader, cronSecret));
   if (!isAuthed) {
     return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), {

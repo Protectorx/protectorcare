@@ -29,6 +29,7 @@ export default function SchadsRatesManager() {
         .eq("is_active", true)
         .order("classification_level")
         .order("pay_point");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,

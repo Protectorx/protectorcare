@@ -87,10 +87,13 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
   // onboarding wizard below. Without this, the `!tenant` branch would offer a
   // portal user the onboarding flow, letting them create a tenant and
   // self-promote to company_admin, escaping portal-only status.
-  if (roles.includes("family")) {
+  // Qualified with !tenant (like partner/provider below) so a dual-role user —
+  // staff who is ALSO a family guardian/client — keeps their staff access
+  // instead of being permanently bounced out of every staff route.
+  if (roles.includes("family") && !tenant) {
     return <Navigate to="/family" replace />;
   }
-  if (roles.includes("client")) {
+  if (roles.includes("client") && !tenant) {
     return <Navigate to="/client" replace />;
   }
   // Entity members (PM/SC partners) are tenant-less UNTIL approved. Pre-approval (no tenant) they get

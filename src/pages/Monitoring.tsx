@@ -19,16 +19,7 @@ export default function Monitoring() {
     queryKey: ["monitoring-stats", tenant?.id],
     queryFn: async () => {
       if (!tenant) return null;
-      const [
-        { count: userCount },
-        { count: dealCount },
-        { count: invoiceCount },
-        { count: taskCount },
-        { count: workflowCount },
-        { count: auditCount },
-        { data: recentLogs },
-        { data: workflowLogs },
-      ] = await Promise.all([
+      const results = await Promise.all([
         supabase.from("profiles").select("*", { count: "exact", head: true }).eq("tenant_id", tenant.id),
         supabase.from("crm_deals").select("*", { count: "exact", head: true }),
         supabase.from("invoices").select("*", { count: "exact", head: true }),
@@ -38,6 +29,19 @@ export default function Monitoring() {
         supabase.from("audit_logs").select("entity_type, action, created_at").order("created_at", { ascending: false }).limit(50),
         supabase.from("workflow_logs").select("status, executed_at").order("executed_at", { ascending: false }).limit(100),
       ]);
+      for (const res of results) {
+        if (res.error) throw res.error;
+      }
+      const [
+        { count: userCount },
+        { count: dealCount },
+        { count: invoiceCount },
+        { count: taskCount },
+        { count: workflowCount },
+        { count: auditCount },
+        { data: recentLogs },
+        { data: workflowLogs },
+      ] = results;
 
       // Aggregate audit by entity type
       const entityCounts: Record<string, number> = {};

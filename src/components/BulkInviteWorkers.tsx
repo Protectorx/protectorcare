@@ -42,7 +42,7 @@ function parseCsv(text: string): ParsedRow[] {
 const isEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
 export default function BulkInviteWorkers({ onDone }: { onDone?: () => void }) {
-  const { tenant, user } = useAuth();
+  const { tenant } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [raw, setRaw] = useState("");
@@ -75,7 +75,6 @@ export default function BulkInviteWorkers({ onDone }: { onDone?: () => void }) {
           position: r.position || null,
           phone: r.phone || null,
           is_active: false,
-          created_by: user?.id ?? null,
         }).select("id").single();
         if (error || !emp) { out.push({ email: r.email, state: "error", detail: error?.message }); continue; }
         have.add(key);

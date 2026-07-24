@@ -81,13 +81,14 @@ function WorkerSelfLinkFlow({ userId, tenantId }: { userId?: string; tenantId?: 
       const { data: authUser } = await supabase.auth.getUser();
       const email = authUser?.user?.email;
       if (!email) return null;
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("employees")
         .select("id, full_name, department, email")
         .eq("email", email)
         .eq("is_active", true)
         .is("user_id", null)
         .maybeSingle();
+      if (error) throw error;
       return data;
     },
     enabled: !!userId,
@@ -286,6 +287,7 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
         .eq("requested_by", userId!)
         .order("created_at", { ascending: false })
         .limit(10);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!userId,
@@ -572,6 +574,7 @@ function WorkerReferralsTab({ tenantId, userId }: { tenantId?: string | null; us
         .select("*")
         .eq("submitted_by", userId!)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!userId,
@@ -791,6 +794,7 @@ export default function WorkerPortal() {
       const { data, error } = await dbUntyped.from("carer_skills")
         .select("*")
         .eq("employee_id", currentEmployee!.id);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!currentEmployee?.id,

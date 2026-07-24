@@ -50,13 +50,13 @@ export default function TimeOff() {
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],
-    queryFn: async () => { const { data } = await supabase.from("employees").select("id, full_name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("full_name"); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("employees").select("id, full_name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("full_name"); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: leaves = [], isLoading } = useQuery({
     queryKey: ["leave_requests"],
-    queryFn: async () => { const { data } = await supabase.from("leave_requests").select("*, employees(full_name)").eq("tenant_id", tenant!.id).order("created_at", { ascending: false }); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("leave_requests").select("*, employees(full_name)").eq("tenant_id", tenant!.id).order("created_at", { ascending: false }); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 

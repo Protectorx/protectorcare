@@ -21,6 +21,9 @@ export default function ComplianceDashboard() {
         supabase.from("client_shifts").select("id", { count: "exact", head: true }).not("pre_shift_completed_at" as any, "is", null),
         supabase.from("shift_compliance_records").select("id", { count: "exact", head: true }).not("worker_signature" as any, "is", null),
       ]);
+      for (const res of [shifts, completed, escalations, pending, preShiftVerified, signed]) {
+        if (res.error) throw res.error;
+      }
       const total = shifts.count || 0;
       const comp = completed.count || 0;
       return {
@@ -72,10 +75,11 @@ export default function ComplianceDashboard() {
   const { data: incidentBreakdown } = useQuery({
     queryKey: ["incident_breakdown", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("shift_compliance_records")
         .select("incident_behavioural, incident_medication, incident_environmental, has_incident")
         .eq("has_incident", true);
+      if (error) throw error;
       if (!data) return { behavioural: 0, medication: 0, environmental: 0, other: 0 };
       return {
         behavioural: data.filter((r: any) => r.incident_behavioural).length,

@@ -36,9 +36,10 @@ export default function NDISPriceGuide() {
   const { data: items = [], isLoading } = useQuery({
     queryKey: ["ndis-price-guide"],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("ndis_price_guide")
+      const { data, error } = await dbUntyped.from("ndis_price_guide")
         .select("*")
         .order("support_item_number");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,
@@ -82,6 +83,7 @@ export default function NDISPriceGuide() {
       const { data, error } = await supabase.functions.invoke("fetch-ndis-price-guide", {
         body: csvData ? { csv_data: csvData } : {},
       });
+      if (error) throw error;
       if (data?.fallback) {
         // Not an error — just needs manual CSV upload
         return data;

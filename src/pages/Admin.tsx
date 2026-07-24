@@ -53,7 +53,8 @@ export default function Admin() {
   const { data: tenants } = useQuery({
     queryKey: ["admin-tenants"],
     queryFn: async () => {
-      const { data } = await supabase.from("tenants").select("*").order("created_at", { ascending: false });
+      const { data, error } = await supabase.from("tenants").select("*").order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: isPlatformAdmin,
@@ -63,10 +64,12 @@ export default function Admin() {
     queryKey: ["admin-users", tenant?.id],
     queryFn: async () => {
       if (!tenant?.id) return [];
-      const { data: profiles } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);
+      const { data: profiles, error: profilesError } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);
+      if (profilesError) throw profilesError;
       if (!profiles) return [];
       const userIds = profiles.map((p) => p.id);
-      const { data: roles } = await supabase.from("user_roles").select("*").in("user_id", userIds);
+      const { data: roles, error: rolesError } = await supabase.from("user_roles").select("*").in("user_id", userIds);
+      if (rolesError) throw rolesError;
       return profiles.map((p) => ({
         ...p,
         roles: (roles || []).filter((r) => r.user_id === p.id).map((r) => ({ id: r.id, role: r.role })),
@@ -79,7 +82,8 @@ export default function Admin() {
     queryKey: ["admin-modules", tenant?.id],
     queryFn: async () => {
       if (!tenant?.id) return [];
-      const { data } = await supabase.from("tenant_modules").select("*").eq("tenant_id", tenant.id);
+      const { data, error } = await supabase.from("tenant_modules").select("*").eq("tenant_id", tenant.id);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant?.id,
@@ -89,7 +93,8 @@ export default function Admin() {
     queryKey: ["admin-workflows", tenant?.id],
     queryFn: async () => {
       if (!tenant?.id) return 0;
-      const { count } = await supabase.from("workflows").select("*", { count: "exact", head: true }).eq("tenant_id", tenant.id);
+      const { count, error } = await supabase.from("workflows").select("*", { count: "exact", head: true }).eq("tenant_id", tenant.id);
+      if (error) throw error;
       return count || 0;
     },
     enabled: !!tenant?.id,
@@ -123,12 +128,13 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
     queryKey: ["admin-audit-logs", tenantId, page],
     queryFn: async () => {
       if (!tenantId) return [];
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("audit_logs")
         .select("*")
         .eq("tenant_id", tenantId)
         .order("created_at", { ascending: false })
         .range(page * AUDIT_PAGE_SIZE, (page + 1) * AUDIT_PAGE_SIZE - 1);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,

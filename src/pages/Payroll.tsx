@@ -58,6 +58,7 @@ export default function Payroll() {
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(100);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -71,6 +72,7 @@ export default function Payroll() {
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -84,6 +86,7 @@ export default function Payroll() {
         .select("*, employees(full_name, schads_level)")
         .eq("payroll_run_id", selectedRunId!)
         .order("gross_pay", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!selectedRunId,
@@ -113,6 +116,7 @@ export default function Payroll() {
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(200);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -122,6 +126,7 @@ export default function Payroll() {
     queryKey: ["payroll_employees", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("employees").select("id, full_name").eq("tenant_id", tenantId!).eq("is_active", true).is("deleted_at", null);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,

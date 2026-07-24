@@ -2,6 +2,7 @@
 // Service-role-guarded (cron-only). Enqueues via the transactional email queue.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
 const SENDER_DOMAIN = "notify.prtcas.com.au";
 const corsHeaders = {
@@ -42,8 +43,9 @@ function aggregate(rows: Record<string, unknown>[], cfg: Cfg): Record<string, un
 
 serveWithSentry("run-scheduled-reports", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
-  const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-  if (!bearer || bearer !== Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")) {
+  // Service-role callers only. Shared verified-JWT claims check (verify_jwt=true) — the
+  // previous exact-match against the env key 403'd every pg_cron run (vault key differs).
+  if (!isServiceRoleAuth(req)) {
     return new Response(JSON.stringify({ error: "forbidden" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);

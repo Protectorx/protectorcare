@@ -63,7 +63,7 @@ export function AppSidebar() {
   // never see it (get_my_entities returns []).
   const { data: myEntities } = useQuery({
     queryKey: ["sidebar_my_entities", user?.id],
-    queryFn: async () => { const { data } = await dbRpc<Array<{ entity_id: string; entity_type: string }>>("get_my_entities"); return data ?? []; },
+    queryFn: async () => { const { data, error } = await dbRpc<Array<{ entity_id: string; entity_type: string }>>("get_my_entities"); if (error) throw error; return data ?? []; },
     enabled: !!user,
   });
   const isEntityMember = (myEntities?.length ?? 0) > 0;

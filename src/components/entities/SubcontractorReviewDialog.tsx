@@ -24,25 +24,26 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
   const { data: entity } = useQuery({
     queryKey: ["review_entity", entityId],
     queryFn: async (): Promise<Entity | null> => {
-      const { data } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, abn, contact_email, ndis_registration_id, registered_address, bank_account_name, bank_bsb, bank_account_number, onboarding_status").eq("id", entityId).maybeSingle();
+      const { data, error } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, abn, contact_email, ndis_registration_id, registered_address, bank_account_name, bank_bsb, bank_account_number, onboarding_status").eq("id", entityId).maybeSingle();
+      if (error) throw error;
       return (data as Entity | null) ?? null;
     },
     enabled: open,
   });
   const { data: docs = [] } = useQuery({
     queryKey: ["review_docs", entityId],
-    queryFn: async () => { const { data } = await dbUntyped.from("business_entity_documents").select("id, doc_type, file_path, reference_no, issued_at, expires_at, status, storage_bucket").eq("entity_id", entityId); return (data ?? []) as Doc[]; },
+    queryFn: async () => { const { data, error } = await dbUntyped.from("business_entity_documents").select("id, doc_type, file_path, reference_no, issued_at, expires_at, status, storage_bucket").eq("entity_id", entityId); if (error) throw error; return (data ?? []) as Doc[]; },
     enabled: open,
   });
   const { data: reqs = [] } = useQuery({
     queryKey: ["review_reqs", entity?.entity_type],
-    queryFn: async () => { const { data } = await dbUntyped.from("subcontractor_requirements").select("doc_type, label, is_required, has_expiry, sort_order").eq("entity_type", entity!.entity_type).order("sort_order"); return (data ?? []) as Req[]; },
+    queryFn: async () => { const { data, error } = await dbUntyped.from("subcontractor_requirements").select("doc_type, label, is_required, has_expiry, sort_order").eq("entity_type", entity!.entity_type).order("sort_order"); if (error) throw error; return (data ?? []) as Req[]; },
     enabled: open && !!entity?.entity_type,
   });
   // Bank account number is encrypted at rest — read via the gated, audit-logged decrypt RPC.
   const { data: bankNo } = useQuery({
     queryKey: ["review_bank", entityId],
-    queryFn: async () => { const { data } = await dbRpc<string>("decrypt_entity_bank", { _entity_id: entityId }); return data ?? null; },
+    queryFn: async () => { const { data, error } = await dbRpc<string>("decrypt_entity_bank", { _entity_id: entityId }); if (error) throw error; return data ?? null; },
     enabled: open,
   });
 

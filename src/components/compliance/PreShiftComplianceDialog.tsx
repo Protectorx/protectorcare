@@ -35,7 +35,7 @@ export default function PreShiftComplianceDialog({
   const { data: carePlan } = useQuery({
     queryKey: ["client_care_plan", clientId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("care_plans")
         .select("*, care_plan_goals(*)")
         .eq("client_id", clientId)
@@ -43,6 +43,7 @@ export default function PreShiftComplianceDialog({
         .order("plan_start_date", { ascending: false })
         .limit(1)
         .maybeSingle();
+      if (error) throw error;
       return data;
     },
     enabled: !!clientId && open,
@@ -52,11 +53,12 @@ export default function PreShiftComplianceDialog({
   const { data: recentIncidents = [] } = useQuery({
     queryKey: ["client_recent_incidents", clientId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("incidents")
+      const { data, error } = await dbUntyped.from("incidents")
         .select("id, incident_type, description, severity, reported_at")
         .eq("client_id", clientId)
         .order("reported_at", { ascending: false })
         .limit(5);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!clientId && open,
@@ -66,12 +68,13 @@ export default function PreShiftComplianceDialog({
   const { data: emarAlerts = [] } = useQuery({
     queryKey: ["client_emar_alerts", clientId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("emar_records")
+      const { data, error } = await dbUntyped.from("emar_records")
         .select("id, status, scheduled_time, medications(medication_name)")
         .eq("client_id", clientId)
         .in("status", ["missed", "refused"])
         .order("scheduled_time", { ascending: false })
         .limit(5);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!clientId && open,

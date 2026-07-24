@@ -25,11 +25,12 @@ export default function DocumentComplianceManager() {
   const { data: documents = [], isLoading } = useQuery({
     queryKey: ["document_compliance", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("document_compliance")
         .select("*, employees(full_name)")
         .eq("tenant_id", tenant!.id)
         .order("expiry_date", { ascending: true });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,

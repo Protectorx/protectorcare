@@ -365,13 +365,14 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   const { data: attendance } = useQuery({
     queryKey: ["shift_attendance", shiftId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("client_attendance")
         .select("*")
         .eq("shift_id", shiftId)
         .order("check_in", { ascending: false })
         .limit(1)
         .maybeSingle();
+      if (error) throw error;
       return data;
     },
     enabled: !!shiftId && open && navigator.onLine,
@@ -408,6 +409,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         .select("*")
         .eq("checklist_id", checklistId)
         .order("sort_order");
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId && !!shift && open,

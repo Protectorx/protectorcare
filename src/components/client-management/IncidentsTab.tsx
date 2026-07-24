@@ -59,7 +59,8 @@ export default function IncidentsTab() {
   const { data: clients } = useQuery({
     queryKey: ["clients-list"],
     queryFn: async () => {
-      const { data } = await supabase.from("clients").select("id, name").order("name");
+      const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -67,7 +68,8 @@ export default function IncidentsTab() {
   const { data: employees } = useQuery({
     queryKey: ["employees-list"],
     queryFn: async () => {
-      const { data } = await supabase.from("employees").select("id, full_name").eq("is_active", true).order("full_name");
+      const { data, error } = await supabase.from("employees").select("id, full_name").eq("is_active", true).order("full_name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -78,7 +80,8 @@ export default function IncidentsTab() {
       let q = dbUntyped.from("incidents").select("*, clients(name), employees!incidents_assigned_to_fkey(full_name)").order("created_at", { ascending: false });
       if (filterSeverity !== "all") q = q.eq("severity", filterSeverity);
       if (filterStatus !== "all") q = q.eq("status", filterStatus);
-      const { data } = await q;
+      const { data, error } = await q;
+      if (error) throw error;
       return data || [];
     },
   });

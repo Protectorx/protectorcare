@@ -33,28 +33,29 @@ export default function NDISServiceBookings() {
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients-list"],
-    queryFn: async () => { const { data } = await supabase.from("clients").select("id, name").is("deleted_at", null).order("name"); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("clients").select("id, name").is("deleted_at", null).order("name"); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: carePlans = [] } = useQuery({
     queryKey: ["care-plans-list"],
-    queryFn: async () => { const { data } = await dbUntyped.from("care_plans").select("id, plan_type, ndis_number:ndis_number_mask, client_id").eq("status", "active"); return data || []; },
+    queryFn: async () => { const { data, error } = await dbUntyped.from("care_plans").select("id, plan_type, ndis_number:ndis_number_mask, client_id").eq("status", "active"); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: priceItems = [] } = useQuery({
     queryKey: ["ndis-price-guide"],
-    queryFn: async () => { const { data } = await dbUntyped.from("ndis_price_guide").select("support_item_number, support_item_name, price_national").order("support_item_number"); return data || []; },
+    queryFn: async () => { const { data, error } = await dbUntyped.from("ndis_price_guide").select("support_item_number, support_item_name, price_national").order("support_item_number"); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: bookings = [], isLoading } = useQuery({
     queryKey: ["ndis-service-bookings"],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("ndis_service_bookings")
+      const { data, error } = await dbUntyped.from("ndis_service_bookings")
         .select("*, clients(name), care_plans(ndis_number:ndis_number_mask, plan_type)")
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,

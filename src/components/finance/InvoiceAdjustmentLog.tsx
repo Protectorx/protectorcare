@@ -37,6 +37,7 @@ export function InvoiceAdjustmentLog({ invoiceId, open, onOpenChange }: Props) {
         .select("*")
         .eq("invoice_id", invoiceId)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: open && !!invoiceId,

@@ -73,6 +73,7 @@ export default function PayrollBankPayments() {
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId,
@@ -87,6 +88,7 @@ export default function PayrollBankPayments() {
         .eq("tenant_id", tenantId!)
         .in("status", ["approved", "processed"])
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId,
@@ -103,6 +105,7 @@ export default function PayrollBankPayments() {
         .eq("status", "approved")
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,

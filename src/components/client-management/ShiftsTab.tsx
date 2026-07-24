@@ -76,6 +76,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
     queryKey: ["clients", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -85,6 +86,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
     queryKey: ["employees_active", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("employees").select("id, full_name").eq("is_active", true);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -93,9 +95,10 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
   const { data: priceGuideItems = [] } = useQuery({
     queryKey: ["ndis-price-guide-select"],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("ndis_price_guide")
+      const { data, error } = await dbUntyped.from("ndis_price_guide")
         .select("support_item_number, support_item_name, price_national, unit")
         .order("support_item_number");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -109,6 +112,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
         .order("shift_date", { ascending: false }).limit(50);
       if (filterClient && filterClient !== "all") q = q.eq("client_id", filterClient);
       const { data, error } = await q;
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,

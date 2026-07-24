@@ -67,10 +67,12 @@ export default function SettingsPage() {
     queryKey: ["settings-members", tenant?.id],
     queryFn: async () => {
       if (!tenant?.id) return [];
-      const { data: profiles } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);
+      const { data: profiles, error: profilesError } = await supabase.from("profiles").select("*").eq("tenant_id", tenant.id);
+      if (profilesError) throw profilesError;
       if (!profiles) return [];
       const ids = profiles.map((p) => p.id);
-      const { data: roles } = await supabase.from("user_roles").select("*").in("user_id", ids);
+      const { data: roles, error: rolesError } = await supabase.from("user_roles").select("*").in("user_id", ids);
+      if (rolesError) throw rolesError;
       return profiles.map((p) => ({
         ...p,
         roles: (roles || []).filter((r) => r.user_id === p.id).map((r) => r.role),
@@ -567,13 +569,14 @@ function SubscriptionBillingTab() {
   const { data: subscription } = useQuery({
     queryKey: ["my-subscription", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("subscriptions")
         .select("*")
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(1);
+      if (error) throw error;
       return data?.[0] || null;
     },
     enabled: !!tenantId,
@@ -582,10 +585,11 @@ function SubscriptionBillingTab() {
   const { data: installedModules = [] } = useQuery({
     queryKey: ["billing-modules", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("tenant_modules")
         .select("module_id, created_at")
         .eq("tenant_id", tenantId!);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -594,7 +598,8 @@ function SubscriptionBillingTab() {
   const { data: usageSummary } = useQuery({
     queryKey: ["billing-usage", tenantId],
     queryFn: async () => {
-      const { data } = await supabase.rpc("check_billing_limit", { _tenant_id: tenantId! });
+      const { data, error } = await supabase.rpc("check_billing_limit", { _tenant_id: tenantId! });
+      if (error) throw error;
       return data as any;
     },
     enabled: !!tenantId,
@@ -603,13 +608,14 @@ function SubscriptionBillingTab() {
   const { data: recentInvoices = [] } = useQuery({
     queryKey: ["billing-invoices", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("invoices")
         .select("id, invoice_number, total, status, created_at, due_date")
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(5);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
