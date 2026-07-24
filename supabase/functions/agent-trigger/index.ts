@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
+import { aiConfigured } from "../_shared/ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -110,7 +111,6 @@ serveWithSentry("agent-trigger", async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const aiKey = Deno.env.get("ANTHROPIC_API_KEY");
 
     // Validate Authorization — service-role callers only. Uses the shared verified-JWT
     // claims check (verify_jwt=true) so the pg_cron/DB-trigger vault key works even though
@@ -123,11 +123,11 @@ serveWithSentry("agent-trigger", async (req) => {
       });
     }
 
-    if (!aiKey) {
-      return new Response(JSON.stringify({ skipped: true, reason: "AI not configured" }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    // NB: the AI-configured gate moved DOWN to just before the agent-run loop. The old
+    // ANTHROPIC_API_KEY-only check here returned WITHOUT marking the event handled, so with
+    // Ollama (not Anthropic) as the provider every system_event stayed 'pending' forever
+    // (6k+ backlog). Now events without a matching/active agent are marked 'completed'
+    // cheaply first, and AI-config is only required to actually run an agent.
 
     const supabase = createClient(supabaseUrl, serviceKey);
     const body = await req.json();
@@ -191,6 +191,17 @@ serveWithSentry("agent-trigger", async (req) => {
     if (!agents?.length) {
       await updateEventStatus(supabase, event_id, "completed");
       return new Response(JSON.stringify({ skipped: true, reason: "no_active_agents" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // There ARE active agents for this event, but running one needs a configured AI provider
+    // (Ollama or Anthropic). If neither is set, mark the event handled so it doesn't pile up —
+    // don't leave it 'pending' (that was the root cause of the 6k+ backlog).
+    if (!aiConfigured()) {
+      await updateEventStatus(supabase, event_id, "completed");
+      log.info("ai_not_configured_event_skipped", { event_name, tenant_id });
+      return new Response(JSON.stringify({ skipped: true, reason: "ai_not_configured" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
