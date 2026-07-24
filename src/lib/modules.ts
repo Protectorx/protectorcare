@@ -44,6 +44,8 @@ export const MODULE_REGISTRY: ERPModule[] = [
   { id: "dashboard", name: "Dashboard", description: "Live KPIs, compliance alerts, and daily overview", icon: LayoutDashboard, route: "/dashboard", category: "platform", status: "installed", version: "1.0.0", permissions: ["view_dashboard"], isCore: true },
   { id: "admin", name: "Admin", description: "Platform administration, roles, and tenant management", icon: Shield, route: "/admin", category: "platform", status: "installed", version: "1.0.0", permissions: ["super_admin"], isCore: true },
   { id: "settings", name: "Settings", description: "Account preferences, branding, and configuration", icon: Settings, route: "/settings", category: "platform", status: "installed", version: "1.0.0", permissions: ["view_settings"], isCore: true },
+  // PRTCAS-umbrella-tenant only (gated on tenant.is_platform in the sidebar + the /app-store
+  // route). Onboarded Professional-plan tenants (subcontractors/PM/SC) don't get the marketplace.
   { id: "app-store", name: "App Store", description: "Browse and manage your active modules", icon: Store, route: "/app-store", category: "platform", status: "installed", version: "1.0.0", permissions: ["view_apps"], isCore: true },
 
   // ── Care Operations (the real product) ──

@@ -249,6 +249,31 @@ function MobileRedirector() {
   return null;
 }
 
+// Line-staff (employee-only, no manager/admin role) don't belong on the org-ops overview.
+// Login.landingRouteForRoles already maps them to /worker, but that races role-loading and
+// doesn't cover direct navigation or bookmarks — this route-level guard is the backstop.
+// Hooks stay unconditional here (the conditional is which child mounts), so no rules-of-hooks
+// issue, unlike an early return inside Dashboard itself.
+function DashboardHome() {
+  const { roles } = useAuth();
+  const isEmployeeOnly =
+    roles.length > 0 &&
+    roles.includes("employee") &&
+    !roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
+  if (isEmployeeOnly) return <Navigate to="/worker" replace />;
+  return <Dashboard />;
+}
+
+// The App Store / module marketplace belongs to the PRTCAS umbrella tenant only. Onboarded
+// Professional-plan tenants (subcontractors, PM/SC) never get it — even by direct URL — so gate
+// the route on tenant.is_platform, not just role (a subcontractor is company_admin in its OWN
+// tenant). Non-platform users are bounced to their dashboard.
+function AppStoreRoute() {
+  const { tenant } = useAuth();
+  if (!tenant?.is_platform) return <Navigate to="/dashboard" replace />;
+  return <AppStore />;
+}
+
 const App = () => (
   <HelmetProvider>
     <ErrorBoundary>
@@ -339,13 +364,13 @@ const App = () => (
                   <Route path="/family-portal" element={<Navigate to="/family" replace />} />
 
                   {/* ── Core ── */}
-                  <Route path="/dashboard" element={<ModuleRoute moduleId="dashboard"><Dashboard /></ModuleRoute>} />
+                  <Route path="/dashboard" element={<ModuleRoute moduleId="dashboard"><DashboardHome /></ModuleRoute>} />
                   <Route path="/settings" element={<ModuleRoute moduleId="settings"><Settings /></ModuleRoute>} />
                   <Route path="/settings/care-services" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><CareServices /></ModuleRoute>} />
                   <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
                   <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
-                  <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStore /></ModuleRoute>} />
+                  <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStoreRoute /></ModuleRoute>} />
                   <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />
                   <Route path="/requests" element={<ModuleRoute roles={MANAGER_ROLES}><Requests /></ModuleRoute>} />
                   <Route path="/workflows" element={<ModuleRoute moduleId="workflows" roles={MANAGER_ROLES}><Workflows /></ModuleRoute>} />

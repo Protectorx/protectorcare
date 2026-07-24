@@ -25,7 +25,8 @@ const SECTIONS = [
     title: "Manage",
     icon: Settings2,
     items: [
-      { label: "App Store", route: "/app-store", description: "Install & manage modules" },
+      // App Store is PRTCAS-umbrella-tenant only (platformOnly) — Professional-plan tenants don't get it.
+      { label: "App Store", route: "/app-store", description: "Install & manage modules", platformOnly: true },
       { label: "Users & Permissions", route: "/settings", description: "Manage team access" },
       { label: "Settings", route: "/settings", description: "System configuration" },
       { label: "Workflows", route: "/workflows", description: "Automation rules" },
@@ -54,11 +55,12 @@ const SECTIONS = [
 ];
 
 export function GlobalControlWizard() {
-  const { hasRole } = useAuth();
+  const { hasRole, tenant } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [activeSection, setActiveSection] = useState("setup");
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
+  const isPlatformTenant = !!tenant?.is_platform;
 
   const section = SECTIONS.find((s) => s.id === activeSection)!;
   const SectionIcon = section.icon;
@@ -108,6 +110,7 @@ export function GlobalControlWizard() {
 
           {section.items
             .filter((item) => !("adminOnly" in item && item.adminOnly) || isAdmin)
+            .filter((item) => !("platformOnly" in item && item.platformOnly) || isPlatformTenant)
             .map((item, i) => (
               <Card
                 key={i}

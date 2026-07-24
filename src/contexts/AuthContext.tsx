@@ -29,6 +29,9 @@ interface Tenant {
   org_status?: string;
   deletion_requested_at?: string;
   deletion_requested_by?: string;
+  // True only for the PRTCAS umbrella tenant. Gates platform-operator-only surfaces
+  // (e.g. the App Store / module marketplace) that onboarded Professional-plan tenants don't get.
+  is_platform?: boolean;
 }
 
 interface AuthContextType {

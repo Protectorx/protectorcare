@@ -44,6 +44,10 @@ const TENANT_QUICK_LINKS = [
 // from non-admins so they don't dead-end with a redirect to '/'.
 const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations"]);
 
+// Quick links only the PRTCAS umbrella tenant (is_platform) may use — the App Store /
+// module marketplace. Onboarded Professional-plan tenants never see or reach it.
+const PLATFORM_ONLY_QUICK_LINKS = new Set(["app-store"]);
+
 function isDevBypass(): boolean {
   if (typeof window === "undefined") return false;
   if (import.meta.env.PROD) return false;
@@ -470,7 +474,10 @@ export function AppSidebar() {
                 <Separator className="bg-sidebar-muted/30" />
                 {/* Quick links */}
                 <SidebarMenu>
-                  {TENANT_QUICK_LINKS.filter((item) => isAdmin || !ADMIN_ONLY_QUICK_LINKS.has(item.id)).map((item) => {
+                  {TENANT_QUICK_LINKS
+                    .filter((item) => isAdmin || !ADMIN_ONLY_QUICK_LINKS.has(item.id))
+                    .filter((item) => tenant?.is_platform || !PLATFORM_ONLY_QUICK_LINKS.has(item.id))
+                    .map((item) => {
                     const to = devBypass ? `${item.route}?dev_bypass=true` : item.route;
                     return (
                       <SidebarMenuItem key={item.id}>
