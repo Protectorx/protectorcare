@@ -75,5 +75,15 @@ export async function finaliseApproval(
     return;
   }
 
-  // Other entity types (e.g. incident, invoice): the approval_instance IS the record; no cascade.
+  if (entityType === "invoice") {
+    // Approval authorises, it does not deliver: an APPROVED invoice stays in draft for the finance
+    // officer to send (draft → sent is the existing manual/automation flow). A REJECTED approval
+    // must block the invoice visibly, so mark it rejected (existing status vocabulary in Finance).
+    if (status === "rejected") {
+      await dbUntyped.from("invoices").update({ status: "rejected", updated_at: new Date().toISOString() }).eq("id", entityId);
+    }
+    return;
+  }
+
+  // Other entity types (e.g. incident): the approval_instance IS the record; no cascade.
 }

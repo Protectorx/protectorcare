@@ -10,6 +10,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
  * Body: none. Triggered daily by pg_cron (or callable manually).
  */
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { isServiceRoleAuth } from '../_shared/service-auth.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -18,6 +19,14 @@ const corsHeaders = {
 
 serveWithSentry("qualification-expiry-reminders", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
+
+  // Cron/service-role only — this sweeps ALL tenants under the service role; a logged-in
+  // user must not be able to trigger it (it previously had no auth gate at all).
+  if (!isServiceRoleAuth(req)) {
+    return new Response(JSON.stringify({ error: 'forbidden' }), {
+      status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    })
+  }
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL')!,

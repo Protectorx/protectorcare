@@ -32,6 +32,8 @@ const TYPE_LABEL: Record<string, string> = {
   incident: "Incident",
   plan_review: "Plan review",
   whistleblower: "Whistleblower",
+  participant_referral: "Participant referral",
+  ndis_intake: "NDIS intake",
 };
 
 const STATUS_STYLE: Record<string, string> = {
@@ -154,7 +156,8 @@ export default function SubmissionsInbox() {
         <ul className="mt-6 space-y-4">
           {rows.map((sub) => {
             const reimb = sub.reimbursements?.[0];
-            const payloadEntries = Object.entries(sub.payload || {}).filter(([, v]) => v != null && String(v).trim() !== "");
+            // plan_file is a storage path (rendered as the attachment button above, not raw text).
+            const payloadEntries = Object.entries(sub.payload || {}).filter(([k, v]) => k !== "plan_file" && v != null && String(v).trim() !== "");
             return (
               <li key={sub.id} className="rounded-lg border border-border bg-card p-5">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -168,6 +171,24 @@ export default function SubmissionsInbox() {
                   <p className="mt-3 text-sm"><span className="text-muted-foreground">From:</span>{" "}
                     <a href={`mailto:${sub.submitted_by_email}`} className="font-medium text-primary hover:underline">{sub.submitted_by_email}</a>
                   </p>
+                )}
+
+                {typeof sub.payload?.plan_file === "string" && sub.payload.plan_file && (
+                  <div className="mt-3">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        const { data: signed, error } = await supabase.storage
+                          .from("intake-uploads")
+                          .createSignedUrl(String(sub.payload.plan_file), 600);
+                        if (error || !signed?.signedUrl) { toast.error("Couldn't open the attachment."); return; }
+                        window.open(signed.signedUrl, "_blank", "noopener");
+                      }}
+                    >
+                      View attached NDIS plan{sub.payload.plan_file_name ? ` — ${String(sub.payload.plan_file_name)}` : ""}
+                    </Button>
+                  </div>
                 )}
 
                 {payloadEntries.length > 0 && (

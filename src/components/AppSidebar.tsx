@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer } from "lucide-react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, FileSearch, Landmark } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -392,6 +392,31 @@ export function AppSidebar() {
                     >
                       <HandCoins className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Subcontractor Claims</span>}
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                {/* Previously orphaned pages — reachable only by URL until these links were added. */}
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild>
+                    <NavLink
+                      to="/audit-reports"
+                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                    >
+                      <FileSearch className="h-3.5 w-3.5 shrink-0" />
+                      {!collapsed && <span>Audit Reports</span>}
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild>
+                    <NavLink
+                      to="/regulatory-notifications"
+                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                    >
+                      <Landmark className="h-3.5 w-3.5 shrink-0" />
+                      {!collapsed && <span>Regulatory Notices</span>}
                     </NavLink>
                   </SidebarMenuButton>
                 </SidebarMenuItem>

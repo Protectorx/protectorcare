@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { startApproval } from "@/lib/approval-engine";
+import { recordAiFeedback } from "@/lib/ai-learning";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,6 +41,8 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [scanning, setScanning] = useState(false);
   const [ocrNote, setOcrNote] = useState<string | null>(null);
+  // What the receipt scan pre-filled (null when the form was filled manually) — for the AI learning loop.
+  const [extracted, setExtracted] = useState<{ amount?: number; date?: string; merchant?: string; category?: string; confidence: number | null } | null>(null);
 
   const { data: expenses = [], isLoading } = useQuery({
     queryKey: ["my_expenses", employeeId],
@@ -54,7 +57,7 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
   });
 
   const onReceiptSelect = async (file: File | null) => {
-    setReceiptFile(file); setOcrNote(null);
+    setReceiptFile(file); setOcrNote(null); setExtracted(null);
     if (!file) return;
     setScanning(true);
     try {
@@ -67,6 +70,13 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
       if (ex.date) setExpenseDate(ex.date);
       if (ex.merchant) setDescription(String(ex.merchant));
       if (ex.category && CAT_LABEL[ex.category]) setCategory(ex.category);
+      setExtracted({
+        amount: ex.amount != null ? Number(ex.amount) : undefined,
+        date: ex.date || undefined,
+        merchant: ex.merchant ? String(ex.merchant) : undefined,
+        category: ex.category && CAT_LABEL[ex.category] ? ex.category : undefined,
+        confidence: typeof ex.confidence === "number" ? ex.confidence : null,
+      });
       setOcrNote(`Pre-filled from receipt${ex.confidence != null ? ` (${Math.round(ex.confidence * 100)}% confidence)` : ""} — please check.`);
     } catch { setOcrNote("Receipt scan failed — fill the fields in manually."); }
     finally { setScanning(false); }
@@ -91,11 +101,24 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
       }).select("id").single();
       if (error) throw new Error(error.message);
       try { await startApproval("expense", (data as any).id, `Expense ${AUD(amt)} — ${description || CAT_LABEL[category]} (${tier})`, amt); } catch { /* non-fatal */ }
+      // AI learning loop: record whether the receipt-scan pre-fill was accepted as-is or corrected.
+      if (extracted) {
+        const changes: string[] = [];
+        if (extracted.amount != null && amt !== extracted.amount) changes.push(`amount: ${extracted.amount} -> ${amt}`);
+        if (extracted.date && expenseDate !== extracted.date) changes.push(`date: ${extracted.date} -> ${expenseDate}`);
+        if (extracted.merchant && description.trim() !== extracted.merchant) changes.push(`merchant: ${extracted.merchant} -> ${description.trim()}`);
+        if (extracted.category && category !== extracted.category) changes.push(`category: ${extracted.category} -> ${category}`);
+        recordAiFeedback("receipt_extraction", changes.length ? "corrected" : "approved", {
+          confidence: extracted.confidence,
+          notes: changes.length ? changes.join("; ") : null,
+          refId: (data as any)?.id ?? null,
+        }).catch(() => { /* non-fatal */ });
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["my_expenses", employeeId] });
       toast.success("Expense submitted for approval.");
-      setAmount(""); setDescription(""); setReceiptFile(null); setOcrNote(null); setExpenseDate(today());
+      setAmount(""); setDescription(""); setReceiptFile(null); setOcrNote(null); setExtracted(null); setExpenseDate(today());
     },
     onError: (e: Error) => toast.error(e.message),
   });

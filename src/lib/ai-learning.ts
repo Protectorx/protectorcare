@@ -19,6 +19,7 @@ export type AiFlow =
   | "onboarding_client"
   | "onboarding_worker"
   | "worker_onboarding_extraction"
+  | "receipt_extraction"
   | "note_quality"
   | "compliance_mapping"
   | "sales_agent"

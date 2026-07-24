@@ -8,10 +8,17 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const SITE = "https://prtcas.com.au";
 
+// Every path below is a live route in src/App.tsx — never list a URL that 404s (search engines
+// treat dead sitemap entries as a quality signal). NDIS-provider standard coverage: services,
+// referral/intake conversion pages, participant action pages, complaints/feedback/incident
+// pathways (NDIS Practice Standards expect these to be publicly discoverable), and legal pages.
 const CORE_PAGES: Array<{ path: string; priority: string; changefreq: string }> = [
   { path: "/", priority: "1.0", changefreq: "weekly" },
   { path: "/knowledge", priority: "0.9", changefreq: "weekly" },
   { path: "/pricing", priority: "0.8", changefreq: "monthly" },
+  // Referral + intake (primary conversion pages)
+  { path: "/refer", priority: "0.9", changefreq: "monthly" },
+  { path: "/refer/intakes", priority: "0.8", changefreq: "monthly" },
   // Services
   { path: "/services/support-coordination", priority: "0.8", changefreq: "monthly" },
   { path: "/services/plan-management", priority: "0.8", changefreq: "monthly" },
@@ -27,11 +34,26 @@ const CORE_PAGES: Array<{ path: string; priority: string; changefreq: string }> 
   { path: "/our-team", priority: "0.5", changefreq: "monthly" },
   { path: "/our-partners", priority: "0.6", changefreq: "monthly" },
   { path: "/participants-hub", priority: "0.6", changefreq: "monthly" },
+  { path: "/reimbursement", priority: "0.6", changefreq: "monthly" },
+  { path: "/bills", priority: "0.5", changefreq: "monthly" },
+  { path: "/plan-review", priority: "0.5", changefreq: "monthly" },
+  { path: "/submit-a-provider", priority: "0.5", changefreq: "monthly" },
   { path: "/provider-resources", priority: "0.5", changefreq: "monthly" },
+  { path: "/provider-invoice", priority: "0.5", changefreq: "monthly" },
   { path: "/faqs", priority: "0.6", changefreq: "monthly" },
   { path: "/careers", priority: "0.5", changefreq: "weekly" },
+  { path: "/jobs/listings", priority: "0.5", changefreq: "weekly" },
   { path: "/events", priority: "0.4", changefreq: "weekly" },
+  // Feedback, complaints & safeguarding pathways (publicly discoverable per NDIS Practice Standards)
+  { path: "/feedback", priority: "0.5", changefreq: "yearly" },
+  { path: "/complaints", priority: "0.5", changefreq: "yearly" },
+  { path: "/incidents", priority: "0.4", changefreq: "yearly" },
+  { path: "/whistleblower", priority: "0.3", changefreq: "yearly" },
+  { path: "/privacy-complaints", priority: "0.3", changefreq: "yearly" },
+  // Legal & governance
   { path: "/conflict-of-interest", priority: "0.5", changefreq: "yearly" },
+  { path: "/privacy", priority: "0.3", changefreq: "yearly" },
+  { path: "/terms-and-conditions", priority: "0.3", changefreq: "yearly" },
   { path: "/contact", priority: "0.6", changefreq: "yearly" },
 ];
 

@@ -12,6 +12,7 @@ import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-m
 import { exportToCsv } from "@/lib/export-csv";
 import { exportRows } from "@/lib/report-export";
 import { startApproval } from "@/lib/approval-engine";
+import { recordAiFeedback } from "@/lib/ai-learning";
 import { dbRpc } from "@/integrations/supabase/db";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -61,6 +62,8 @@ export default function Expenses() {
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [scanning, setScanning] = useState(false);
   const [ocrNote, setOcrNote] = useState<string | null>(null);
+  // What the receipt scan pre-filled (null when the form was filled manually) — for the AI learning loop.
+  const [extracted, setExtracted] = useState<{ amount?: number; date?: string; merchant?: string; category?: string; confidence: number | null } | null>(null);
   const { tenant, user } = useAuth();
   const { formatCurrency } = useTenantSettings();
   const queryClient = useQueryClient();
@@ -97,6 +100,7 @@ export default function Expenses() {
   const onReceiptSelect = async (file: File | null) => {
     setReceiptFile(file);
     setOcrNote(null);
+    setExtracted(null);
     if (!file) return;
     setScanning(true);
     try {
@@ -114,6 +118,13 @@ export default function Expenses() {
       if (ex.date) setValue("expenseDate", ex.date);
       if (ex.merchant) setValue("description", String(ex.merchant));
       if (ex.category) setValue("category", ex.category);
+      setExtracted({
+        amount: ex.amount != null ? Number(ex.amount) : undefined,
+        date: ex.date || undefined,
+        merchant: ex.merchant ? String(ex.merchant) : undefined,
+        category: ex.category || undefined,
+        confidence: typeof ex.confidence === "number" ? ex.confidence : null,
+      });
       setOcrNote(`Pre-filled from receipt${ex.confidence != null ? ` (confidence ${Math.round(ex.confidence * 100)}%)` : ""} — please check the values.`);
     } catch {
       setOcrNote("Receipt scan failed — fill the fields manually.");
@@ -153,6 +164,19 @@ export default function Expenses() {
         // Pass the amount so conditional amount-gated steps route to the right approver tier.
         try { await startApproval("expense", created.id, `Expense $${Number(d.amount).toFixed(2)} — ${d.description} (${tier} tier)`, Number(d.amount)); } catch { /* non-fatal */ }
       }
+      // AI learning loop: record whether the receipt-scan pre-fill was accepted as-is or corrected.
+      if (extracted) {
+        const changes: string[] = [];
+        if (extracted.amount != null && Number(d.amount) !== extracted.amount) changes.push(`amount: ${extracted.amount} -> ${d.amount}`);
+        if (extracted.date && d.expenseDate !== extracted.date) changes.push(`date: ${extracted.date} -> ${d.expenseDate}`);
+        if (extracted.merchant && d.description !== extracted.merchant) changes.push(`merchant: ${extracted.merchant} -> ${d.description}`);
+        if (extracted.category && d.category !== extracted.category) changes.push(`category: ${extracted.category} -> ${d.category}`);
+        recordAiFeedback("receipt_extraction", changes.length ? "corrected" : "approved", {
+          confidence: extracted.confidence,
+          notes: changes.length ? changes.join("; ") : null,
+          refId: created?.id ?? null,
+        }).catch(() => { /* non-fatal */ });
+      }
       return { tier, status };
     },
     onSuccess: (res) => {
@@ -161,6 +185,7 @@ export default function Expenses() {
       reset();
       setReceiptFile(null);
       setOcrNote(null);
+      setExtracted(null);
       toast.success(res.status === "approved" ? "Expense auto-approved (under $50)" : `Expense submitted for ${res.tier} approval`);
     },
     onError: (e) => toast.error(e.message),
@@ -327,7 +352,7 @@ export default function Expenses() {
         <DataTable data={expenses} columns={columns} searchKeys={["description"]} />
       )}
 
-      <Dialog open={isOpen} onOpenChange={(o) => { setIsOpen(o); if (!o) { setReceiptFile(null); setOcrNote(null); } }}>
+      <Dialog open={isOpen} onOpenChange={(o) => { setIsOpen(o); if (!o) { setReceiptFile(null); setOcrNote(null); setExtracted(null); } }}>
         <DialogContent>
           <DialogHeader><DialogTitle>New Expense</DialogTitle></DialogHeader>
           <form onSubmit={handleSubmit((d) => createMutation.mutate(d))} className="space-y-4">

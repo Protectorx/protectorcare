@@ -74,7 +74,7 @@ export const MODULE_REGISTRY: ERPModule[] = [
   { id: "timesheets", name: "Timesheets", description: "Track worker time on shifts and generate billing", icon: Clock, route: "/timesheets", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_timesheets"], dependencies: ["hr"] },
   { id: "fleet", name: "Fleet", description: "Manage your vehicle fleet and track running costs for support workers", icon: Car, route: "/fleet", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_fleet"] },
   { id: "field-service", name: "Field Service", description: "Schedule, dispatch, and track mobile support jobs and field visits", icon: Truck, route: "/field-service", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_clients"], isPaid: true },
-  { id: "referrals", name: "Staff Referrals", description: "Employee referral program for open support worker positions", icon: Award, route: "/referrals", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_referrals"], dependencies: ["recruitment"] },
+  { id: "referrals", name: "Staff Referrals", description: "Employee referral program for open support worker positions", icon: Award, route: "/hr/referrals", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_referrals"], dependencies: ["recruitment"] },
 
   // ── Sales / CRM ──
   { id: "crm", name: "CRM", description: "Track referrals, manage participant pipelines, and close service agreements", icon: Users, route: "/crm", category: "sales", status: "installed", version: "1.0.0", permissions: ["view_crm", "edit_crm", "delete_crm"] },

@@ -18,7 +18,17 @@ const corsHeaders = {
 const FORM_TYPES = new Set([
   "enquiry", "reimbursement", "provider_invoice", "provider_registration", "feedback",
   "privacy_complaint", "incident", "plan_review", "whistleblower",
+  "participant_referral", "ndis_intake",
 ]);
+
+// NDIS-plan upload (ndis_intake only): private bucket, service-role writes, staff-only reads.
+const UPLOAD_BUCKET = "intake-uploads";
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // mirrors the bucket file_size_limit
+const UPLOAD_CONTENT_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+};
 const FEEDBACK_TYPES = new Set(["compliment", "feedback", "complaint"]);
 const INVOLVEMENT = new Set(["participant", "family_or_carer", "provider", "worker", "member_of_public", "other"]);
 
@@ -47,10 +57,24 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
   try {
-    const raw = await req.text();
-    if (raw.length > MAX_PAYLOAD_BYTES) return json({ error: "payload_too_large" }, 413);
+    // Two body shapes: plain JSON (every form), or multipart/form-data (ndis_intake with an
+    // attached NDIS plan) — a "payload" part carrying the same JSON plus an optional "file".
     let body: Record<string, unknown> = {};
-    try { body = JSON.parse(raw || "{}"); } catch { return json({ error: "bad_json" }, 400); }
+    let uploadFile: File | null = null;
+    const contentType = req.headers.get("content-type") || "";
+    if (contentType.includes("multipart/form-data")) {
+      let form: FormData;
+      try { form = await req.formData(); } catch { return json({ error: "bad_form" }, 400); }
+      const payloadStr = String(form.get("payload") ?? "");
+      if (payloadStr.length > MAX_PAYLOAD_BYTES) return json({ error: "payload_too_large" }, 413);
+      try { body = JSON.parse(payloadStr || "{}"); } catch { return json({ error: "bad_json" }, 400); }
+      const f = form.get("file");
+      if (f instanceof File && f.size > 0) uploadFile = f;
+    } else {
+      const raw = await req.text();
+      if (raw.length > MAX_PAYLOAD_BYTES) return json({ error: "payload_too_large" }, 413);
+      try { body = JSON.parse(raw || "{}"); } catch { return json({ error: "bad_json" }, 400); }
+    }
 
     // Honeypot: bots fill hidden fields. Pretend success and drop.
     if (clampStr(body.hp)) return json({ ok: true });
@@ -66,9 +90,22 @@ Deno.serve(async (req) => {
       if (val) fields[k.slice(0, 60)] = val;
     }
 
-    // Must carry at least one substantive free-text field.
-    const substantive = ["message", "body", "description", "disclosure", "supports", "notes", "reason"];
-    if (!substantive.some((f) => fields[f])) return json({ error: "empty_submission" }, 400);
+    // Must carry at least one substantive free-text field. ndis_intake is substantive via its
+    // structured identity fields instead (name + phone) — its free-text fields are all optional.
+    const substantive = ["message", "body", "description", "disclosure", "supports", "support_needs", "notes", "reason"];
+    const isSubstantive = formType === "ndis_intake"
+      ? Boolean(fields.first_name && fields.phone)
+      : substantive.some((f) => fields[f]);
+    if (!isSubstantive) return json({ error: "empty_submission" }, 400);
+
+    // File uploads are accepted ONLY for the NDIS intake form; validate before any insert.
+    if (uploadFile && formType !== "ndis_intake") uploadFile = null;
+    let uploadExt = "";
+    if (uploadFile) {
+      if (uploadFile.size > MAX_UPLOAD_BYTES) return json({ error: "file_too_large" }, 413);
+      uploadExt = (uploadFile.name.toLowerCase().match(/\.(pdf|docx?)$/)?.[1]) ?? "";
+      if (!uploadExt || !UPLOAD_CONTENT_TYPES[uploadExt]) return json({ error: "invalid_file" }, 400);
+    }
 
     const email = fields.email ? fields.email.toLowerCase() : "";
     if (email && !EMAIL_RE.test(email)) return json({ error: "invalid_email" }, 400);
@@ -144,6 +181,22 @@ Deno.serve(async (req) => {
       tenant_id: tenantId, submission_id: submissionId, event_type: "received", actor: "public",
       detail: { form_type: formType },
     });
+
+    // NDIS-plan attachment: store under an unguessable per-submission path, then record the
+    // storage path in the submission payload. Non-fatal — the submission stands without it.
+    if (uploadFile && uploadExt) {
+      const path = `ndis-intake/${submissionId}/${crypto.randomUUID()}.${uploadExt}`;
+      const { error: upErr } = await supabase.storage
+        .from(UPLOAD_BUCKET)
+        .upload(path, uploadFile, { contentType: UPLOAD_CONTENT_TYPES[uploadExt] });
+      if (upErr) {
+        console.error("[submit-form] plan upload failed (non-fatal)", (upErr as { message?: string }).message);
+      } else {
+        fields.plan_file = path;
+        fields.plan_file_name = clampStr(uploadFile.name).slice(0, 120);
+        await supabase.from("form_submissions").update({ payload: fields }).eq("id", submissionId);
+      }
+    }
 
     // Reimbursement: create the financial intake record (status 'submitted' = awaiting
     // coordinator approval). No payment is initiated here.

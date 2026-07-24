@@ -81,6 +81,8 @@ const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals
 // PRTCAS NDIS public marketing site
 const NdisHome = lazy(() => import("./pages/public/NdisHome"));
 const PublicContentPage = lazy(() => import("./pages/public/ContentPage"));
+const PublicReferralPage = lazy(() => import("./pages/public/ReferralPage"));
+const PublicIntakePage = lazy(() => import("./pages/public/IntakePage"));
 const ConflictOfInterest = lazy(() => import("./pages/public/ConflictOfInterest"));
 const PublicContact = lazy(() => import("./pages/public/Contact"));
 const PublicEvents = lazy(() => import("./pages/public/Events"));
@@ -230,7 +232,7 @@ function MobileRedirector() {
     if (path.startsWith("/accept-invite")) return;
     if (["/family", "/family-portal", "/client", "/entity", "/auditor", "/auditor-portal", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
-    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services","/ndis","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs","/refer","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p + "/"))) return;
+    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services","/ndis","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs","/refer","/referrals","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p + "/"))) return;
     if (forceDesktop) return;
     if (!isMobileDevice()) return;
 
@@ -299,7 +301,11 @@ const App = () => (
                   <Route path="/careers" element={<LP><PublicContentPage slug="careers" /></LP>} />
                   <Route path="/jobs/listings" element={<LP><JobListings /></LP>} />
                   <Route path="/jobs/listings/:slug" element={<LP><JobDetail /></LP>} />
-                  <Route path="/refer" element={<LP><PublicContentPage slug="refer" /></LP>} />
+                  {/* Refer a participant — referral form + NDIS intake */}
+                  <Route path="/refer" element={<LP><PublicReferralPage /></LP>} />
+                  <Route path="/refer/intakes" element={<LP><PublicIntakePage /></LP>} />
+                  <Route path="/referrals" element={<Navigate to="/refer" replace />} />
+                  <Route path="/referrals/intakes" element={<Navigate to="/refer/intakes" replace />} />
                   {/* Participant + provider intake / action pages */}
                   <Route path="/reimbursement" element={<LP><PublicContentPage slug="reimbursement" /></LP>} />
                   <Route path="/bills" element={<LP><PublicContentPage slug="bills" /></LP>} />
@@ -386,7 +392,8 @@ const App = () => (
                   <Route path="/appraisals" element={<ModuleRoute moduleId="appraisals" roles={MANAGER_ROLES}><Appraisals /></ModuleRoute>} />
                   <Route path="/timesheets" element={<ModuleRoute moduleId="timesheets"><Timesheets /></ModuleRoute>} />
                   <Route path="/fleet" element={<ModuleRoute moduleId="fleet" roles={MANAGER_ROLES}><Fleet /></ModuleRoute>} />
-                  <Route path="/referrals" element={<ModuleRoute moduleId="referrals" roles={MANAGER_ROLES}><Referrals /></ModuleRoute>} />
+                  {/* Staff referral program — public participant referrals live at /refer */}
+                  <Route path="/hr/referrals" element={<ModuleRoute moduleId="referrals" roles={MANAGER_ROLES}><Referrals /></ModuleRoute>} />
 
                   {/* ── Sales & CRM ── */}
                   <Route path="/crm" element={<ModuleRoute moduleId="crm" roles={MANAGER_ROLES}><CRM /></ModuleRoute>} />

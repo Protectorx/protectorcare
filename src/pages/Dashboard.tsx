@@ -25,11 +25,12 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
   const { data: budgetData = [] } = useQuery({
     queryKey: ["dashboard_budget_util", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("care_plans")
         .select("id, total_budget, client_id, plan_type, status, segment")
         .eq("tenant_id", tenantId!)
         .eq("status", "active");
+      if (error) throw error;
       return (data || []).map((cp: any) => ({
         id: cp.id,
         segment: cp.segment || cp.plan_type,
@@ -47,11 +48,12 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
     queryKey: ["dashboard_expired_certs", tenantId],
     queryFn: async () => {
       const today = new Date().toISOString().split("T")[0];
-      const { count } = await supabase
+      const { count, error } = await supabase
         .from("carer_skills")
         .select("id", { count: "exact", head: true })
         .eq("tenant_id", tenantId!)
         .lt("expiry_date", today);
+      if (error) throw error;
       return count || 0;
     },
     enabled: !!tenantId && !isDemo,
@@ -61,12 +63,13 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
   const { data: unreviewedIncidents = 0 } = useQuery({
     queryKey: ["dashboard_unreviewed_incidents", tenantId],
     queryFn: async () => {
-      const { count } = await dbUntyped
+      const { count, error } = await dbUntyped
         .from("incidents")
         .select("id", { count: "exact", head: true })
         .eq("tenant_id", tenantId!)
         .eq("requires_review", true)
         .is("reviewed_at", null);
+      if (error) throw error;
       return count || 0;
     },
     enabled: !!tenantId && !isDemo,
@@ -185,11 +188,12 @@ export default function Dashboard() {
   const { data: openIncidents = [], isLoading: incidentsLoading } = useQuery({
     queryKey: ["dashboard_open_incidents", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("incidents")
         .select("id, severity, status")
         .eq("tenant_id", tenantId!)
         .neq("status", "resolved");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId && !isDemo,
@@ -200,11 +204,12 @@ export default function Dashboard() {
   const { data: slaBreaches = 0, isLoading: slaLoading } = useQuery({
     queryKey: ["dashboard_sla_breaches", tenantId],
     queryFn: async () => {
-      const { count } = await supabase
+      const { count, error } = await supabase
         .from("client_shifts")
         .select("id", { count: "exact", head: true })
         .eq("tenant_id", tenantId!)
         .eq("sla_breach", true);
+      if (error) throw error;
       return count || 0;
     },
     enabled: !!tenantId && !isDemo,
@@ -215,11 +220,12 @@ export default function Dashboard() {
   const { data: employeeCount = 0 } = useQuery({
     queryKey: ["dashboard_employees", tenantId],
     queryFn: async () => {
-      const { count } = await supabase
+      const { count, error } = await supabase
         .from("employees")
         .select("id", { count: "exact", head: true })
         .eq("tenant_id", tenantId!)
         .eq("is_active", true);
+      if (error) throw error;
       return count || 0;
     },
     enabled: !!tenantId && !isDemo,
@@ -230,11 +236,12 @@ export default function Dashboard() {
   const { data: clientCount = 0 } = useQuery({
     queryKey: ["dashboard_clients", tenantId],
     queryFn: async () => {
-      const { count } = await supabase
+      const { count, error } = await supabase
         .from("clients")
         .select("id", { count: "exact", head: true })
         .eq("tenant_id", tenantId!)
         .eq("status", "active");
+      if (error) throw error;
       return count || 0;
     },
     enabled: !!tenantId && !isDemo,
@@ -245,11 +252,12 @@ export default function Dashboard() {
   const { data: overdueInvoices = 0 } = useQuery({
     queryKey: ["dashboard_overdue_invoices", tenantId],
     queryFn: async () => {
-      const { count } = await supabase
+      const { count, error } = await supabase
         .from("invoices")
         .select("id", { count: "exact", head: true })
         .eq("tenant_id", tenantId!)
         .eq("status", "overdue");
+      if (error) throw error;
       return count || 0;
     },
     enabled: !!tenantId && !isDemo,
@@ -260,12 +268,13 @@ export default function Dashboard() {
   const { data: activities = [] } = useQuery({
     queryKey: ["dashboard_activities", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("activities")
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(8);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId && !isDemo,
@@ -299,12 +308,13 @@ export default function Dashboard() {
   const { data: escalations = [] } = useQuery({
     queryKey: ["dashboard_escalations", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("system_escalations")
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(5);
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenantId && !isDemo,

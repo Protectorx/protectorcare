@@ -93,6 +93,7 @@ export function IntakeForm({ config }: { config: FormConfig }) {
                 <input
                   id={id}
                   type="checkbox"
+                  required={f.required}
                   className="mt-1 h-4 w-4 rounded border-input text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   checked={/^(true|on|yes|1)$/i.test(values[f.name] || "")}
                   onChange={(e) => set(f.name, e.target.checked ? "true" : "")}

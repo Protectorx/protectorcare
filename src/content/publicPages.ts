@@ -220,14 +220,6 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     ],
     cta: { label: "View open roles", to: "/jobs/listings" },
   },
-  refer: {
-    title: "Refer a participant",
-    description: "Refer yourself or someone you support to Protector & Care.",
-    eyebrow: "Get started",
-    intro: "Referring is quick and there's no obligation. Tell us a little about the participant and we'll be in touch.",
-    sections: [{ heading: "What happens next", bullets: ["We contact you within one business day", "We explain your options — plan management, coordination or self-managed", "You decide if and how to proceed"] }],
-    cta: { label: "Contact us to refer", to: "/contact" },
-  },
   privacy: {
     title: "Privacy policy",
     description: "How Protector & Care collects, uses and protects your personal information.",
