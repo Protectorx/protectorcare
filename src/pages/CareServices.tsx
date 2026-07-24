@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Layers, Heart, Baby, ShieldCheck, AlertCircle } from "lucide-react";
+import { Layers, Heart, ShieldCheck, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { supabase } from "@/integrations/supabase/client";
@@ -59,15 +59,11 @@ const CAPABILITY_META: CapabilityMeta[] = [
   {
     key: "care.aged_care",
     title: "Aged Care",
-    description: "Home Care Packages, service records, and aged-care billing flows.",
+    description: "Support at Home & residential (AN-ACC) funding, care minutes, SIRS, and service records.",
     icon: Heart,
   },
-  {
-    key: "care.childcare",
-    title: "Childcare (Early Learning)",
-    description: "Centre operations, kiosk attendance, ratios, CCS subsidy, and NQF.",
-    icon: Baby,
-  },
+  // Childcare / Early Learning is dropped from the active product (2026-07) — not offered as an
+  // enableable capability. Re-add this entry to bring the segment back.
 ];
 
 export default function CareServices() {

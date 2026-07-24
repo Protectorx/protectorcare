@@ -58,10 +58,11 @@ export function useTenantCapabilities(): TenantCapabilities {
   const agedCare = map.get("care.aged_care") ?? false;
   const childcare = map.get("care.childcare") ?? false;
 
+  // Childcare / Early Learning is DROPPED from the active product (2026-07). The care.childcare
+  // capability + tables are retained (reversible) but it is never surfaced as a selectable segment.
   const availableSegments: CareSegment[] = [];
   if (ndis) availableSegments.push("ndis");
   if (agedCare) availableSegments.push("aged_care");
-  if (childcare) availableSegments.push("early_learning");
 
   return {
     ndis,
