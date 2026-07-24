@@ -85,8 +85,6 @@ const ConflictOfInterest = lazy(() => import("./pages/public/ConflictOfInterest"
 const PublicContact = lazy(() => import("./pages/public/Contact"));
 const PublicEvents = lazy(() => import("./pages/public/Events"));
 const PublicEventDetail = lazy(() => import("./pages/public/EventDetail"));
-const PublicKnowledgeHub = lazy(() => import("./pages/public/KnowledgeHub"));
-const PublicKnowledgeHubArticle = lazy(() => import("./pages/public/KnowledgeHubArticle"));
 const KnowledgeIndex = lazy(() => import("./pages/public/KnowledgeIndex"));
 const KnowledgeArticle = lazy(() => import("./pages/public/KnowledgeArticle"));
 const JobListings = lazy(() => import("./pages/public/JobListings"));
@@ -290,8 +288,6 @@ const App = () => (
                   <Route path="/ndis/support-categories" element={<LP><PublicContentPage slug="ndis/support-categories" /></LP>} />
                   <Route path="/ndis/reviews-and-reassessments" element={<LP><PublicContentPage slug="ndis/reviews-and-reassessments" /></LP>} />
                   <Route path="/ndis/plan-budget-calculator" element={<LP><PublicContentPage slug="ndis/plan-budget-calculator" /></LP>} />
-                  <Route path="/knowledge-hub" element={<LP><PublicKnowledgeHub /></LP>} />
-                  <Route path="/knowledge-hub/:slug" element={<LP><PublicKnowledgeHubArticle /></LP>} />
                   <Route path="/knowledge" element={<LP><KnowledgeIndex /></LP>} />
                   <Route path="/knowledge/:slug" element={<LP><KnowledgeArticle /></LP>} />
                   <Route path="/events" element={<LP><PublicEvents /></LP>} />

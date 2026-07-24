@@ -1,6 +1,16 @@
 {
   "redirects": [
     {
+      "source": "/knowledge-hub/:slug",
+      "destination": "/knowledge/:slug",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge-hub",
+      "destination": "/knowledge",
+      "permanent": true
+    },
+    {
       "source": "/10-days-of-care-giveaway",
       "destination": "/",
       "permanent": true
