@@ -1,62 +1,157 @@
-import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { toast } from "sonner";
-import { Plus, Calendar } from "lucide-react";
-import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
-import { formatDateTime } from "@/lib/display-format";
+import { Loader2, CalendarDays, Users, UserX, ArrowRight, AlertCircle } from "lucide-react";
+
+// Org-wide roster OVERVIEW. Shift creation/editing lives in Client Management → Rostering
+// (per-client tools); this module is the read-first schedule across every client + worker so a
+// manager can see the whole roster, spot unassigned shifts, and jump in to fix them.
+
+const STATUS_STYLE: Record<string, string> = {
+  scheduled: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+  confirmed: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  in_progress: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  completed: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
+  cancelled: "bg-muted text-muted-foreground",
+  missed: "bg-red-500/10 text-red-600 dark:text-red-400",
+};
+
+const RANGE_LABELS: Record<string, string> = { today: "Today", week: "Next 7 days", all: "All upcoming" };
+
+interface ShiftRow {
+  id: string;
+  shift_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  status: string;
+  title: string | null;
+  employee_id: string | null;
+  clients?: { name: string | null } | null;
+  employees?: { full_name: string | null } | null;
+}
+
+function fmtDate(iso: string): string {
+  const d = new Date(iso + "T00:00:00");
+  return isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" });
+}
+function fmtTime(t: string | null): string {
+  if (!t) return "—";
+  return t.slice(0, 5);
+}
 
 export default function Planning() {
   const { tenantId } = useAuth();
-  const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ role: "", start_datetime: "", end_datetime: "" });
+  const [range, setRange] = useState<"today" | "week" | "all">("week");
 
-  const { data: slots = [] } = useQuery({
-    queryKey: ["planning_slots", tenantId],
-    queryFn: async () => { const { data, error } = await supabase.from("planning_slots").select("*").order("start_datetime"); if (error) throw error; return data ?? []; },
+  const today = new Date().toISOString().split("T")[0];
+  const weekEnd = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    return d.toISOString().split("T")[0];
+  }, []);
+
+  const { data: shifts = [], isLoading, isError } = useQuery({
+    queryKey: ["roster_shifts", tenantId, range, today],
+    queryFn: async (): Promise<ShiftRow[]> => {
+      let q = supabase
+        .from("client_shifts")
+        .select("id, shift_date, start_time, end_time, status, title, employee_id, clients:client_id(name), employees:employee_id(full_name)")
+        .eq("tenant_id", tenantId!)
+        .gte("shift_date", today)
+        .order("shift_date", { ascending: true })
+        .order("start_time", { ascending: true });
+      if (range === "today") q = q.eq("shift_date", today);
+      else if (range === "week") q = q.lte("shift_date", weekEnd);
+      const { data, error } = await q.limit(500);
+      if (error) throw error;
+      return (data ?? []) as unknown as ShiftRow[];
+    },
     enabled: !!tenantId,
   });
 
-  const create = useMutation({
-    mutationFn: async () => { await insertMutation("planning_slots", { ...form, tenant_id: tenantId!, role: form.role || null }); },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["planning_slots"] }); setOpen(false); toast.success("Slot created"); },
-  });
+  const stats = useMemo(() => {
+    const todays = shifts.filter((s) => s.shift_date === today).length;
+    const unassigned = shifts.filter((s) => !s.employee_id).length;
+    return { total: shifts.length, todays, unassigned };
+  }, [shifts, today]);
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Rostering</h1><p className="text-muted-foreground">Manage roster templates and schedules</p></div>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Slot</Button></DialogTrigger>
-          <DialogContent>
-            <DialogHeader><DialogTitle>Planning Slot</DialogTitle></DialogHeader>
-            <div className="space-y-4">
-              <Input placeholder="Role" value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))} />
-              <div><label className="text-sm text-muted-foreground">Start</label><Input type="datetime-local" value={form.start_datetime} onChange={e => setForm(f => ({ ...f, start_datetime: e.target.value }))} /></div>
-              <div><label className="text-sm text-muted-foreground">End</label><Input type="datetime-local" value={form.end_datetime} onChange={e => setForm(f => ({ ...f, end_datetime: e.target.value }))} /></div>
-              <Button onClick={() => create.mutate()} disabled={!form.start_datetime || !form.end_datetime} className="w-full">Create</Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2"><CalendarDays className="h-6 w-6 text-primary" /> Rostering</h1>
+          <p className="text-muted-foreground">The whole team's upcoming roster across every client. Create and edit shifts in Client Management.</p>
+        </div>
+        <Button asChild><Link to="/client-management">Roster a shift <ArrowRight className="h-4 w-4 ml-1.5" /></Link></Button>
       </div>
+
+      {/* Summary strip */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card><CardContent className="flex items-center gap-3 p-4">
+          <CalendarDays className="h-5 w-5 text-primary" />
+          <div><div className="text-2xl font-bold">{stats.todays}</div><div className="text-xs text-muted-foreground">Shifts today</div></div>
+        </CardContent></Card>
+        <Card><CardContent className="flex items-center gap-3 p-4">
+          <Users className="h-5 w-5 text-primary" />
+          <div><div className="text-2xl font-bold">{stats.total}</div><div className="text-xs text-muted-foreground">{RANGE_LABELS[range]}</div></div>
+        </CardContent></Card>
+        <Card><CardContent className="flex items-center gap-3 p-4">
+          <UserX className={`h-5 w-5 ${stats.unassigned > 0 ? "text-amber-500" : "text-muted-foreground"}`} />
+          <div><div className="text-2xl font-bold">{stats.unassigned}</div><div className="text-xs text-muted-foreground">Unassigned</div></div>
+        </CardContent></Card>
+      </div>
+
+      <div className="flex gap-2">
+        {(["today", "week", "all"] as const).map((r) => (
+          <button
+            key={r}
+            onClick={() => setRange(r)}
+            className={`rounded-full px-3 py-1 text-xs font-medium transition ${range === r ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground hover:bg-secondary/70"}`}
+          >
+            {RANGE_LABELS[r]}
+          </button>
+        ))}
+      </div>
+
       <Card><CardContent className="p-0">
-        <Table>
-          <TableHeader><TableRow><TableHead>Role</TableHead><TableHead>Start</TableHead><TableHead>End</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
-          <TableBody>
-            {slots.length === 0 ? <TableRow><TableCell colSpan={4} className="text-center py-8 text-muted-foreground">No planning slots yet</TableCell></TableRow> :
-             slots.map((s: any) => (
-              <TableRow key={s.id}><TableCell className="font-medium"><Calendar className="h-4 w-4 inline mr-1" />{s.role || "—"}</TableCell><TableCell>{formatDateTime(s.start_datetime)}</TableCell><TableCell>{formatDateTime(s.end_datetime)}</TableCell><TableCell><Badge variant="secondary">{s.status}</Badge></TableCell></TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        {isLoading ? (
+          <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
+        ) : isError ? (
+          <div className="flex items-center gap-2 p-6 text-sm text-destructive"><AlertCircle className="h-4 w-4" /> Couldn't load the roster. Please refresh.</div>
+        ) : shifts.length === 0 ? (
+          <div className="flex flex-col items-center py-16 text-center">
+            <CalendarDays className="h-8 w-8 text-muted-foreground" />
+            <p className="mt-3 text-sm text-muted-foreground">No shifts scheduled for {RANGE_LABELS[range].toLowerCase()}.</p>
+            <Button asChild variant="outline" size="sm" className="mt-4"><Link to="/client-management">Open Client Management to roster shifts</Link></Button>
+          </div>
+        ) : (
+          <Table>
+            <TableHeader><TableRow>
+              <TableHead>Date</TableHead><TableHead>Time</TableHead><TableHead>Client</TableHead>
+              <TableHead>Worker</TableHead><TableHead>Shift</TableHead><TableHead>Status</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {shifts.map((s) => (
+                <TableRow key={s.id}>
+                  <TableCell className="font-medium whitespace-nowrap">{fmtDate(s.shift_date)}</TableCell>
+                  <TableCell className="whitespace-nowrap">{fmtTime(s.start_time)}–{fmtTime(s.end_time)}</TableCell>
+                  <TableCell>{s.clients?.name || "—"}</TableCell>
+                  <TableCell>
+                    {s.employees?.full_name || <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400"><UserX className="h-3.5 w-3.5" /> Unassigned</span>}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{s.title || "—"}</TableCell>
+                  <TableCell><Badge className={STATUS_STYLE[s.status] ?? "bg-muted text-muted-foreground"} variant="secondary">{(s.status || "scheduled").replace(/_/g, " ")}</Badge></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
       </CardContent></Card>
     </div>
   );

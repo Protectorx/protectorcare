@@ -119,7 +119,12 @@ export default function Enterprise() {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Field-Level Access Control</CardTitle>
-              <CardDescription>Controls which roles can view sensitive fields per module.</CardDescription>
+              <CardDescription>
+                Reference matrix of role-based field visibility. Sensitive PII (NDIS numbers, bank
+                details) is already masked/encrypted at the database layer via RLS + column policies;
+                this in-app editor for adjusting the matrix is on the roadmap and does not change
+                enforcement yet.
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <Table>
@@ -160,7 +165,10 @@ export default function Enterprise() {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Tenant Compliance Report</CardTitle>
-              <CardDescription>Overview of security and compliance posture for this tenant.</CardDescription>
+              <CardDescription>
+                Indicative security-posture snapshot (platform-wide defaults), not a live per-tenant
+                scan. Use Monitoring + the Supabase advisors for real-time status.
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="space-y-4">

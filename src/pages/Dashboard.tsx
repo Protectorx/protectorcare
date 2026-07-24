@@ -25,18 +25,32 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
   const { data: budgetData = [] } = useQuery({
     queryKey: ["dashboard_budget_util", tenantId],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data: plans, error } = await supabase
         .from("care_plans")
         .select("id, total_budget, client_id, plan_type, status, segment")
         .eq("tenant_id", tenantId!)
         .eq("status", "active");
       if (error) throw error;
-      return (data || []).map((cp: any) => ({
+      const planList = plans || [];
+      if (planList.length === 0) return [];
+      // Real utilisation: sum spent_amount from the plan's funding buckets (the budget-consumption
+      // ledger), not a hardcoded 0.
+      const { data: buckets, error: bErr } = await supabase
+        .from("funding_buckets")
+        .select("care_plan_id, spent_amount")
+        .eq("tenant_id", tenantId!)
+        .eq("is_active", true)
+        .in("care_plan_id", planList.map((p: any) => p.id));
+      if (bErr) throw bErr;
+      const spentByPlan = new Map<string, number>();
+      for (const b of (buckets || []) as any[]) {
+        spentByPlan.set(b.care_plan_id, (spentByPlan.get(b.care_plan_id) || 0) + Number(b.spent_amount || 0));
+      }
+      return planList.map((cp: any) => ({
         id: cp.id,
         segment: cp.segment || cp.plan_type,
         totalBudget: cp.total_budget || 0,
-        // In production, spent would come from aggregated invoices — for now show total budget as KPI
-        spent: 0,
+        spent: spentByPlan.get(cp.id) || 0,
       }));
     },
     enabled: !!tenantId && !isDemo,

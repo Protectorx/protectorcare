@@ -48,10 +48,6 @@ const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations"]);
 // module marketplace. Onboarded Professional-plan tenants never see or reach it.
 const PLATFORM_ONLY_QUICK_LINKS = new Set(["app-store"]);
 
-// Sidebar-body modules restricted to the PRTCAS umbrella tenant. The Install Wizard is a
-// platform-operator setup tool (super_admin) — onboarded Professional-plan tenants don't get it.
-const PLATFORM_ONLY_MODULE_IDS = new Set(["install"]);
-
 // Modules that are real features but NOT top-level sidebar destinations. Family portal access is
 // managed inside a client's record (Client Management → Family Portal tab), so the standalone tile
 // (which linked staff OUT to the public token-entry page) is hidden from the sidebar body.
@@ -210,7 +206,6 @@ export function AppSidebar() {
       .filter((m) => m.status === "installed" && (isReadOnly || isModuleEnabled(m.id)))
       .filter((m) => !TENANT_MENU_IDS.includes(m.id))
       .filter((m) => !SIDEBAR_HIDDEN_MODULE_IDS.has(m.id))
-      .filter((m) => tenant?.is_platform || !PLATFORM_ONLY_MODULE_IDS.has(m.id))
       .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id));
     if (visible.length === 0) return null;
 

@@ -129,6 +129,24 @@ export default function Elearning() {
     onError: (e: any) => toast.error(e?.message ?? "Failed to invite workers"),
   });
 
+  // Completion path: a manager records a worker's training as done (attestation-based — the
+  // standard model for compliance training whose content is delivered off-platform). This makes
+  // the Completions / Avg-progress KPIs real instead of frozen at "assigned".
+  const setEnrollmentStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: "not_started" | "in_progress" | "completed" }) => {
+      const patch: Record<string, unknown> =
+        status === "completed"
+          ? { status, progress: 100, completed_at: new Date().toISOString() }
+          : status === "in_progress"
+            ? { status, progress: 50, completed_at: null }
+            : { status, progress: 0, completed_at: null };
+      const { error } = await dbUntyped.from("enrollments").update(patch).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["course_enrollments"] }); toast.success("Training record updated"); },
+    onError: (e: any) => toast.error(e?.message ?? "Couldn't update the record"),
+  });
+
   const [selectedWorkers, setSelectedWorkers] = useState<string[]>([]);
   const toggleWorker = (id: string) =>
     setSelectedWorkers(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
@@ -142,7 +160,7 @@ export default function Elearning() {
 
   return (
     <div className="space-y-6">
-      <StubBanner title="Partially wired" message="Courses can be created and workers assigned, but there's no course player or completion path yet — progress and completions won't advance beyond 'assigned'." />
+      <StubBanner title="Attestation-based training" message="Create courses, assign workers, and record completions here. Course content is delivered off-platform (documents, in-person, external LMS); an in-app course player is on the roadmap." />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
@@ -289,11 +307,12 @@ export default function Elearning() {
                   <TableHead>Progress</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Enrolled</TableHead>
+                  {isAdmin && <TableHead className="text-right">Actions</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {enrollments.length === 0 ? (
-                  <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">No enrolments yet</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={isAdmin ? 6 : 5} className="text-center py-8 text-muted-foreground">No enrolments yet</TableCell></TableRow>
                 ) : enrollments.map((e: any) => (
                   <TableRow key={e.id}>
                     <TableCell className="font-medium">{(e.profiles as any)?.full_name ?? "—"}</TableCell>
@@ -311,6 +330,21 @@ export default function Elearning() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">{new Date(e.enrolled_at).toLocaleDateString()}</TableCell>
+                    {isAdmin && (
+                      <TableCell className="text-right">
+                        {e.status === "completed" ? (
+                          <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={setEnrollmentStatus.isPending}
+                            onClick={() => setEnrollmentStatus.mutate({ id: e.id, status: "not_started" })}>
+                            Reopen
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={setEnrollmentStatus.isPending}
+                            onClick={() => setEnrollmentStatus.mutate({ id: e.id, status: "completed" })}>
+                            <CheckCircle2 className="h-3 w-3 mr-1" /> Mark complete
+                          </Button>
+                        )}
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>

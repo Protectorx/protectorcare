@@ -274,13 +274,6 @@ function AppStoreRoute() {
   return <AppStore />;
 }
 
-// The Install Wizard is a platform-operator setup tool — PRTCAS umbrella tenant only, same as the
-// App Store. Onboarded Professional-plan tenants are bounced to their dashboard even by direct URL.
-function InstallRoute() {
-  const { tenant } = useAuth();
-  if (!tenant?.is_platform) return <Navigate to="/dashboard" replace />;
-  return <Install />;
-}
 
 const App = () => (
   <HelmetProvider>
@@ -468,7 +461,7 @@ const App = () => (
                   <Route path="/discuss" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
                   <Route path="/knowledge-base" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
                   <Route path="/helpdesk" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
-                  <Route path="/install" element={<ProtectedRoute requiredRoles={["company_admin", "platform_admin"]}><LP><InstallRoute /></LP></ProtectedRoute>} />
+                  <Route path="/install" element={<ProtectedRoute requiredRoles={["company_admin", "platform_admin"]}><LP><Install /></LP></ProtectedRoute>} />
 
                   <Route path="*" element={<NotFound />} />
                 </Routes>

@@ -81,7 +81,9 @@ export const MODULE_REGISTRY: ERPModule[] = [
   // ── Sales / CRM ──
   { id: "crm", name: "CRM", description: "Track referrals, manage participant pipelines, and close service agreements", icon: Users, route: "/crm", category: "sales", status: "installed", version: "1.0.0", permissions: ["view_crm", "edit_crm", "delete_crm"] },
   { id: "contacts", name: "Partners & Contacts", description: "Manage GPs, allied health, NDIS planners, LACs, and support coordinators", icon: UserCircle, route: "/contacts", category: "sales", status: "installed", version: "1.0.0", permissions: ["view_crm", "edit_crm"] },
-  { id: "sales", name: "Service Agreements", description: "Service agreements, quotes, and participant service bookings", icon: ShoppingCart, route: "/sales", category: "sales", status: "installed", version: "1.0.0", permissions: ["view_sales", "edit_sales"], dependencies: ["contacts"] },
+  // The page is a generic order→invoice sales module. NDIS participant service agreements /
+  // bookings live in Client Management (Service Bookings / Plan tabs); named honestly here.
+  { id: "sales", name: "Sales Orders", description: "Create sales orders and convert them to invoices", icon: ShoppingCart, route: "/sales", category: "sales", status: "installed", version: "1.0.0", permissions: ["view_sales", "edit_sales"], dependencies: ["contacts"] },
   { id: "email-marketing", name: "Email Campaigns", description: "Email campaigns for participants, families, and referral partners", icon: Mail, route: "/email-marketing", category: "sales", status: "installed", version: "1.0.0", permissions: ["view_marketing"] },
   { id: "sms-marketing", name: "SMS Campaigns", description: "Send targeted SMS updates to participants, families, and workers for reminders and service updates", icon: Send, route: "/sms-marketing", category: "sales", status: "installed", version: "1.0.0", permissions: ["view_marketing"], isPaid: true },
   { id: "social-marketing", name: "Social Media", description: "Create and schedule social posts across Facebook, Instagram, LinkedIn, and X without leaving ProtectorCare", icon: Megaphone, route: "/social-marketing", category: "sales", status: "installed", version: "1.0.0", permissions: ["view_marketing"], isPaid: true },
@@ -115,7 +117,9 @@ export const MODULE_REGISTRY: ERPModule[] = [
   { id: "monitoring", name: "Monitoring", description: "System health, agent metrics, event bus status, and performance monitoring", icon: Activity, route: "/monitoring", category: "platform", status: "installed", version: "1.0.0", permissions: ["view_monitoring"] },
   { id: "enterprise", name: "Enterprise", description: "SSO, IP allowlists, compliance mapping, and data archival", icon: Building2, route: "/enterprise", category: "platform", status: "installed", version: "1.0.0", permissions: ["view_enterprise"], isPaid: true },
   { id: "data-migration", name: "Data Migration", description: "Bulk-import clients, employees, and invoices from CSV files. Templates included.", icon: ArrowUpDown, route: "/data-migration", category: "platform", status: "installed", version: "1.0.0", permissions: ["manage_data_exchange"], isPaid: true },
-  { id: "install", name: "Install Wizard", description: "Guided setup and configuration for new organisations", icon: Home, route: "/install", category: "platform", status: "installed", version: "1.0.0", permissions: ["super_admin"], isCore: true },
+  // The page is a PWA add-to-home-screen helper (not an operator setup wizard) — useful to any
+  // admin, so it is NOT gated to the platform tenant. Named honestly.
+  { id: "install", name: "Install App", description: "Add the app to your device's home screen for quick, offline-ready access", icon: Home, route: "/install", category: "platform", status: "installed", version: "1.0.0", permissions: ["super_admin"], isCore: true },
 ];
 
 export const CATEGORY_LABELS: Record<ModuleCategory, string> = {
