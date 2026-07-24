@@ -176,12 +176,12 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
             </p>
           </div>
           <div className="grid gap-x-8 gap-y-10 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
-            <FooterCol title="Services" description="How we help you run your NDIS plan." links={SERVICES} />
-            <FooterCol title="NDIS" description="Understand the scheme, step by step." links={NDIS} />
-            <FooterCol title="Guides" description="Plain-English answers from our Knowledge Hub." links={GUIDES} />
-            <FooterCol title="Participants" description="Everyday tasks, requests and support." links={PARTICIPANTS} />
-            <FooterCol title="Providers & company" description="Work with us, or get to know us." links={PROVIDERS_COMPANY} />
-            <FooterCol title="Legal & governance" description="Our policies and how to raise concerns." links={LEGAL} />
+            <FooterCol title="Services" links={SERVICES} />
+            <FooterCol title="NDIS" links={NDIS} />
+            <FooterCol title="Guides" links={GUIDES} />
+            <FooterCol title="Participants" links={PARTICIPANTS} />
+            <FooterCol title="Providers & company" links={PROVIDERS_COMPANY} />
+            <FooterCol title="Legal & governance" links={LEGAL} />
           </div>
           <div className="mt-10 flex flex-col gap-3 border-t border-border pt-6 text-xs text-foreground/70 sm:flex-row sm:items-center sm:justify-between">
             <p>© {new Date().getFullYear()} Protector &amp; Care Advocacy Services Pty Ltd. All rights reserved.</p>
@@ -209,11 +209,10 @@ function MobileGroup({ label, items, onNavigate }: { label: string; items: { to:
   );
 }
 
-function FooterCol({ title, description, links }: { title: string; description?: string; links: { to: string; label: string }[] }) {
+function FooterCol({ title, links }: { title: string; links: { to: string; label: string }[] }) {
   return (
     <div>
       <p className="text-sm font-semibold text-foreground">{title}</p>
-      {description && <p className="mt-1 text-xs leading-snug text-foreground/70">{description}</p>}
       <ul className="mt-3 space-y-2.5">
         {links.map((l) => (
           <li key={l.to}>
