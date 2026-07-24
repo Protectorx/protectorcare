@@ -7,7 +7,6 @@ User-agent: *
 Allow: /$
 Allow: /pricing
 Allow: /knowledge
-Allow: /knowledge-hub
 Disallow: /dashboard
 Disallow: /admin
 Disallow: /knowledge-admin
