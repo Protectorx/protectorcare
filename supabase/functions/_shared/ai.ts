@@ -76,6 +76,15 @@ function mapContent(content: Any): Any {
       } else {
         blocks.push({ type: "image", source: { type: "url", url } });
       }
+    } else if (part?.type === "document" && (part.source || part.document_url?.url)) {
+      // PDF documents — Claude reads these natively. Pass through a base64/url source.
+      if (part.source) {
+        blocks.push({ type: "document", source: part.source });
+      } else {
+        const url: string = part.document_url.url;
+        const m = url.match(/^data:([^;]+);base64,(.*)$/);
+        blocks.push({ type: "document", source: m ? { type: "base64", media_type: m[1], data: m[2] } : { type: "url", url } });
+      }
     }
   }
   return blocks.length ? blocks : "";

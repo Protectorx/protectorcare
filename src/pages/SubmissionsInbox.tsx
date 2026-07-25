@@ -2,8 +2,11 @@ import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Loader2, RefreshCw, Inbox } from "lucide-react";
+import { Loader2, RefreshCw, Inbox, Sparkles, FileCheck2, Check, X } from "lucide-react";
 import { toast } from "sonner";
+import { recordAiFeedback } from "@/lib/ai-learning";
+
+const CLAIM_TYPES = new Set(["reimbursement", "provider_invoice", "plan_review"]);
 
 /**
  * Staff-facing inbox for public form-engine submissions (P1). Managers+ read via RLS
@@ -155,6 +158,28 @@ export default function SubmissionsInbox() {
     onError: (e: unknown) => toast.error((e as Error)?.message === "forbidden" ? "You don't have permission to do that." : "Couldn't update."),
   });
 
+  // ── AI claim-check + PRTCAS training loop ──
+  const [aiResults, setAiResults] = useState<Record<string, any>>({});
+  const [checking, setChecking] = useState<string | null>(null);
+
+  const runCheck = async (id: string) => {
+    setChecking(id);
+    try {
+      const { data, error } = await supabase.functions.invoke("check-claim", { body: { submission_id: id } });
+      if (error) throw error;
+      setAiResults((p) => ({ ...p, [id]: data }));
+    } catch { toast.error("Couldn't run the AI check."); } finally { setChecking(null); }
+  };
+
+  // A claim verdict trains the flow (approve/reject/auto_approved) AND advances the submission status.
+  const claimVerdict = async (sub: Submission, verdict: "approved" | "rejected" | "auto_approved") => {
+    const r = aiResults[sub.id];
+    const flow = r?.flow ?? `claim_${sub.form_type}`;
+    const notes = verdict === "rejected" ? (r?.issues?.join(" ") || "reviewer rejected").slice(0, 500) : null;
+    await recordAiFeedback(flow, verdict, { confidence: r?.confidence ?? null, notes, refId: sub.id });
+    transition.mutate({ id: sub.id, status: verdict === "rejected" ? "rejected" : "approved" });
+  };
+
   const rows = useMemo(
     () => (data ?? []).filter((s) => filter === "all" || s.status === filter),
     [data, filter],
@@ -279,6 +304,49 @@ export default function SubmissionsInbox() {
                       </div>
                     ))}
                   </dl>
+                )}
+
+                {CLAIM_TYPES.has(sub.form_type) && typeof sub.payload?.claim_file === "string" && sub.payload.claim_file && (
+                  <div className="mt-4 rounded-lg border border-border bg-secondary/20 p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button size="sm" variant="outline" onClick={async () => {
+                        const { data: signed } = await supabase.storage.from("intake-uploads").createSignedUrl(String(sub.payload.claim_file), 600);
+                        if (signed?.signedUrl) window.open(signed.signedUrl, "_blank", "noopener"); else toast.error("Couldn't open the document.");
+                      }}><FileCheck2 className="h-3.5 w-3.5 mr-1" /> View document</Button>
+                      <Button size="sm" onClick={() => runCheck(sub.id)} disabled={checking === sub.id}>
+                        {checking === sub.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Check with AI
+                      </Button>
+                      {aiResults[sub.id]?.is_trained && <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">AI trained on this flow</span>}
+                    </div>
+                    {aiResults[sub.id] && (() => {
+                      const r = aiResults[sub.id];
+                      if (r.available === false) return <p className="mt-2 text-xs text-muted-foreground">AI document reading isn't configured yet — please review manually.</p>;
+                      if (!r.extracted) return <p className="mt-2 text-xs text-muted-foreground">{r.issues?.[0] ?? "Couldn't read the document automatically — review manually."}</p>;
+                      return (
+                        <div className="mt-3 text-sm">
+                          {Array.isArray(r.checks) && r.checks.length > 0 && (
+                            <dl className="grid gap-x-6 gap-y-1.5 sm:grid-cols-3">
+                              {r.checks.map((c: { field: string; claimed: string | null; extracted: string | null; match: boolean }) => (
+                                <div key={c.field} className="flex flex-col">
+                                  <dt className="flex items-center gap-1 text-xs uppercase tracking-wide text-muted-foreground">
+                                    {c.match ? <Check className="h-3 w-3 text-emerald-600" /> : <X className="h-3 w-3 text-red-500" />} {c.field}
+                                  </dt>
+                                  <dd className="text-xs">claim {c.claimed ?? "—"} · doc {c.extracted ?? "—"}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          )}
+                          {typeof r.confidence === "number" && <p className="mt-2 text-xs text-muted-foreground">Reader confidence {Math.round(r.confidence * 100)}% · recommendation: <span className="font-medium capitalize text-foreground">{r.recommendation}</span></p>}
+                          {Array.isArray(r.issues) && r.issues.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-amber-700 dark:text-amber-400">{r.issues.map((i: string, k: number) => <li key={k}>• {i}</li>)}</ul>}
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {r.auto_approve_eligible && <Button size="sm" disabled={transition.isPending} onClick={() => claimVerdict(sub, "auto_approved")}><Sparkles className="h-3.5 w-3.5 mr-1" /> Auto-approve (trained)</Button>}
+                            <Button size="sm" variant={r.auto_approve_eligible ? "outline" : "default"} disabled={transition.isPending} onClick={() => claimVerdict(sub, "approved")}>Approve &amp; train</Button>
+                            <Button size="sm" variant="destructive" disabled={transition.isPending} onClick={() => claimVerdict(sub, "rejected")}>Reject &amp; train</Button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
                 )}
 
                 <div className="mt-4 flex flex-wrap gap-2">

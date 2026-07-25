@@ -28,7 +28,11 @@ const UPLOAD_CONTENT_TYPES: Record<string, string> = {
   pdf: "application/pdf",
   doc: "application/msword",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
 };
+// Form types that may carry a supporting document: the NDIS plan (ndis_intake) and claim evidence
+// (reimbursement receipt, provider invoice/bill, plan-review document) which the AI claim-check reads.
+const UPLOAD_FORM_TYPES = new Set(["ndis_intake", "reimbursement", "provider_invoice", "plan_review"]);
 const FEEDBACK_TYPES = new Set(["compliment", "feedback", "complaint"]);
 const INVOLVEMENT = new Set(["participant", "family_or_carer", "provider", "worker", "member_of_public", "other"]);
 
@@ -98,12 +102,12 @@ Deno.serve(async (req) => {
       : substantive.some((f) => fields[f]);
     if (!isSubstantive) return json({ error: "empty_submission" }, 400);
 
-    // File uploads are accepted ONLY for the NDIS intake form; validate before any insert.
-    if (uploadFile && formType !== "ndis_intake") uploadFile = null;
+    // File uploads are accepted for the NDIS intake form and claim forms; validate before any insert.
+    if (uploadFile && !UPLOAD_FORM_TYPES.has(formType)) uploadFile = null;
     let uploadExt = "";
     if (uploadFile) {
       if (uploadFile.size > MAX_UPLOAD_BYTES) return json({ error: "file_too_large" }, 413);
-      uploadExt = (uploadFile.name.toLowerCase().match(/\.(pdf|docx?)$/)?.[1]) ?? "";
+      uploadExt = (uploadFile.name.toLowerCase().match(/\.(pdf|docx?|jpe?g|png|webp)$/)?.[1]) ?? "";
       if (!uploadExt || !UPLOAD_CONTENT_TYPES[uploadExt]) return json({ error: "invalid_file" }, 400);
     }
 
@@ -185,15 +189,17 @@ Deno.serve(async (req) => {
     // NDIS-plan attachment: store under an unguessable per-submission path, then record the
     // storage path in the submission payload. Non-fatal — the submission stands without it.
     if (uploadFile && uploadExt) {
-      const path = `ndis-intake/${submissionId}/${crypto.randomUUID()}.${uploadExt}`;
+      const isPlan = formType === "ndis_intake";
+      const path = `${isPlan ? "ndis-intake" : "claims"}/${submissionId}/${crypto.randomUUID()}.${uploadExt}`;
       const { error: upErr } = await supabase.storage
         .from(UPLOAD_BUCKET)
         .upload(path, uploadFile, { contentType: UPLOAD_CONTENT_TYPES[uploadExt] });
       if (upErr) {
-        console.error("[submit-form] plan upload failed (non-fatal)", (upErr as { message?: string }).message);
+        console.error("[submit-form] upload failed (non-fatal)", (upErr as { message?: string }).message);
       } else {
-        fields.plan_file = path;
-        fields.plan_file_name = clampStr(uploadFile.name).slice(0, 120);
+        const key = isPlan ? "plan_file" : "claim_file";
+        fields[key] = path;
+        fields[`${key}_name`] = clampStr(uploadFile.name).slice(0, 120);
         await supabase.from("form_submissions").update({ payload: fields }).eq("id", submissionId);
       }
     }
@@ -207,6 +213,7 @@ Deno.serve(async (req) => {
         claimable_amount_cents: centsFrom(fields.amount),
         receipt_number: fields.receipt_number || fields.receipt || null,
         payment_date: isoDateOrNull(fields.service_date || fields.payment_date),
+        evidence_ref: fields.claim_file || null,
         reason: fields.description || fields.reason || null,
         submitted_by_email: email || null,
         submitted_by_name: fields.name || null,
