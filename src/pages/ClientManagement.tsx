@@ -35,6 +35,7 @@ import { CareMinutesTab } from "@/components/client-management/CareMinutesTab";
 import { AnaccFundingTab } from "@/components/client-management/AnaccFundingTab";
 import SahPriceGuideTab from "@/components/client-management/SahPriceGuideTab";
 import { RnCoverageTab } from "@/components/client-management/RnCoverageTab";
+import { AgedCareClaimsTab } from "@/components/client-management/AgedCareClaimsTab";
 import BusinessEntitiesAdmin from "@/components/entities/BusinessEntitiesAdmin";
 import ParticipantEngagementsTab from "@/components/entities/ParticipantEngagementsTab";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
@@ -100,6 +101,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "pricing", label: "Price Guide", icon: BookOpen },
       { id: "residential_funding", label: "Residential Funding", icon: DollarSign, agedCareOnly: true },
+      { id: "aged_care_claims", label: "SaH Claims", icon: Receipt, agedCareOnly: true },
       { id: "hcp_upload", label: "HCP Price Upload", icon: Upload },
       { id: "ndis_bookings", label: "Bookings", icon: FileText, ndisOnly: true },
       { id: "ndis_claims", label: "Claims", icon: Receipt, ndisOnly: true },
@@ -224,6 +226,7 @@ export default function ClientManagement() {
       // the SaH caps; NDIS keeps the NDIS price guide. (Legacy HCP still reachable via HCP Upload.)
       case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <SahPriceGuideTab />;
       case "residential_funding": return <AnaccFundingTab />;
+      case "aged_care_claims": return <AgedCareClaimsTab />;
       case "ndis_bookings": return <NDISServiceBookings />;
       case "ndis_claims": return <NDISClaimsManager />;
       case "budget_reports": return <BudgetReports />;
