@@ -38,6 +38,7 @@ import { RnCoverageTab } from "@/components/client-management/RnCoverageTab";
 import { AgedCareClaimsTab } from "@/components/client-management/AgedCareClaimsTab";
 import { StarRatingsTab } from "@/components/client-management/StarRatingsTab";
 import { QfrReportTab } from "@/components/client-management/QfrReportTab";
+import { DexReportTab } from "@/components/client-management/DexReportTab";
 import BusinessEntitiesAdmin from "@/components/entities/BusinessEntitiesAdmin";
 import ParticipantEngagementsTab from "@/components/entities/ParticipantEngagementsTab";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
@@ -106,6 +107,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "residential_funding", label: "Residential Funding", icon: DollarSign, agedCareOnly: true },
       { id: "aged_care_claims", label: "SaH Claims", icon: Receipt, agedCareOnly: true },
       { id: "qfr", label: "QFR (GPMS)", icon: FileText, agedCareOnly: true },
+      { id: "dex", label: "DEX Reporting", icon: BarChart3, agedCareOnly: true },
       { id: "hcp_upload", label: "HCP Price Upload", icon: Upload },
       { id: "ndis_bookings", label: "Bookings", icon: FileText, ndisOnly: true },
       { id: "ndis_claims", label: "Claims", icon: Receipt, ndisOnly: true },
@@ -233,6 +235,7 @@ export default function ClientManagement() {
       case "residential_funding": return <AnaccFundingTab />;
       case "aged_care_claims": return <AgedCareClaimsTab />;
       case "qfr": return <QfrReportTab />;
+      case "dex": return <DexReportTab />;
       case "ndis_bookings": return <NDISServiceBookings />;
       case "ndis_claims": return <NDISClaimsManager />;
       case "budget_reports": return <BudgetReports />;
