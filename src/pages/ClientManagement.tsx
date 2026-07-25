@@ -36,6 +36,7 @@ import { AnaccFundingTab } from "@/components/client-management/AnaccFundingTab"
 import SahPriceGuideTab from "@/components/client-management/SahPriceGuideTab";
 import { RnCoverageTab } from "@/components/client-management/RnCoverageTab";
 import { AgedCareClaimsTab } from "@/components/client-management/AgedCareClaimsTab";
+import { StarRatingsTab } from "@/components/client-management/StarRatingsTab";
 import BusinessEntitiesAdmin from "@/components/entities/BusinessEntitiesAdmin";
 import ParticipantEngagementsTab from "@/components/entities/ParticipantEngagementsTab";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
@@ -90,6 +91,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
       { id: "emar", label: "eMAR", icon: Pill },
       { id: "care_minutes", label: "Care Minutes", icon: Clock, agedCareOnly: true },
+      { id: "star_ratings", label: "Quality Indicators", icon: Award, agedCareOnly: true },
       { id: "notes", label: "Notes", icon: FileText },
       { id: "note_review", label: "Note Review", icon: Sparkles },
       { id: "skills", label: "Carer Skills", icon: Award },
@@ -222,6 +224,7 @@ export default function ClientManagement() {
       case "emar": return <EMARTab />;
       case "care_minutes": return <CareMinutesTab />;
       case "rn_coverage": return <RnCoverageTab />;
+      case "star_ratings": return <StarRatingsTab />;
       // Aged care runs on Support at Home (replaced HCP 1 Nov 2025), so its Price Guide tab shows
       // the SaH caps; NDIS keeps the NDIS price guide. (Legacy HCP still reachable via HCP Upload.)
       case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <SahPriceGuideTab />;
