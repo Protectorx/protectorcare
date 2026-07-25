@@ -1,0 +1,92 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { getAdapter } from "../_shared/accounting/registry.ts";
+import { getValidAccessToken } from "../_shared/accounting/core.ts";
+
+// Two-way sync for one accounting provider (staff-only): PUSH unsynced local invoices, PULL status back.
+const corsHeaders = {
+  "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
+  "Vary": "Origin",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+const PUSH_CAP = 25, PULL_CAP = 50;
+
+serveWithSentry("accounting-sync", async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  try {
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader?.startsWith("Bearer ")) return json({ error: "Unauthorized" }, 401);
+    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: authHeader } } });
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return json({ error: "Unauthorized" }, 401);
+
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const { data: profile } = await admin.from("profiles").select("tenant_id").eq("id", user.id).maybeSingle();
+    const tenantId = profile?.tenant_id as string | undefined;
+    if (!tenantId) return json({ error: "no_tenant" }, 403);
+    const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", user.id);
+    if (!(roles ?? []).some((r: { role: string }) => ["company_admin", "platform_admin", "manager"].includes(r.role))) return json({ error: "forbidden" }, 403);
+
+    const { provider } = await req.json().catch(() => ({}));
+    const adapter = getAdapter(provider);
+    if (!adapter) return json({ error: "unknown_provider" }, 400);
+    const env = adapter.env();
+    if (!env) return json({ error: "not_configured" }, 503);
+
+    const { data: conn } = await admin.from("accounting_connections").select("*").eq("tenant_id", tenantId).eq("provider", adapter.provider).maybeSingle();
+    if (!conn || conn.status !== "connected" || !conn.external_org_id) return json({ error: "not_connected" }, 400);
+
+    let accessToken: string;
+    try {
+      accessToken = await getValidAccessToken(admin, adapter, env, conn);
+    } catch {
+      await admin.from("accounting_connections").update({ status: "error", last_error: "token refresh failed — reconnect", updated_at: new Date().toISOString() }).eq("id", conn.id);
+      return json({ error: "reauth_required" }, 400);
+    }
+
+    // ── PUSH ── unsynced local invoices → provider.
+    const { data: toPush } = await admin.from("invoices")
+      .select("id, invoice_number, reference, issued_date, due_date, partners(name)")
+      .eq("tenant_id", tenantId).is("deleted_at", null).is("external_id", null)
+      .in("status", ["draft", "sent", "approved", "overdue"]).limit(PUSH_CAP);
+    let pushed = 0, pushSkipped = 0;
+    for (const inv of (toPush ?? []) as any[]) {
+      const contactName = inv.partners?.name;
+      if (!contactName) { pushSkipped++; continue; }
+      const { data: lines } = await admin.from("invoice_line_items")
+        .select("description, quantity, unit_price, gst_treatment, account_code").eq("invoice_id", inv.id).order("sort_order");
+      if (!lines || !lines.length) { pushSkipped++; continue; }
+      let extId: string | null = null;
+      try {
+        extId = await adapter.pushInvoice(env, accessToken, conn, {
+          invoice_number: inv.invoice_number, reference: inv.reference, issued_date: inv.issued_date, due_date: inv.due_date,
+          contact_name: contactName, lines: lines as any[],
+        });
+      } catch { extId = null; }
+      if (extId) { await admin.from("invoices").update({ external_id: extId, external_provider: adapter.provider, updated_at: new Date().toISOString() }).eq("id", inv.id); pushed++; }
+      else pushSkipped++;
+    }
+
+    // ── PULL ── status for already-synced invoices from this provider.
+    const { data: synced } = await admin.from("invoices")
+      .select("id, external_id, status").eq("tenant_id", tenantId).eq("external_provider", adapter.provider)
+      .is("deleted_at", null).not("external_id", "is", null).limit(PULL_CAP);
+    let pulled = 0;
+    if (synced && synced.length) {
+      let statuses: Record<string, string> = {};
+      try { statuses = await adapter.pullStatuses(env, accessToken, conn, (synced as any[]).map((i) => i.external_id)); } catch { statuses = {}; }
+      for (const inv of synced as any[]) {
+        const mapped = statuses[inv.external_id];
+        if (mapped && mapped !== inv.status) { await admin.from("invoices").update({ status: mapped, updated_at: new Date().toISOString() }).eq("id", inv.id); pulled++; }
+      }
+    }
+
+    const summary = { provider: adapter.provider, pushed, pushSkipped, pulled, at: new Date().toISOString() };
+    await admin.from("accounting_connections").update({ last_sync_at: new Date().toISOString(), last_sync_summary: summary, status: "connected", last_error: null, updated_at: new Date().toISOString() }).eq("id", conn.id);
+    return json({ ok: true, ...summary });
+  } catch (err) {
+    console.error("accounting-sync error:", err);
+    return json({ error: "internal_error" }, 500);
+  }
+});
