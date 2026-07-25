@@ -27,12 +27,13 @@ import RosteringTab from "@/components/client-management/RosteringTab";
 import CarerSkillsTab from "@/components/client-management/CarerSkillsTab";
 import ShiftOffersTab from "@/components/client-management/ShiftOffersTab";
 import FamilyPortalTab from "@/components/client-management/FamilyPortalTab";
-import HCPPriceGuide from "@/components/client-management/HCPPriceGuide";
 import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
 import { CareMinutesTab } from "@/components/client-management/CareMinutesTab";
+import { AnaccFundingTab } from "@/components/client-management/AnaccFundingTab";
+import SahPriceGuideTab from "@/components/client-management/SahPriceGuideTab";
 import BusinessEntitiesAdmin from "@/components/entities/BusinessEntitiesAdmin";
 import ParticipantEngagementsTab from "@/components/entities/ParticipantEngagementsTab";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
@@ -96,6 +97,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Settings,
     items: [
       { id: "pricing", label: "Price Guide", icon: BookOpen },
+      { id: "residential_funding", label: "Residential Funding", icon: DollarSign, agedCareOnly: true },
       { id: "hcp_upload", label: "HCP Price Upload", icon: Upload },
       { id: "ndis_bookings", label: "Bookings", icon: FileText, ndisOnly: true },
       { id: "ndis_claims", label: "Claims", icon: Receipt, ndisOnly: true },
@@ -215,7 +217,10 @@ export default function ClientManagement() {
       case "restrictive_practices": return <RestrictivePracticeTab />;
       case "emar": return <EMARTab />;
       case "care_minutes": return <CareMinutesTab />;
-      case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <HCPPriceGuide />;
+      // Aged care runs on Support at Home (replaced HCP 1 Nov 2025), so its Price Guide tab shows
+      // the SaH caps; NDIS keeps the NDIS price guide. (Legacy HCP still reachable via HCP Upload.)
+      case "pricing": return legacySegment === "ndis" ? <NDISPriceGuide /> : <SahPriceGuideTab />;
+      case "residential_funding": return <AnaccFundingTab />;
       case "ndis_bookings": return <NDISServiceBookings />;
       case "ndis_claims": return <NDISClaimsManager />;
       case "budget_reports": return <BudgetReports />;

@@ -19,7 +19,14 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { startApproval } from "@/lib/approval-engine";
 
-const INCIDENT_TYPES = ["fall", "behaviour", "medication_error", "injury", "near_miss", "abuse", "property_damage", "other"];
+// Shared across NDIS + aged care. Includes the reportable types that drive regulator routing
+// (NDIS Commission / SIRS via route_incident_to_regulator) — SIRS aged-care types are the last row.
+const INCIDENT_TYPES = [
+  "fall", "behaviour", "medication_error", "injury", "serious_injury", "near_miss",
+  "abuse", "neglect", "assault", "sexual_misconduct", "restrictive_practice",
+  "unauthorised_use_of_restraint", "property_damage",
+  "unexpected_death", "unexplained_absence", "psychological_abuse", "financial_abuse", "death", "other",
+];
 const SEVERITIES = ["low", "medium", "high", "critical"];
 const STATUSES = ["open", "investigating", "resolved", "closed"];
 
