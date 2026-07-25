@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Loader2, DollarSign, FileText, AlertTriangle, CheckCircle, Receipt, Download, ArrowRight, Trash2, CreditCard, Send, Settings2, Package, Landmark, Ban, ShieldAlert, SplitSquareHorizontal, ClipboardList } from "lucide-react";
+import { Plus, Loader2, DollarSign, FileText, AlertTriangle, CheckCircle, Receipt, Download, ArrowRight, Trash2, CreditCard, Send, Settings2, Package, Landmark, Ban, ShieldAlert, SplitSquareHorizontal, ClipboardList, Link2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { InvoicePrintView } from "@/components/InvoicePrintView";
 import { usePrintDocument } from "@/hooks/use-print-document";
@@ -37,6 +37,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { buildXeroInvoiceCsv } from "@/lib/xero-export";
+import { XeroIntegrationDialog } from "@/components/finance/XeroIntegrationDialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { isDemo, DEMO_INVOICES, DEMO_PAYMENTS } from "@/lib/demo-data";
@@ -73,6 +74,7 @@ export default function Finance() {
   const [isPayOpen, setIsPayOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
+  const [isXeroOpen, setIsXeroOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [partialPayInvoice, setPartialPayInvoice] = useState<any>(null);
   const [adjustmentInvoiceId, setAdjustmentInvoiceId] = useState<string | null>(null);
@@ -240,6 +242,7 @@ export default function Finance() {
             toast.success(`Xero CSV: ${result.invoicesExported} invoice(s), ${result.lineCount} line(s)${result.invoicesSkipped ? `, ${result.invoicesSkipped} skipped` : ""}`);
             if (result.invoicesSkipped > 0 || result.warnings.length > 1) toast.warning(result.warnings[0], { duration: 8000 });
           }}><Download className="h-4 w-4 mr-1" /> Export to Xero</Button>
+          {!demo && <Button variant="outline" size="sm" onClick={() => setIsXeroOpen(true)}><Link2 className="h-4 w-4 mr-1" /> Xero Sync</Button>}
           {!demo && <Button variant="outline" size="sm" onClick={() => setIsPayOpen(true)}><CreditCard className="h-4 w-4 mr-1" /> Record Payment</Button>}
           {!demo && <Button variant="outline" size="sm" onClick={() => setIsCatalogOpen(true)}><Package className="h-4 w-4 mr-1" /> Catalog</Button>}
           {!demo && <Button variant="outline" size="sm" onClick={() => setIsSettingsOpen(true)}><Settings2 className="h-4 w-4 mr-1" /> Invoice Settings</Button>}
@@ -248,6 +251,7 @@ export default function Finance() {
       </div>
 
       <CreateInvoiceDialog open={isOpen} onOpenChange={setIsOpen} invoiceCount={invoices.length} />
+      <XeroIntegrationDialog open={isXeroOpen} onOpenChange={setIsXeroOpen} />
       <InvoiceSettingsDialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen} />
       <CatalogItemsManager open={isCatalogOpen} onOpenChange={setIsCatalogOpen} />
 

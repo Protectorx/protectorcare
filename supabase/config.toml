@@ -1,6 +1,10 @@
 project_id = "vdvjthiuabourrnhmgjr"
 
 [functions]
+  # Xero OAuth redirect target — the browser hits this with no Supabase JWT; the `state` param is the
+  # CSRF gate. The other xero-* functions keep verify_jwt on (they require an authed staff caller).
+  [functions.xero-callback]
+    verify_jwt = false
   [functions.sitemap-xml]
     verify_jwt = false
   [functions.family-portal-chat]
