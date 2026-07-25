@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Plus, Trash2, ShieldCheck, Loader2 } from "lucide-react";
+import { Plus, Trash2, ShieldCheck, Loader2, RotateCcw } from "lucide-react";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 export function AuditorAssignmentManager() {
@@ -112,6 +112,25 @@ export function AuditorAssignmentManager() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  // PRTCAS-only: restart the 48h-from-first-sign-in read-only window. Re-activates the assignment
+  // and clears first_signed_in_at so auditor_begin_session() opens a fresh window on the auditor's
+  // NEXT sign-in. (Re-approving alone can't do this — the old first_signed_in_at would keep the
+  // window in the past.) Any operator-set absolute expires_at still caps it.
+  const resetWindowMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await dbUntyped
+        .from("auditor_assignments")
+        .update({ status: "active", first_signed_in_at: null, approved_by: user?.id, approved_at: new Date().toISOString() })
+        .eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
+      toast.success("Audit window reset — 48h restarts on the auditor's next sign-in");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
   const statusColors: Record<string, string> = {
     requested: "bg-warning/10 text-warning border-warning/20",
     active: "bg-success/10 text-success border-success/20",
@@ -171,6 +190,7 @@ export function AuditorAssignmentManager() {
                 {a.expires_at ? new Date(a.expires_at).toLocaleDateString("en-AU") : "—"}
               </TableCell>
               <TableCell>
+                <div className="flex items-center gap-1">
                 {a.status === "requested" && isPrtcas && (
                   <Button
                     variant="ghost"
@@ -185,6 +205,17 @@ export function AuditorAssignmentManager() {
                 {a.status === "requested" && !isPrtcas && (
                   <span className="text-xs text-muted-foreground">Pending PRTCAS approval</span>
                 )}
+                {(a.status === "active" || a.status === "expired") && isPrtcas && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => resetWindowMutation.mutate(a.id)}
+                    disabled={resetWindowMutation.isPending}
+                    title="Restart the 48h read-only window on the auditor's next sign-in"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset window
+                  </Button>
+                )}
                 {a.status === "active" && isPrtcas && (
                   <Button
                     variant="ghost"
@@ -196,6 +227,7 @@ export function AuditorAssignmentManager() {
                     <Trash2 className="h-3.5 w-3.5 mr-1" /> Revoke
                   </Button>
                 )}
+                </div>
               </TableCell>
             </TableRow>
           ))}
