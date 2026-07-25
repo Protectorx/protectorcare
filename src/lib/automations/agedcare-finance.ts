@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { resolveBillingPartner } from "@/lib/automations/billing-partner-lookup";
+import { resolveAgedCareRate } from "@/lib/automations/agedcare-rate-resolver";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -27,7 +28,7 @@ export async function onAgedCareShiftCompleted(
   // Look up the shift to determine segment (client_shifts has segment + notes;
   // it has no unit_price/hcp_level columns — HCP level lives on the care plan).
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("segment, notes")
+    .select("segment, notes, service_type")
     .eq("id", shift.id)
     .single();
 
@@ -46,32 +47,24 @@ export async function onAgedCareShiftCompleted(
     .maybeSingle();
   const hcpLevel = carePlan?.hcp_level ?? null;
 
-  // Aged-care pricing MUST come from the published subsidy rate table, never
-  // from a fabricated hourly rate. ⚠️ Support at Home (SaH) replaced HCP on
-  // 2025-11-01: `hcp_price_guide` is the legacy source (empty in prod) and a
-  // SaH rate model still needs to be built/loaded. Until a valid rate exists,
-  // skip billing loudly rather than claim a placeholder amount.
-  let effectiveRate = 0;
-  if (hcpLevel) {
-    const { data: hcpRate } = await dbUntyped.from("hcp_price_guide")
-      .select("government_subsidy_rate, client_contribution")
-      .eq("hcp_level", hcpLevel)
-      .maybeSingle();
-    if (hcpRate) {
-      effectiveRate = Number(hcpRate.government_subsidy_rate) + Number(hcpRate.client_contribution || 0);
-    }
-  }
+  // Aged-care pricing MUST come from the published rate tables, never a fabricated hourly rate.
+  // The shared resolver tries Support at Home (current program) first, then legacy HCP, and
+  // returns null if neither is loaded — in which case we skip billing loudly.
+  const resolved = await resolveAgedCareRate({ tenantId, serviceType: shiftRecord?.service_type ?? null, hcpLevel });
+  const effectiveRate = resolved?.ratePerHour ?? 0;
 
   if (!(effectiveRate > 0)) {
-    console.error(`[agedcare-finance] No aged-care rate for shift ${shift.id} (hcp_level=${hcpLevel}); invoice skipped (needs pricing / Support at Home model).`);
+    console.error(`[agedcare-finance] No aged-care rate for shift ${shift.id} (service_type=${shiftRecord?.service_type ?? "—"}, hcp_level=${hcpLevel}); invoice skipped (load Support at Home caps / HCP rates).`);
     toast.error(`Invoice not created for ${shift.clientName}: no aged-care rate configured.`, {
-      description: "Support at Home / HCP subsidy rates are not loaded for this care level.",
+      description: "Load Support at Home price caps (or HCP subsidy rates) for this service.",
     });
     logAuditAction(tenantId, userId, "invoice_skipped_no_rate", "client_shift", shift.id, null, {
-      reason: "no_agedcare_rate", hcp_level: hcpLevel, client: shift.clientName,
+      reason: "no_agedcare_rate", hcp_level: hcpLevel, service_type: shiftRecord?.service_type ?? null, client: shift.clientName,
     });
     return;
   }
+  const rateLabel = resolved?.label ?? "";
+  const rateSource = resolved?.source ?? "hcp_price_guide";
 
   const total = shift.workedHours * effectiveRate;
   if (total <= 0) return;
@@ -93,7 +86,7 @@ export async function onAgedCareShiftCompleted(
     .select("id", { count: "exact", head: true })
     .eq("tenant_id", tenantId);
 
-  const hcpLabel = hcpLevel ? ` [HCP L${hcpLevel}]` : "";
+  const hcpLabel = rateLabel ? ` [${rateLabel}]` : "";
   const invoiceNumber = `INV-HCP-${String(((count as unknown as number) || 0) + 1).padStart(4, "0")}`;
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
@@ -146,10 +139,10 @@ export async function onAgedCareShiftCompleted(
 
   logAuditAction(tenantId, userId, "created", "invoice", invoice.id, null, {
     invoice_number: invoiceNumber,
-    source: "client_shift_hcp",
+    source: "client_shift_agedcare",
     shift_id: shift.id,
     hcp_level: hcpLevel,
-    rate_source: "hcp_price_guide",
+    rate_source: rateSource,
   });
 
   triggerWorkflow("invoice_created", tenantId, { id: invoice.id, source: "client_shift_hcp" }, userId);

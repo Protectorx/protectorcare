@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
+import { resolveAgedCareRate } from "@/lib/automations/agedcare-rate-resolver";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -35,7 +36,7 @@ export async function createAgedCareServiceRecord(
   // Get shift details (client_shifts has segment + notes; it has no
   // unit_price/hcp_level — HCP level lives on the care plan below).
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("segment, notes")
+    .select("segment, notes, service_type")
     .eq("id", shift.id)
     .single();
 
@@ -53,23 +54,14 @@ export async function createAgedCareServiceRecord(
     .maybeSingle();
   const hcpLevel = hcpPlan?.hcp_level ?? null;
 
-  // Aged-care rate MUST come from the subsidy rate table (HCP legacy / Support
-  // at Home). No fabricated hourly fallback — skip loudly if unpriced.
-  let effectiveRate = 0;
-  if (hcpLevel) {
-    const { data: hcpRate } = await dbUntyped.from("hcp_price_guide")
-      .select("government_subsidy_rate, client_contribution")
-      .eq("hcp_level", hcpLevel)
-      .maybeSingle();
-    if (hcpRate) {
-      effectiveRate = Number(hcpRate.government_subsidy_rate) + Number(hcpRate.client_contribution || 0);
-    }
-  }
+  // Shared resolver: Support at Home (current) first, then legacy HCP; null → skip loudly.
+  const resolved = await resolveAgedCareRate({ tenantId, serviceType: shiftRecord?.service_type ?? null, hcpLevel });
+  const effectiveRate = resolved?.ratePerHour ?? 0;
 
   if (!(effectiveRate > 0)) {
-    console.error(`[agedcare-service-record] No aged-care rate for shift ${shift.id} (hcp_level=${hcpLevel}); service record skipped (needs pricing).`);
+    console.error(`[agedcare-service-record] No aged-care rate for shift ${shift.id} (service_type=${shiftRecord?.service_type ?? "—"}, hcp_level=${hcpLevel}); service record skipped (load Support at Home caps / HCP rates).`);
     toast.error(`Service record not created for ${shift.clientName}: no aged-care rate configured.`, {
-      description: "Support at Home / HCP subsidy rates are not loaded for this care level.",
+      description: "Load Support at Home price caps (or HCP subsidy rates) for this service.",
     });
     return null;
   }

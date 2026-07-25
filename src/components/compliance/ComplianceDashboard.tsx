@@ -5,7 +5,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Shield, AlertTriangle, CheckCircle2, Clock, XCircle, Pen, FileText } from "lucide-react";
-import ChildcareComplianceCards from "./ChildcareComplianceCards";
 
 export default function ComplianceDashboard() {
   const { tenantId } = useAuth();
@@ -161,7 +160,7 @@ export default function ComplianceDashboard() {
         ))}
       </div>
 
-      <ChildcareComplianceCards />
+      {/* Childcare/Early-Learning compliance cards removed — segment dropped from the product. */}
 
       {/* Incident Breakdown */}
       {incidentBreakdown && (incidentBreakdown.behavioural + incidentBreakdown.medication + incidentBreakdown.environmental + incidentBreakdown.other) > 0 && (

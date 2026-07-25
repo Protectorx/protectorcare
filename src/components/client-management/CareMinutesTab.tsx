@@ -28,12 +28,15 @@ interface Target { rn_minutes_target: number; total_minutes_target: number; sour
 const num = (v: string) => { const n = parseFloat(v); return Number.isFinite(n) && n >= 0 ? n : 0; };
 
 export function CareMinutesTab() {
-  const { tenant } = useAuth();
+  const { tenant, hasRole } = useAuth();
   const tenantId = tenant?.id;
+  const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
   const today = new Date().toISOString().split("T")[0];
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ client_id: "", entry_date: today, rn_minutes: "", en_minutes: "", pcw_minutes: "" });
+  const [targetOpen, setTargetOpen] = useState(false);
+  const [targetForm, setTargetForm] = useState({ effective_from: today, rn_minutes_target: "", total_minutes_target: "", source: "" });
 
   // Aged-care residents
   const { data: residents = [] } = useQuery({
@@ -89,6 +92,22 @@ export function CareMinutesTab() {
     onError: (e: any) => toast.error(e?.message ?? "Couldn't save"),
   });
 
+  // Admin loads the OFFICIAL sector-baseline target (an_acc_class null). Numbers come from
+  // health.gov.au — the operator types them in; nothing is assumed.
+  const saveTarget = useMutation({
+    mutationFn: async () => {
+      const rn = num(targetForm.rn_minutes_target), total = num(targetForm.total_minutes_target);
+      if (!(rn > 0) || !(total > 0)) throw new Error("Enter both RN and total minute targets");
+      const { error } = await dbUntyped.from("care_minute_targets").insert({
+        tenant_id: tenantId!, effective_from: targetForm.effective_from, an_acc_class: null,
+        rn_minutes_target: rn, total_minutes_target: total, source: targetForm.source || null,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["care_minute_target"] }); setTargetOpen(false); setTargetForm({ effective_from: today, rn_minutes_target: "", total_minutes_target: "", source: "" }); toast.success("Care-minute target saved"); },
+    onError: (e: any) => toast.error(e?.message ?? "Couldn't save target"),
+  });
+
   const rows = useMemo(() => entries.map((e) => {
     const total = Number(e.rn_minutes) + Number(e.en_minutes) + Number(e.pcw_minutes);
     const rnMet = target ? Number(e.rn_minutes) >= target.rn_minutes_target : null;
@@ -103,6 +122,28 @@ export function CareMinutesTab() {
           <h2 className="text-lg font-semibold flex items-center gap-2"><Clock className="h-5 w-5 text-primary" /> Care Minutes</h2>
           <p className="text-sm text-muted-foreground">Mandated RN + total care minutes per resident per day (residential AN-ACC).</p>
         </div>
+        <div className="flex gap-2">
+        {isAdmin && (
+          <Dialog open={targetOpen} onOpenChange={setTargetOpen}>
+            <DialogTrigger asChild><Button variant="outline"><Clock className="h-4 w-4 mr-1.5" /> Set target</Button></DialogTrigger>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Set care-minute target</DialogTitle></DialogHeader>
+              <div className="space-y-3">
+                <p className="text-xs text-muted-foreground">Enter the official mandated targets (per resident/day) from health.gov.au. These are never assumed.</p>
+                <div className="space-y-1.5"><Label>Effective from</Label>
+                  <Input type="date" value={targetForm.effective_from} onChange={(e) => setTargetForm((f) => ({ ...f, effective_from: e.target.value }))} /></div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5"><Label className="text-xs">RN minutes target</Label><Input type="number" min="0" value={targetForm.rn_minutes_target} onChange={(e) => setTargetForm((f) => ({ ...f, rn_minutes_target: e.target.value }))} /></div>
+                  <div className="space-y-1.5"><Label className="text-xs">Total minutes target</Label><Input type="number" min="0" value={targetForm.total_minutes_target} onChange={(e) => setTargetForm((f) => ({ ...f, total_minutes_target: e.target.value }))} /></div>
+                </div>
+                <div className="space-y-1.5"><Label className="text-xs">Source (optional)</Label><Input placeholder="e.g. health.gov.au care-minute targets 2025-26" value={targetForm.source} onChange={(e) => setTargetForm((f) => ({ ...f, source: e.target.value }))} /></div>
+                <Button className="w-full" disabled={saveTarget.isPending} onClick={() => saveTarget.mutate()}>
+                  {saveTarget.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null} Save target
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button disabled={residents.length === 0}><Plus className="h-4 w-4 mr-1.5" /> Record minutes</Button></DialogTrigger>
           <DialogContent>
@@ -128,6 +169,7 @@ export function CareMinutesTab() {
             </div>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       {!target && (

@@ -58,8 +58,7 @@ export function AnaccFundingTab() {
 
   const canEdit = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
 
-  // Local, unpersisted per-resident class picks (there is no AN-ACC class column on clients yet,
-  // so the admin selects a class 1-13 inline purely to drive the estimate).
+  // Per-resident AN-ACC class picks. Seeded from + saved to resident_details.an_acc_classification.
   const [residentClass, setResidentClass] = useState<Record<string, string>>({});
   // Editable drafts, seeded from the server on load / after save.
   const [weightDraft, setWeightDraft] = useState<Record<number, string>>({});
@@ -75,6 +74,39 @@ export function AnaccFundingTab() {
       return (data ?? []) as Resident[];
     },
     enabled: !!tenantId,
+  });
+
+  // Persisted per-resident AN-ACC classification (resident_details) — seeds the picker.
+  const { data: residentDetails = [] } = useQuery({
+    queryKey: ["resident_details", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("resident_details")
+        .select("client_id, an_acc_classification").eq("tenant_id", tenantId!);
+      if (error) throw error;
+      return (data ?? []) as { client_id: string; an_acc_classification: number | null }[];
+    },
+    enabled: !!tenantId,
+  });
+  useEffect(() => {
+    if (!residentDetails.length) return;
+    setResidentClass((prev) => {
+      const next = { ...prev };
+      for (const d of residentDetails) {
+        if (d.an_acc_classification != null && next[d.client_id] == null) next[d.client_id] = String(d.an_acc_classification);
+      }
+      return next;
+    });
+  }, [residentDetails]);
+
+  // Persist a resident's class so it survives reloads (admins only).
+  const saveResidentClass = useMutation({
+    mutationFn: async ({ clientId, cls }: { clientId: string; cls: number }) => {
+      const { error } = await dbUntyped.from("resident_details").upsert(
+        { tenant_id: tenantId!, client_id: clientId, an_acc_classification: cls, updated_at: new Date().toISOString() },
+        { onConflict: "client_id" });
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["resident_details"] }),
   });
 
   // Current-effective national AN-ACC rate (not tenant-scoped).
@@ -316,7 +348,7 @@ export function AnaccFundingTab() {
                     <TableRow key={r.id}>
                       <TableCell className="font-medium">{r.name || "—"}</TableCell>
                       <TableCell>
-                        <Select value={picked ?? ""} onValueChange={(v) => setResidentClass((m) => ({ ...m, [r.id]: v }))} disabled={!engineRates}>
+                        <Select value={picked ?? ""} onValueChange={(v) => { setResidentClass((m) => ({ ...m, [r.id]: v })); if (canEdit && v) saveResidentClass.mutate({ clientId: r.id, cls: Number(v) }); }} disabled={!engineRates}>
                           <SelectTrigger className="h-9"><SelectValue placeholder="Select class" /></SelectTrigger>
                           <SelectContent>
                             {CLASSES.map((c) => <SelectItem key={c} value={String(c)}>Class {c}</SelectItem>)}
