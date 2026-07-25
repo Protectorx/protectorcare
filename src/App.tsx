@@ -256,11 +256,15 @@ function MobileRedirector() {
 // issue, unlike an early return inside Dashboard itself.
 function DashboardHome() {
   const { roles } = useAuth();
-  const isEmployeeOnly =
-    roles.length > 0 &&
-    roles.includes("employee") &&
-    !roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
+  const notStaff = !roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
+  const isEmployeeOnly = roles.length > 0 && roles.includes("employee") && notStaff;
   if (isEmployeeOnly) return <Navigate to="/worker" replace />;
+  // Auditors are read-only compliance reviewers — send them to their purpose-built portal, not the
+  // ops dashboard (its direct tenant queries 403 under the auditor RPC-based access model). Same
+  // backstop shape as the employee case: covers the post-login role-loading race, where
+  // landingRouteForRoles saw empty roles and defaulted to /dashboard, plus direct nav / bookmarks.
+  const isAuditorOnly = roles.length > 0 && roles.includes("auditor") && notStaff;
+  if (isAuditorOnly) return <Navigate to="/auditor" replace />;
   return <Dashboard />;
 }
 
