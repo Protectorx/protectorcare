@@ -40,6 +40,15 @@ export function LandingFooter() {
               <li><Link to="/auditor" className="hover:text-foreground transition-colors">Auditor Portal</Link></li>
             </ul>
           </div>
+          <div>
+            <h4 className="text-sm font-semibold text-foreground mb-3">Speak up</h4>
+            <ul className="space-y-2 text-sm text-muted-foreground">
+              <li><Link to="/feedback" className="hover:text-foreground transition-colors">Feedback &amp; compliments</Link></li>
+              <li><Link to="/complaints" className="hover:text-foreground transition-colors">Make a complaint</Link></li>
+              <li><Link to="/incidents" className="hover:text-foreground transition-colors">Report an incident</Link></li>
+              <li><Link to="/whistleblower" className="hover:text-foreground transition-colors">Whistleblower disclosure</Link></li>
+            </ul>
+          </div>
         </div>
         <div className="mt-10 pt-6 border-t text-center text-xs text-muted-foreground">
           © {new Date().getFullYear()} ProtectorCare. All rights reserved.

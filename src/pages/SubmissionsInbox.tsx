@@ -75,9 +75,28 @@ function nextActions(sub: Submission): { label: string; status: string; variant?
   }
 }
 
+interface Feedback {
+  id: string; submission_type: string; name: string | null; email: string | null; phone: string | null;
+  involvement: string | null; is_confidential: boolean | null; body: string; status: string | null; created_at: string; resolved_at: string | null;
+}
+const FB_TYPE_LABEL: Record<string, string> = { compliment: "Compliment", feedback: "Feedback", complaint: "Complaint" };
+const FB_TYPE_STYLE: Record<string, string> = {
+  compliment: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  feedback: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+  complaint: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+};
+function feedbackActions(status: string | null): { label: string; status: string; variant?: "default" | "outline" }[] {
+  switch (status ?? "new") {
+    case "new": return [{ label: "Start review", status: "in_review", variant: "outline" }];
+    case "in_review": return [{ label: "Resolve", status: "resolved" }, { label: "Close", status: "closed", variant: "outline" }];
+    default: return [{ label: "Reopen", status: "in_review", variant: "outline" }];
+  }
+}
+
 export default function SubmissionsInbox() {
   const qc = useQueryClient();
   const [filter, setFilter] = useState("all");
+  const [view, setView] = useState<"submissions" | "feedback">("submissions");
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ["form-submissions"],
@@ -114,6 +133,28 @@ export default function SubmissionsInbox() {
     onError: (e: unknown) => toast.error((e as Error)?.message === "forbidden" ? "You don't have permission to do that." : "Couldn't update the submission."),
   });
 
+  const { data: feedback, isLoading: fbLoading } = useQuery({
+    queryKey: ["feedback-submissions"],
+    queryFn: async (): Promise<Feedback[]> => {
+      const { data, error } = await (supabase as any)
+        .from("feedback_submissions")
+        .select("id, submission_type, name, email, phone, involvement, is_confidential, body, status, created_at, resolved_at")
+        .order("created_at", { ascending: false }).limit(200);
+      if (error) throw error;
+      return (data ?? []) as Feedback[];
+    },
+    enabled: view === "feedback",
+  });
+
+  const resolveFeedback = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: string }) => {
+      const { error } = await (supabase.rpc as any)("feedback_submission_resolve", { _id: id, _status: status });
+      if (error) throw error;
+    },
+    onSuccess: () => { toast.success("Feedback updated"); qc.invalidateQueries({ queryKey: ["feedback-submissions"] }); },
+    onError: (e: unknown) => toast.error((e as Error)?.message === "forbidden" ? "You don't have permission to do that." : "Couldn't update."),
+  });
+
   const rows = useMemo(
     () => (data ?? []).filter((s) => filter === "all" || s.status === filter),
     [data, filter],
@@ -131,6 +172,44 @@ export default function SubmissionsInbox() {
         </Button>
       </div>
 
+      <div className="mt-5 inline-flex rounded-lg border border-border p-0.5 text-sm">
+        <button onClick={() => setView("submissions")} className={`rounded-md px-3 py-1 font-medium transition ${view === "submissions" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Submissions</button>
+        <button onClick={() => setView("feedback")} className={`rounded-md px-3 py-1 font-medium transition ${view === "feedback" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Feedback &amp; complaints</button>
+      </div>
+
+      {view === "feedback" ? (
+        fbLoading ? (
+          <div className="mt-16 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
+        ) : (feedback ?? []).length === 0 ? (
+          <div className="mt-10 flex flex-col items-center rounded-lg border border-border bg-secondary/30 p-12 text-center">
+            <Inbox className="h-8 w-8 text-muted-foreground" /><p className="mt-3 text-sm text-muted-foreground">No feedback or complaints yet.</p>
+          </div>
+        ) : (
+          <ul className="mt-6 space-y-4">
+            {(feedback ?? []).map((f) => (
+              <li key={f.id} className="rounded-lg border border-border bg-card p-5">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${FB_TYPE_STYLE[f.submission_type] ?? "bg-primary/10 text-primary"}`}>{FB_TYPE_LABEL[f.submission_type] ?? f.submission_type}</span>
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[f.status ?? "received"] ?? "bg-blue-500/10 text-blue-600 dark:text-blue-400"}`}>{(f.status ?? "new").replace(/_/g, " ")}</span>
+                  {f.is_confidential && <span className="rounded-md bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">Confidential</span>}
+                  {f.involvement && <span className="rounded-md bg-secondary px-2 py-0.5 text-xs capitalize">{f.involvement.replace(/_/g, " ")}</span>}
+                  <span className="ml-auto text-xs text-muted-foreground">{fmtDate(f.created_at)}</span>
+                </div>
+                {(f.name || f.email || f.phone) && !f.is_confidential && (
+                  <p className="mt-3 text-sm text-muted-foreground">From: <span className="font-medium text-foreground">{f.name || "—"}</span>{f.email && <> · <a href={`mailto:${f.email}`} className="text-primary hover:underline">{f.email}</a></>}{f.phone && <> · {f.phone}</>}</p>
+                )}
+                {f.is_confidential && (f.name || f.email) && <p className="mt-3 text-xs italic text-muted-foreground">Contact details withheld (marked confidential) — reveal only with a legitimate need.</p>}
+                <p className="mt-3 whitespace-pre-wrap break-words text-sm">{f.body}</p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {feedbackActions(f.status).map((a) => (
+                    <Button key={a.status} size="sm" variant={a.variant ?? "default"} disabled={resolveFeedback.isPending} onClick={() => resolveFeedback.mutate({ id: f.id, status: a.status })}>{a.label}</Button>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : (<>
       <div className="mt-6 flex flex-wrap gap-2">
         {FILTERS.map((f) => (
           <button
@@ -220,6 +299,7 @@ export default function SubmissionsInbox() {
           })}
         </ul>
       )}
+      </>)}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { submitPortalRequest } from "@/lib/portal-requests";
+import { SpeakUpLinks } from "@/components/SpeakUpLinks";
 import { Helmet } from "react-helmet-async";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -261,6 +262,7 @@ export default function ClientPortal() {
                     </CardContent>
                   </Card>
                 )}
+                <SpeakUpLinks className="mt-2" />
               </TabsContent>
 
               <TabsContent value="requests">

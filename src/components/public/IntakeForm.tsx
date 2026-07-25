@@ -18,6 +18,8 @@ export interface FormField {
   autoComplete?: string;
   help?: string;
   options?: { value: string; label: string }[];
+  defaultValue?: string;  // pre-fills the field (used with `hidden` to fix a value, e.g. feedback_type)
+  hidden?: boolean;       // value is submitted but the field isn't rendered
 }
 
 export interface FormConfig {
@@ -33,7 +35,9 @@ const inputCls =
   "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
 
 export function IntakeForm({ config }: { config: FormConfig }) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>(
+    () => Object.fromEntries(config.fields.filter((f) => f.defaultValue != null).map((f) => [f.name, f.defaultValue as string])),
+  );
   const [hp, setHp] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [errorCode, setErrorCode] = useState<string | undefined>();
@@ -87,6 +91,7 @@ export function IntakeForm({ config }: { config: FormConfig }) {
         {config.fields.map((f) => {
           const id = `f-${f.name}`;
           const type = f.type ?? "text";
+          if (f.hidden) return null;
           if (type === "checkbox") {
             return (
               <div key={f.name} className="flex items-start gap-2">

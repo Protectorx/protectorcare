@@ -83,6 +83,10 @@ const NdisHome = lazy(() => import("./pages/public/NdisHome"));
 const PublicContentPage = lazy(() => import("./pages/public/ContentPage"));
 const PublicReferralPage = lazy(() => import("./pages/public/ReferralPage"));
 const PublicIntakePage = lazy(() => import("./pages/public/IntakePage"));
+const PublicIncidentPage = lazy(() => import("./pages/public/IncidentPage"));
+const PublicFeedbackPage = lazy(() => import("./pages/public/FeedbackPage"));
+const PublicComplaintsPage = lazy(() => import("./pages/public/ComplaintsPage"));
+const PublicWhistleblowerPage = lazy(() => import("./pages/public/WhistleblowerPage"));
 const ConflictOfInterest = lazy(() => import("./pages/public/ConflictOfInterest"));
 const PublicContact = lazy(() => import("./pages/public/Contact"));
 const PublicEvents = lazy(() => import("./pages/public/Events"));
@@ -336,6 +340,12 @@ const App = () => (
                   <Route path="/refer/intakes" element={<LP><PublicIntakePage /></LP>} />
                   <Route path="/referrals" element={<Navigate to="/refer" replace />} />
                   <Route path="/referrals/intakes" element={<Navigate to="/refer/intakes" replace />} />
+                  {/* Public safety, feedback & disclosure forms (anonymous-capable) → Submissions Inbox */}
+                  <Route path="/incidents" element={<LP><PublicIncidentPage /></LP>} />
+                  <Route path="/feedback" element={<LP><PublicFeedbackPage /></LP>} />
+                  <Route path="/complaints" element={<LP><PublicComplaintsPage /></LP>} />
+                  <Route path="/privacy-complaints" element={<Navigate to="/complaints" replace />} />
+                  <Route path="/whistleblower" element={<LP><PublicWhistleblowerPage /></LP>} />
                   {/* Participant + provider intake / action pages */}
                   <Route path="/reimbursement" element={<LP><PublicContentPage slug="reimbursement" /></LP>} />
                   <Route path="/bills" element={<LP><PublicContentPage slug="bills" /></LP>} />
