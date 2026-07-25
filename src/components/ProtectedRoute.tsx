@@ -54,7 +54,7 @@ function ModuleComingSoon({ moduleId }: { moduleId: string }) {
 }
 
 export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedRouteProps) {
-  const { user, isLoading, roles, tenant } = useAuth();
+  const { user, isLoading, roles, tenant, isReadOnly } = useAuth();
   const location = useLocation();
   const { isModuleEnabled, isLoading: modulesLoading } = useTenantModules();
 
@@ -78,7 +78,12 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
   // Auditors get read-only access to everything: skip onboarding, role, and
   // module gating so they can navigate the whole app. Every write is blocked
   // globally by read-only mode (see migrate-mutation + readonly-mode).
-  if (roles.includes("auditor")) {
+  // Gate on isReadOnly, not roles.includes("auditor"): a PRTCAS-approved auditor
+  // has an active assignment (→ isReadOnly true) but no 'auditor' role until
+  // auditor_begin_session() mints it INSIDE the portal. Gating on the role alone
+  // bounced the approved auditor off /auditor before the portal could run,
+  // so the role was never minted — a chicken-and-egg that locked them out.
+  if (roles.includes("auditor") || isReadOnly) {
     return <>{children}</>;
   }
 
