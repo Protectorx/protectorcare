@@ -15,7 +15,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useAuth } from "@/contexts/AuthContext";
 import { Loader2, Boxes } from "lucide-react";
 
-function landingRouteForRoles(roles: string[]): string {
+export function landingRouteForRoles(roles: string[]): string {
   const isAdminish =
     roles.includes("platform_admin") ||
     roles.includes("company_admin") ||
