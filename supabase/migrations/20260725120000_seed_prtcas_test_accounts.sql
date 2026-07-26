@@ -1,5 +1,7 @@
 -- Test/demo login accounts, one per persona. Emails use the RFC 6761 reserved .test TLD
--- (non-deliverable). Shared password: PrtcasTest!2026. Idempotent — re-running skips existing.
+-- (non-deliverable). The password is NOT committed — it is read from the app.test_account_password
+-- GUC at apply time (>=12 chars, e.g. `SET app.test_account_password='...';` before push); if unset,
+-- the seed is skipped. Idempotent — re-running skips existing. See 20260726180000 to rotate live pw.
 --
 -- GoTrue quirks handled: auth.identities.email is a GENERATED column (never insert it); the
 -- token columns (confirmation_token, recovery_token, email_change*, phone_change*,
@@ -12,7 +14,7 @@
 DO $$
 DECLARE
   v_platform uuid := '3db2f3f3-58b7-444b-a559-8bce95368eec';
-  v_pw       text := 'PrtcasTest!2026';
+  v_pw       text := nullif(current_setting('app.test_account_password', true), '');
   r          record;
   v_uid      uuid;
   v_prov_uid uuid; v_prov_entity uuid; v_prov_tenant uuid;
@@ -20,6 +22,11 @@ DECLARE
   v_sc_uid uuid; v_sc_entity uuid;
   v_worker_uid uuid; v_part_uid uuid; v_admin_uid uuid;
 BEGIN
+  -- No committed credential: seed only when an explicit strong password is supplied at apply time.
+  IF v_pw IS NULL OR length(v_pw) < 12 THEN
+    RAISE NOTICE 'Skipping PRTCAS test-account seed: set app.test_account_password (>=12 chars) to seed.';
+    RETURN;
+  END IF;
   FOR r IN
     SELECT * FROM (VALUES
       ('admin@prtcas.test',       'PRTCAS Admin'),
