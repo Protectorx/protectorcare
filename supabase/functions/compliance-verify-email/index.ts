@@ -17,7 +17,7 @@ import { serveWithSentry } from '../_shared/sentry-edge.ts';
 import { sha256Hex, clientIp } from '../_shared/compliance-identity.ts';
 
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Origin': Deno.env.get('PUBLIC_SITE_ORIGIN') ?? 'https://prtcas.com.au',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
