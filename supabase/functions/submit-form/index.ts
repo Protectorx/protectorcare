@@ -41,6 +41,23 @@ const MAX_PAYLOAD_BYTES = 20000;
 const RATE_LIMIT_PER_HOUR = 10;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Spoof-resistant magic-byte check per accepted extension — an extension-only gate is trivially
+// bypassed (rename anything to .pdf). A file whose real bytes don't match its extension is rejected
+// before it is ever stored. (.docx is a ZIP container; legacy .doc is an OLE compound file.)
+const MAGIC_OK: Record<string, (b: Uint8Array) => boolean> = {
+  pdf:  (b) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46,
+  jpg:  (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  jpeg: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  png:  (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+  webp: (b) => b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50,
+  docx: (b) => b[0] === 0x50 && b[1] === 0x4b && (b[2] === 0x03 || b[2] === 0x05),
+  doc:  (b) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0,
+};
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(d)).map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
 function clampStr(v: unknown): string {
   return String(v ?? "").trim().slice(0, MAX_VALUE_LEN);
 }
@@ -93,6 +110,10 @@ Deno.serve(async (req) => {
       const val = clampStr(v);
       if (val) fields[k.slice(0, 60)] = val;
     }
+    // Storage paths are SERVER-SET ONLY. A client must never be able to inject a claim_file/plan_file
+    // path into the payload (confused-deputy: staff/AI would then sign+open an attacker-chosen path).
+    delete fields.claim_file; delete fields.plan_file;
+    delete fields.claim_file_name; delete fields.plan_file_name;
 
     // Must carry at least one substantive free-text field. ndis_intake is substantive via its
     // structured identity fields instead (name + phone) — its free-text fields are all optional.
@@ -105,10 +126,15 @@ Deno.serve(async (req) => {
     // File uploads are accepted for the NDIS intake form and claim forms; validate before any insert.
     if (uploadFile && !UPLOAD_FORM_TYPES.has(formType)) uploadFile = null;
     let uploadExt = "";
+    let uploadBytes: Uint8Array | null = null;
     if (uploadFile) {
       if (uploadFile.size > MAX_UPLOAD_BYTES) return json({ error: "file_too_large" }, 413);
       uploadExt = (uploadFile.name.toLowerCase().match(/\.(pdf|docx?|jpe?g|png|webp)$/)?.[1]) ?? "";
       if (!uploadExt || !UPLOAD_CONTENT_TYPES[uploadExt]) return json({ error: "invalid_file" }, 400);
+      // Magic-byte check: the real content must match the declared extension.
+      uploadBytes = new Uint8Array(await uploadFile.arrayBuffer());
+      const magic = MAGIC_OK[uploadExt];
+      if (!magic || !magic(uploadBytes)) return json({ error: "invalid_file_content" }, 400);
     }
 
     const email = fields.email ? fields.email.toLowerCase() : "";
@@ -188,12 +214,12 @@ Deno.serve(async (req) => {
 
     // NDIS-plan attachment: store under an unguessable per-submission path, then record the
     // storage path in the submission payload. Non-fatal — the submission stands without it.
-    if (uploadFile && uploadExt) {
+    if (uploadFile && uploadExt && uploadBytes) {
       const isPlan = formType === "ndis_intake";
       const path = `${isPlan ? "ndis-intake" : "claims"}/${submissionId}/${crypto.randomUUID()}.${uploadExt}`;
       const { error: upErr } = await supabase.storage
         .from(UPLOAD_BUCKET)
-        .upload(path, uploadFile, { contentType: UPLOAD_CONTENT_TYPES[uploadExt] });
+        .upload(path, uploadBytes, { contentType: UPLOAD_CONTENT_TYPES[uploadExt] });
       if (upErr) {
         console.error("[submit-form] upload failed (non-fatal)", (upErr as { message?: string }).message);
       } else {
@@ -201,6 +227,20 @@ Deno.serve(async (req) => {
         fields[key] = path;
         fields[`${key}_name`] = clampStr(uploadFile.name).slice(0, 120);
         await supabase.from("form_submissions").update({ payload: fields }).eq("id", submissionId);
+        // Quarantine record — the file is NOT servable to staff/AI until scan-upload marks it 'clean'.
+        await supabase.from("upload_scans").insert({
+          bucket: UPLOAD_BUCKET, path, tenant_id: tenantId, submission_id: submissionId,
+          sha256: await sha256Hex(uploadBytes), declared_type: uploadExt,
+          size_bytes: uploadBytes.length, scan_status: "pending",
+        });
+        // Fire the internal AV scan worker (best-effort). Quarantine holds regardless of the outcome.
+        try {
+          fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/scan-upload`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ bucket: UPLOAD_BUCKET, path }),
+          }).catch(() => {});
+        } catch { /* best-effort; a pending row will be rescanned on demand */ }
       }
     }
 
