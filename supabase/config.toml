@@ -38,3 +38,18 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.worker-mobile-setup]
     verify_jwt = false
+
+# Auth policy pinned in code (was dashboard-only/unversioned — ISO A.8.5, audit item 44).
+[auth]
+  minimum_password_length = 10
+  password_requirements = "lower_upper_letters_digits"
+
+# TOTP MFA enrolment is enabled here; app-level ENFORCEMENT for privileged roles lives in
+# src/lib/mfa.ts (MFA_REQUIRED_ROLES) + ProtectedRoute (redirects to /mfa until the session is AAL2).
+# Leaked-password (HaveIBeenPwned) protection + a global "require MFA" toggle are dashboard settings —
+# enable them there to complement this.
+[auth.mfa]
+  max_enrolled_factors = 10
+  [auth.mfa.totp]
+    enroll_enabled = true
+    verify_enabled = true

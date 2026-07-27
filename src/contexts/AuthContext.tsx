@@ -5,6 +5,7 @@ import { setSentryUser } from "@/lib/sentry";
 import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
+import { rolesRequireMfa } from "@/lib/mfa";
 
 // Routes where a "session_expired" redirect would loop or be wrong.
 const PUBLIC_AUTH_PATHS = new Set([
@@ -43,6 +44,10 @@ interface AuthContextType {
   roles: AppRole[];
   isLoading: boolean;
   isReadOnly: boolean;
+  // Session Authenticator Assurance Level + whether the current user must step up to AAL2 (MFA).
+  aal: { current: string | null; next: string | null } | null;
+  mfaRequired: boolean;
+  refreshMfa: () => Promise<void>;
   signOut: () => Promise<void>;
   hasRole: (role: AppRole) => boolean;
 }
@@ -59,6 +64,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Mirrors the enforced read-only mode (auditor role OR active assignment) so UI and
   // the mutation chokepoint read the same source.
   const [isReadOnly, setIsReadOnly] = useState(false);
+  // Session Authenticator Assurance Level ('aal1' = password only, 'aal2' = password + MFA).
+  const [aal, setAal] = useState<{ current: string | null; next: string | null } | null>(null);
 
   // Remember whether we previously had an authenticated session so a
   // null-session event can be distinguished from "never had one".
@@ -115,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setProfile(null);
           setTenant(null);
           setRoles([]);
+          setAal(null);
           setSentryUser(null);
           setIsLoading(false);
 
@@ -203,6 +211,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setRoles(userRoles);
       }
 
+      // Authenticator Assurance Level — drives MFA enforcement for privileged roles (A.8.5).
+      try {
+        const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        setAal(aalData ? { current: aalData.currentLevel, next: aalData.nextLevel } : null);
+      } catch (e) {
+        console.warn("[auth] AAL check failed", e);
+        setAal(null);
+      }
+
       // Auditors run in global read-only mode. Detect via their own active
       // assignment (RLS-scoped self-read — returns empty for non-auditors), NOT by
       // self-granting a role. The 'auditor' role + profile tenant are provisioned
@@ -239,6 +256,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const refreshMfa = async () => {
+    try {
+      const { data } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      setAal(data ? { current: data.currentLevel, next: data.nextLevel } : null);
+    } catch { setAal(null); }
+  };
+
   const signOut = async () => {
     await supabase.auth.signOut();
     setReadOnlyMode(false);
@@ -252,6 +276,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return roles.includes(role);
   };
 
+  // Privileged roles must reach AAL2. Fail-open when AAL is unknown (null) so a broken MFA subsystem
+  // never locks an admin out — enforcement applies only when we can positively read AAL1.
+  const mfaRequired = rolesRequireMfa(roles) && !!aal && aal.current !== "aal2";
+
   return (
     <AuthContext.Provider
       value={{
@@ -263,6 +291,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         roles,
         isLoading,
         isReadOnly,
+        aal,
+        mfaRequired,
+        refreshMfa,
         signOut,
         hasRole,
       }}
