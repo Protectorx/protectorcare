@@ -40,6 +40,7 @@ const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
 // ── Core ──
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Settings = lazy(() => import("./pages/Settings"));
+const Mfa = lazy(() => import("./pages/Mfa"));
 const CareServices = lazy(() => import("./pages/CareServices"));
 const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications"));
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
@@ -362,6 +363,8 @@ const App = () => (
                   <Route path="/complaints" element={<LP><PublicContentPage slug="complaints" /></LP>} />
                   <Route path="/terms-and-conditions" element={<LP><PublicContentPage slug="terms-and-conditions" /></LP>} />
                   <Route path="/login" element={<Login />} />
+                  {/* MFA enrol / step-up — requires login; ProtectedRoute exempts this path from the MFA gate. */}
+                  <Route path="/mfa" element={<ProtectedRoute><LP><Mfa /></LP></ProtectedRoute>} />
                   <Route path="/signup" element={<Signup />} />
                   <Route path="/join" element={<JoinPortal />} />
                   <Route path="/accept-invite/:id" element={<LP><AcceptInvite /></LP>} />

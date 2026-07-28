@@ -54,7 +54,7 @@ function ModuleComingSoon({ moduleId }: { moduleId: string }) {
 }
 
 export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedRouteProps) {
-  const { user, isLoading, roles, tenant, isReadOnly } = useAuth();
+  const { user, isLoading, roles, tenant, isReadOnly, mfaRequired } = useAuth();
   const location = useLocation();
   const { isModuleEnabled, isLoading: modulesLoading } = useTenantModules();
 
@@ -73,6 +73,12 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
 
   if (!user) {
     return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  // MFA enforcement (A.8.5): privileged roles must reach AAL2 before using any protected route.
+  // The /mfa page is exempt so the enrol/challenge flow itself is reachable (no redirect loop).
+  if (mfaRequired && location.pathname !== "/mfa") {
+    return <Navigate to="/mfa" state={{ from: location }} replace />;
   }
 
   // Auditors get read-only access to everything: skip onboarding, role, and
