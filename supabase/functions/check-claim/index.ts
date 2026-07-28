@@ -96,6 +96,18 @@ serveWithSentry("check-claim", async (req) => {
     const isImg = !!IMG[ext]; const isPdf = ext === "pdf";
     if (!isImg && !isPdf) return json(200, { available: true, extracted: null, is_trained: isTrained, note: "unsupported_format", issues: [`Document is a .${ext} file — automatic reading needs a PDF or image. Please review manually.`] });
 
+    // Quarantine gate: never read a file that has not cleared malware scanning.
+    const { data: scan } = await admin.from("upload_scans").select("scan_status").eq("bucket", "intake-uploads").eq("path", filePath).maybeSingle();
+    if (!scan || scan.scan_status !== "clean") {
+      const st = (scan as { scan_status?: string } | null)?.scan_status ?? "unscanned";
+      return json(200, {
+        available: true, extracted: null, is_trained: isTrained, note: "quarantined",
+        issues: [st === "infected"
+          ? "This document was flagged by malware scanning and cannot be opened."
+          : "This document hasn't cleared malware scanning yet — it can't be read until it does. An admin can release it after manual review."],
+      });
+    }
+
     const { data: fileData, error: dlErr } = await admin.storage.from("intake-uploads").download(filePath);
     if (dlErr || !fileData) return json(200, { available: true, extracted: null, is_trained: isTrained, issues: ["Couldn't open the attached document."] });
     const bytes = new Uint8Array(await fileData.arrayBuffer());

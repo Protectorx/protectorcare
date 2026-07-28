@@ -171,6 +171,35 @@ export default function SubmissionsInbox() {
     } catch { toast.error("Couldn't run the AI check."); } finally { setChecking(null); }
   };
 
+  // Staged: upload_scans + release_quarantined_upload land with migration 20260726160000. The generated
+  // Supabase types include them after a post-apply regen; until then, reach them via a minimal typed shim.
+  const sb = supabase as unknown as {
+    from(t: "upload_scans"): { select(c: string): { eq(c: string, v: string): { eq(c: string, v: string): { maybeSingle(): Promise<{ data: { scan_status: string } | null }> } } } };
+    rpc(fn: "release_quarantined_upload", args: { _bucket: string; _path: string }): Promise<{ error: { message: string } | null }>;
+  };
+
+  // Attachments are quarantined until they clear malware scanning. Open only 'clean' files, and force
+  // them to DOWNLOAD (never render inline in a trusted context). A non-clean file is blocked here.
+  const openAttachment = async (path: string) => {
+    const { data: scan } = await sb.from("upload_scans").select("scan_status").eq("bucket", "intake-uploads").eq("path", path).maybeSingle();
+    const status = scan?.scan_status ?? "unscanned";
+    if (status !== "clean") {
+      toast.error(status === "infected"
+        ? "This file was flagged by malware scanning and is blocked."
+        : "This file hasn't cleared malware scanning yet. An admin can release it after manual review.");
+      return;
+    }
+    const { data: signed, error } = await supabase.storage.from("intake-uploads").createSignedUrl(path, 600, { download: true });
+    if (error || !signed?.signedUrl) { toast.error("Couldn't open the attachment."); return; }
+    window.open(signed.signedUrl, "_blank", "noopener");
+  };
+  // Manual-release compensating control — the RPC enforces platform_admin / company_admin-in-tenant.
+  const releaseAttachment = async (path: string) => {
+    const { error } = await sb.rpc("release_quarantined_upload", { _bucket: "intake-uploads", _path: path });
+    if (error) { toast.error(/forbidden/i.test(error.message) ? "Only an admin can release a quarantined file." : "Couldn't release the file."); return; }
+    toast.success("File released after manual review — you can open it now.");
+  };
+
   // A claim verdict trains the flow (approve/reject/auto_approved) AND advances the submission status.
   const claimVerdict = async (sub: Submission, verdict: "approved" | "rejected" | "auto_approved") => {
     const r = aiResults[sub.id];
@@ -278,20 +307,11 @@ export default function SubmissionsInbox() {
                 )}
 
                 {typeof sub.payload?.plan_file === "string" && sub.payload.plan_file && (
-                  <div className="mt-3">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={async () => {
-                        const { data: signed, error } = await supabase.storage
-                          .from("intake-uploads")
-                          .createSignedUrl(String(sub.payload.plan_file), 600);
-                        if (error || !signed?.signedUrl) { toast.error("Couldn't open the attachment."); return; }
-                        window.open(signed.signedUrl, "_blank", "noopener");
-                      }}
-                    >
-                      View attached NDIS plan{sub.payload.plan_file_name ? ` — ${String(sub.payload.plan_file_name)}` : ""}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" onClick={() => openAttachment(String(sub.payload.plan_file))}>
+                      Download attached NDIS plan{sub.payload.plan_file_name ? ` — ${String(sub.payload.plan_file_name)}` : ""}
                     </Button>
+                    <Button size="sm" variant="ghost" className="text-xs text-muted-foreground" onClick={() => releaseAttachment(String(sub.payload.plan_file))}>Release (manual review)</Button>
                   </div>
                 )}
 
@@ -309,10 +329,8 @@ export default function SubmissionsInbox() {
                 {CLAIM_TYPES.has(sub.form_type) && typeof sub.payload?.claim_file === "string" && sub.payload.claim_file && (
                   <div className="mt-4 rounded-lg border border-border bg-secondary/20 p-3">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button size="sm" variant="outline" onClick={async () => {
-                        const { data: signed } = await supabase.storage.from("intake-uploads").createSignedUrl(String(sub.payload.claim_file), 600);
-                        if (signed?.signedUrl) window.open(signed.signedUrl, "_blank", "noopener"); else toast.error("Couldn't open the document.");
-                      }}><FileCheck2 className="h-3.5 w-3.5 mr-1" /> View document</Button>
+                      <Button size="sm" variant="outline" onClick={() => openAttachment(String(sub.payload.claim_file))}><FileCheck2 className="h-3.5 w-3.5 mr-1" /> Download document</Button>
+                      <Button size="sm" variant="ghost" className="text-xs text-muted-foreground" onClick={() => releaseAttachment(String(sub.payload.claim_file))}>Release (manual review)</Button>
                       <Button size="sm" onClick={() => runCheck(sub.id)} disabled={checking === sub.id}>
                         {checking === sub.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Check with AI
                       </Button>

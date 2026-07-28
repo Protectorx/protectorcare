@@ -6,7 +6,7 @@ import { resolveComplianceEmail, clientIp } from "../_shared/compliance-identity
 const corsHeaders = {
   // L6: restrict to the app origin when PUBLIC_SITE_ORIGIN is set (falls back to
   // '*' if unset, so no behaviour change until configured). Mirrors generate-payslip.
-  'Access-Control-Allow-Origin': Deno.env.get('PUBLIC_SITE_ORIGIN') ?? '*',
+  'Access-Control-Allow-Origin': Deno.env.get('PUBLIC_SITE_ORIGIN') ?? 'https://prtcas.com.au',
   'Vary': 'Origin',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
