@@ -13,7 +13,7 @@ const corsHeaders = {
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-const TYPE_MAP: Record<string, string> = { pm: "plan_management", plan_management: "plan_management", sc: "support_coordination", support_coordination: "support_coordination" };
+const TYPE_MAP: Record<string, string> = { pm: "plan_management", plan_management: "plan_management", sc: "support_coordination", support_coordination: "support_coordination", provider: "provider" };
 
 serveWithSentry("register-business-entity", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -23,7 +23,7 @@ serveWithSentry("register-business-entity", async (req) => {
     const entity_type = TYPE_MAP[String(body.entity_type || "").toLowerCase()];
     const legal_name = String(body.legal_name || "").trim();
     const contact_email = String(body.contact_email || "").trim();
-    if (!entity_type) return json(400, { error: "entity_type must be pm or sc" });
+    if (!entity_type) return json(400, { error: "entity_type must be pm, sc, or provider" });
     if (legal_name.length < 2) return json(400, { error: "legal_name required" });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact_email)) return json(400, { error: "valid contact_email required" });
 

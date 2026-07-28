@@ -382,7 +382,8 @@ const App = () => (
                   <Route path="/family" element={<LP><FamilyPortal /></LP>} />
                   <Route path="/client" element={<LP><ClientPortal /></LP>} />
                   <Route path="/entity" element={<LP><EntityPortal /></LP>} />
-                  <Route path="/family-portal" element={<Navigate to="/family" replace />} />
+                  {/* Render the portal directly here — a Navigate redirect drops the ?token= from the emailed magic link. */}
+                  <Route path="/family-portal" element={<LP><FamilyPortal /></LP>} />
 
                   {/* ── Core ── */}
                   <Route path="/dashboard" element={<ModuleRoute moduleId="dashboard"><DashboardHome /></ModuleRoute>} />

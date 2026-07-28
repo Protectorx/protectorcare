@@ -11,7 +11,7 @@ import { toast } from "sonner";
 
 // One portal, every actor type — but a distinct flow per type, and EVERY onboarding is reviewed
 // and approved by ProtectorCare (the platform owner/operator) before it goes live.
-type Kind = "pm" | "sc";
+type Kind = "pm" | "sc" | "provider";
 
 export default function JoinPortal() {
   const [signup, setSignup] = useState<Kind | null>(null);
@@ -37,7 +37,7 @@ export default function JoinPortal() {
   const roles = [
     { icon: ClipboardCheck, title: "Plan Manager", desc: "Plan-manage NDIS participants under our umbrella registration.", cta: "Register your business", onClick: () => setSignup("pm") },
     { icon: ShieldCheck, title: "Support Coordinator", desc: "Coordinate supports for participants under our umbrella.", cta: "Register your business", onClick: () => setSignup("sc") },
-    { icon: Briefcase, title: "Provider", desc: "Deliver supports under our NDIS registration as a subcontractor.", cta: "Apply as a provider", to: "/submit-a-provider" },
+    { icon: Briefcase, title: "Provider", desc: "Deliver supports under our NDIS registration as a subcontractor.", cta: "Register your business", onClick: () => setSignup("provider") },
     { icon: HeartHandshake, title: "Participant", desc: "Get support with your NDIS plan and choose your own plan manager and coordinator.", cta: "Refer yourself", to: "/refer" },
     { icon: UserCog, title: "Support worker", desc: "Join a provider's team. Your provider invites you to set up your worker account.", cta: "Contact us", to: "/contact" },
     { icon: Users, title: "Family / nominee", desc: "Access a participant's portal as a nominated representative.", cta: "Contact us", to: "/contact" },
@@ -80,7 +80,7 @@ export default function JoinPortal() {
 
       <Dialog open={!!signup} onOpenChange={(o) => { if (!o) setSignup(null); }}>
         <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Register as a {signup === "pm" ? "Plan Manager" : "Support Coordinator"}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>Register as a {signup === "pm" ? "Plan Manager" : signup === "sc" ? "Support Coordinator" : "Provider"}</DialogTitle></DialogHeader>
           <p className="text-xs text-muted-foreground">Tell us about your business. ProtectorCare reviews every registration before activating your account.</p>
           <div className="space-y-3">
             <div className="space-y-1"><Label className="text-xs">Legal business name *</Label><Input value={form.legal_name} onChange={(e) => setForm((f) => ({ ...f, legal_name: e.target.value }))} /></div>
