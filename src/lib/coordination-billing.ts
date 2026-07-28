@@ -52,7 +52,7 @@ export async function approveCoordinationBilling(
   // Debit the Coordination funding bucket (Stage E: coordination category).
   try {
     const fc = await checkFunding(entry.client_id, entry.segment || "ndis", "coordination", 0);
-    if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId);
+    if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId, { type: "invoice", id: invoice.id });
   } catch (e) {
     console.warn("Coordination budget debit failed (non-fatal):", e);
   }

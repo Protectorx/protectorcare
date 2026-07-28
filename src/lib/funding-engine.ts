@@ -64,7 +64,10 @@ export async function checkFunding(
 }
 
 /**
- * Commit an amount against a funding bucket (pre-billing hold).
+ * Commit an amount against a funding bucket (roster-time hold). Writes a `commit` entry to
+ * budget_ledger — the single source of truth — and the recompute trigger derives the bucket's
+ * committed_amount from it (a direct write would just be clobbered by that trigger). Idempotency-keyed
+ * on the entity, so re-committing the same shift is a safe no-op.
  */
 export async function commitFunding(
   bucketId: string,
@@ -74,59 +77,58 @@ export async function commitFunding(
   entityType: string = "shift",
   entityId?: string
 ): Promise<boolean> {
-  const { data: bucket } = await dbUntyped
-    .from("funding_buckets")
-    .select("committed_amount")
-    .eq("id", bucketId)
-    .single();
-
+  if (!bucketId || amount <= 0) return false;
+  const { data: bucket } = await dbUntyped.from("funding_buckets").select("client_id").eq("id", bucketId).single();
   if (!bucket) return false;
 
-  await dbUntyped
-    .from("funding_buckets")
-    .update({
-      committed_amount: (bucket.committed_amount || 0) + amount,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", bucketId);
-
-  logAuditAction(tenantId, userId, "funding_committed", "funding_buckets", bucketId, null, {
-    amount,
-    entity_type: entityType,
-    entity_id: entityId,
+  const idem = entityId ? `commit:${entityType}:${entityId}` : null;
+  const { error } = await dbUntyped.from("budget_ledger").insert({
+    tenant_id: tenantId, client_id: (bucket as { client_id: string }).client_id, funding_bucket_id: bucketId,
+    entry_type: "commit", amount,
+    source_type: entityType, source_id: entityId ?? null,
+    shift_id: entityType === "shift" ? (entityId ?? null) : null,
+    idempotency_key: idem, description: `Roster commit (${entityType})`, created_by: userId || null,
   });
-
+  // 23505 = idempotency conflict → already committed, treat as success.
+  if (error && (error as { code?: string }).code !== "23505") {
+    console.warn("commitFunding ledger insert failed:", (error as { message?: string }).message);
+    return false;
+  }
+  logAuditAction(tenantId, userId, "funding_committed", "funding_buckets", bucketId, null, { amount, entity_type: entityType, entity_id: entityId });
   return true;
 }
 
 /**
- * Spend an amount (move from committed to spent). Called when invoice is finalized.
+ * Spend an amount against a bucket (debit at invoice). Writes a `debit` entry to budget_ledger; the
+ * recompute trigger moves it into spent_amount and RELEASES the matching roster commit (so a
+ * committed→invoiced shift is counted once). Idempotency-keyed on the source (invoice/shift/claim), so
+ * the SAME invoice can never debit twice — the structural fix for double-debit across billing paths.
  */
 export async function spendFunding(
   bucketId: string,
   amount: number,
   tenantId: string,
-  userId: string
+  userId: string,
+  source?: { type: "invoice" | "shift" | "claim"; id: string },
 ): Promise<boolean> {
-  const { data: bucket } = await dbUntyped
-    .from("funding_buckets")
-    .select("spent_amount, committed_amount")
-    .eq("id", bucketId)
-    .single();
-
+  if (!bucketId || amount <= 0) return false;
+  const { data: bucket } = await dbUntyped.from("funding_buckets").select("client_id").eq("id", bucketId).single();
   if (!bucket) return false;
 
-  await dbUntyped
-    .from("funding_buckets")
-    .update({
-      spent_amount: (bucket.spent_amount || 0) + amount,
-      committed_amount: Math.max(0, (bucket.committed_amount || 0) - amount),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", bucketId);
-
-  logAuditAction(tenantId, userId, "funding_spent", "funding_buckets", bucketId, null, { amount });
-
+  const idem = source?.id ? `debit:${source.type}:${source.id}` : null;
+  const { error } = await dbUntyped.from("budget_ledger").insert({
+    tenant_id: tenantId, client_id: (bucket as { client_id: string }).client_id, funding_bucket_id: bucketId,
+    entry_type: "debit", amount,
+    source_type: source?.type ?? "invoice", source_id: source?.id ?? null,
+    invoice_id: source?.type === "invoice" ? (source?.id ?? null) : null,
+    shift_id: source?.type === "shift" ? (source?.id ?? null) : null,
+    idempotency_key: idem, description: `Invoice debit (${source?.type ?? "invoice"})`, created_by: userId || null,
+  });
+  if (error && (error as { code?: string }).code !== "23505") {
+    console.warn("spendFunding ledger insert failed:", (error as { message?: string }).message);
+    return false;
+  }
+  logAuditAction(tenantId, userId, "funding_spent", "funding_buckets", bucketId, null, { amount, source });
   return true;
 }
 

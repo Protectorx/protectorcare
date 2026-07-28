@@ -35,6 +35,7 @@ interface EmployeePayBreakdown {
   taxAmount: number;
   superAmount: number;
   netPay: number;
+  leaveHours: number;
   breakdownJson: Record<string, unknown>;
 }
 
@@ -151,6 +152,52 @@ export async function generateSchadsPayrollRun(
     byEmployee.get(key)!.records.push(att);
   }
 
+  // ── Paid leave (SCHADS) ──────────────────────────────────────────────────────
+  // Approved leave overlapping the period. Annual leave carries the 17.5% loading (SCHADS cl. 31.3);
+  // personal / carer's / compassionate / long-service leave pays at base. Casuals accrue no paid leave
+  // (they carry the 25% casual loading instead). DRY-RUN CONFIRM: leave is valued at 8h per calendar day
+  // within the period, and annual-leave loading is the flat 17.5% — the shiftworker "greater-of shift
+  // penalties" variant (cl. 31.3) is not auto-computed, so verify for regular rotating-roster shiftworkers.
+  const ANNUAL_LEAVE_LOADING = 0.175;
+  const { data: leaveRows } = await supabase
+    .from("leave_requests")
+    .select("employee_id, type, start_date, end_date")
+    .eq("tenant_id", tenantId)
+    .eq("status", "approved")
+    .lte("start_date", periodEnd)
+    .gte("end_date", periodStart);
+  const leaveByEmp = new Map<string, { annualHours: number; otherPaidHours: number }>();
+  for (const lv of (leaveRows ?? []) as { employee_id: string; type: string | null; start_date: string; end_date: string }[]) {
+    const s = new Date(Math.max(new Date(lv.start_date).getTime(), new Date(periodStart).getTime()));
+    const e = new Date(Math.min(new Date(lv.end_date).getTime(), new Date(periodEnd + "T23:59:59").getTime()));
+    const days = Math.max(1, Math.floor((e.getTime() - s.getTime()) / 86400000) + 1);
+    const hrs = days * 8;
+    const t = String(lv.type || "").toLowerCase();
+    if (t.includes("unpaid")) continue;
+    const cur = leaveByEmp.get(lv.employee_id) ?? { annualHours: 0, otherPaidHours: 0 };
+    if (t.includes("annual")) cur.annualHours += hrs; else cur.otherPaidHours += hrs;
+    leaveByEmp.set(lv.employee_id, cur);
+  }
+  // Include employees who are ONLY on leave this period (no attendance) so their leave still pays.
+  const leaveOnlyIds = [...leaveByEmp.keys()].filter((id) => !byEmployee.has(id));
+  if (leaveOnlyIds.length) {
+    const { data: leaveEmps } = await supabase
+      .from("employees")
+      .select("id, full_name, schads_level, schads_pay_point, schads_employment_type")
+      .in("id", leaveOnlyIds);
+    for (const emp of (leaveEmps ?? []) as any[]) {
+      const map = mappingByEmp.get(emp.id);
+      const employmentType = map?.employment_type ?? (String(emp?.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time");
+      if (employmentType === "casual") continue; // casuals get no paid leave
+      byEmployee.set(emp.id, {
+        employeeId: emp.id, name: emp.full_name || "Unknown",
+        schadsLevel: map?.classification_level ?? emp.schads_level ?? 0,
+        schadsPayPoint: map?.pay_point ?? emp.schads_pay_point ?? 1,
+        stream: map?.stream ?? null, employmentType, isCasual: false, records: [],
+      });
+    }
+  }
+
   // 3. Calculate per employee
   const entries: EmployeePayBreakdown[] = [];
 
@@ -248,6 +295,28 @@ export async function generateSchadsPayrollRun(
       }
     }
 
+    // Paid leave pay for this employee (casuals already excluded from byEmployee for leave-only rows;
+    // guard again here for attendance employees who are casual). Annual leave gets the 17.5% loading.
+    let leaveHours = 0;
+    const lv = leaveByEmp.get(emp.employeeId);
+    if (lv && !emp.isCasual && emp.schadsLevel > 0 && (lv.annualHours > 0 || lv.otherPaidHours > 0)) {
+      const lrate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint, { stream: emp.stream, employmentType: emp.employmentType });
+      if (lrate) {
+        const annualPay = lv.annualHours * lrate.base_hourly_rate * (1 + ANNUAL_LEAVE_LOADING);
+        const otherPay = lv.otherPaidHours * lrate.base_hourly_rate;
+        totalGross += annualPay + otherPay;
+        leaveHours = lv.annualHours + lv.otherPaidHours;
+        shiftBreakdowns.push({
+          leave: true,
+          annual_leave_hours: lv.annualHours,
+          other_paid_leave_hours: lv.otherPaidHours,
+          annual_leave_loading_pct: ANNUAL_LEAVE_LOADING * 100,
+          base_rate: lrate.base_hourly_rate,
+          leave_pay: Math.round((annualPay + otherPay) * 100) / 100,
+        });
+      }
+    }
+
     totalGross = Math.round(totalGross * 100) / 100;
     const tax = calculatePAYGTax(totalGross, periodsPerYear);
     const superAmt = Math.round(totalGross * superRate * 100) / 100;
@@ -264,6 +333,7 @@ export async function generateSchadsPayrollRun(
       taxAmount: tax,
       superAmount: superAmt,
       netPay: net,
+      leaveHours,
       breakdownJson: {
         schadsLevel: emp.schadsLevel,
         payPoint: emp.schadsPayPoint,
@@ -321,7 +391,7 @@ export async function generateSchadsPayrollRun(
     tax_amount: e.taxAmount,
     super_amount: e.superAmount,
     net_pay: e.netPay,
-    leave_hours: 0,
+    leave_hours: e.leaveHours,
     overtime_hours: e.overtimeHours,
     breakdown_json: e.breakdownJson,
   }));

@@ -143,14 +143,16 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
           ? "This support item can't be matched to a funding category. Check the item number, or record the participant's plan budget first."
           : `Insufficient funding: this shift ($${gate.cost.toFixed(2)}) exceeds the participant's remaining budget for this support category.`);
       }
+      const shiftId = crypto.randomUUID();
       await insertMutation("client_shifts", {
+        id: shiftId,
         tenant_id: tenantId!, ...form,
         ndis_support_item_number: form.ndis_support_item_number || null,
         unit_price: unitPrice,
         created_by: user?.id,
       }, { tenantId: tenantId!, userId: user?.id });
       // Reserve the committed cost against the resolved bucket (only when a bucket was matched).
-      if (gate.bucketId) await commitShiftFunding(gate.bucketId, gate.cost, tenantId!, user?.id ?? "", "");
+      if (gate.bucketId) await commitShiftFunding(gate.bucketId, gate.cost, tenantId!, user?.id ?? "", shiftId);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["client_shifts"] });

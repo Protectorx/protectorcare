@@ -237,7 +237,9 @@ export async function onClientShiftCompleted(
   try {
     const code = normalizeCategory(null, shiftRecord?.ndis_support_item_number);
     const fc = await checkFunding(shift.clientId, shiftRecord?.segment || "ndis", code, 0);
-    if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId);
+    // Idempotency-keyed on the INVOICE: whatever path bills this shift (completion here, or later via
+    // the Claims Manager), the same invoice debits the budget exactly once — no double-debit.
+    if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId, { type: "invoice", id: invoice.id });
   } catch (e) {
     console.warn("Budget debit failed (non-fatal):", e);
   }
