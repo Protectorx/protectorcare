@@ -48,6 +48,7 @@ export default function Payroll() {
   const [genRate, setGenRate] = useState(30);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
+  const [dryRunResult, setDryRunResult] = useState<Awaited<ReturnType<typeof generateSchadsPayrollRun>> | null>(null);
 
   // Fetch shift_pay records
   const { data: shiftPayRecords = [] } = useQuery({
@@ -144,9 +145,21 @@ export default function Payroll() {
       qc.invalidateQueries({ queryKey: ["payroll_runs"] });
       qc.invalidateQueries({ queryKey: ["super_records"] });
       setGenOpen(false);
+      setDryRunResult(null);
       setSelectedRunId(result.runId);
       toast.success(`Payroll ${result.runNumber} created with ${result.entries.length} employees`);
     },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // Dry run — compute every worker's pay WITHOUT saving anything, so the operator can review the diff
+  // and sign off before a real run is created. Required before "Create payroll run" is enabled.
+  const dryRunMutation = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !user) throw new Error("Not authenticated");
+      return generateSchadsPayrollRun(tenantId, user.id, genPeriodStart, genPeriodEnd, { defaultHourlyRate: genRate, dryRun: true });
+    },
+    onSuccess: (result) => setDryRunResult(result),
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -237,21 +250,65 @@ export default function Payroll() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>Period Start</Label>
-                    <Input type="date" value={genPeriodStart} onChange={(e) => setGenPeriodStart(e.target.value)} />
+                    <Input type="date" value={genPeriodStart} onChange={(e) => { setGenPeriodStart(e.target.value); setDryRunResult(null); }} />
                   </div>
                   <div className="space-y-2">
                     <Label>Period End</Label>
-                    <Input type="date" value={genPeriodEnd} onChange={(e) => setGenPeriodEnd(e.target.value)} />
+                    <Input type="date" value={genPeriodEnd} onChange={(e) => { setGenPeriodEnd(e.target.value); setDryRunResult(null); }} />
                   </div>
                 </div>
                 <div className="space-y-2">
                   <Label>Fallback Hourly Rate ($)</Label>
-                  <Input type="number" min="0" step="0.01" value={genRate} onChange={(e) => setGenRate(Number(e.target.value))} className="w-32" />
+                  <Input type="number" min="0" step="0.01" value={genRate} onChange={(e) => { setGenRate(Number(e.target.value)); setDryRunResult(null); }} className="w-32" />
                   <p className="text-xs text-muted-foreground">Used when employee has no SCHADS level set</p>
                 </div>
-                <Button className="w-full" onClick={() => generateRun.mutate()} disabled={!genPeriodStart || !genPeriodEnd || generateRun.isPending}>
+
+                {/* Step 1: dry run — compute + review, nothing saved. */}
+                <Button variant="outline" className="w-full" onClick={() => dryRunMutation.mutate()} disabled={!genPeriodStart || !genPeriodEnd || dryRunMutation.isPending}>
+                  {dryRunMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                  Preview (dry run — nothing saved)
+                </Button>
+
+                {dryRunResult && (
+                  <div className="rounded-md border border-border bg-secondary/20 p-3 space-y-2">
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                      Dry-run preview — nothing is saved yet; review before creating the run. Paid leave is valued at 8h/day with a flat 17.5% annual-leave loading; casuals excluded. Runs are blocked until the SCHADS award cutover is complete, and the created run still needs approval before anyone is paid.
+                    </p>
+                    <div className="max-h-64 overflow-auto">
+                      <table className="w-full text-xs">
+                        <thead className="text-muted-foreground"><tr className="text-left"><th className="py-1">Worker</th><th className="text-right">Hrs</th><th className="text-right">Leave</th><th className="text-right">Gross</th><th className="text-right">Tax</th><th className="text-right">Super</th><th className="text-right">Net</th></tr></thead>
+                        <tbody>
+                          {dryRunResult.entries.map((e) => (
+                            <tr key={e.employeeId} className="border-t border-border/50">
+                              <td className="py-1">{e.employeeName}</td>
+                              <td className="text-right tabular-nums">{e.totalHours.toFixed(1)}</td>
+                              <td className="text-right tabular-nums">{(e.leaveHours ?? 0).toFixed(1)}</td>
+                              <td className="text-right tabular-nums">${e.grossPay.toFixed(2)}</td>
+                              <td className="text-right tabular-nums">${e.taxAmount.toFixed(2)}</td>
+                              <td className="text-right tabular-nums">${e.superAmount.toFixed(2)}</td>
+                              <td className="text-right tabular-nums font-medium">${e.netPay.toFixed(2)}</td>
+                            </tr>
+                          ))}
+                          {dryRunResult.entries.length === 0 && <tr><td colSpan={7} className="py-2 text-center text-muted-foreground">No payable attendance or leave in this period.</td></tr>}
+                        </tbody>
+                        <tfoot className="border-t border-border font-medium">
+                          <tr>
+                            <td className="py-1">Total ({dryRunResult.entries.length})</td><td></td><td></td>
+                            <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.grossPay, 0).toFixed(2)}</td>
+                            <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.taxAmount, 0).toFixed(2)}</td>
+                            <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.superAmount, 0).toFixed(2)}</td>
+                            <td className="text-right tabular-nums">${dryRunResult.entries.reduce((s, e) => s + e.netPay, 0).toFixed(2)}</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Step 2: create the run (draft) — only after reviewing the dry run. Still needs approval before pay. */}
+                <Button className="w-full" onClick={() => generateRun.mutate()} disabled={!dryRunResult || dryRunResult.entries.length === 0 || generateRun.isPending}>
                   {generateRun.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                  Generate Payroll Run
+                  Create payroll run (draft — needs approval before pay)
                 </Button>
               </div>
             </DialogContent>

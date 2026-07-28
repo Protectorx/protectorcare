@@ -22,6 +22,8 @@ interface PayrollConfig {
   // Escape hatch: allow a pay run while the tenant is still on provisional (legacy/invented) SCHADS
   // rates. Off by default — the guard blocks these runs so real pay is never priced on invented rates.
   allowLegacyRates?: boolean;
+  // Dry run: compute every worker's pay but persist NOTHING — for the pre-run diff/sign-off preview.
+  dryRun?: boolean;
 }
 
 interface EmployeePayBreakdown {
@@ -343,6 +345,13 @@ export async function generateSchadsPayrollRun(
         shifts: shiftBreakdowns,
       },
     });
+  }
+
+  // Dry run: everything is computed, persist NOTHING. Lets the operator eyeball the per-worker diff
+  // before any run object exists. (KM reimbursements are folded in post-persist, so they're not in the
+  // preview total — the preview shows award pay + leave + allowances, which is what needs signing off.)
+  if (config.dryRun) {
+    return { runId: "", runNumber: "(dry run — not saved)", entries };
   }
 
   // 4. Persist payroll run
