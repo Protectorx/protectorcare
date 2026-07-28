@@ -19,6 +19,7 @@ import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
 import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { gateShiftFunding, commitShiftFunding } from "@/lib/budget-consumption";
 
 function calcHours(start: string, end: string): number {
   const [sh, sm] = start.split(":").map(Number);
@@ -37,7 +38,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
   const [form, setForm] = useState({
     client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "",
-    ndis_support_item_number: "",
+    ndis_support_item_number: "", is_sleepover: false, is_broken_shift: false,
   });
 
   const isManager = roles.includes("platform_admin") || roles.includes("company_admin") || roles.includes("manager");
@@ -126,18 +127,36 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
   const create = useMutation({
     mutationFn: async () => {
       const unitPrice = selectedPriceItem?.price_national || 0;
+      // Funding gate (commit-at-roster): hard-block a shift that would overspend a TRACKED budget.
+      // Untracked clients (no funding bucket) pass through unchanged — the gate only bites where a
+      // budget is being tracked. Reuses the shared funding engine, not a re-implementation.
+      const gate = await gateShiftFunding({
+        clientId: form.client_id,
+        segment: segment || "ndis",
+        itemNumber: form.ndis_support_item_number || null,
+        supportCategory: (selectedPriceItem as { support_item_name?: string } | null)?.support_item_name ?? null,
+        unitPrice,
+        hours: calcHours(form.start_time, form.end_time),
+      });
+      if (!gate.allowed) {
+        throw new Error(gate.reason === "unresolved_category"
+          ? "This support item can't be matched to a funding category. Check the item number, or record the participant's plan budget first."
+          : `Insufficient funding: this shift ($${gate.cost.toFixed(2)}) exceeds the participant's remaining budget for this support category.`);
+      }
       await insertMutation("client_shifts", {
         tenant_id: tenantId!, ...form,
         ndis_support_item_number: form.ndis_support_item_number || null,
         unit_price: unitPrice,
         created_by: user?.id,
       }, { tenantId: tenantId!, userId: user?.id });
+      // Reserve the committed cost against the resolved bucket (only when a bucket was matched).
+      if (gate.bucketId) await commitShiftFunding(gate.bucketId, gate.cost, tenantId!, user?.id ?? "", "");
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
       toast.success("Shift created");
       setOpen(false);
-      setForm({ client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "", ndis_support_item_number: "" });
+      setForm({ client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "", ndis_support_item_number: "", is_sleepover: false, is_broken_shift: false });
     },
     onError: (e: any) => {
       // DB-level regulatory hard-block surfaces here when the UI fail-open
@@ -183,7 +202,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
       qc.invalidateQueries({ queryKey: ["can-roster-educator"] });
       toast.success("Shift created with regulatory override (logged)");
       setOpen(false);
-      setForm({ client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "", ndis_support_item_number: "" });
+      setForm({ client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "", ndis_support_item_number: "", is_sleepover: false, is_broken_shift: false });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -269,6 +288,16 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                   <Input type="time" value={form.end_time} onChange={e => set("end_time", e.target.value)} />
                 </div>
                 <Input placeholder="Notes (optional)" value={form.notes} onChange={e => set("notes", e.target.value)} />
+                <div className="flex flex-wrap gap-4 text-sm">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" className="h-4 w-4" checked={form.is_sleepover} onChange={e => setForm(f => ({ ...f, is_sleepover: e.target.checked }))} />
+                    Sleepover shift <span className="text-xs text-muted-foreground">(SCHADS allowance)</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" className="h-4 w-4" checked={form.is_broken_shift} onChange={e => setForm(f => ({ ...f, is_broken_shift: e.target.checked }))} />
+                    Broken shift <span className="text-xs text-muted-foreground">(SCHADS allowance)</span>
+                  </label>
+                </div>
                 {isBlocked && rosterCheck.data && (
                   <RosteringBlockAlert
                     reasons={rosterCheck.data.reasons}

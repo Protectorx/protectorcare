@@ -84,7 +84,7 @@ export async function generateSchadsPayrollRun(
       .not("check_out", "is", null),
     supabase
       .from("client_attendance")
-      .select(`employee_id, check_in, check_out, worked_hours, is_demo_data, ${empSelect}`)
+      .select(`employee_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
       .eq("tenant_id", tenantId)
       .gte("check_in", periodStart)
       .lte("check_in", periodEnd + "T23:59:59")
@@ -93,7 +93,13 @@ export async function generateSchadsPayrollRun(
   ]);
   if (attRes.error) throw new Error(`Failed to load attendances: ${attRes.error.message}`);
   if (careRes.error) throw new Error(`Failed to load care attendance: ${careRes.error.message}`);
-  const attendances = [...(attRes.data ?? []), ...(careRes.data ?? [])];
+  // Tag each record with its shift's sleepover / broken-shift flags (client_attendance → client_shifts).
+  // HR `attendances` rows have no linked shift, so those allowances never apply to them.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const tagShift = (rows: any[] | null, hasShift: boolean) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (rows ?? []).map((r: any) => ({ ...r, _sleepover: hasShift && !!r.client_shifts?.is_sleepover, _broken: hasShift && !!r.client_shifts?.is_broken_shift }));
+  const attendances = [...tagShift(attRes.data, false), ...tagShift(careRes.data, true)];
   if (attendances.length === 0) throw new Error("No attendance records found for this period");
 
   // Public holidays for the period → SCHADS public-holiday penalty (getDayType). Jurisdiction is
@@ -181,7 +187,7 @@ export async function generateSchadsPayrollRun(
         const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint, { stream: emp.stream, employmentType: emp.employmentType });
         if (rate) {
           const dayType = getDayType(checkInDate, holidays);
-          const result = calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, false, false, emp.isCasual);
+          const result = calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, !!(att as any)._sleepover, !!(att as any)._broken, emp.isCasual);
           totalGross += result.totalPay;
           totalNormal += result.normalHours;
           totalOT += result.overtimeHours;

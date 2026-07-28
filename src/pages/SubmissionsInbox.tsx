@@ -368,6 +368,23 @@ export default function SubmissionsInbox() {
                 )}
 
                 <div className="mt-4 flex flex-wrap gap-2">
+                  {(sub.form_type === "ndis_intake" || sub.form_type === "participant_referral") && sub.status !== "closed" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={transition.isPending}
+                      onClick={async () => {
+                        const { error } = await (supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => Promise<{ error: { message: string } | null }>)(
+                          "convert_submission_to_client", { _submission_id: sub.id });
+                        if (error) { toast.error(/authoris/i.test(error.message) ? "You don't have permission to do that." : "Couldn't convert this intake to a participant."); return; }
+                        toast.success("Participant created from this intake. Add their NDIS plan details in Client Management.");
+                        qc.invalidateQueries({ queryKey: ["form-submissions"] });
+                        qc.invalidateQueries({ queryKey: ["clients"] });
+                      }}
+                    >
+                      Convert to participant
+                    </Button>
+                  )}
                   {nextActions(sub).map((a) => (
                     <Button
                       key={a.status}
