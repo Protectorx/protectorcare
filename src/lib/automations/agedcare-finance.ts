@@ -3,6 +3,7 @@ import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { resolveBillingPartner } from "@/lib/automations/billing-partner-lookup";
 import { resolveAgedCareRate } from "@/lib/automations/agedcare-rate-resolver";
+import { resolveUmbrellaFee, buildFeeSchedule } from "@/lib/umbrella-fee";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -28,12 +29,38 @@ export async function onAgedCareShiftCompleted(
   // Look up the shift to determine segment (client_shifts has segment + notes;
   // it has no unit_price/hcp_level columns — HCP level lives on the care plan).
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("segment, notes, service_type")
+    .select("segment, notes, service_type, employee_id, authorization_status")
     .eq("id", shift.id)
     .single();
 
   // Only process aged care / HCP shifts
   if (shiftRecord?.segment && shiftRecord.segment !== "aged_care") return;
+
+  // Subcontractor authorization gate (same firewall as the NDIS path): a shift delivered by a
+  // subcontractor worker (employees.provider_id set) is billable only after PRTCAS authorization.
+  // Unauthorized subcontractor delivery = the subcontractor wears the cost — no invoice or remittance.
+  let shiftProviderId: string | null = null;
+  if (shiftRecord?.employee_id) {
+    const { data: emp } = await dbUntyped.from("employees").select("provider_id").eq("id", shiftRecord.employee_id).single();
+    shiftProviderId = (emp as { provider_id?: string | null } | null)?.provider_id ?? null;
+    if (shiftProviderId && shiftRecord.authorization_status !== "authorized") {
+      await dbUntyped.from("client_shifts").update({ subcontractor_liability: true, updated_at: new Date().toISOString() }).eq("id", shift.id);
+      try {
+        await (supabase.rpc as unknown as (fn: string, a: Record<string, unknown>) => Promise<unknown>)(
+          "record_contractor_fault",
+          { _tenant: tenantId, _provider: shiftProviderId, _type: "unauthorized_delivery",
+            _detail: `Aged-care shift on ${shift.shiftDate} delivered without PRTCAS authorization`,
+            _shift: shift.id, _employee: shiftRecord.employee_id });
+      } catch { /* non-fatal */ }
+      logAuditAction(tenantId, userId, "subcontractor_liability_unauthorized", "client_shift", shift.id, null, {
+        client: shift.clientName, authorization_status: shiftRecord.authorization_status, segment: "aged_care",
+      });
+      toast.warning(`${shift.clientName}: aged-care shift not authorized — not billed to the funder.`, {
+        description: "Subcontractor bears the cost until PRTCAS authorizes it.",
+      });
+      return;
+    }
+  }
 
   // HCP level comes from the client's active aged-care care plan.
   const { data: carePlan } = await dbUntyped.from("care_plans")
@@ -146,6 +173,50 @@ export async function onAgedCareShiftCompleted(
   });
 
   triggerWorkflow("invoice_created", tenantId, { id: invoice.id, source: "client_shift_hcp" }, userId);
+
+  // Subcontractor remittance + umbrella fee — the SAME umbrella chain as NDIS (subcontractor → PRTCAS).
+  // Aged-care shifts carry no NDIS support item, so the fee tier defaults to the tenant's 'direct' rate
+  // (via umbrella_fee_percent / schedule) unless an explicit service_type tier is set. Aged-care-specific
+  // umbrella tiers can be added to the schedule later.
+  if (shiftProviderId) {
+    let feeSchedule = buildFeeSchedule(null, null);
+    let isComplex = false;
+    try {
+      const { data: tRow } = await dbUntyped.from("tenants").select("umbrella_fee_percent, umbrella_fee_schedule").eq("id", tenantId).single();
+      const t = tRow as { umbrella_fee_percent?: number; umbrella_fee_schedule?: unknown } | null;
+      feeSchedule = buildFeeSchedule(t?.umbrella_fee_schedule, t?.umbrella_fee_percent);
+    } catch { /* defaults */ }
+    try {
+      const { data: cRow } = await dbUntyped.from("clients").select("is_complex").eq("id", shift.clientId).single();
+      isComplex = (cRow as { is_complex?: boolean } | null)?.is_complex === true;
+    } catch { /* default not complex */ }
+    const { tier, feeFraction } = resolveUmbrellaFee({
+      itemNumber: null,
+      description: shiftRecord?.notes ?? null,
+      explicitTier: shiftRecord?.service_type ?? null,
+      schedule: feeSchedule,
+      isComplex,
+    });
+    const feePct = Math.round(feeFraction * 10000) / 100;
+    const feeAmount = Math.round(total * feeFraction * 100) / 100;
+    const remitAmount = Math.round((total - feeAmount) * 100) / 100;
+    let remitStatus = "pending";
+    try {
+      const { data: onHold } = await (supabase.rpc as unknown as (fn: string, a: Record<string, unknown>) => Promise<{ data: unknown }>)(
+        "contractor_on_hold", { _provider: shiftProviderId });
+      if (onHold === true) remitStatus = "held";
+    } catch { /* default pending */ }
+    try {
+      await dbUntyped.from("provider_remittances").insert({
+        tenant_id: tenantId, provider_id: shiftProviderId, client_id: shift.clientId, shift_id: shift.id,
+        invoice_id: invoice.id, gross_amount: total, platform_fee_pct: feePct, platform_fee_amount: feeAmount,
+        remittance_amount: remitAmount, fee_tier: tier, status: remitStatus, created_by: userId,
+      });
+      logAuditAction(tenantId, userId, "provider_remittance_created", "provider_remittances", invoice.id, null, {
+        provider_id: shiftProviderId, gross: total, fee_pct: feePct, fee: feeAmount, remittance: remitAmount, fee_tier: tier, segment: "aged_care",
+      });
+    } catch (e) { console.warn("Aged-care provider remittance record failed (non-fatal):", e); }
+  }
 
   toast.success(`Invoice ${invoiceNumber} created for ${shift.clientName} (Aged Care)`, {
     description: `$${total.toFixed(2)} — HCP rate: $${effectiveRate.toFixed(2)}/h`,
