@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { Constants } from "@/integrations/supabase/types";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { getUserContext } from "@/lib/user-context";
 import { runAutomations } from "@/lib/automation-registry";
@@ -9,6 +10,12 @@ import "@/lib/automation-registrations";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 type EventHandler = (payload: Record<string, unknown>) => void | Promise<void>;
+
+// Names the workflows engine can actually match. workflows.trigger_type is the
+// workflow_trigger ENUM — querying it with any other string makes Postgres throw
+// an invalid-enum-cast ERROR (22P02) on every call. Kept in sync automatically:
+// regenerating types.ts refreshes Constants when the enum is widened.
+const WORKFLOW_TRIGGERS = new Set<string>(Constants.public.Enums.workflow_trigger);
 
 const handlers: Record<string, EventHandler[]> = {};
 
@@ -92,7 +99,12 @@ export async function emitEvent(
 
     // Trigger workflow engine. Await so a failure is captured, not lost — the
     // caller doesn't await emitEvent, so this doesn't block the UI.
-    await triggerWorkflow(eventName, ctx.tenantId, tracedPayload, ctx.userId);
+    // Only for enum-valid trigger names: module.action telemetry (e.g.
+    // "user.upserted") can never match a workflow row and would only generate
+    // a Postgres enum-cast ERROR per call.
+    if (WORKFLOW_TRIGGERS.has(eventName)) {
+      await triggerWorkflow(eventName, ctx.tenantId, tracedPayload, ctx.userId);
+    }
   } catch (err) {
     captureError(err instanceof Error ? err : new Error(String(err)), {
       component: "event-bus", action: `emitEvent:${eventName}`,

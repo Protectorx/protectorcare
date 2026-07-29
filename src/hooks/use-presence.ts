@@ -2,7 +2,7 @@ import { useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { isReadOnlyMode } from "@/lib/readonly-mode";
 
 type PresenceStatus = "online" | "away" | "busy" | "in_call" | "offline";
 
@@ -10,11 +10,22 @@ export function usePresence() {
   const { user, tenant } = useAuth();
   const queryClient = useQueryClient();
 
-  // Upsert presence
+  // Upsert presence. Written DIRECTLY via the supabase client, not through
+  // migrateMutation/executeModuleAction: presence is pure telemetry, and the
+  // mutation pipeline would rate-check, session-log, audit-log and emit a
+  // `user.upserted` system_event (→ pg_net → agent-trigger → workflow lookup)
+  // for every 30s heartbeat from every open tab.
   const updatePresence = useCallback(async (status: PresenceStatus) => {
     if (!user || !tenant) return;
+    if (isReadOnlyMode()) return; // auditor sessions never write presence
     try {
-      await migrateMutation("user_presence", "upsert", {
+      // Skip when the auth session is gone (sign-out/unload race, expired
+      // long-idle tab): the write would go out under the anon key, which has
+      // no INSERT/UPDATE grant, and flood postgres logs with
+      // "permission denied for table user_presence".
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      await supabase.from("user_presence").upsert({
         user_id: user.id,
         tenant_id: tenant.id,
         status,
@@ -86,10 +97,11 @@ export function useTeamPresence() {
   return useQuery({
     queryKey: ["team_presence", tenant?.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("user_presence")
         .select("*")
         .order("last_seen_at", { ascending: false });
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenant,

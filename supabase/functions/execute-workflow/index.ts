@@ -160,12 +160,26 @@ serveWithSentry("execute-workflow", async (req: Request) => {
     }
 
     // Find active workflows matching this trigger
-    const { data: workflows } = await supabase
+    const { data: workflows, error: wfErr } = await supabase
       .from("workflows")
       .select("*, workflow_actions(*)")
       .eq("tenant_id", tenant_id)
       .eq("trigger_type", trigger_type)
       .eq("is_active", true);
+
+    if (wfErr) {
+      // 22P02: trigger_type is not a workflow_trigger enum member — no workflow
+      // row can exist for it, so it's zero matches, not a failure. Anything else
+      // is a real error and must not be silently treated as "no workflows".
+      if ((wfErr as { code?: string }).code === "22P02") {
+        return new Response(JSON.stringify({ executed: 0, skipped: "unknown_trigger_type" }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: wfErr.message }), {
+        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     if (!workflows || workflows.length === 0) {
       return new Response(JSON.stringify({ executed: 0 }), {
