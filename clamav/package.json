@@ -1,0 +1,12 @@
+{
+  "name": "protectorcare-clamav-scan-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tiny HTTP wrapper around a local clamd — the self-hosted, in-region AV scanner ProtectorCare's upload quarantine calls (never VirusTotal; participant files stay in Australia and are shared with no third party).",
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "busboy": "^1.6.0",
+    "clamscan": "^2.1.2"
+  }
+}

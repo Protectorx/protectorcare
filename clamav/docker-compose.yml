@@ -1,0 +1,26 @@
+# Run the scanner locally or on any Docker host / Sydney VPS. Same image as the Fly deploy.
+#   docker compose up --build      # first boot downloads the virus DB (~250 MB) before /health is green
+#   curl http://localhost:8080/health
+services:
+  av-scanner:
+    build: .
+    image: protectorcare-av:latest
+    ports:
+      - "8080:8080"
+    environment:
+      # Require a bearer token (recommended for any internet-reachable host). Must match the
+      # AV_CLAMAV_TOKEN secret set on Supabase. Leave unset only for local testing.
+      # AV_AUTH_TOKEN: "put-a-long-random-string-here"
+      PORT: "8080"
+    volumes:
+      - clamav-db:/var/lib/clamav   # persist the signature DB across restarts (skips re-download)
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 240s
+      retries: 5
+
+volumes:
+  clamav-db:

@@ -1,0 +1,29 @@
+# Fly.io deployment — Sydney region so participant files never leave Australia.
+# Rename `app` to something unique before `fly deploy` (or let `fly launch` set it).
+app = "protectorcare-av"
+primary_region = "syd"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Keep one machine always running: clamd loads a ~250 MB signature DB into memory, so a cold
+  # start would blow the caller's 20s scan timeout. Never scale this to zero.
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "10s"
+    grace_period = "240s"   # first boot downloads the virus DB before /health goes green
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  # clamd needs ~1.3–2 GB resident for the full signature set. 2 GB is the safe floor.
+  memory = "2gb"
+  cpu_kind = "shared"
+  cpus = 1

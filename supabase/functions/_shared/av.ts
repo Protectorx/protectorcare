@@ -2,8 +2,10 @@
 // scanning tool is an operator config choice (like the AI provider), never hardcoded — critically,
 // never a public-sharing scanner (e.g. VirusTotal public API) that would leak participant PII.
 //
-//   AV_PROVIDER = "clamav"       → POST bytes to AV_CLAMAV_URL (a self-hosted ClamAV HTTP wrapper).
+//   AV_PROVIDER = "clamav"       → POST bytes to AV_CLAMAV_URL (a self-hosted ClamAV HTTP wrapper;
+//                                  the bundled one lives in /clamav — see clamav/README.md).
 //                                  RECOMMENDED for NDIS PII: free, in-region, no sub-processor.
+//                                  Set AV_CLAMAV_TOKEN to send a bearer token if the endpoint requires one.
 //   AV_PROVIDER = "cloudmersive" → Cloudmersive Virus Scan API, AV_CLOUDMERSIVE_KEY (set no-retention).
 //   AV_PROVIDER = "scanii"       → Scanii API, AV_SCANII_KEY:AV_SCANII_SECRET (basic auth).
 //   AV_PROVIDER unset            → { status: "unconfigured" } → caller keeps the file QUARANTINED.
@@ -49,9 +51,11 @@ export async function scanBytes(bytes: Uint8Array, filename: string): Promise<Sc
 async function scanClamav(bytes: Uint8Array): Promise<ScanResult> {
   const url = Deno.env.get("AV_CLAMAV_URL");
   if (!url) return { status: "error", engine: "clamav", detail: "AV_CLAMAV_URL not set" };
+  const token = (Deno.env.get("AV_CLAMAV_TOKEN") || "").trim();
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const form = new FormData();
   form.append("file", new Blob([bytes]), "upload.bin");
-  const r = await withTimeout(fetch(url.replace(/\/+$/, "") + "/scan", { method: "POST", body: form }));
+  const r = await withTimeout(fetch(url.replace(/\/+$/, "") + "/scan", { method: "POST", body: form, headers }));
   const text = await r.text();
   if (!r.ok) return { status: "error", engine: "clamav", detail: `http ${r.status}` };
   // clamav-rest returns e.g. {"Status":"OK"} / {"Status":"FOUND","Description":"Eicar-Test-Signature"}
