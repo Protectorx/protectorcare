@@ -32,13 +32,14 @@ Ratings are pre-treatment. "Treatment" cites the fix; "Residual" is the expected
 | R3 | Known/committed test-account password usable on prod | 3 | 4 | 12 Med | De-credential seed + rotate live pw (`20260726180000`) + MFA | 3 | Treatment staged; apply + rotate |
 | R4 | Cross-tenant data exposure via RLS/definer flaw | 2 | 5 | 10 Med | 324/324 RLS + definer triage + cross-tenant test suite | 4 | Controlled; keep tests gating |
 | R5 | Participant PII disclosed (at rest / in transit / in logs) | 2 | 5 | 10 Med | PII encrypted at rest, TLS/HSTS, frontend Sentry scrub | 4 | Controlled; add edge Sentry scrubber (audit item 26) |
-| R6 | No dependency/CVE scanning → unpatched vulnerable dependency | 3 | 3 | 9 Med | Add Dependabot + `npm audit` + CodeQL to CI | 3 | **Open** |
+| R6 | No dependency/CVE scanning → unpatched vulnerable dependency | 3 | 3 | 9 Med | Dependabot + `audit-ci` (high, prod) + Semgrep SAST in CI (CodeQL needs GHAS on private repo) — `docs/security/ci-security-scanning.md` | 3 | Treated 2026-07-29; enable Dependabot *alerts* in settings [CONFIRM] |
 | R7 | Admin account compromise (no MFA enrolled) | 2 | 5 | 10 Med | Enforce MFA on admin/platform accounts; leaked-password protection | 3 | **Open (dashboard)** |
 | R8 | Wildcard CORS on public endpoints | 2 | 3 | 6 Low | Fail-closed origin on sensitive public endpoints (`bfdddda`); bearer-token model limits risk | 3 | Partly treated; sweep remainder |
 | R9 | Data loss / unrecoverable outage | 2 | 5 | 10 Med | Supabase PITR + quarterly restore drill (`docs/RESTORE-DRILL.md`) | 4 | Controlled; extend to full DR plan |
 | R10 | Solo-operator concentration of duties (no segregation) | 3 | 3 | 9 Med | Compensating controls (doc 06 §5) | 4 | Documented |
 | R11 | Sub-processor breach / no DPA on file | 2 | 4 | 8 Med | Supplier register + DPAs (doc 09) | 4 | **Open** |
-| R12 | Security invariants regress unnoticed (strong tests skipped in CI) | 3 | 4 | 12 Med | Wire test-DB secrets so RLS/definer-guard suites gate merges | 4 | **Open** |
+| R12 | Security invariants regress unnoticed (strong tests skipped in CI) | 3 | 4 | 12 Med | Fail-closed RLS/authz gate (`security-tests.yml`) — runs the isolation suite for real, red until configured | 4 | Gate built 2026-07-29; **add TEST-project secrets + mark required** |
+| R13 | Known dependency high (react-router `deserializeErrors`, `GHSA-337j-9hxr-rhxg`) unremediated | 2 | 3 | 6 Low | Not reachable (client-only SPA, no SSR hydration); allowlisted in `audit-ci.jsonc`; real fix = react-router v6→v7 upgrade | 2 | Accepted + tracked; do RR7 upgrade then de-allowlist |
 
 ## 4. Risk assessment process (8.2 / 8.3)
 

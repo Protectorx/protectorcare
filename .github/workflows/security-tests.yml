@@ -1,0 +1,59 @@
+name: Security tests
+
+# The RLS / authorization / bucket-isolation integration suite. These tests seed two scratch tenants
+# and assert one can never read the other's rows — the core multi-tenant guarantee. They only run when
+# real Supabase credentials are present, so in the normal CI job they silently `describe.skip` and
+# prove nothing. This dedicated job runs them for real and FAILS CLOSED when unconfigured, so a green
+# check genuinely means the isolation suite executed. Closes SoA A.8.29 (security testing gate).
+#
+# ONE-TIME SETUP (see docs/security/ci-security-scanning.md):
+#   Add three repo secrets pointing at a **dedicated TEST Supabase project** — NEVER production; the
+#   suite creates and deletes tenants:
+#     SECURITY_TEST_SUPABASE_URL, SECURITY_TEST_SERVICE_ROLE_KEY, SECURITY_TEST_ANON_KEY
+#   Then mark this job a required check in branch protection.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  rls-and-authz:
+    name: RLS & authorization integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+
+      - name: Preflight — require TEST-project credentials (fail closed if absent)
+        env:
+          SVC: ${{ secrets.SECURITY_TEST_SERVICE_ROLE_KEY }}
+          URL: ${{ secrets.SECURITY_TEST_SUPABASE_URL }}
+          ANON: ${{ secrets.SECURITY_TEST_ANON_KEY }}
+        run: |
+          if [ -z "$SVC" ] || [ -z "$URL" ] || [ -z "$ANON" ]; then
+            echo "::error::Security integration tests are NOT wired. Add SECURITY_TEST_SUPABASE_URL," \
+                 "SECURITY_TEST_SERVICE_ROLE_KEY and SECURITY_TEST_ANON_KEY (pointing at a dedicated" \
+                 "TEST Supabase project, never production). See docs/security/ci-security-scanning.md."
+            exit 1
+          fi
+
+      - name: Run RLS / authz / isolation suite
+        env:
+          SUPABASE_URL: ${{ secrets.SECURITY_TEST_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SECURITY_TEST_SERVICE_ROLE_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.SECURITY_TEST_ANON_KEY }}
+        run: |
+          npx vitest run \
+            src/test/cross-tenant-rls.test.ts \
+            src/test/security.test.ts \
+            src/test/security-definer-guard.test.ts \
+            src/test/worker-scoped-rls.test.ts \
+            src/test/files-bucket-isolation.test.ts \
+            src/test/employee-docs-isolation.test.ts

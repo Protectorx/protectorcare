@@ -90,7 +90,7 @@ provider SOC 2 / ISO 27001 attestations — doc 09 [CONFIRM obtained]). Solo-ope
 | 8.5 | Secure authentication | Y | Partial | Supabase Auth; **enforce MFA** + pin policy in config.toml |
 | 8.6 | Capacity management | Y | Inherited | Supabase/Vercel managed scaling |
 | 8.7 | Protection against malware | Y | Partial | Upload quarantine + AV adapter staged (R1) — **wire AV** |
-| 8.8 | Technical vulnerability mgmt | Y | Planned | Add Dependabot/CodeQL/npm audit (R6) |
+| 8.8 | Technical vulnerability mgmt | Y | Partial | Dependabot + `npm audit` (high, prod deps) + Semgrep SAST in CI — `docs/security/ci-security-scanning.md`; enable Dependabot *alerts* in repo settings [CONFIRM] |
 | 8.9 | Configuration management | Y | Partial | HSTS/CSP/headers; migrations; process doc [CONFIRM] |
 | 8.10 | Information deletion | Y | Partial | Retention defaults; PII NULLed post-encrypt; policy [CONFIRM] |
 | 8.11 | Data masking | Y | Implemented | Masked PII read columns (clients cutover) |
@@ -111,7 +111,7 @@ provider SOC 2 / ISO 27001 attestations — doc 09 [CONFIRM obtained]). Solo-ope
 | 8.26 | Application security requirements | Y | Partial | Upload gate, RLS, input validation; audit 95–111 |
 | 8.27 | Secure architecture & engineering | Y | Partial | Multi-tenant RLS, least privilege, fail-closed |
 | 8.28 | Secure coding | Y | Partial | Patterns enforced; written standard [CONFIRM] |
-| 8.29 | Security testing in dev/acceptance | Y | Partial | Strong suite exists; **wire into CI** (R12) |
+| 8.29 | Security testing in dev/acceptance | Y | Partial | Semgrep SAST gate live; RLS/authz isolation suite wired as a fail-closed CI gate (`security-tests.yml`) — needs TEST-project secrets to go green [CONFIRM] |
 | 8.30 | Outsourced development | Y | Planned | Prior contractor access; control doc [CONFIRM] |
 | 8.31 | Separation of dev/test/prod | Y | Partial | Single Supabase project; add staging [CONFIRM] |
 | 8.32 | Change management | Y | Implemented | 333 timestamped migrations, CHANGES.md, conventional commits |

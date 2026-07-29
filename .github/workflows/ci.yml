@@ -32,3 +32,20 @@ jobs:
           VITE_SUPABASE_URL: https://dummy.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: dummy-publishable-key
           VITE_SUPABASE_PROJECT_ID: dummy
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Fail on HIGH/CRITICAL advisories in production dependencies. Assessed-and-deferred advisories
+      # are recorded in audit-ci.jsonc (the risk-acceptance record) — everything else gates the build.
+      # Closes SoA A.8.8 (technical vulnerability management).
+      - name: Dependency vulnerability gate
+        run: npx audit-ci --config audit-ci.jsonc

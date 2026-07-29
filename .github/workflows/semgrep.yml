@@ -1,0 +1,35 @@
+name: Semgrep (SAST)
+
+# Static application security testing. Free and works on private repos (unlike CodeQL, which needs
+# GitHub Advanced Security). High-signal gate: only ERROR-severity findings fail the build.
+# Closes SoA A.8.8 (SAST) and contributes to A.8.29 (security testing in the pipeline).
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "27 3 * * 1" # weekly Monday, catches newly-published rules
+
+jobs:
+  semgrep:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep # ships the CLI + git; no token needed for public rule packs
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep scan
+        run: |
+          semgrep scan \
+            --config p/typescript \
+            --config p/react \
+            --config p/owasp-top-ten \
+            --config p/secrets \
+            --severity ERROR \
+            --error \
+            --skip-unknown-extensions \
+            --exclude dist \
+            --exclude node_modules

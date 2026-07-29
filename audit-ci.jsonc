@@ -1,0 +1,18 @@
+{
+  // Dependency-vulnerability gate (CI `audit` job). Fails the build on HIGH/CRITICAL advisories in
+  // production dependencies. The allowlist is the risk-acceptance record — every entry is an advisory
+  // that has been assessed and consciously deferred, with the reason and the remediation. Keep it in
+  // sync with docs/isms/03-risk-methodology-and-register.md. Do NOT add entries to silence noise;
+  // add them only after assessing the advisory. See docs/security/ci-security-scanning.md.
+  "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
+  "high": true,
+  "critical": true,
+  "skip-dev": true,
+  "allowlist": [
+    // react-router "Arbitrary Constructor Injection via deserializeErrors() in SSR Hydration".
+    // NOT REACHABLE: this is a client-only Vite SPA — there is no server-side render/hydration path,
+    // so deserializeErrors() never runs on server-supplied data. Real fix is the react-router v6→v7
+    // upgrade (a tracked migration, not a hot-patch). Re-audit after that upgrade and remove this line.
+    "GHSA-337j-9hxr-rhxg"
+  ]
+}
