@@ -1,0 +1,206 @@
+import { useMemo, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { toast } from "sonner";
+import { Loader2 } from "lucide-react";
+
+// Support at Home budget console. The classification dollar amounts are national + indexed each July,
+// so they are OPERATOR-LOADED here (never invented in code), fail-closed until loaded — load them from
+// the Dept of Health "Support at Home classifications and budgets" publication (health.gov.au). Provisioning
+// creates the quarter's funding buckets (service budget + the 10% care-management reserve); carryover moves
+// unspent service funds to the next quarter capped at $1,000 or 10%.
+
+// Untyped access — sah_* tables/RPCs post-date the generated Supabase types.
+const sb = supabase as unknown as {
+  from: (t: string) => any;
+  rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
+};
+
+function currentQuarterStart(): string {
+  const now = new Date();
+  const qStartMonth = Math.floor(now.getMonth() / 3) * 3;
+  return new Date(now.getFullYear(), qStartMonth, 1).toISOString().slice(0, 10);
+}
+function addMonths(iso: string, n: number): string {
+  const d = new Date(iso + "T00:00:00");
+  d.setMonth(d.getMonth() + n);
+  return d.toISOString().slice(0, 10);
+}
+const money = (n: number | null | undefined) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(n ?? 0));
+
+export default function SahBudgets() {
+  const { tenantId, roles } = useAuth();
+  const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
+  const qc = useQueryClient();
+
+  const { data: budgets = [] } = useQuery({
+    queryKey: ["sah_class_budgets"],
+    queryFn: async () => {
+      const { data, error } = await sb.from("sah_classification_budgets").select("*").order("classification");
+      if (error) throw error;
+      return (data ?? []) as { classification: number; effective_from: string; quarterly_budget: number; care_management_pct: number }[];
+    },
+  });
+
+  const { data: clients = [] } = useQuery({
+    queryKey: ["sah_agedcare_clients", tenantId],
+    queryFn: async () => {
+      const { data, error } = await sb.from("clients").select("id, name").eq("segment", "aged_care").order("name");
+      if (error) throw error;
+      return (data ?? []) as { id: string; name: string }[];
+    },
+    enabled: !!tenantId,
+  });
+
+  // ── Load a classification budget ──
+  const [lf, setLf] = useState({ classification: "1", effective_from: "2026-07-01", quarterly_budget: "", care_mgmt_pct: "10" });
+  const loadBudget = useMutation({
+    mutationFn: async () => {
+      const { error } = await sb.rpc("load_sah_classification_budget", {
+        _classification: Number(lf.classification), _effective_from: lf.effective_from,
+        _quarterly_budget: Number(lf.quarterly_budget), _care_management_pct: Number(lf.care_mgmt_pct),
+      });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { toast.success("Classification budget loaded"); qc.invalidateQueries({ queryKey: ["sah_class_budgets"] }); setLf((f) => ({ ...f, quarterly_budget: "" })); },
+    onError: (e: Error) => toast.error(/authoris/i.test(e.message) ? "Admin only." : e.message),
+  });
+
+  // ── Per-client provisioning / view / carryover ──
+  const [clientId, setClientId] = useState("");
+  const [classification, setClassification] = useState("1");
+  const qStart = useMemo(() => currentQuarterStart(), []);
+
+  const { data: buckets = [], refetch: refetchBuckets } = useQuery({
+    queryKey: ["sah_buckets", clientId],
+    queryFn: async () => {
+      const { data, error } = await sb.from("funding_buckets").select("category_code, category_name, allocated_amount, spent_amount, committed_amount, effective_from, effective_until, is_active")
+        .eq("client_id", clientId).in("category_code", ["sah_service", "sah_care_management"]).eq("is_active", true);
+      if (error) throw error;
+      return (data ?? []) as { category_code: string; category_name: string; allocated_amount: number; spent_amount: number; committed_amount: number; effective_from: string; effective_until: string }[];
+    },
+    enabled: !!clientId,
+  });
+
+  const provision = useMutation({
+    mutationFn: async () => {
+      const { error } = await sb.rpc("provision_sah_quarter_budget", { _client_id: clientId, _classification: Number(classification), _quarter_start: qStart });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { toast.success(`Quarter provisioned (from ${qStart})`); refetchBuckets(); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const carryover = useMutation({
+    mutationFn: async () => {
+      const from = addMonths(qStart, -3);
+      const { data, error } = await sb.rpc("sah_carryover", { _client_id: clientId, _from_quarter_start: from, _to_quarter_start: qStart });
+      if (error) throw new Error(error.message);
+      return data as { carried_over: number; forfeited: number } | null;
+    },
+    onSuccess: (d) => { toast.success(`Carried over ${money(d?.carried_over)}${d?.forfeited ? ` (${money(d.forfeited)} forfeited over the cap)` : ""}`); refetchBuckets(); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  return (
+    <div className="space-y-6 max-w-4xl">
+      <div>
+        <h1 className="text-2xl font-bold">Support at Home budgets</h1>
+        <p className="text-muted-foreground">Quarterly classification budgets, the 10% care-management reserve, and $1,000/10% carryover.</p>
+      </div>
+
+      {budgets.length === 0 && (
+        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
+          No classification budgets loaded — provisioning is blocked until you load them. Enter the current amounts from the Dept of Health "Support at Home classifications and budgets" publication (health.gov.au).
+        </div>
+      )}
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">Classification budgets ({budgets.length}/8 loaded)</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-muted-foreground"><tr className="text-left"><th className="py-1">Class</th><th>Effective</th><th className="text-right">Quarterly budget</th><th className="text-right">Care mgmt %</th></tr></thead>
+              <tbody>
+                {budgets.map((b) => (
+                  <tr key={`${b.classification}-${b.effective_from}`} className="border-t border-border/50">
+                    <td className="py-1">{b.classification}</td><td>{b.effective_from}</td>
+                    <td className="text-right tabular-nums">{money(b.quarterly_budget)}</td>
+                    <td className="text-right tabular-nums">{Number(b.care_management_pct)}%</td>
+                  </tr>
+                ))}
+                {budgets.length === 0 && <tr><td colSpan={4} className="py-2 text-center text-muted-foreground">None loaded yet.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {isAdmin && (
+            <div className="grid gap-2 sm:grid-cols-5 items-end border-t border-border pt-3">
+              <div className="space-y-1"><Label className="text-xs">Class (1-8)</Label>
+                <Select value={lf.classification} onValueChange={(v) => setLf((f) => ({ ...f, classification: v }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1"><Label className="text-xs">Effective from</Label><Input type="date" value={lf.effective_from} onChange={(e) => setLf((f) => ({ ...f, effective_from: e.target.value }))} /></div>
+              <div className="space-y-1"><Label className="text-xs">Quarterly budget ($)</Label><Input type="number" min="0" step="0.01" value={lf.quarterly_budget} onChange={(e) => setLf((f) => ({ ...f, quarterly_budget: e.target.value }))} /></div>
+              <div className="space-y-1"><Label className="text-xs">Care mgmt %</Label><Input type="number" min="0" max="100" step="0.1" value={lf.care_mgmt_pct} onChange={(e) => setLf((f) => ({ ...f, care_mgmt_pct: e.target.value }))} /></div>
+              <Button onClick={() => loadBudget.mutate()} disabled={!lf.quarterly_budget || loadBudget.isPending}>{loadBudget.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Load</Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">Participant quarter budget</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-2 sm:grid-cols-3 items-end">
+            <div className="space-y-1"><Label className="text-xs">Aged-care participant</Label>
+              <Select value={clientId} onValueChange={setClientId}>
+                <SelectTrigger><SelectValue placeholder="Select participant" /></SelectTrigger>
+                <SelectContent>{clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1"><Label className="text-xs">Classification</Label>
+              <Select value={classification} onValueChange={setClassification}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <Button onClick={() => provision.mutate()} disabled={!clientId || provision.isPending}>{provision.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Provision this quarter ({qStart})</Button>
+          </div>
+
+          {clientId && buckets.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-muted-foreground"><tr className="text-left"><th className="py-1">Bucket</th><th className="text-right">Allocated</th><th className="text-right">Spent</th><th className="text-right">Committed</th><th className="text-right">Available</th><th>Quarter</th></tr></thead>
+                <tbody>
+                  {buckets.map((b) => (
+                    <tr key={b.category_code} className="border-t border-border/50">
+                      <td className="py-1">{b.category_name}</td>
+                      <td className="text-right tabular-nums">{money(b.allocated_amount)}</td>
+                      <td className="text-right tabular-nums">{money(b.spent_amount)}</td>
+                      <td className="text-right tabular-nums">{money(b.committed_amount)}</td>
+                      <td className="text-right tabular-nums font-medium">{money(Number(b.allocated_amount) - Number(b.spent_amount) - Number(b.committed_amount))}</td>
+                      <td className="text-xs text-muted-foreground">{b.effective_from} → {b.effective_until}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {clientId && (
+            <Button variant="outline" size="sm" onClick={() => carryover.mutate()} disabled={carryover.isPending}>
+              {carryover.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Carry over last quarter's unspent into this one
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

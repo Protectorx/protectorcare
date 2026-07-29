@@ -41,6 +41,7 @@ const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Mfa = lazy(() => import("./pages/Mfa"));
+const SahBudgets = lazy(() => import("./pages/SahBudgets"));
 const CareServices = lazy(() => import("./pages/CareServices"));
 const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications"));
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
@@ -389,6 +390,7 @@ const App = () => (
                   <Route path="/dashboard" element={<ModuleRoute moduleId="dashboard"><DashboardHome /></ModuleRoute>} />
                   <Route path="/settings" element={<ModuleRoute moduleId="settings"><Settings /></ModuleRoute>} />
                   <Route path="/settings/care-services" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><CareServices /></ModuleRoute>} />
+                  <Route path="/settings/sah-budgets" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><SahBudgets /></ModuleRoute>} />
                   <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
                   <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
