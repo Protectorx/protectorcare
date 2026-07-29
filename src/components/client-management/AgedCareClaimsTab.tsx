@@ -458,10 +458,12 @@ export function AgedCareClaimsTab() {
       <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
         <span>
-          <strong>Staged, not lodged.</strong> Live lodgement to Services Australia is not yet wired (it needs the
-          official Support at Home submission channel and credentials). "Mark submitted" only records intent locally.
-          The exported column layout is a <strong>DRAFT</strong> and must be reconciled to the official Services
-          Australia SaH bulk-claim spec before any live lodgement.
+          <strong>Staged, not lodged.</strong> Support at Home claiming goes through the <strong>Aged Care Provider
+          Portal (ACPP)</strong> — an invoice is entered (manually or by CSV), then held for a Services Australia
+          delegate to approve before it is payable. "Mark submitted" only records intent locally. Services Australia
+          has stated the bulk-claim <strong>CSV column format will be published later</strong>, so the exported layout
+          is a <strong>DRAFT</strong> to be mapped to the official spec (and ACPP access set up) before live lodgement.
+          See <span className="font-mono">docs/agedcare-sah-claiming.md</span>.
         </span>
       </div>
 

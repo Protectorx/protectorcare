@@ -2,9 +2,18 @@
 // Pure functions: validate rows against the loaded SaH price caps, generate a claim batch file,
 // and parse the payment outcome for reconciliation. Mirrors the NDIS engine's shape.
 //
-// ⚠ FORMAT: the exact Services Australia Support at Home bulk-claim file spec must be confirmed
-// before live submission (the columns below are a working DRAFT, clearly labelled). Like the NDIS
-// PRODA path, live lodgement is staged — this engine builds/validates/exports/reconciles only.
+// CLAIMING MODEL (confirmed vs Services Australia + health.gov.au, Jul 2026 — see
+// docs/agedcare-sah-claiming.md): providers submit per-INVOICE through the Aged Care Provider Portal
+// (ACPP), entered manually OR by CSV; the invoice shows "Held for Services Australia delegate approval",
+// then becomes payable once approved. The field set below matches the SaH claims-and-payments business
+// rules — service code (from the Transition to Support at Home eKit reference data), service dates,
+// quantity/unit, unit price ≤ the loaded SaH cap, participant contribution, subsidy = total − contribution.
+//
+// ⚠ EXACT CSV LAYOUT PENDING: Services Australia has stated the bulk-claim CSV column format will be
+// "provided at a later date" — it is NOT yet published, so the SAH_CLAIM_COLUMNS below are a working
+// DRAFT (we do NOT invent an official layout). When Services Australia releases the spec (via the eKit /
+// ACPP), map SAH_CLAIM_COLUMNS + generateSahClaimCsv to it — the data + validation are already in place.
+// Live lodgement also needs the provider's Services Australia registration + ACPP access.
 // FAIL-CLOSED: a row whose service has no loaded price cap is INVALID (never assume a price).
 
 export interface SahClaimRow {
