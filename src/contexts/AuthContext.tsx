@@ -231,13 +231,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .from("auditor_assignments")
           .select("id")
           .eq("auditor_user_id", userId)
-          .eq("status", "active")
+          // A live audit = active OR result_submitted (auditor keeps read-only access to review the
+          // provider's responses until PRTCAS confirms the pass/fail). 'completed'/'revoked' end access.
+          .in("status", ["active", "result_submitted"])
           .limit(1);
         hasActiveAuditorAssignment = !!(aa && aa.length > 0);
       } catch (_) { /* best-effort */ }
 
-      // Global read-only mode for auditors (the mutation chokepoint reads this).
-      const readOnly = userRoles.includes("auditor" as AppRole) || hasActiveAuditorAssignment;
+      // Global read-only mode for auditors (the mutation chokepoint reads this). Keyed on a LIVE
+      // assignment, NOT the 'auditor' role: a minted auditor keeps the role permanently as its account
+      // identity, but access ends when PRTCAS confirms the result (assignment → completed), so the role
+      // alone must not imply read-only access.
+      const readOnly = hasActiveAuditorAssignment;
       setReadOnlyMode(readOnly);
       setIsReadOnly(readOnly);
 

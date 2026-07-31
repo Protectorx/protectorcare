@@ -81,16 +81,20 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
     return <Navigate to="/mfa" state={{ from: location }} replace />;
   }
 
-  // Auditors get read-only access to everything: skip onboarding, role, and
-  // module gating so they can navigate the whole app. Every write is blocked
-  // globally by read-only mode (see migrate-mutation + readonly-mode).
-  // Gate on isReadOnly, not roles.includes("auditor"): a PRTCAS-approved auditor
-  // has an active assignment (→ isReadOnly true) but no 'auditor' role until
-  // auditor_begin_session() mints it INSIDE the portal. Gating on the role alone
-  // bounced the approved auditor off /auditor before the portal could run,
-  // so the role was never minted — a chicken-and-egg that locked them out.
-  if (roles.includes("auditor") || isReadOnly) {
+  // Auditors with a LIVE assignment (isReadOnly) get read-only access to everything: skip onboarding,
+  // role, and module gating. Every write is blocked globally by read-only mode (migrate-mutation +
+  // readonly-mode). Gate on isReadOnly, not roles.includes("auditor"): a minted auditor keeps the
+  // 'auditor' role permanently as its identity, but access must END when PRTCAS confirms the result
+  // (assignment → completed → isReadOnly false). A completed/terminated auditor is handled below.
+  if (isReadOnly) {
     return <>{children}</>;
+  }
+  // Terminated auditor (has the 'auditor' role but no live assignment → no tenant): let /auditor render
+  // (its "access ended" screen), and pin every other route back to /auditor. This runs BEFORE the
+  // !tenant OnboardingWizard branch so a locked-out auditor can never fall into onboarding and
+  // self-promote to company_admin.
+  if (roles.includes("auditor") && !tenant) {
+    return location.pathname === "/auditor" ? <>{children}</> : <Navigate to="/auditor" replace />;
   }
 
   // Portal-only users (family/client) intentionally have NO staff tenant. If one

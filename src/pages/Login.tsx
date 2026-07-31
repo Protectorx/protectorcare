@@ -41,7 +41,7 @@ type LoginFormData = z.infer<typeof loginSchema>;
 
 export default function Login() {
   const navigate = useNavigate();
-  const { user, isLoading: authLoading, roles } = useAuth();
+  const { user, isLoading: authLoading, roles, isReadOnly } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -51,9 +51,13 @@ export default function Login() {
       // Validate the post-login redirect to prevent open redirects: only accept
       // internal paths beginning with a single "/" (rejects "//host" and full URLs).
       const next = sanitizeInternalLink(params.get("next"));
-      navigate(next ?? landingRouteForRoles(roles), { replace: true });
+      // A live-audit session (read-only, minted by PRTCAS) goes straight to the auditor portal — the
+      // 'auditor' role isn't stamped until the portal runs auditor_begin_session(), so roles-based
+      // routing alone would land them on the ops dashboard.
+      const home = isReadOnly ? "/auditor" : landingRouteForRoles(roles);
+      navigate(next ?? home, { replace: true });
     }
-  }, [user, authLoading, roles, navigate]);
+  }, [user, authLoading, roles, isReadOnly, navigate]);
 
   const {
     register,

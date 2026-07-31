@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,223 +11,180 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Plus, Trash2, ShieldCheck, Loader2, RotateCcw } from "lucide-react";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { Plus, Trash2, ShieldCheck, Loader2, Copy, KeyRound, Check } from "lucide-react";
+
+type Assignment = {
+  id: string; auditor_user_id: string; auditor_email: string | null; auditor_name: string | null;
+  tenant_id: string; tenant_name: string | null; status: string; result: string | null;
+  result_notes: string | null; assigned_at: string; result_submitted_at: string | null; result_confirmed_at: string | null;
+};
+type TenantRow = { id: string; name: string };
+
+const statusColors: Record<string, string> = {
+  active: "bg-success/10 text-success border-success/20",
+  result_submitted: "bg-warning/10 text-warning border-warning/20",
+  completed: "bg-info/10 text-info border-info/20",
+  revoked: "bg-destructive/10 text-destructive border-destructive/20",
+  expired: "bg-muted text-muted-foreground",
+  requested: "bg-muted text-muted-foreground",
+};
+const statusLabel: Record<string, string> = {
+  active: "Active", result_submitted: "Result submitted", completed: "Completed",
+  revoked: "Revoked", expired: "Expired", requested: "Legacy request",
+};
 
 export function AuditorAssignmentManager() {
-  const { tenant, user, hasRole } = useAuth();
+  const { hasRole } = useAuth();
   const isPrtcas = hasRole("platform_admin");
   const queryClient = useQueryClient();
+
   const [open, setOpen] = useState(false);
-  const [selectedUser, setSelectedUser] = useState("");
-  const [expiresAt, setExpiresAt] = useState("");
+  const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [tenantId, setTenantId] = useState("");
+  const [minted, setMinted] = useState<{ email: string; password: string; tenant: string } | null>(null);
+  const [copied, setCopied] = useState(false);
 
-  // Get all assignments for this tenant
   const { data: assignments = [], isLoading, error } = useQuery({
-    queryKey: ["auditor_assignments", tenant?.id],
+    queryKey: ["prtcas_auditor_assignments"],
     queryFn: async () => {
-      const { data, error } = await dbUntyped
-        .from("auditor_assignments")
-        .select("*, profiles:auditor_user_id(full_name, avatar_url)")
-        .eq("tenant_id", tenant!.id)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data || [];
+      const { data, error } = await dbRpc<Assignment[]>("prtcas_list_auditor_assignments");
+      if (error) throw new Error(error.message);
+      return data ?? [];
     },
-    enabled: !!tenant?.id,
+    enabled: isPrtcas,
   });
 
-  // Get users within THIS tenant only — prevents cross-tenant leakage
-  const { data: availableUsers = [] } = useQuery({
-    queryKey: ["available_auditors", tenant?.id],
+  const { data: tenants = [] } = useQuery({
+    queryKey: ["prtcas_auditable_tenants"],
     queryFn: async () => {
-      const { data } = await supabase
-        .from("profiles")
-        .select("id, full_name")
-        .eq("tenant_id", tenant!.id)
-        .order("full_name");
-      return data || [];
+      const { data, error } = await dbRpc<TenantRow[]>("prtcas_list_auditable_tenants");
+      if (error) throw new Error(error.message);
+      return data ?? [];
     },
-    enabled: !!tenant?.id,
+    enabled: isPrtcas && open,
   });
 
-  const createMutation = useMutation({
+  const mintMutation = useMutation({
     mutationFn: async () => {
-      if (!selectedUser || !tenant?.id || !user?.id) throw new Error("Missing required fields");
-      // Verify user belongs to same tenant
-      const userInTenant = availableUsers.some((u: any) => u.id === selectedUser);
-      if (!userInTenant) throw new Error("Selected user does not belong to this tenant");
-      // Tenant admins may only RAISE A REQUEST (status 'requested'). PRTCAS
-      // (platform_admin) approves it to 'active' — enforced by RLS.
-      const { error } = await dbUntyped
-        .from("auditor_assignments")
-        .insert({
-          auditor_user_id: selectedUser,
-          tenant_id: tenant.id,
-          assigned_by: user.id,
-          status: "requested",
-          expires_at: expiresAt || null,
-        });
-      if (error) throw error;
+      const { data, error } = await supabase.functions.invoke("create-auditor", {
+        body: { email: email.trim().toLowerCase(), full_name: fullName.trim(), tenant_id: tenantId },
+      });
+      if (error) throw new Error(error.message);
+      if ((data as any)?.error) throw new Error((data as any).error);
+      return data as { credentials: { email: string; password: string }; tenant_name: string };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
-      toast.success("Audit request raised — pending PRTCAS approval");
-      setOpen(false);
-      setSelectedUser("");
-      setExpiresAt("");
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["prtcas_auditor_assignments"] });
+      setMinted({ email: data.credentials.email, password: data.credentials.password, tenant: data.tenant_name });
+      setEmail(""); setFullName(""); setTenantId("");
     },
     onError: (e: any) => toast.error(e.message),
   });
 
-  // PRTCAS-only: approve a raised request → 'active'.
-  const approveMutation = useMutation({
+  const confirmMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await dbUntyped
-        .from("auditor_assignments")
-        .update({ status: "active", approved_by: user?.id, approved_at: new Date().toISOString() })
-        .eq("id", id);
-      if (error) throw error;
+      const { error } = await dbRpc("prtcas_confirm_audit_result", { _assignment_id: id });
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
-      toast.success("Audit access approved");
+      queryClient.invalidateQueries({ queryKey: ["prtcas_auditor_assignments"] });
+      toast.success("Result confirmed — auditor access ended");
     },
     onError: (e: any) => toast.error(e.message),
   });
 
   const revokeMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await dbUntyped
-        .from("auditor_assignments")
-        .update({ status: "revoked" })
-        .eq("id", id);
-      if (error) throw error;
+      const { error } = await dbRpc("prtcas_revoke_auditor", { _assignment_id: id });
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
-      toast.success("Assignment revoked");
+      queryClient.invalidateQueries({ queryKey: ["prtcas_auditor_assignments"] });
+      toast.success("Auditor access revoked");
     },
     onError: (e: any) => toast.error(e.message),
   });
 
-  // PRTCAS-only: restart the 48h-from-first-sign-in read-only window. Re-activates the assignment
-  // and clears first_signed_in_at so auditor_begin_session() opens a fresh window on the auditor's
-  // NEXT sign-in. (Re-approving alone can't do this — the old first_signed_in_at would keep the
-  // window in the past.) Any operator-set absolute expires_at still caps it.
-  const resetWindowMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await dbUntyped
-        .from("auditor_assignments")
-        .update({ status: "active", first_signed_in_at: null, approved_by: user?.id, approved_at: new Date().toISOString() })
-        .eq("id", id);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["auditor_assignments"] });
-      toast.success("Audit window reset — 48h restarts on the auditor's next sign-in");
-    },
-    onError: (e: any) => toast.error(e.message),
-  });
+  if (!isPrtcas) {
+    return (
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4" /> External audits
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground">
+            Audit access is managed by Protector & Care. When your business is audited, Protector & Care
+            issues the auditor a dedicated login; their findings appear in your{" "}
+            <span className="font-medium">Audit Reports</span> for you to action.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
 
-  const statusColors: Record<string, string> = {
-    requested: "bg-warning/10 text-warning border-warning/20",
-    active: "bg-success/10 text-success border-success/20",
-    completed: "bg-info/10 text-info border-info/20",
-    revoked: "bg-destructive/10 text-destructive border-destructive/20",
-    expired: "bg-muted text-muted-foreground",
+  const active = assignments.filter((a) => a.status === "active");
+  const submitted = assignments.filter((a) => a.status === "result_submitted");
+  const past = assignments.filter((a) => !["active", "result_submitted"].includes(a.status));
+
+  const copyCreds = () => {
+    if (!minted) return;
+    navigator.clipboard.writeText(`Auditor login for ${minted.tenant}\nURL: ${window.location.origin}/login\nEmail: ${minted.email}\nPassword: ${minted.password}`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
 
-  // Mark expired assignments
-  const now = new Date();
-  const enrichedAssignments = assignments.map((a: any) => {
-    if (a.status === "active" && a.expires_at && new Date(a.expires_at) < now) {
-      return { ...a, status: "expired" };
-    }
-    return a;
-  });
-
-  const requestedAssignments = enrichedAssignments.filter((a: any) => a.status === "requested");
-  const activeAssignments = enrichedAssignments.filter((a: any) => a.status === "active");
-  const pastAssignments = enrichedAssignments.filter((a: any) => a.status !== "active" && a.status !== "requested");
-
-  // Filter out users already assigned (active or pending request).
-  const takenAuditorIds = new Set(
-    [...activeAssignments, ...requestedAssignments].map((a: any) => a.auditor_user_id),
-  );
-  const filteredUsers = availableUsers.filter((u: any) => !takenAuditorIds.has(u.id));
-
-  const renderTable = (items: any[]) => (
+  const renderTable = (items: Assignment[], kind: "active" | "submitted" | "past") => (
     items.length === 0 ? (
-      <p className="text-center text-sm text-muted-foreground py-8">No assignments found.</p>
+      <p className="text-center text-sm text-muted-foreground py-8">None.</p>
     ) : (
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>Auditor</TableHead>
+            <TableHead>Auditing</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead>Assigned</TableHead>
-            <TableHead>Expires</TableHead>
+            {kind !== "active" && <TableHead>Result</TableHead>}
             <TableHead>Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {items.map((a: any) => (
+          {items.map((a) => (
             <TableRow key={a.id}>
-              <TableCell className="font-medium">
-                {a.profiles?.full_name || a.auditor_user_id.slice(0, 8)}
-              </TableCell>
               <TableCell>
-                <Badge variant="outline" className={statusColors[a.status] || ""}>
-                  {a.status}
-                </Badge>
+                <div className="font-medium">{a.auditor_name || a.auditor_email?.split("@")[0] || "Auditor"}</div>
+                <div className="text-xs text-muted-foreground">{a.auditor_email}</div>
               </TableCell>
-              <TableCell className="text-sm text-muted-foreground">
-                {new Date(a.assigned_at || a.created_at).toLocaleDateString("en-AU")}
+              <TableCell className="text-sm">{a.tenant_name || a.tenant_id.slice(0, 8)}</TableCell>
+              <TableCell>
+                <Badge variant="outline" className={statusColors[a.status] || ""}>{statusLabel[a.status] || a.status}</Badge>
               </TableCell>
-              <TableCell className="text-sm text-muted-foreground">
-                {a.expires_at ? new Date(a.expires_at).toLocaleDateString("en-AU") : "—"}
-              </TableCell>
+              {kind !== "active" && (
+                <TableCell>
+                  {a.result
+                    ? <Badge variant={a.result === "pass" ? "default" : "destructive"}>{a.result === "pass" ? "✓ PASS" : "✗ FAIL"}</Badge>
+                    : <span className="text-xs text-muted-foreground">—</span>}
+                </TableCell>
+              )}
               <TableCell>
                 <div className="flex items-center gap-1">
-                {a.status === "requested" && isPrtcas && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-success hover:text-success"
-                    onClick={() => approveMutation.mutate(a.id)}
-                    disabled={approveMutation.isPending}
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5 mr-1" /> Approve
-                  </Button>
-                )}
-                {a.status === "requested" && !isPrtcas && (
-                  <span className="text-xs text-muted-foreground">Pending PRTCAS approval</span>
-                )}
-                {(a.status === "active" || a.status === "expired") && isPrtcas && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => resetWindowMutation.mutate(a.id)}
-                    disabled={resetWindowMutation.isPending}
-                    title="Restart the 48h read-only window on the auditor's next sign-in"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset window
-                  </Button>
-                )}
-                {a.status === "active" && isPrtcas && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-destructive hover:text-destructive"
-                    onClick={() => revokeMutation.mutate(a.id)}
-                    disabled={revokeMutation.isPending}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 mr-1" /> Revoke
-                  </Button>
-                )}
+                  {a.status === "result_submitted" && (
+                    <Button variant="ghost" size="sm" className="text-info hover:text-info"
+                      onClick={() => confirmMutation.mutate(a.id)} disabled={confirmMutation.isPending}
+                      title="Confirm the auditor's result and end their access">
+                      <Check className="h-3.5 w-3.5 mr-1" /> Confirm {a.result?.toUpperCase()} & end access
+                    </Button>
+                  )}
+                  {["active", "result_submitted"].includes(a.status) && (
+                    <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive"
+                      onClick={() => revokeMutation.mutate(a.id)} disabled={revokeMutation.isPending}>
+                      <Trash2 className="h-3.5 w-3.5 mr-1" /> Revoke
+                    </Button>
+                  )}
                 </div>
               </TableCell>
             </TableRow>
@@ -241,73 +199,88 @@ export function AuditorAssignmentManager() {
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4" /> Auditor Assignments
+            <ShieldCheck className="h-4 w-4" /> External auditor logins
           </CardTitle>
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
-              <Button size="sm" className="gap-1.5">
-                <Plus className="h-3.5 w-3.5" /> Raise Audit Request
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Request External Auditor</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 pt-2">
-                <div className="space-y-2">
-                  <Label htmlFor="auditor-user">Select User</Label>
-                  <Select value={selectedUser} onValueChange={setSelectedUser}>
-                    <SelectTrigger id="auditor-user" aria-label="Select user">
-                      <SelectValue placeholder="Choose a user..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {filteredUsers.map((u: any) => (
-                        <SelectItem key={u.id} value={u.id}>{u.full_name || u.id.slice(0, 8)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="auditor-expires">Expires At (optional)</Label>
-                  <Input
-                    id="auditor-expires"
-                    type="datetime-local"
-                    value={expiresAt}
-                    onChange={(e) => setExpiresAt(e.target.value)}
-                  />
-                  <p className="text-xs text-muted-foreground">Leave blank for no expiry. Requests require PRTCAS approval before access is granted; access then auto-expires 48h after the auditor's first sign-in.</p>
-                </div>
-                <Button
-                  className="w-full"
-                  onClick={() => createMutation.mutate()}
-                  disabled={!selectedUser || createMutation.isPending}
-                >
-                  {createMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                  Raise Audit Request
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <Button size="sm" className="gap-1.5" onClick={() => { setMinted(null); setOpen(true); }}>
+            <Plus className="h-3.5 w-3.5" /> Create auditor login
+          </Button>
         </div>
       </CardHeader>
       <CardContent>
         {isLoading ? (
           <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
         ) : error ? (
-          <p className="text-center text-sm text-destructive py-8">Couldn't load auditor assignments. Please refresh and try again.</p>
+          <p className="text-center text-sm text-destructive py-8">Couldn't load auditor logins. Refresh to retry.</p>
         ) : (
-          <Tabs defaultValue={requestedAssignments.length > 0 ? "requested" : "active"}>
+          <Tabs defaultValue={submitted.length > 0 ? "submitted" : "active"}>
             <TabsList>
-              <TabsTrigger value="requested">Requested ({requestedAssignments.length})</TabsTrigger>
-              <TabsTrigger value="active">Active ({activeAssignments.length})</TabsTrigger>
-              <TabsTrigger value="past">Completed / Expired ({pastAssignments.length})</TabsTrigger>
+              <TabsTrigger value="active">Active ({active.length})</TabsTrigger>
+              <TabsTrigger value="submitted">Awaiting confirmation ({submitted.length})</TabsTrigger>
+              <TabsTrigger value="past">Completed / revoked ({past.length})</TabsTrigger>
             </TabsList>
-            <TabsContent value="requested">{renderTable(requestedAssignments)}</TabsContent>
-            <TabsContent value="active">{renderTable(activeAssignments)}</TabsContent>
-            <TabsContent value="past">{renderTable(pastAssignments)}</TabsContent>
+            <TabsContent value="active">{renderTable(active, "active")}</TabsContent>
+            <TabsContent value="submitted">{renderTable(submitted, "submitted")}</TabsContent>
+            <TabsContent value="past">{renderTable(past, "past")}</TabsContent>
           </Tabs>
         )}
       </CardContent>
+
+      <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setMinted(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><KeyRound className="h-4 w-4" /> Create auditor login</DialogTitle>
+          </DialogHeader>
+          {minted ? (
+            <div className="space-y-4 pt-2">
+              <p className="text-sm text-muted-foreground">
+                Login created for the audit of <span className="font-medium text-foreground">{minted.tenant}</span>.
+                Hand these credentials to the auditor now — the password is shown once and can't be retrieved later.
+              </p>
+              <div className="rounded-md border bg-muted/40 p-3 text-sm font-mono space-y-1">
+                <div><span className="text-muted-foreground">URL:&nbsp;&nbsp;&nbsp;</span>{window.location.origin}/login</div>
+                <div><span className="text-muted-foreground">Email: </span>{minted.email}</div>
+                <div><span className="text-muted-foreground">Pass:&nbsp;&nbsp;</span>{minted.password}</div>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={copyCreds}>
+                  {copied ? <><Check className="h-4 w-4 mr-1" /> Copied</> : <><Copy className="h-4 w-4 mr-1" /> Copy handover text</>}
+                </Button>
+                <Button className="flex-1" onClick={() => { setOpen(false); setMinted(null); }}>Done</Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4 pt-2">
+              <div className="space-y-2">
+                <Label htmlFor="auditor-tenant">Provider to audit</Label>
+                <Select value={tenantId} onValueChange={setTenantId}>
+                  <SelectTrigger id="auditor-tenant"><SelectValue placeholder="Choose the provider…" /></SelectTrigger>
+                  <SelectContent>
+                    {tenants.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="auditor-email">Auditor email</Label>
+                <Input id="auditor-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                  placeholder="auditor@auditfirm.com.au" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="auditor-name">Auditor name (optional)</Label>
+                <Input id="auditor-name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Jane Auditor" />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                A dedicated read-only login is created and scoped to this provider. Access ends when you confirm the
+                auditor's pass/fail result — there is no time limit. A strong password is generated for you to hand over.
+              </p>
+              <Button className="w-full" onClick={() => mintMutation.mutate()}
+                disabled={!email || !tenantId || mintMutation.isPending}>
+                {mintMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                Create login
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

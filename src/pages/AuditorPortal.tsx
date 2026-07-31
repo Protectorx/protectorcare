@@ -13,9 +13,10 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import {
   Shield, AlertTriangle, CheckCircle2, XCircle, FileText, Clock, Eye,
-  BarChart3, ClipboardCheck, Loader2, Search, Filter, Download, Users, LogOut,
+  BarChart3, ClipboardCheck, Loader2, Search, Filter, Download, Users, LogOut, ListChecks, Gavel,
 } from "lucide-react";
 import { AuditorEmployeesTab } from "@/components/auditor/AuditorEmployeesTab";
+import { AuditorSectionsTab, AuditorResultPanel, AuditNoteButton } from "@/components/auditor/AuditorNotes";
 
 function exportAuditPdf(audits: any[], assignment: any) {
   const lines = [
@@ -82,8 +83,10 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     queryFn: async () => {
       const { data: sess } = await supabase.rpc("auditor_begin_session" as any);
       const s: any = Array.isArray(sess) ? sess[0] : sess;
-      if (!s?.assignment_id) return null;                    // no assignment
-      if (s.expired) return { __expired: true } as any;       // past the 48h window
+      // A finished audit (completed/revoked) returns expired=true with a null assignment_id — show the
+      // "access ended" screen. Check expired BEFORE the null-id guard so it isn't misread as "no assignment".
+      if (s?.expired) return { __expired: true } as any;
+      if (!s?.assignment_id) return null;                    // never an auditor / no assignment
       const { data } = await supabase
         .from("auditor_assignments").select("*").eq("id", s.assignment_id).maybeSingle();
       if (!data) return { __expired: true } as any;
@@ -223,11 +226,12 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
   if ((assignment as any)?.__expired) {
     return (
       <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
-        <Clock className="h-16 w-16 text-destructive mb-4" />
-        <h2 className="text-xl font-bold mb-2">Audit access expired</h2>
+        <CheckCircle2 className="h-16 w-16 text-muted-foreground mb-4" />
+        <h2 className="text-xl font-bold mb-2">Audit access ended</h2>
         <p className="text-muted-foreground max-w-md mb-4">
-          Auditor access expires 48 hours after your first sign-in. This window has passed —
-          contact a platform administrator if you need a new assignment.
+          This audit has been completed and confirmed by Protector & Care (or access was revoked). Your
+          read-only access has ended. If you need to conduct another audit, Protector & Care will issue a
+          new login.
         </p>
         <Button variant="outline" onClick={() => signOut()}>
           <LogOut className="h-4 w-4 mr-1" />Sign out
@@ -235,6 +239,8 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
       </div>
     );
   }
+
+  const locked = (assignment as any)?.status === "result_submitted";
 
   if (!assignment) {
     return (
@@ -294,9 +300,9 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
             </h1>
             <p className="text-sm text-muted-foreground">
               Assignment active since {new Date(assignment.assigned_at).toLocaleDateString()}
-              {(assignment as any).effective_expires_at
-                ? ` • Access expires ${new Date((assignment as any).effective_expires_at).toLocaleString()} (48h from first sign-in)`
-                : assignment.expires_at && ` • Expires ${new Date(assignment.expires_at).toLocaleDateString()}`}
+              {locked
+                ? " • Result submitted — awaiting Protector & Care confirmation"
+                : " • Access ends when your result is confirmed"}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => signOut()}>
@@ -316,10 +322,26 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList>
             <TabsTrigger value="dashboard"><BarChart3 className="h-4 w-4 mr-1" /> Dashboard</TabsTrigger>
+            <TabsTrigger value="sections"><ListChecks className="h-4 w-4 mr-1" /> Sections</TabsTrigger>
             <TabsTrigger value="shifts"><ClipboardCheck className="h-4 w-4 mr-1" /> Shifts</TabsTrigger>
             <TabsTrigger value="employees"><Users className="h-4 w-4 mr-1" /> Employees</TabsTrigger>
-            <TabsTrigger value="history"><FileText className="h-4 w-4 mr-1" /> Audit History</TabsTrigger>
+            <TabsTrigger value="result"><Gavel className="h-4 w-4 mr-1" /> Result</TabsTrigger>
+            <TabsTrigger value="history"><FileText className="h-4 w-4 mr-1" /> History</TabsTrigger>
           </TabsList>
+
+          {/* SECTIONS TAB — the section-by-section note checklist */}
+          <TabsContent value="sections" className="space-y-4">
+            <AuditorSectionsTab assignmentId={assignment.id} locked={locked} />
+          </TabsContent>
+
+          {/* RESULT TAB — submit the overall pass/fail */}
+          <TabsContent value="result" className="space-y-4">
+            <AuditorResultPanel
+              status={(assignment as any).status}
+              result={(assignment as any).result ?? null}
+              resultNotes={(assignment as any).result_notes ?? null}
+            />
+          </TabsContent>
 
           <TabsContent value="employees" className="space-y-4">
             <AuditorEmployeesTab tenantId={tenantId!} accessToken={null} />
@@ -433,12 +455,15 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
                             </Badge>
                           </td>
                           <td className="p-3">
-                            <Button size="sm" variant="outline" onClick={() => {
-                              logView("client_shift", shift.id);
-                              setSelectedShiftId(shift.id);
-                            }}>
-                              <Eye className="h-3 w-3 mr-1" /> Audit
-                            </Button>
+                            <div className="flex items-center gap-1.5">
+                              <Button size="sm" variant="outline" onClick={() => {
+                                logView("client_shift", shift.id);
+                                setSelectedShiftId(shift.id);
+                              }}>
+                                <Eye className="h-3 w-3 mr-1" /> Audit
+                              </Button>
+                              <AuditNoteButton assignmentId={assignment.id} targetType="shift" targetId={shift.id} disabled={locked} />
+                            </div>
                           </td>
                         </tr>
                       ))}

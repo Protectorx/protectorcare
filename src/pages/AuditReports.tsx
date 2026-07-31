@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
+import { AuditNotesPanel } from "@/components/audit/AuditNotesPanel";
 import { ClipboardCheck, CheckCircle2, AlertTriangle, ChevronRight, FileText } from "lucide-react";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -64,6 +65,9 @@ export default function AuditReports() {
           Compliance audits submitted by auditors. Non-compliant items and follow-ups are flagged.
         </p>
       </div>
+
+      {/* External auditor's section + record notes for this provider to action or reflect on. */}
+      <AuditNotesPanel />
 
       {isLoading ? (
         <div className="py-16 text-center text-muted-foreground">Loading…</div>
