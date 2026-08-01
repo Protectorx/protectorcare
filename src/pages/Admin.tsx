@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Building2, Users, Package, Activity, Plus, UserPlus, Trash2, Loader2, ScrollText, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { AuditorAssignmentManager } from "@/components/admin/AuditorAssignmentManager";
+import { TenantRegistrationPanel } from "@/components/admin/TenantRegistrationPanel";
 import { ProdaSetupPanel } from "@/components/admin/ProdaSetupPanel";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { TIER_CONFIGS } from "@/lib/module-tiers";
@@ -238,6 +239,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
           <TabsTrigger value="modules">Modules</TabsTrigger>
           <TabsTrigger value="audit">Audit Log</TabsTrigger>
           <TabsTrigger value="auditors">Auditors</TabsTrigger>
+          <TabsTrigger value="registration">Registration</TabsTrigger>
           <TabsTrigger value="billing">Plan</TabsTrigger>
           <TabsTrigger value="proda">PRODA</TabsTrigger>
           {isPlatformAdmin && <TabsTrigger value="launch">Launch Checklist</TabsTrigger>}
@@ -454,6 +456,10 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
 
         <TabsContent value="auditors" className="mt-4">
           <AuditorAssignmentManager />
+        </TabsContent>
+
+        <TabsContent value="registration" className="mt-4">
+          <TenantRegistrationPanel />
         </TabsContent>
 
         <TabsContent value="proda" className="mt-4">

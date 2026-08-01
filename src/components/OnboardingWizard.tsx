@@ -54,6 +54,17 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
   // to a single selection; more segments unlock after upgrading, in
   // Settings -> Care Services.
   const [selectedCaps, setSelectedCaps] = useState<Capability[]>(["care.ndis"]);
+  // Registration: NDIS/aged-care signups declare whether they're registered (→ their own registered
+  // provider org, claim directly) or unregistered (→ operate under the Protector & Care umbrella and
+  // claim through it). Childcare has no registration step here.
+  const [regStatus, setRegStatus] = useState<"registered" | "unregistered" | "">("");
+  const [regNumber, setRegNumber] = useState("");
+  const CAP_TO_PROGRAM: Record<Capability, "ndis" | "aged_care" | null> = {
+    "care.ndis": "ndis", "care.aged_care": "aged_care", "care.childcare": null,
+  };
+  const program = CAP_TO_PROGRAM[selectedCaps[0]] ?? null;
+  const programLabel = program === "ndis" ? "NDIS" : program === "aged_care" ? "Aged Care" : "";
+  const needsRegistration = !!program;
 
   const steps = [
     { title: isDemo ? "Welcome to your ProtectorCare demo" : "Welcome to ProtectorCare",
@@ -63,6 +74,7 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
     { title: "Your Company", description: "What's your company or organization name?" },
     { title: "Your Name", description: "How should we address you?" },
     { title: "Which service do you provide?", description: "Pick your primary care segment. Your free workspace includes one — add more after upgrading, in Settings → Care Services." },
+    ...(needsRegistration ? [{ title: `Are you a registered ${programLabel} provider?`, description: `Registered providers run their own organisation and claim ${programLabel} directly. If you're not registered, you'll operate under the Protector & Care umbrella and claim through it.` }] : []),
   ];
 
   const toggleCap = (cap: Capability) => {
@@ -133,6 +145,19 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
         window.sessionStorage.removeItem("protectorcare:pending_plan");
       } catch {
         /* non-fatal */
+      }
+
+      // Record the registration declaration for the chosen program. atomic-onboard has already set the
+      // caller's tenant, so set_tenant_registration resolves it server-side. Unregistered → auto-linked
+      // to the Protector & Care umbrella; registered → their own registered org. Non-fatal: it can also
+      // be set later in Admin → Registration.
+      if (program && regStatus) {
+        try {
+          await supabase.rpc("set_tenant_registration" as any, {
+            _program: program, _status: regStatus,
+            _registration_number: regStatus === "registered" ? regNumber.trim() : null,
+          });
+        } catch { /* non-fatal — surfaced again as "Not declared" in Admin → Registration */ }
       }
 
       toast.success(isDemo ? "Demo workspace ready! Loading sample data…" : "Workspace created! Reloading…");
@@ -247,11 +272,53 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
               )}
               <div className="flex gap-2">
                 <Button variant="outline" className="flex-1" onClick={() => setStep(2)}>Back</Button>
-                <Button
-                  className="flex-1"
-                  onClick={handleFinish}
-                  disabled={loading || selectedCaps.length === 0}
-                >
+                {needsRegistration ? (
+                  <Button className="flex-1" onClick={() => setStep(4)} disabled={selectedCaps.length === 0}>
+                    Continue <ArrowRight className="h-4 w-4 ml-2" />
+                  </Button>
+                ) : (
+                  <Button className="flex-1" onClick={handleFinish} disabled={loading || selectedCaps.length === 0}>
+                    {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Check className="h-4 w-4 mr-2" />}
+                    Create Workspace
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {step === 4 && needsRegistration && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <button type="button" onClick={() => { setRegStatus("registered"); }}
+                  className={`w-full text-left flex items-start gap-3 rounded-lg border p-3 transition-colors ${regStatus === "registered" ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40"}`}>
+                  <ShieldCheck className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">Yes — we're a registered {programLabel} provider</div>
+                    <div className="text-xs text-muted-foreground">Run your own organisation and claim {programLabel} directly.</div>
+                  </div>
+                </button>
+                <button type="button" onClick={() => { setRegStatus("unregistered"); }}
+                  className={`w-full text-left flex items-start gap-3 rounded-lg border p-3 transition-colors ${regStatus === "unregistered" ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40"}`}>
+                  <Building2 className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">No — we're not registered</div>
+                    <div className="text-xs text-muted-foreground">Operate under the Protector & Care umbrella and claim through it.</div>
+                  </div>
+                </button>
+              </div>
+
+              {regStatus === "registered" && (
+                <div className="space-y-2">
+                  <Label>{program === "ndis" ? "NDIS registration number" : "Approved provider number"}</Label>
+                  <Input value={regNumber} onChange={(e) => setRegNumber(e.target.value)}
+                    placeholder={program === "ndis" ? "e.g. 4-XXXXXXX" : "Approved provider number"} autoFocus />
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={() => setStep(3)}>Back</Button>
+                <Button className="flex-1" onClick={handleFinish}
+                  disabled={loading || !regStatus || (regStatus === "registered" && regNumber.trim().length < 2)}>
                   {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Check className="h-4 w-4 mr-2" />}
                   Create Workspace
                 </Button>

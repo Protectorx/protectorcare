@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
+import { ClaimingGateBanner, useCanClaimDirectly } from "@/components/registration/ClaimingGate";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +56,8 @@ const statusVariant: Record<string, string> = {
 export function AgedCareClaimsTab() {
   const { tenant, user, hasRole } = useAuth();
   const tenantId = tenant?.id;
+  // Registration gate: unregistered aged-care providers claim through their umbrella, not directly.
+  const { canClaim: canClaimAged } = useCanClaimDirectly("aged_care");
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
   const today = new Date().toISOString().split("T")[0];
@@ -454,6 +457,9 @@ export function AgedCareClaimsTab() {
         </div>
       </div>
 
+      {/* Registration gate: an unregistered provider can't claim Support at Home directly. */}
+      <ClaimingGateBanner program="aged_care" />
+
       {/* Honest staging banner — mirrors how NDIS treats PRODA. */}
       <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
@@ -492,7 +498,7 @@ export function AgedCareClaimsTab() {
       {/* Actions (admin only) */}
       {isAdmin && (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => { setSelectedRecords([]); setBuildOpen(true); }} disabled={busy || unclaimedRecords.length === 0}>
+          <Button size="sm" onClick={() => { setSelectedRecords([]); setBuildOpen(true); }} disabled={busy || unclaimedRecords.length === 0 || !canClaimAged}>
             <Plus className="h-4 w-4 mr-1" /> Build claims ({unclaimedRecords.length})
           </Button>
           <Button size="sm" variant="outline" onClick={openValidate} disabled={busy || draftCount === 0}>

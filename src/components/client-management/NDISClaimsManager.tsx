@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ClaimingGateBanner, useCanClaimDirectly } from "@/components/registration/ClaimingGate";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -41,6 +42,8 @@ const statusColors: Record<string, string> = {
 };
 
 export default function NDISClaimsManager() {
+  // Registration gate: an unregistered provider can't claim NDIS directly (claims go via its umbrella).
+  const { canClaim: canClaimNdis } = useCanClaimDirectly("ndis");
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -425,6 +428,7 @@ export default function NDISClaimsManager() {
 
   return (
     <div className="space-y-4">
+      <ClaimingGateBanner program="ndis" />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
           { label: "Draft", value: `$${totalDraft.toFixed(2)}`, count: draftClaims.length },
@@ -446,7 +450,7 @@ export default function NDISClaimsManager() {
         <div className="flex flex-wrap gap-2">
           {selected.length > 0 && (
             <>
-              <Button size="sm" variant="outline" onClick={() => bulkSubmitMut.mutate()} disabled={bulkSubmitMut.isPending}>
+              <Button size="sm" variant="outline" onClick={() => bulkSubmitMut.mutate()} disabled={bulkSubmitMut.isPending || !canClaimNdis}>
                 <Send className="h-4 w-4 mr-1" /> Submit {selected.length} Claim(s)
               </Button>
               <Button size="sm" variant="outline" onClick={() => generateInvoiceMut.mutate()} disabled={generateInvoiceMut.isPending}>
@@ -454,7 +458,7 @@ export default function NDISClaimsManager() {
               </Button>
             </>
           )}
-          <Button size="sm" variant="outline" onClick={openBulk} disabled={bulkBusy || draftClaims.length === 0}>
+          <Button size="sm" variant="outline" onClick={openBulk} disabled={bulkBusy || draftClaims.length === 0 || !canClaimNdis}>
             <FileDown className="h-4 w-4 mr-1" /> Bulk Claim CSV
           </Button>
           <Button size="sm" variant="outline" asChild disabled={bulkBusy}>
