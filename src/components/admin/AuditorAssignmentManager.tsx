@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
@@ -37,7 +37,10 @@ const statusLabel: Record<string, string> = {
 
 export function AuditorAssignmentManager() {
   const { hasRole } = useAuth();
-  const isPrtcas = hasRole("platform_admin");
+  const isPlatform = hasRole("platform_admin");
+  // Every main tenant's company_admin can manage auditors for their OWN organisation; platform_admin
+  // (PRTCAS) manages across all tenants. Server RPCs + the create-auditor fn enforce the tenant scoping.
+  const canManage = isPlatform || hasRole("company_admin");
   const queryClient = useQueryClient();
 
   const [open, setOpen] = useState(false);
@@ -54,7 +57,7 @@ export function AuditorAssignmentManager() {
       if (error) throw new Error(error.message);
       return data ?? [];
     },
-    enabled: isPrtcas,
+    enabled: canManage,
   });
 
   const { data: tenants = [] } = useQuery({
@@ -64,8 +67,13 @@ export function AuditorAssignmentManager() {
       if (error) throw new Error(error.message);
       return data ?? [];
     },
-    enabled: isPrtcas && open,
+    enabled: canManage && open,
   });
+
+  // A company_admin can only audit their own org, so the picker returns exactly one tenant — pre-select it.
+  useEffect(() => {
+    if (open && !tenantId && tenants.length === 1) setTenantId(tenants[0].id);
+  }, [open, tenants, tenantId]);
 
   const mintMutation = useMutation({
     mutationFn: async () => {
@@ -108,7 +116,7 @@ export function AuditorAssignmentManager() {
     onError: (e: any) => toast.error(e.message),
   });
 
-  if (!isPrtcas) {
+  if (!canManage) {
     return (
       <Card>
         <CardHeader className="pb-3">
@@ -118,9 +126,8 @@ export function AuditorAssignmentManager() {
         </CardHeader>
         <CardContent>
           <p className="text-sm text-muted-foreground">
-            Audit access is managed by Protector & Care. When your business is audited, Protector & Care
-            issues the auditor a dedicated login; their findings appear in your{" "}
-            <span className="font-medium">Audit Reports</span> for you to action.
+            Your organisation's admin can issue an external auditor a dedicated login. Auditor findings
+            appear in <span className="font-medium">Audit Reports</span> for your team to action.
           </p>
         </CardContent>
       </Card>
