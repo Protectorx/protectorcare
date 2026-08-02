@@ -8,19 +8,21 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Loader2, ShieldCheck, Building2, AlertTriangle } from "lucide-react";
-import { REGISTRABLE_PROGRAMS, PROGRAM_NUMBER_LABEL, PROGRAM_REGISTRAR } from "@/lib/registration";
+import { Loader2, ShieldCheck, Building2, AlertTriangle, Clock, Check, X } from "lucide-react";
+import { REGISTRABLE_PROGRAMS, PROGRAM_NUMBER_LABEL, PROGRAM_REGISTRAR, PROGRAM_LABEL } from "@/lib/registration";
 
-type Reg = { program: string; status: string; registration_number: string | null; umbrella_name?: string | null };
+type Reg = { program: string; status: string; registration_number: string | null; verified_at: string | null; umbrella_name?: string | null };
 
 /**
  * Declare, per program, whether this provider is registered (with the regulator's number) or operates
- * under a registered provider's umbrella. Registration is what lets a provider claim directly; an
- * unregistered provider claims through its umbrella. company_admin manages their own tenant.
+ * under a registered provider's umbrella. Registration is what lets a provider claim directly; a
+ * provider's self-declared "registered" is PENDING until Protector & Care verifies it, and stays under
+ * the umbrella meanwhile. company_admin manages their own tenant; platform_admin verifies declarations.
  */
 export function TenantRegistrationPanel() {
   const { tenant, hasRole } = useAuth();
-  const canEdit = hasRole("company_admin") || hasRole("platform_admin");
+  const isPlatform = hasRole("platform_admin");
+  const canEdit = hasRole("company_admin") || isPlatform;
   const qc = useQueryClient();
   const [drafts, setDrafts] = useState<Record<string, { status: string; number: string }>>({});
 
@@ -29,7 +31,7 @@ export function TenantRegistrationPanel() {
     queryFn: async () => {
       const { data, error } = await dbUntyped
         .from("tenant_registrations")
-        .select("program, status, registration_number, umbrella_tenant_id, tenants:umbrella_tenant_id(name)")
+        .select("program, status, registration_number, verified_at, umbrella_tenant_id, tenants:umbrella_tenant_id(name)")
         .eq("tenant_id", tenant!.id);
       if (error) throw error;
       return (data || []).map((r: any) => ({ ...r, umbrella_name: r.tenants?.name ?? null })) as Reg[];
@@ -48,7 +50,9 @@ export function TenantRegistrationPanel() {
       qc.invalidateQueries({ queryKey: ["tenant_registrations"] });
       qc.invalidateQueries({ queryKey: ["claiming_context"] });
       setDrafts((d) => { const n = { ...d }; delete n[v.program]; return n; });
-      toast.success("Registration updated");
+      toast.success(v.status === "registered" && !isPlatform
+        ? "Submitted — pending Protector & Care verification before you can claim directly"
+        : "Registration updated");
     },
     onError: (e: any) => toast.error(e.message),
   });
@@ -57,14 +61,17 @@ export function TenantRegistrationPanel() {
   if (error) return <p className="text-sm text-destructive py-6 text-center">Couldn't load registration. Refresh to retry.</p>;
 
   return (
+    <div className="space-y-4">
+    {isPlatform && <PendingVerifications />}
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-semibold flex items-center gap-2">
           <ShieldCheck className="h-4 w-4" /> Provider registration
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          To claim directly with a funder you must be registered for that program. If you're not
-          registered, you operate under a registered provider's umbrella and claim through them.
+          To claim directly with a funder you must be registered for that program. Declaring "registered"
+          is submitted to Protector & Care to verify — until it's verified you operate under the umbrella
+          and claim through them.
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -72,6 +79,8 @@ export function TenantRegistrationPanel() {
           const reg = regs.find((r) => r.program === prog.key);
           const declared = !!reg;
           const registered = reg?.status === "registered";
+          const verified = !!reg?.verified_at;
+          const pending = registered && !verified;
           const draft = drafts[prog.key];
           const editing = !!draft;
           return (
@@ -82,8 +91,10 @@ export function TenantRegistrationPanel() {
                   <Badge variant="outline" className="bg-warning/10 text-warning border-warning/20">
                     <AlertTriangle className="h-3 w-3 mr-0.5" /> Not declared
                   </Badge>
-                ) : registered ? (
-                  <Badge variant="outline" className="bg-success/10 text-success border-success/20">Registered</Badge>
+                ) : registered && verified ? (
+                  <Badge variant="outline" className="bg-success/10 text-success border-success/20"><Check className="h-3 w-3 mr-0.5" /> Registered &amp; verified</Badge>
+                ) : pending ? (
+                  <Badge variant="outline" className="bg-warning/10 text-warning border-warning/20"><Clock className="h-3 w-3 mr-0.5" /> Registered — pending verification</Badge>
                 ) : (
                   <Badge variant="outline" className="bg-info/10 text-info border-info/20">Under umbrella</Badge>
                 )}
@@ -94,6 +105,12 @@ export function TenantRegistrationPanel() {
                   <span className="text-xs text-warning">registration number missing</span>
                 )}
               </div>
+
+              {pending && (
+                <p className="text-xs text-muted-foreground flex items-center gap-1">
+                  <Clock className="h-3 w-3" /> Awaiting Protector &amp; Care verification. You can't claim {prog.label} directly yet — services are claimed through the umbrella until verified.
+                </p>
+              )}
 
               {declared && !registered && reg?.umbrella_name && (
                 <p className="text-xs text-muted-foreground flex items-center gap-1">
@@ -140,6 +157,71 @@ export function TenantRegistrationPanel() {
             </div>
           );
         })}
+      </CardContent>
+    </Card>
+    </div>
+  );
+}
+
+/** PRTCAS-only queue of providers' self-declared registrations awaiting verification. */
+function PendingVerifications() {
+  const qc = useQueryClient();
+  const { data: pending = [], isLoading } = useQuery({
+    queryKey: ["pending_registrations"],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<any[]>("list_pending_tenant_registrations");
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
+  });
+
+  const decide = useMutation({
+    mutationFn: async ({ tenant_id, program, approve }: { tenant_id: string; program: string; approve: boolean }) => {
+      const { error } = await dbRpc("verify_tenant_registration", { _tenant_id: tenant_id, _program: program, _approve: approve });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["pending_registrations"] });
+      qc.invalidateQueries({ queryKey: ["tenant_registrations"] });
+      qc.invalidateQueries({ queryKey: ["claiming_context"] });
+      toast.success(v.approve ? "Registration verified — provider can now claim directly" : "Rejected — provider stays under the umbrella");
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
+  if (isLoading || pending.length === 0) return null;
+
+  return (
+    <Card className="border-warning/40">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base font-semibold flex items-center gap-2">
+          <Clock className="h-4 w-4 text-warning" /> Registrations awaiting verification
+          <Badge variant="secondary">{pending.length}</Badge>
+        </CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Providers who declared they're registered. Verify the number against the regulator before they can
+          claim directly; reject to keep them under the Protector &amp; Care umbrella.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {pending.map((p: any) => (
+          <div key={`${p.tenant_id}-${p.program}`} className="rounded-md border p-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-w-0">
+              <p className="text-sm font-medium">{p.tenant_name}</p>
+              <p className="text-xs text-muted-foreground">
+                {PROGRAM_LABEL[p.program] || p.program} · <span className="font-mono">{p.registration_number || "no number"}</span>
+              </p>
+            </div>
+            <div className="flex gap-1.5 shrink-0">
+              <Button size="sm" onClick={() => decide.mutate({ tenant_id: p.tenant_id, program: p.program, approve: true })} disabled={decide.isPending}>
+                <Check className="h-3.5 w-3.5 mr-1" /> Verify
+              </Button>
+              <Button size="sm" variant="outline" className="text-destructive" onClick={() => decide.mutate({ tenant_id: p.tenant_id, program: p.program, approve: false })} disabled={decide.isPending}>
+                <X className="h-3.5 w-3.5 mr-1" /> Reject
+              </Button>
+            </div>
+          </div>
+        ))}
       </CardContent>
     </Card>
   );

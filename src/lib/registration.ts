@@ -24,6 +24,7 @@ export interface ClaimingContext {
   declared: boolean;
   status: "registered" | "unregistered" | null;
   can_claim_directly: boolean;
+  verification_pending: boolean;
   registration_number: string | null;
   umbrella_tenant_id: string | null;
   umbrella_name: string | null;
