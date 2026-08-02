@@ -19,12 +19,24 @@ export const PROGRAM_REGISTRAR: Record<string, string> = Object.fromEntries(
   REGISTRABLE_PROGRAMS.map((p) => [p.key, p.registrar]),
 );
 
+export interface RegisterMatch {
+  register_loaded: boolean;
+  found: boolean;
+  status: string | null;
+  legal_name: string | null;
+  abn: string | null;
+  source: string | null;
+  source_version: string | null;
+}
+
 export interface ClaimingContext {
   program: string;
   declared: boolean;
   status: "registered" | "unregistered" | null;
   can_claim_directly: boolean;
   verification_pending: boolean;
+  verification_method: string | null;   // 'register_auto' | 'manual' | 'platform_admin' | null
+  register_match: RegisterMatch | null;
   registration_number: string | null;
   umbrella_tenant_id: string | null;
   umbrella_name: string | null;

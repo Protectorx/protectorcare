@@ -11,7 +11,21 @@ import { Label } from "@/components/ui/label";
 import { Loader2, ShieldCheck, Building2, AlertTriangle, Clock, Check, X } from "lucide-react";
 import { REGISTRABLE_PROGRAMS, PROGRAM_NUMBER_LABEL, PROGRAM_REGISTRAR, PROGRAM_LABEL } from "@/lib/registration";
 
-type Reg = { program: string; status: string; registration_number: string | null; verified_at: string | null; umbrella_name?: string | null };
+type Reg = { program: string; status: string; registration_number: string | null; verified_at: string | null; verification_method: string | null; umbrella_name?: string | null };
+
+function RegisterMatchLine({ match }: { match: any }) {
+  if (!match) return null;
+  if (!match.register_loaded) {
+    return <p className="text-xs text-muted-foreground">Official register not loaded yet — verify manually against the regulator.</p>;
+  }
+  if (match.found && match.status === "registered") {
+    return <p className="text-xs text-success">✓ Register match: registered{match.legal_name ? ` as ${match.legal_name}` : ""}{match.source_version ? ` (${match.source} ${match.source_version})` : ""}</p>;
+  }
+  if (match.found) {
+    return <p className="text-xs text-destructive">⚠ In the register but status is "{match.status}" (not currently registered).</p>;
+  }
+  return <p className="text-xs text-destructive">✗ Not found in the official register — confirm the number before verifying.</p>;
+}
 
 /**
  * Declare, per program, whether this provider is registered (with the regulator's number) or operates
@@ -31,7 +45,7 @@ export function TenantRegistrationPanel() {
     queryFn: async () => {
       const { data, error } = await dbUntyped
         .from("tenant_registrations")
-        .select("program, status, registration_number, verified_at, umbrella_tenant_id, tenants:umbrella_tenant_id(name)")
+        .select("program, status, registration_number, verified_at, verification_method, umbrella_tenant_id, tenants:umbrella_tenant_id(name)")
         .eq("tenant_id", tenant!.id);
       if (error) throw error;
       return (data || []).map((r: any) => ({ ...r, umbrella_name: r.tenants?.name ?? null })) as Reg[];
@@ -92,7 +106,7 @@ export function TenantRegistrationPanel() {
                     <AlertTriangle className="h-3 w-3 mr-0.5" /> Not declared
                   </Badge>
                 ) : registered && verified ? (
-                  <Badge variant="outline" className="bg-success/10 text-success border-success/20"><Check className="h-3 w-3 mr-0.5" /> Registered &amp; verified</Badge>
+                  <Badge variant="outline" className="bg-success/10 text-success border-success/20"><Check className="h-3 w-3 mr-0.5" /> Registered &amp; verified{reg?.verification_method === "register_auto" ? " (register)" : ""}</Badge>
                 ) : pending ? (
                   <Badge variant="outline" className="bg-warning/10 text-warning border-warning/20"><Clock className="h-3 w-3 mr-0.5" /> Registered — pending verification</Badge>
                 ) : (
@@ -211,6 +225,7 @@ function PendingVerifications() {
               <p className="text-xs text-muted-foreground">
                 {PROGRAM_LABEL[p.program] || p.program} · <span className="font-mono">{p.registration_number || "no number"}</span>
               </p>
+              <RegisterMatchLine match={p.register_match} />
             </div>
             <div className="flex gap-1.5 shrink-0">
               <Button size="sm" onClick={() => decide.mutate({ tenant_id: p.tenant_id, program: p.program, approve: true })} disabled={decide.isPending}>
