@@ -183,11 +183,36 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // Link this submission to the participant it belongs to, so it shows up under that individual for
+    // their provider. Two ways: (1) a logged-in participant submitting from their portal — resolve their
+    // own client record from the verified JWT; (2) a public submission that carries a matching NDIS
+    // number. Anonymous, unmatched submissions stay unlinked (participant_id null → staff link later).
+    let participantId: string | null = null;
+    const authHeader = req.headers.get("Authorization") || "";
+    const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+    if (bearer && bearer !== anonKey) {
+      try {
+        const { data: u } = await supabase.auth.getUser(bearer);
+        if (u?.user?.id) {
+          const { data: c } = await supabase.from("clients").select("id").eq("user_id", u.user.id).maybeSingle();
+          if (c?.id) participantId = c.id as string;
+        }
+      } catch { /* not a user token — public submission */ }
+    }
+    if (!participantId && ["reimbursement", "plan_review", "provider_invoice"].includes(formType) && fields.ndis_number) {
+      try {
+        const { data: cid } = await supabase.rpc("resolve_client_by_ndis", { _ndis: fields.ndis_number });
+        if (cid) participantId = cid as string;
+      } catch { /* best-effort match */ }
+    }
+
     // ── everything else → form_submissions (intake + approval queue) ──
     const idempotencyKey = clampStr(body.idempotencyKey) || null;
     const insertRow: Record<string, unknown> = {
       tenant_id: tenantId,
       form_type: formType,
+      participant_id: participantId,
       submitted_by_email: email || null,
       payload: fields,
       status: "received",
@@ -249,6 +274,7 @@ Deno.serve(async (req) => {
     if (formType === "reimbursement") {
       const { error: rErr } = await supabase.from("reimbursements").insert({
         tenant_id: tenantId,
+        participant_id: participantId,
         submission_id: submissionId,
         claimable_amount_cents: centsFrom(fields.amount),
         receipt_number: fields.receipt_number || fields.receipt || null,

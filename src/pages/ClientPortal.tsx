@@ -262,6 +262,14 @@ export default function ClientPortal() {
                     </CardContent>
                   </Card>
                 )}
+                <Card>
+                  <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><FileText className="h-4 w-4" /> Claims &amp; plan review</CardTitle>
+                    <CardDescription>Submit a reimbursement claim or apply for a plan review / reassessment — attach any documents and we'll link them to your record.</CardDescription></CardHeader>
+                  <CardContent className="flex flex-wrap gap-2">
+                    <Button asChild variant="outline" size="sm"><Link to="/reimbursement">Submit a reimbursement claim</Link></Button>
+                    <Button asChild variant="outline" size="sm"><Link to="/request-plan-review">Apply for a plan review</Link></Button>
+                  </CardContent>
+                </Card>
                 <SpeakUpLinks className="mt-2" />
               </TabsContent>
 

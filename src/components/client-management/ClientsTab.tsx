@@ -12,11 +12,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, UserPlus, Printer, KeyRound, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, UserPlus, Printer, KeyRound, Loader2, Receipt } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
 import { validateClientForm } from "@/lib/validation/client-schema";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import AssignWorkerDialog from "./AssignWorkerDialog";
+import { ParticipantSubmissionsPanel } from "./ParticipantSubmissionsPanel";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { getClientPii } from "@/lib/client-pii";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -63,6 +64,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const [open, setOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const [submissionsClientId, setSubmissionsClientId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<ClientForm>(emptyForm);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -361,6 +363,10 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                     <Button variant="ghost" size="icon" onClick={() => { setSelectedClientId(c.id); setAssignOpen(true); }}>
                       <UserPlus className="h-4 w-4" />
                     </Button>
+                    <Button variant="ghost" size="icon" title="Claims & plan reviews"
+                      onClick={() => setSubmissionsClientId(c.id)}>
+                      <Receipt className="h-4 w-4" />
+                    </Button>
                     {c.user_id ? (
                       <Button variant="ghost" size="icon" disabled title="Client portal login enabled">
                         <KeyRound className="h-4 w-4 text-success" />
@@ -427,6 +433,13 @@ export default function ClientsTab({ segment }: { segment?: string }) {
           </TableBody>
         </Table>
       </CardContent></Card>
+
+      <Dialog open={!!submissionsClientId} onOpenChange={(o) => { if (!o) setSubmissionsClientId(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle>Participant claims &amp; plan reviews</DialogTitle></DialogHeader>
+          {submissionsClientId && <ParticipantSubmissionsPanel clientId={submissionsClientId} />}
+        </DialogContent>
+      </Dialog>
 
       {selectedClientId && (
         <AssignWorkerDialog

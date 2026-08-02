@@ -90,6 +90,7 @@ const PublicFeedbackPage = lazy(() => import("./pages/public/FeedbackPage"));
 const PublicComplaintsPage = lazy(() => import("./pages/public/ComplaintsPage"));
 const PublicWhistleblowerPage = lazy(() => import("./pages/public/WhistleblowerPage"));
 const PublicReimbursementPage = lazy(() => import("./pages/public/ReimbursementPage"));
+const PublicPlanReviewRequestPage = lazy(() => import("./pages/public/PlanReviewRequestPage"));
 const ConflictOfInterest = lazy(() => import("./pages/public/ConflictOfInterest"));
 const PublicContact = lazy(() => import("./pages/public/Contact"));
 const PublicEvents = lazy(() => import("./pages/public/Events"));
@@ -239,7 +240,7 @@ function MobileRedirector() {
     if (path.startsWith("/accept-invite")) return;
     if (["/family", "/family-portal", "/client", "/entity", "/auditor", "/auditor-portal", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
-    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services","/ndis","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs","/refer","/referrals","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p + "/"))) return;
+    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services","/ndis","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs","/refer","/referrals","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/request-plan-review","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p + "/"))) return;
     if (forceDesktop) return;
     if (!isMobileDevice()) return;
 
@@ -351,6 +352,7 @@ const App = () => (
                   <Route path="/whistleblower" element={<LP><PublicWhistleblowerPage /></LP>} />
                   <Route path="/reimbursement" element={<LP><PublicReimbursementPage /></LP>} />
                   <Route path="/bills" element={<Navigate to="/reimbursement" replace />} />
+                  <Route path="/request-plan-review" element={<LP><PublicPlanReviewRequestPage /></LP>} />
                   {/* Participant + provider intake / action pages */}
                   <Route path="/reimbursement" element={<LP><PublicContentPage slug="reimbursement" /></LP>} />
                   <Route path="/bills" element={<LP><PublicContentPage slug="bills" /></LP>} />

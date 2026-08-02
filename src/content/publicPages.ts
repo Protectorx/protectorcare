@@ -414,18 +414,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "How we help you prepare", bullets: ["A summary of your funding use by category", "A record of the supports you used and how they helped", "Notes on goals met and new goals for the next plan"] },
       { heading: "On the day", body: ["If we coordinate or plan-manage your supports, we can help you talk through your evidence so your next plan fits your life."] },
     ],
-    form: {
-      type: "plan_review",
-      submitLabel: "Request plan review support",
-      successTitle: "Request received",
-      successMessage: "A support coordinator will be in touch to help you prepare for your plan review.",
-      fields: [
-        { name: "name", label: "Your name", required: true, autoComplete: "name" },
-        { name: "email", label: "Email", type: "email", required: true, autoComplete: "email" },
-        { name: "plan_end_date", label: "Plan end date (if known)", type: "date" },
-        { name: "notes", label: "What would you like help with?", type: "textarea", required: true },
-      ],
-    },
+    cta: { label: "Apply for a plan review", to: "/request-plan-review" },
   },
   whistleblower: {
     title: "Whistleblower disclosures",
