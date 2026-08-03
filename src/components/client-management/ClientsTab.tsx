@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, UserPlus, Printer, KeyRound, Loader2, Receipt } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
+import { emitEvent } from "@/lib/event-bus";
 import { validateClientForm } from "@/lib/validation/client-schema";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import AssignWorkerDialog from "./AssignWorkerDialog";
@@ -142,7 +143,22 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       } else {
         payload.tenant_id = tenantId!;
         payload.created_by = user?.id;
-        await insertMutation("clients", payload, { tenantId: tenantId!, userId: user?.id });
+        const created = await insertMutation<{ id: string }>("clients", payload, {
+          tenantId: tenantId!, userId: user?.id, select: "id", single: true,
+        });
+        // Kick off the client-onboarding chain (previously dormant): seeds an
+        // initial-assessment reminder note for the participant and, once per tenant,
+        // the default compliance checklist. Fires the welcome email too, which
+        // no-ops until email delivery is configured. onClientCreated is idempotent
+        // per client, so this is safe on every create.
+        if (created?.id) {
+          await emitEvent("client_created", {
+            id: created.id,
+            entity_id: created.id,
+            name: payload.name,
+            email: payload.email,
+          }, "client_management");
+        }
       }
     },
     onSuccess: () => {

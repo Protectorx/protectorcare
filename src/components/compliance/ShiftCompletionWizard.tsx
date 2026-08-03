@@ -27,6 +27,7 @@ import { onClientShiftCompleted } from "@/lib/automations/clientmgmt-finance";
 import { onAgedCareShiftCompleted } from "@/lib/automations/agedcare-finance";
 import { createAgedCareServiceRecord } from "@/lib/automations/agedcare-service-record";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
+import { emitEvent } from "@/lib/event-bus";
 import { cacheFileLocally } from "@/lib/offline/file-cache";
 import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
@@ -820,6 +821,18 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
           } else {
             await onClientShiftCompleted(tenantId, user.id, shiftPayload);
           }
+          // Announce completion on the event bus. This drives the previously
+          // dormant shift→family in-app notification (shift_family_notify) and
+          // lets the compliance/billing agents observe the shift. Invoicing stays
+          // on the direct calls above (single source of truth) — this event carries
+          // no billing effect, so there's no double-invoice risk.
+          await emitEvent("shift_completed", {
+            id: shiftId,
+            shift_id: shiftId,
+            client_id: shift.client_id,
+            shift_date: shift.shift_date,
+            employee_name: (shift as any).employees?.full_name || "",
+          }, "client_management");
           // Mark sync as success
           await updateMutation("client_shifts", shiftId, { sync_status: "success" });
         } catch (err) {

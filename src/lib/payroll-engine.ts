@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
+import { emitEvent } from "@/lib/event-bus";
 import { getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness, type SchadsPayResult } from "@/lib/schads-engine";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { calculatePAYGTax } from "@/lib/payg-tax";
@@ -497,30 +498,33 @@ export async function approvePayrollRun(
     .single();
 
   if (run) {
-    // Create vendor bills for wages, tax, super
-    const invoiceNumber = `WAGES-${(run as any).run_number}`;
-    await insertMutation("invoices", {
-      tenant_id: tenantId,
-      invoice_number: invoiceNumber,
-      subtotal: Number((run as any).total_gross),
-      tax_amount: 0,
-      total: Number((run as any).total_gross),
-      due_date: new Date().toISOString().split("T")[0],
-      status: "draft",
-      invoice_type: "vendor_bill",
-      source_type: "payroll_run",
-      source_id: runId,
-      created_by: userId,
-      notes: `Wages expense for payroll ${(run as any).run_number}`,
-    });
+    const r = run as any;
+    // Book the full wage/tax/super liability set in Finance. This fires the
+    // payroll→finance registry chain (onPayrollApproved), which is idempotent on
+    // (source_type='payroll'|'payroll_tax'|'payroll_super', source_id=runId) and
+    // creates the wage + PAYG-tax + super bills. Replaces the older single
+    // wages-only bill written here directly (which omitted tax/super); the handler
+    // is now the single source of truth, so re-approval never double-books.
+    await emitEvent("payroll_approved", {
+      id: runId,
+      run_number: r.run_number,
+      total_gross: r.total_gross,
+      total_tax: r.total_tax,
+      total_super: r.total_super,
+      total_net: r.total_net,
+      period_start: r.period_start,
+      period_end: r.period_end,
+    }, "payroll");
 
-    // Trigger workflow
+    // payroll_approved is not a workflow_trigger enum value, so emitEvent won't
+    // fan it into the workflow engine — keep the explicit trigger for any
+    // tenant workflows keyed on it.
     triggerWorkflow("payroll_approved", tenantId, {
       id: runId,
-      run_number: (run as any).run_number,
-      total_gross: (run as any).total_gross,
-      total_net: (run as any).total_net,
-      total_super: (run as any).total_super,
+      run_number: r.run_number,
+      total_gross: r.total_gross,
+      total_net: r.total_net,
+      total_super: r.total_super,
     }, userId);
   }
 

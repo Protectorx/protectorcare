@@ -33,11 +33,12 @@ export async function onClientCreated(
       author_id: userId,
     });
 
-    // 3. Create default compliance checklist templates.
-    // compliance_checklists columns are {name, description, is_default,
-    // is_active, created_by} — it is a tenant-level template table with no
-    // client_id/title/category/is_mandatory columns, so map onto `name` and
-    // fold the category/mandatory flag into `description`.
+    // 3. Seed default compliance checklist templates — ONCE PER TENANT.
+    // compliance_checklists is a tenant-level template table (no client_id), so
+    // seeding it on every client-create would pile up duplicate-named templates.
+    // Guard on the first template's existence so it's created only for the
+    // tenant's first participant. Columns are {name, description, is_default,
+    // is_active, created_by}; fold category/mandatory into `description`.
     const defaultItems = [
       { title: "Verify identity documents", category: "intake", is_mandatory: true },
       { title: "Obtain signed consent forms", category: "intake", is_mandatory: true },
@@ -46,7 +47,14 @@ export async function onClientCreated(
       { title: "Upload care plan", category: "care", is_mandatory: false },
     ];
 
-    for (const item of defaultItems) {
+    const { data: seeded } = await supabase
+      .from("compliance_checklists")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("name", defaultItems[0].title)
+      .limit(1);
+
+    for (const item of (seeded && seeded.length > 0 ? [] : defaultItems)) {
       await insertMutation("compliance_checklists", {
         tenant_id: tenantId,
         name: item.title,
