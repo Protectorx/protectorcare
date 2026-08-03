@@ -69,17 +69,23 @@ async function logSecurity(
   detail: Record<string, unknown>, actorId?: string, actorType = "agent", traceId?: string
 ) {
   try {
-    await supabase.from("security_logs").insert({
-      tenant_id: tenantId, event_type: eventType, severity: "warning",
-      actor_id: actorId || null, actor_type: actorType,
-      detail, execution_trace_id: traceId || null,
+    // security_logs columns are (action, risk_level [enum low|medium|high|critical],
+    // reason, metadata jsonb, user_id, execution_trace_id). This previously wrote
+    // event_type/severity/actor_id/actor_type/detail — NONE of which exist — so every
+    // agent security-log insert silently threw and was swallowed below, hiding real
+    // failures (e.g. dropped agent decisions). Map onto the actual schema.
+    const { error } = await supabase.from("security_logs").insert({
+      tenant_id: tenantId,
+      action: eventType,
+      risk_level: "medium",
+      reason: (detail && (detail as any).reason) ? String((detail as any).reason) : eventType,
+      metadata: { ...detail, actor_type: actorType, actor_id: actorId || null },
+      user_id: actorId || null,
+      execution_trace_id: traceId || null,
     });
+    if (error) console.error("[SecurityLog] insert error:", error.message);
   } catch (e) {
     // SecurityLog is best-effort — never block the request on it.
-    // No `log` in scope here (helper is module-level); fall back to
-    // bare console.error so we still get *something* in the function
-    // logs. The structured logger replaces this when this helper is
-    // inlined into the handler in a future pass.
     console.error("[SecurityLog] Failed:", e);
   }
 }
@@ -290,35 +296,57 @@ serveWithSentry("agent-trigger", async (req) => {
 
         // Process decisions with scope validation + stable idempotency
         for (const decision of decisions) {
-          // Fix #7: Fail-closed for action scope too
+          // Normalise the LLM decision UP FRONT. Weaker tool adherence on some
+          // providers returns fields as non-strings or omits them, which kept two
+          // bugs alive: (1) the action-level scope RPC below was passed a
+          // non-string action_type/entity_type, so PostgREST errored and the
+          // fail-closed branch silently dropped every decision (surfaced only as
+          // 'scope_check_failed'); (2) action_type/action_description are NOT NULL
+          // on both write targets. Coerce once so the scope check AND the inserts
+          // all get clean values.
+          const actionType = (decision.action_type && String(decision.action_type).trim()) || "agent_suggestion";
+          const entityType = decision.entity_type != null ? String(decision.entity_type) : null;
+          const reasonText = (decision.reason && String(decision.reason).trim())
+            || (decision.description && String(decision.description).trim()) || actionType;
+          const riskLevel = ["low", "medium", "high", "critical"].includes(decision.priority) ? decision.priority : "medium";
+          const actionCost = pricingMap[actionType] || pricingMap["default"] || 0.02;
+          // Fix #4: Stable idempotency key — event_id based, NOT time-based
+          const actionIdempotencyKey = generateIdempotencyKey(stableEventId, agent.id, actionType);
+
+          // Fix #7: Fail-closed action scope check — on normalised string args so a
+          // malformed field can't error the RPC into a silent drop.
           const { data: actionScope, error: actionScopeErr } = await supabase.rpc("validate_agent_scope", {
-            _agent_id: agent.id, _action_type: decision.action_type, _entity_type: decision.entity_type || null,
+            _agent_id: agent.id, _action_type: actionType, _entity_type: entityType,
           });
           if (actionScopeErr || !actionScope || !actionScope.allowed) {
             await logSecurity(supabase, tenant_id, "agent_action_scope_denied", {
-              agent_id: agent.id, action: decision.action_type, entity: decision.entity_type, reason: actionScope?.reason || "scope_check_failed",
+              agent_id: agent.id, action: actionType, entity: entityType,
+              reason: actionScope?.reason || (actionScopeErr as any)?.message || "scope_check_failed",
             }, agent.id, "agent", traceId);
             continue;
           }
 
-          const actionCost = pricingMap[decision.action_type] || pricingMap["default"] || 0.02;
-          // Fix #4: Stable idempotency key — event_id based, NOT time-based
-          const actionIdempotencyKey = generateIdempotencyKey(stableEventId, agent.id, decision.action_type);
-
           if (decision.requires_approval || decision.priority === "critical") {
-            await supabase.from("agent_approvals").insert({
+            const { error: apprErr } = await supabase.from("agent_approvals").insert({
               tenant_id, agent_id: agent.id,
-              action_type: decision.action_type, action_description: decision.reason,
-              risk_level: decision.priority || "medium", payload: decision.payload || {},
+              action_type: actionType, action_description: reasonText,
+              risk_level: riskLevel, payload: decision.payload || {},
               status: "pending",
             });
+            if (apprErr) {
+              log.error("approval_insert_error", { agent_id: agent.id, code: (apprErr as any)?.code, message: (apprErr as any)?.message });
+              await logSecurity(supabase, tenant_id, "agent_approval_insert_failed", {
+                reason: (apprErr as any)?.message, action: actionType,
+              }, agent.id, "agent", traceId);
+              continue;
+            }
           } else {
             // Insert with idempotency key — unique index prevents duplicates
             const { error: insertErr } = await supabase.from("agent_actions").insert({
               tenant_id, agent_id: agent.id,
-              action_type: decision.action_type,
-              payload: { ...decision.payload, reason: decision.reason, priority: decision.priority },
-              entity_type: decision.entity_type || null, entity_id: decision.entity_id || null,
+              action_type: actionType,
+              payload: { ...decision.payload, reason: reasonText, priority: riskLevel },
+              entity_type: entityType, entity_id: decision.entity_id != null ? String(decision.entity_id) : null,
               status: "completed",
               idempotency_key: actionIdempotencyKey,
               execution_trace_id: traceId,
@@ -331,18 +359,21 @@ serveWithSentry("agent-trigger", async (req) => {
                 continue;
               }
               log.error("action_insert_error", { agent_id: agent.id, code: (insertErr as any)?.code, message: (insertErr as any)?.message });
+              await logSecurity(supabase, tenant_id, "agent_action_insert_failed", {
+                reason: (insertErr as any)?.message, action: actionType,
+              }, agent.id, "agent", traceId);
               continue;
             }
           }
 
           // Only bill if action was successfully inserted (no duplicate)
-          await supabase.from("agent_usage_logs").insert({ tenant_id, agent_id: agent.id, action_type: decision.action_type, cost: actionCost });
+          await supabase.from("agent_usage_logs").insert({ tenant_id, agent_id: agent.id, action_type: actionType, cost: actionCost });
           await supabase.rpc("increment_usage", { _tenant_id: tenant_id, _cost: actionCost });
 
           await supabase.from("agent_scores").insert({
             tenant_id, agent_id: agent.id,
-            metric: `action:${decision.action_type}`, value: 1,
-            context: { trigger: event_name, priority: decision.priority },
+            metric: `action:${actionType}`, value: 1,
+            context: { trigger: event_name, priority: riskLevel },
           });
         }
 
