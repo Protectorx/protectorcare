@@ -9,25 +9,26 @@
     --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
     --font-mono: 'IBM Plex Mono', monospace;
 
-    --background: 210 20% 98%;
-    --foreground: 220 25% 10%;
+    /* Creamy-grey theme: warm neutral surfaces (hue ~34–44, low saturation) in place of
+       the old cool blue-greys. Brand teal accent + semantic colors are kept. */
+    --background: 40 22% 93.5%;      /* creamy grey */
+    --foreground: 30 12% 14%;        /* warm near-black */
 
-    --card: 0 0% 100%;
-    --card-foreground: 220 25% 10%;
+    --card: 44 34% 97.5%;            /* creamy white — lifts off the background */
+    --card-foreground: 30 12% 14%;
 
-    --popover: 0 0% 100%;
-    --popover-foreground: 220 25% 10%;
+    --popover: 44 34% 97.5%;
+    --popover-foreground: 30 12% 14%;
 
     --primary: 174 62% 38%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 220 14% 94%;
-    --secondary-foreground: 220 25% 10%;
+    --secondary: 40 18% 89%;         /* warm grey */
+    --secondary-foreground: 30 12% 14%;
 
-    --muted: 220 14% 96%;
-    /* Darkened from 46% for readability — secondary/body text was barely AA on white and sub-AA on
-       tinted surfaces (bg-muted, bg-secondary). 38% gives a comfortable ~7:1 on white, still clearly muted. */
-    --muted-foreground: 220 12% 38%;
+    --muted: 40 20% 90.5%;
+    /* Warm muted body text — ~6.5:1 on the creamy surfaces, still clearly secondary. */
+    --muted-foreground: 35 10% 38%;
 
     --accent: 174 62% 38%;
     --accent-foreground: 0 0% 100%;
@@ -41,24 +42,24 @@
     --warning: 38 92% 50%;
     --warning-foreground: 0 0% 100%;
 
-    --info: 210 80% 52%;
+    --info: 205 74% 50%;
     --info-foreground: 0 0% 100%;
 
-    --border: 220 13% 91%;
-    --input: 220 13% 91%;
+    --border: 38 17% 84%;            /* warm grey border */
+    --input: 38 17% 84%;
     --ring: 174 62% 38%;
 
     --radius: 0.5rem;
 
-    --sidebar-background: 220 25% 12%;
-    --sidebar-foreground: 220 10% 75%;
+    --sidebar-background: 34 13% 15%;   /* warm charcoal (was cool navy) */
+    --sidebar-foreground: 40 10% 76%;
     --sidebar-primary: 174 62% 48%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 220 20% 18%;
-    --sidebar-accent-foreground: 220 10% 90%;
-    --sidebar-border: 220 20% 20%;
+    --sidebar-accent: 34 11% 21%;
+    --sidebar-accent-foreground: 40 10% 90%;
+    --sidebar-border: 34 11% 23%;
     --sidebar-ring: 174 62% 48%;
-    --sidebar-muted: 220 15% 40%;
+    --sidebar-muted: 38 9% 46%;
 
     --chart-1: 174 62% 38%;
     --chart-2: 210 80% 52%;
@@ -68,33 +69,34 @@
   }
 
   .dark {
-    --background: 220 25% 8%;
-    --foreground: 220 10% 90%;
-    --card: 220 25% 12%;
-    --card-foreground: 220 10% 90%;
-    --popover: 220 25% 12%;
-    --popover-foreground: 220 10% 90%;
+    /* Warm charcoal counterpart to the creamy-grey light theme. */
+    --background: 30 10% 9%;
+    --foreground: 40 10% 90%;
+    --card: 32 9% 13%;
+    --card-foreground: 40 10% 90%;
+    --popover: 32 9% 13%;
+    --popover-foreground: 40 10% 90%;
     --primary: 174 62% 48%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 20% 18%;
-    --secondary-foreground: 220 10% 90%;
-    --muted: 220 20% 18%;
-    /* Lightened from 55% for readability on dark surfaces. */
-    --muted-foreground: 220 12% 68%;
-    --accent: 220 20% 18%;
-    --accent-foreground: 220 10% 90%;
+    --secondary: 32 8% 18%;
+    --secondary-foreground: 40 10% 90%;
+    --muted: 32 8% 18%;
+    /* Lightened for readability on dark warm surfaces. */
+    --muted-foreground: 38 9% 66%;
+    --accent: 32 8% 18%;
+    --accent-foreground: 40 10% 90%;
     --destructive: 0 62.8% 30.6%;
     --destructive-foreground: 210 40% 98%;
-    --border: 220 20% 20%;
-    --input: 220 20% 20%;
+    --border: 32 8% 20%;
+    --input: 32 8% 20%;
     --ring: 174 62% 48%;
-    --sidebar-background: 220 30% 6%;
-    --sidebar-foreground: 220 10% 75%;
+    --sidebar-background: 30 12% 7%;
+    --sidebar-foreground: 40 10% 75%;
     --sidebar-primary: 174 62% 48%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 220 25% 12%;
-    --sidebar-accent-foreground: 220 10% 90%;
-    --sidebar-border: 220 25% 12%;
+    --sidebar-accent: 32 9% 13%;
+    --sidebar-accent-foreground: 40 10% 90%;
+    --sidebar-border: 32 9% 13%;
     --sidebar-ring: 174 62% 48%;
   }
 }
