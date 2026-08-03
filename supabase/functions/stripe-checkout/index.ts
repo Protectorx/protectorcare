@@ -1,9 +1,9 @@
 // Create a Stripe Checkout Session. Replaces Paddle Checkout.open + get-paddle-price.
-//   kind:"doc"          → mode=payment, one-off compliance-doc / bundle purchase
-//                         (guest allowed — "no account required"). Dynamic price.
+//   kind:"doc"          → mode=payment, one-off compliance-doc / bundle purchase.
+//                         LOCKED: signed-in admins of a registered NDIS/aged-care
+//                         provider tenant only (is_registered_provider_admin).
 //   kind:"subscription" → mode=subscription for a plan tier (auth required).
-// verify_jwt=false: doc purchases are a public store flow; subscription requests
-// self-authenticate below.
+// verify_jwt=false: both branches self-authenticate from the Bearer JWT below.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
@@ -101,8 +101,24 @@ serveWithSentry("stripe-checkout", async (req) => {
     return json({ url: session.url });
   }
 
-  // ───────────────────────── Compliance docs (guest allowed) ───────────────
+  // ─────────── Compliance docs (registered-provider tenant admins ONLY) ─────
+  // Locked down from the old public/guest store: the caller must be signed in AND
+  // an admin of a registered NDIS/aged-care provider tenant (is_registered_provider_admin).
+  // Umbrella providers, subcontractors, plan managers, support coordinators,
+  // non-admins and the public are denied.
   if (kind === "doc") {
+    const authHeader = req.headers.get("Authorization") || "";
+    const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+    if (!bearer || bearer === anonKey) return json({ error: "Authentication required" }, 401);
+    const { data: { user }, error: authErr } = await admin.auth.getUser(bearer);
+    if (authErr || !user) return json({ error: "Unauthorized" }, 401);
+    const { data: eligible } = await admin.rpc("is_registered_provider_admin", { _uid: user.id });
+    if (!eligible) {
+      return json({ error: "not_eligible", message: "Compliance documents are available only to registered NDIS/aged-care provider admins." }, 403);
+    }
+    const { data: verifiedTenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
+
     const scope = String(body.scope || "");
     const email = String(body.email || "").trim().toLowerCase();
     if (!EMAIL_RE.test(email)) return json({ error: "valid email required" }, 400);
@@ -149,8 +165,8 @@ serveWithSentry("stripe-checkout", async (req) => {
         scope,
         document_ids: documentIds.join(","),
         email,
-        user_id: String(body.userId || ""),
-        tenant_id: String(body.tenantId || ""),
+        user_id: user.id,
+        tenant_id: String(verifiedTenantId || ""),
         prefill: body.prefill ? "1" : "",
         invoice_email: String(body.invoiceEmail || email),
       },

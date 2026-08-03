@@ -6,7 +6,8 @@ import { Shield, FileText, ClipboardCheck, BookOpen, ListChecks, FileInput, Shop
 import { Checkbox } from "@/components/ui/checkbox";
 import { BusinessDetailsForm } from "@/components/BusinessDetailsForm";
 import { useBusinessProfile } from "@/hooks/useBusinessProfile";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
+import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +44,7 @@ const fmt = (n: number) => `A$${n.toLocaleString("en-AU", { minimumFractionDigit
 
 export default function ComplianceDocs() {
   const { user, tenant } = useAuth();
+  const { eligible, isLoading: accessLoading } = useComplianceDocsAccess();
   const [moduleFilter, setModuleFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [pending, setPending] = useState<CheckoutTarget | null>(null);
@@ -161,6 +163,30 @@ export default function ComplianceDocs() {
   };
 
   const totalItems = filtered.length;
+
+  // Access is locked to registered NDIS/aged-care provider tenant admins. RLS + the
+  // stripe-checkout gate enforce this server-side; this is the matching UI gate.
+  if (!user) return <Navigate to="/login" replace />;
+  if (accessLoading) {
+    return <div className="min-h-screen grid place-items-center bg-background"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+  if (!eligible) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-background px-6">
+        <div className="max-w-md text-center">
+          <div className="mx-auto mb-4 h-12 w-12 rounded-full bg-muted grid place-items-center">
+            <Shield className="h-6 w-6 text-muted-foreground" />
+          </div>
+          <h1 className="text-xl font-semibold mb-2">Compliance documents aren't available on your account</h1>
+          <p className="text-sm text-muted-foreground mb-6">
+            The NDIS &amp; aged-care compliance document library is available only to the admin of a
+            registered provider organisation. If you believe this is a mistake, contact your platform administrator.
+          </p>
+          <Link to="/dashboard"><Button>Back to dashboard</Button></Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>

@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { getModulesByCategory, type ModuleCategory } from "@/lib/modules";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
+import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
 import { Separator } from "@/components/ui/separator";
 import { SegmentSwitcher } from "@/components/SegmentSwitcher";
 
@@ -65,6 +66,8 @@ export function AppSidebar() {
   const collapsed = state === "collapsed";
   const { profile, tenant, roles, signOut, isReadOnly, user } = useAuth();
   const { isModuleEnabled } = useTenantModules();
+  // The compliance/legal-docs store is restricted to registered-provider tenant admins.
+  const { eligible: canSeeComplianceDocs } = useComplianceDocsAccess();
 
   // Subcontractors (business_entity members) get a link to their engaged-participant workspace
   // (participants, budgets, family-request approvals, PM invoice queue, SC recs) — served by the
@@ -117,20 +120,6 @@ export function AppSidebar() {
     : tenant?.plan
       ? `${tenant.plan.charAt(0).toUpperCase() + tenant.plan.slice(1)} Plan`
       : "Enterprise Platform";
-
-  // Auto-collapse sidebar on mouse leave (desktop only) — keep open while org menu is active
-  const handleMouseLeave = useCallback(() => {
-    if (tenantMenuOpen) return;
-    if (!collapsed) {
-      setOpen(false);
-    }
-  }, [collapsed, setOpen, tenantMenuOpen]);
-
-  const handleMouseEnter = useCallback(() => {
-    if (collapsed) {
-      setOpen(true);
-    }
-  }, [collapsed, setOpen]);
 
   const handleTenantMenuLeave = useCallback((e: React.MouseEvent) => {
     const related = e.relatedTarget;
@@ -206,6 +195,8 @@ export function AppSidebar() {
       .filter((m) => m.status === "installed" && (isReadOnly || isModuleEnabled(m.id)))
       .filter((m) => !TENANT_MENU_IDS.includes(m.id))
       .filter((m) => !SIDEBAR_HIDDEN_MODULE_IDS.has(m.id))
+      // Compliance/legal-docs store: registered-provider tenant admins only.
+      .filter((m) => m.id !== "compliance-docs" || canSeeComplianceDocs || devBypass)
       .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id));
     if (visible.length === 0) return null;
 
@@ -257,8 +248,6 @@ export function AppSidebar() {
     <Sidebar
       collapsible="icon"
       className="border-r-0"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
     >
       <SidebarContent className="px-1.5 pt-1.5">
         {isEntityMember && (
