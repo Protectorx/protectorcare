@@ -353,17 +353,13 @@ const App = () => (
                   <Route path="/reimbursement" element={<LP><PublicReimbursementPage /></LP>} />
                   <Route path="/bills" element={<Navigate to="/reimbursement" replace />} />
                   <Route path="/request-plan-review" element={<LP><PublicPlanReviewRequestPage /></LP>} />
-                  {/* Participant + provider intake / action pages */}
-                  <Route path="/reimbursement" element={<LP><PublicContentPage slug="reimbursement" /></LP>} />
-                  <Route path="/bills" element={<LP><PublicContentPage slug="bills" /></LP>} />
+                  {/* Participant + provider intake / action pages. (Removed dead duplicate
+                      PublicContentPage routes for /reimbursement, /bills, /feedback,
+                      /privacy-complaints, /incidents, /whistleblower, /complaints — they were
+                      shadowed by the dedicated pages declared above and never rendered.) */}
                   <Route path="/submit-a-provider" element={<LP><PublicContentPage slug="submit-a-provider" /></LP>} />
-                  <Route path="/feedback" element={<LP><PublicContentPage slug="feedback" /></LP>} />
-                  <Route path="/privacy-complaints" element={<LP><PublicContentPage slug="privacy-complaints" /></LP>} />
-                  <Route path="/incidents" element={<LP><PublicContentPage slug="incidents" /></LP>} />
                   <Route path="/plan-review" element={<LP><PublicContentPage slug="plan-review" /></LP>} />
-                  <Route path="/whistleblower" element={<LP><PublicContentPage slug="whistleblower" /></LP>} />
                   <Route path="/contact" element={<LP><PublicContact /></LP>} />
-                  <Route path="/complaints" element={<LP><PublicContentPage slug="complaints" /></LP>} />
                   <Route path="/terms-and-conditions" element={<LP><PublicContentPage slug="terms-and-conditions" /></LP>} />
                   <Route path="/login" element={<Login />} />
                   {/* MFA enrol / step-up — requires login; ProtectedRoute exempts this path from the MFA gate. */}
