@@ -22,6 +22,8 @@ import ParticipantReports from "@/components/entities/ParticipantReports";
 import CaseloadUtilisationPanel from "@/components/entities/CaseloadUtilisationPanel";
 import EntityOrganisationPanel from "@/components/entities/EntityOrganisationPanel";
 import EntityWorkQueue from "@/components/entities/EntityWorkQueue";
+import CoordinationBillingPanel from "@/components/entities/CoordinationBillingPanel";
+import { NotificationCenter } from "@/components/NotificationCenter";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
@@ -109,6 +111,11 @@ export default function EntityPortal() {
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-primary" /><span className="font-semibold">Protector & Care — Partner portal</span></div>
           <div className="flex items-center gap-3">
+            {/* NotificationCenter normally lives in AppLayout, which only wraps this page once the
+                entity has its own tenant. A pre-approval (tenant-less) partner therefore had NO
+                notification UI at all — including the onboarding-decision notification written
+                straight to them, and now the plan-expiry / funding-low alerts. Mount it here too. */}
+            <NotificationCenter />
             <span className="text-sm text-muted-foreground hidden sm:inline">{profile?.full_name}</span>
             <Button variant="ghost" size="sm" onClick={async () => { await signOut(); navigate("/login"); }}><LogOut className="h-4 w-4 mr-1" /> Sign out</Button>
           </div>
@@ -124,6 +131,7 @@ export default function EntityPortal() {
             <TabsTrigger value="participants">Participants</TabsTrigger>
             <TabsTrigger value="budgets">Budgets</TabsTrigger>
             {hasPM && <TabsTrigger value="invoices">Invoices</TabsTrigger>}
+            {hasSC && <TabsTrigger value="billing">My billing</TabsTrigger>}
             <TabsTrigger value="organisation">Organisation</TabsTrigger>
             {ownedEntity && <TabsTrigger value="team">Team</TabsTrigger>}
           </TabsList>
@@ -207,6 +215,12 @@ export default function EntityPortal() {
           </Card>
         )}
 
+          </TabsContent>
+          )}
+
+          {hasSC && (
+          <TabsContent value="billing" className="mt-4">
+            <CoordinationBillingPanel />
           </TabsContent>
           )}
 
