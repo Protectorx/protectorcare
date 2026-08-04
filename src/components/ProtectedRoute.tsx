@@ -14,7 +14,7 @@ interface ProtectedRouteProps {
   moduleId?: string;
 }
 
-function isDevBypass(): boolean {
+export function isDevBypass(): boolean {
   if (typeof window === "undefined") return false;
   if (import.meta.env.PROD) return false; // NEVER allow dev bypass in production
   const params = new URLSearchParams(window.location.search);

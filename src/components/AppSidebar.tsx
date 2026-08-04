@@ -178,6 +178,10 @@ export function AppSidebar() {
   const isAdmin =
     devBypass || roles.includes("company_admin") || roles.includes("platform_admin");
 
+  // The SEO Knowledge Hub publishes to the ONE shared public website, so it belongs to the platform
+  // operator (PRTCAS) alone — not to every tenant admin. Matches the route + edge-function gates.
+  const isPlatformAdmin = isAdmin && (devBypass || !!tenant?.is_platform);
+
   // Groups whose routes are all gated to MANAGER_ROLES. Hide them entirely from
   // non-manager staff (e.g. viewers) so they don't see links that would just
   // redirect back to '/'. Managers/admins (isManagerPlus, incl. dev bypass) and
@@ -306,7 +310,7 @@ export function AppSidebar() {
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}
-                {isAdmin && (
+                {isPlatformAdmin && (
                   <SidebarMenuItem>
                     <SidebarMenuButton asChild>
                       <NavLink

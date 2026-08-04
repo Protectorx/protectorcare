@@ -275,9 +275,15 @@ serveWithSentry("family-portal-data", async (req) => {
       .eq("id", clientId)
       .eq("tenant_id", tenantId);
 
+    // The family portal is a "did the visit happen, and who came" view — deliberately NOT a
+    // clinical record. `notes` on a completed shift is the worker's free-text progress note (may
+    // carry clinical observations, incident detail, behaviours of concern, third-party names) and
+    // `compliance_status` is an internal staff-supervision flag. Neither is family-safe, and a
+    // guardian is not automatically entitled to the participant's clinical record. Select only the
+    // whitelisted attendance fields so a future column can't widen this payload by accident.
     const { data: shifts } = await supabase
       .from("client_shifts")
-      .select("id, shift_date, start_time, end_time, status, notes, compliance_status, employees(full_name)")
+      .select("id, shift_date, start_time, end_time, status, employees(full_name)")
       .eq("client_id", clientId)
       .eq("tenant_id", tenantId)
       .eq("status", "completed")
@@ -304,9 +310,12 @@ serveWithSentry("family-portal-data", async (req) => {
       ...s, worker_name: s.employees?.full_name || null, employees: undefined,
     }));
 
+    // Same rule for care plans: the family sees that a plan exists and its dates/status (so they
+    // know when a reassessment is due), not its clinical narrative. `notes` is the plan's
+    // free-text clinical content — dropped.
     const { data: carePlans } = await supabase
       .from("care_plans")
-      .select("id, plan_type, status, plan_start_date, plan_end_date, notes, segment")
+      .select("id, plan_type, status, plan_start_date, plan_end_date, segment")
       .eq("client_id", clientId)
       .eq("tenant_id", tenantId)
       .order("plan_start_date", { ascending: false })
