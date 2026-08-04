@@ -117,3 +117,35 @@ gratuitous PII duplication.
 
 **Maintenance:** the suites create and delete tenants, so never point these secrets at production.
 If the test project is ever rebuilt, re-verify the parity table above before trusting a green run.
+
+### Enforcement gap: the check reports, it does not block
+
+`RLS & authorization integration` is green and meaningful, but it is **advisory only** — it cannot
+prevent a merge or push. Branch protection and rulesets are unavailable on this repository's plan
+(private repo on a personal GitHub Free account). Verified 2026-08-04 with an org-admin token:
+
+```
+PATCH /repos/Protectorx/protectorcare/branches/main/protection/required_status_checks
+POST  /repos/Protectorx/protectorcare/rulesets
+  → 403 "Upgrade to GitHub Pro or make this repository public to enable this feature."
+```
+
+The 403 is the plan, not a token scope — the same token administers secrets and merges PRs.
+
+**To actually gate merges, one of:**
+
+1. **GitHub Pro** (~US$4/month on the personal account) — unlocks protected branches and rulesets for
+   private repos. Then set `RLS & authorization integration` (and `Test, lint, typecheck, build`) as
+   required checks on `main`. This is the recommended path: it is the only option that gates merges
+   without disclosing the codebase.
+2. **Transfer to a GitHub organisation on a paid plan** — same capability, useful if more than one
+   person will ever contribute.
+3. ~~Make the repository public~~ — **do not.** This is a health-adjacent platform handling NDIS and
+   aged-care participant data under the Privacy Act 1988. Publishing the source would expose the
+   full security architecture, RLS topology, and edge-function logic, and git history contains a
+   since-rotated shared test password. The disclosure is effectively irreversible (forks, caches,
+   scrapers). Never trade confidentiality for a merge gate.
+
+**Until then**, the standing rule is procedural: **read this job's result before merging.** It is the
+only check that proves cross-tenant isolation, worker scoping, bucket isolation, and the four
+schema-wide gates still hold. A red run means one of those guarantees has broken.

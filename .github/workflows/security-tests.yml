@@ -10,7 +10,15 @@ name: Security tests
 #   Add three repo secrets pointing at a **dedicated TEST Supabase project** — NEVER production; the
 #   suite creates and deletes tenants:
 #     SECURITY_TEST_SUPABASE_URL, SECURITY_TEST_SERVICE_ROLE_KEY, SECURITY_TEST_ANON_KEY
-#   Then mark this job a required check in branch protection.
+#   DONE 2026-08-04 → project protectorcare-ci-test (qiktlavddcsrqhprpuku). This job now runs for real.
+#
+# ⚠ NOT ENFORCED: this job reports but cannot BLOCK a merge. Branch protection and rulesets are
+#   unavailable on this repo's plan — a private repo on a personal Free account; both
+#   PATCH /branches/main/protection/required_status_checks and POST /rulesets return 403
+#   "Upgrade to GitHub Pro or make this repository public to enable this feature" (verified
+#   2026-08-04 with an admin token). So a red run here is advisory only: someone can still merge or
+#   push over it. Until the plan changes, CHECK THIS JOB BEFORE MERGING — it is the only thing
+#   proving multi-tenant isolation still holds. See docs/security/ci-security-scanning.md.
 
 on:
   pull_request:
