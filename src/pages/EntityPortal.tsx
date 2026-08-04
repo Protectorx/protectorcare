@@ -19,6 +19,10 @@ import TeamPanel from "@/components/entities/TeamPanel";
 import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
 import ParticipantCareLog from "@/components/entities/ParticipantCareLog";
 import ParticipantReports from "@/components/entities/ParticipantReports";
+import CaseloadUtilisationPanel from "@/components/entities/CaseloadUtilisationPanel";
+import EntityOrganisationPanel from "@/components/entities/EntityOrganisationPanel";
+import EntityWorkQueue from "@/components/entities/EntityWorkQueue";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
 type ParticipantRow = { participant_id: string; participant_name: string | null; service_kind: string; entity_id: string; entity_name: string | null; engaged_since: string | null };
@@ -42,6 +46,7 @@ export default function EntityPortal() {
   const [recFor, setRecFor] = useState<{ id: string; name: string } | null>(null);
   const [approveFor, setApproveFor] = useState<InvoiceRow | null>(null);
   const [reason, setReason] = useState("");
+  const [tab, setTab] = useState("overview");
 
   const { data: entities = [], isLoading: le } = useQuery({
     queryKey: ["my_entities"],
@@ -111,8 +116,19 @@ export default function EntityPortal() {
       </div>
       )}
 
-      <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
+      <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
         {onboardingIncomplete && onboarding ? <OnboardingForm onboarding={onboarding} /> : <>
+        <Tabs value={tab} onValueChange={setTab}>
+          <TabsList className="flex-wrap h-auto">
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="participants">Participants</TabsTrigger>
+            <TabsTrigger value="budgets">Budgets</TabsTrigger>
+            {hasPM && <TabsTrigger value="invoices">Invoices</TabsTrigger>}
+            <TabsTrigger value="organisation">Organisation</TabsTrigger>
+            {ownedEntity && <TabsTrigger value="team">Team</TabsTrigger>}
+          </TabsList>
+
+          <TabsContent value="overview" className="space-y-6 mt-4">
         {/* Who am I */}
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Your business</CardTitle></CardHeader>
@@ -131,6 +147,12 @@ export default function EntityPortal() {
           </CardContent>
         </Card>
 
+            <EntityWorkQueue onOpenParticipant={(id) => setDetailId(id)} onViewAll={() => setTab("budgets")} />
+
+            <FamilyRequestsPanel />
+          </TabsContent>
+
+          <TabsContent value="participants" className="mt-4">
         {/* Engaged participants */}
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Users className="h-4 w-4" /> Your participants <Badge variant="secondary">{participants.length}</Badge></CardTitle></CardHeader>
@@ -149,6 +171,14 @@ export default function EntityPortal() {
           </CardContent>
         </Card>
 
+          </TabsContent>
+
+          <TabsContent value="budgets" className="mt-4">
+            <CaseloadUtilisationPanel onOpenParticipant={(id) => setDetailId(id)} />
+          </TabsContent>
+
+          {hasPM && (
+          <TabsContent value="invoices" className="mt-4">
         {/* PM invoice review queue */}
         {hasPM && (
           <Card>
@@ -177,9 +207,19 @@ export default function EntityPortal() {
           </Card>
         )}
 
-        <FamilyRequestsPanel />
+          </TabsContent>
+          )}
 
-        {ownedEntity && <TeamPanel entityId={ownedEntity.entity_id} entityType={ownedEntity.entity_type} />}
+          <TabsContent value="organisation" className="mt-4">
+            <EntityOrganisationPanel />
+          </TabsContent>
+
+          {ownedEntity && (
+          <TabsContent value="team" className="mt-4">
+            <TeamPanel entityId={ownedEntity.entity_id} entityType={ownedEntity.entity_type} />
+          </TabsContent>
+          )}
+        </Tabs>
 
         <p className="text-xs text-muted-foreground text-center">You see only the participants engaged with your business. Protector & Care is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
         </>}
