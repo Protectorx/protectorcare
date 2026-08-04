@@ -44,6 +44,13 @@ jobs:
             exit 1
           fi
 
+      # Timeouts are raised well above the 5s/10s defaults ON PURPOSE. Unlike the unit suite, every
+      # assertion here is a real network round-trip — sign-ins, storage uploads, RPCs — from a
+      # GitHub runner (US) to the test project in ap-southeast-2 (Sydney, matching prod's region for
+      # data residency). Storage uploads that take ~1.5s from Australia take far longer across the
+      # Pacific, and the defaults were timing out on files-bucket-isolation and worker-scoped-rls
+      # even though both pass. These are latency budgets, not a way to mask slow/hanging tests: the
+      # job still fails closed, and 15min job-level timeout above remains the real backstop.
       - name: Run RLS / authz / isolation suite
         env:
           SUPABASE_URL: ${{ secrets.SECURITY_TEST_SUPABASE_URL }}
@@ -51,6 +58,8 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SECURITY_TEST_ANON_KEY }}
         run: |
           npx vitest run \
+            --testTimeout=30000 \
+            --hookTimeout=60000 \
             src/test/cross-tenant-rls.test.ts \
             src/test/security.test.ts \
             src/test/security-definer-guard.test.ts \
