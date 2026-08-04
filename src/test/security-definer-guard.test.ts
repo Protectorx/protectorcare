@@ -128,8 +128,17 @@ d("SECURITY DEFINER anon-exposure gate", () => {
       offenders,
       `RLS tables an auditor can still WRITE (missing auditor_no_insert/update/delete):\n  ${offenders.join(
         "\n  ",
-      )}\nA read-only auditor must never be able to alter the data they audit. Re-run the sweep in ` +
-        `20260804100000_auditor_write_block_resweep.sql, or add to AUDITOR_WRITABLE_ALLOWLIST with justification.`,
+      )}\n` +
+        `A read-only auditor must never be able to alter the data they audit.\n` +
+        `FIX: in the migration that CREATED the table, add the three restrictive policies:\n` +
+        `  create policy auditor_no_insert on public.<t> as restrictive for insert to authenticated\n` +
+        `    with check (not public.current_user_is_auditor());\n` +
+        `  create policy auditor_no_update on public.<t> as restrictive for update to authenticated\n` +
+        `    using (not public.current_user_is_auditor());\n` +
+        `  create policy auditor_no_delete on public.<t> as restrictive for delete to authenticated\n` +
+        `    using (not public.current_user_is_auditor());\n` +
+        `Do NOT edit the already-applied sweep migration. If the auditor legitimately writes this\n` +
+        `table, add it to AUDITOR_WRITABLE_ALLOWLIST above with a written justification instead.`,
     ).toEqual([]);
   });
 
