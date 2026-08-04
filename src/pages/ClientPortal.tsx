@@ -25,6 +25,26 @@ import MessagingLauncher from "@/components/MessagingLauncher";
 
 const kindLabel = (k: string) => (k === "pm" ? "Plan manager" : k === "sc" ? "Support coordinator" : "Provider");
 
+type ParticipantSubmission = {
+  kind: "reimbursement" | "plan_review";
+  id: string;
+  status: string | null;
+  amount_cents: number | null;
+  created_at: string;
+  doc_name: string | null;
+  scan_status: string | null;
+};
+
+// Honest wording for the AV quarantine states — a participant should never see raw scanner jargon,
+// but should also never be told a document is fine when it isn't. No upload → no attachment line.
+const attachmentLabel = (scan: string | null): string | null => {
+  if (!scan) return null;
+  if (scan === "clean") return "Attachment received";
+  if (scan === "pending") return "Attachment being checked";
+  if (scan === "infected") return "Attachment blocked by security scan";
+  return "Attachment couldn't be checked — your provider will follow up";
+};
+
 export default function ClientPortal() {
   const { user, signOut } = useAuth();
   const qc = useQueryClient();
@@ -61,6 +81,20 @@ export default function ClientPortal() {
     },
     enabled: !!user,
     retry: false,
+  });
+
+  // Read-back of what the participant has lodged. The portal used to be submit-only: you could file
+  // a reimbursement claim or a plan-review request and then had no way to see whether it arrived,
+  // let alone what happened to it. Self-scoped RPC — resolves the subject from auth.uid(), no id
+  // parameter to tamper with.
+  const { data: submissions = [] } = useQuery({
+    queryKey: ["client_portal_submissions", user?.id],
+    queryFn: async (): Promise<ParticipantSubmission[]> => {
+      const { data: rows, error } = await (supabase as any).rpc("get_my_participant_submissions");
+      if (error) throw new Error(error.message);
+      return (rows as ParticipantSubmission[]) ?? [];
+    },
+    enabled: !!user,
   });
 
   const { data: subs = [] } = useQuery({
@@ -194,6 +228,7 @@ export default function ClientPortal() {
               <TabsList>
                 <TabsTrigger value="overview" className="gap-1.5 text-xs"><Eye className="h-3.5 w-3.5" /> Overview</TabsTrigger>
                 <TabsTrigger value="requests" className="gap-1.5 text-xs"><Send className="h-3.5 w-3.5" /> Requests</TabsTrigger>
+                <TabsTrigger value="submissions" className="gap-1.5 text-xs"><FileText className="h-3.5 w-3.5" /> Claims &amp; reviews</TabsTrigger>
               </TabsList>
 
               <TabsContent value="overview" className="space-y-4">
@@ -271,6 +306,56 @@ export default function ClientPortal() {
                   </CardContent>
                 </Card>
                 <SpeakUpLinks className="mt-2" />
+              </TabsContent>
+
+              <TabsContent value="submissions">
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-sm flex items-center gap-2"><FileText className="h-4 w-4" /> Your claims &amp; plan reviews</CardTitle>
+                    <CardDescription>Everything you've lodged, and where it's up to. Your provider reviews each one.</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {submissions.length === 0 ? (
+                      <div className="space-y-3 py-1">
+                        <p className="text-sm text-muted-foreground">You haven't lodged anything yet.</p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button asChild variant="outline" size="sm"><Link to="/reimbursement">Submit a reimbursement claim</Link></Button>
+                          <Button asChild variant="outline" size="sm"><Link to="/request-plan-review">Apply for a plan review</Link></Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {submissions.map((s) => {
+                          const attachment = attachmentLabel(s.scan_status);
+                          return (
+                            <div key={s.kind + s.id} className="flex items-start justify-between gap-3 text-sm border-b border-border/50 pb-2 last:border-0">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-medium">
+                                    {s.kind === "reimbursement" ? "Reimbursement claim" : "Plan review request"}
+                                  </span>
+                                  {s.amount_cents != null && (
+                                    <span className="tabular-nums text-muted-foreground">
+                                      ${(s.amount_cents / 100).toFixed(2)}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                  Lodged {format(parseISO(s.created_at), "dd MMM yyyy")}
+                                  {s.doc_name ? ` · ${s.doc_name}` : ""}
+                                </p>
+                                {attachment && <p className="text-[11px] text-muted-foreground mt-0.5">{attachment}</p>}
+                              </div>
+                              <Badge variant={s.status === "approved" || s.status === "paid" ? "default" : "secondary"} className="capitalize shrink-0">
+                                {(s.status || "received").replace(/_/g, " ")}
+                              </Badge>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
               </TabsContent>
 
               <TabsContent value="requests">

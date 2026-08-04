@@ -10,7 +10,7 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { WorkerSessionProvider } from "@/contexts/WorkerSessionContext";
 import { MobileLayout } from "@/components/mobile/MobileLayout";
 import { I18nProvider } from "@/lib/i18n";
-import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { ProtectedRoute, isDevBypass } from "@/components/ProtectedRoute";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppLayout } from "@/components/AppLayout";
 import { Loader2 } from "lucide-react";
@@ -286,6 +286,35 @@ function AppStoreRoute() {
   return <AppStore />;
 }
 
+// /entity and /provider-portal deliberately sit OUTSIDE ProtectedRoute: its role-redirect chain
+// sends a tenant-less partner to /entity and a tenant-less provider to /provider-portal, so wrapping
+// them in it would be an infinite redirect. The side effect was that they also skipped the MFA
+// step-up — and an APPROVED plan manager / support coordinator / provider owner holds company_admin,
+// which is in MFA_REQUIRED_ROLES. So a privileged account could work at AAL1 simply by navigating
+// straight to its portal URL instead of the dashboard.
+//
+// This applies the MFA check ALONE and leaves portal routing to the portals themselves. mfaRequired
+// is false for signed-out visitors and fails open when the AAL is unreadable, so nobody who could
+// reach these routes before is locked out by it.
+function PortalMfaGate({ children }: { children: React.ReactNode }) {
+  const { mfaRequired } = useAuth();
+  const location = useLocation();
+  if (isDevBypass()) return <>{children}</>;
+  if (mfaRequired) return <Navigate to="/mfa" state={{ from: location }} replace />;
+  return <>{children}</>;
+}
+
+// The SEO Knowledge Hub is ONE shared public website, not a per-tenant surface: articles are keyed
+// by slug across the whole table and served from the public /knowledge pages. A tenant admin
+// reaching this page could publish to — or silently overwrite — the public PRTCAS site. So gate it
+// on tenant.is_platform, not on a role every subcontractor company_admin also holds in its own
+// tenant. The edge function enforces the same rule server-side; this only removes the surface.
+function KnowledgeAdminRoute() {
+  const { tenant } = useAuth();
+  if (!tenant?.is_platform) return <Navigate to="/dashboard" replace />;
+  return <KnowledgeHubAdmin />;
+}
+
 
 const App = () => (
   <HelmetProvider>
@@ -380,7 +409,7 @@ const App = () => (
                   <Route path="/compliance-docs/success" element={<ComplianceDocsSuccess />} />
                   <Route path="/family" element={<LP><FamilyPortal /></LP>} />
                   <Route path="/client" element={<LP><ClientPortal /></LP>} />
-                  <Route path="/entity" element={<LP><EntityPortal /></LP>} />
+                  <Route path="/entity" element={<PortalMfaGate><LP><EntityPortal /></LP></PortalMfaGate>} />
                   {/* Render the portal directly here — a Navigate redirect drops the ?token= from the emailed magic link. */}
                   <Route path="/family-portal" element={<LP><FamilyPortal /></LP>} />
 
@@ -406,20 +435,23 @@ const App = () => (
                   <Route path="/esign" element={<ModuleRoute moduleId="documents" roles={["platform_admin", "company_admin", "manager"]}><Esign /></ModuleRoute>} />
                   <Route path="/auditor" element={<ProtectedRoute requiredRoles={["auditor", "company_admin", "platform_admin"]}><LP><AuditorPortal /></LP></ProtectedRoute>} />
                   <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
-                  <Route path="/provider-portal" element={<LP><ProviderPortal /></LP>} />
+                  <Route path="/provider-portal" element={<PortalMfaGate><LP><ProviderPortal /></LP></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />
                   <Route path="/admin/subcontractor-claims" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubcontractorClaims /></ModuleRoute>} />
                   <Route path="/admin/timesheet-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><TimesheetApprovals /></ModuleRoute>} />
                   <Route path="/admin/profile-change-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><ProfileChangeApprovals /></ModuleRoute>} />
-                  <Route path="/planning" element={<ModuleRoute moduleId="planning"><Planning /></ModuleRoute>} />
+                  {/* Org-wide roster over every client_shift in the tenant. client_shifts is only
+                      tenant-scoped in RLS, so the route IS the boundary — the sidebar hiding it
+                      from employees is not a control. Line staff get their own shifts in /worker. */}
+                  <Route path="/planning" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><Planning /></ModuleRoute>} />
                   <Route path="/field-service" element={<ModuleRoute roles={MANAGER_ROLES}><FieldService /></ModuleRoute>} />
                   <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />
                   <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing" roles={MANAGER_ROLES}><ChildcareBilling /></ModuleRoute>} />
                   <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />
                   <Route path="/prtcas-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasApprovalInbox /></ModuleRoute>} />
-                  <Route path="/knowledge-admin" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><KnowledgeHubAdmin /></ModuleRoute>} />
+                  <Route path="/knowledge-admin" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><KnowledgeAdminRoute /></ModuleRoute>} />
                   <Route path="/regulatory-notifications" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
                   <Route path="/regulatory-notifications/:id" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
 
@@ -427,7 +459,9 @@ const App = () => (
                   <Route path="/finance" element={<ModuleRoute moduleId="finance" roles={MANAGER_ROLES}><Finance /></ModuleRoute>} />
                   <Route path="/payroll" element={<ModuleRoute moduleId="payroll" roles={MANAGER_ROLES}><Payroll /></ModuleRoute>} />
                   <Route path="/expenses" element={<ModuleRoute moduleId="expenses" roles={MANAGER_ROLES}><Expenses /></ModuleRoute>} />
-                  <Route path="/documents" element={<ModuleRoute moduleId="documents"><Documents /></ModuleRoute>} />
+                  {/* Org-wide file store (files / file_attachments / document_folders), tenant-scoped
+                      only. Workers see their own compliance documents in /worker. */}
+                  <Route path="/documents" element={<ModuleRoute moduleId="documents" roles={MANAGER_ROLES}><Documents /></ModuleRoute>} />
                   <Route path="/subscriptions" element={<ModuleRoute moduleId="subscriptions" roles={MANAGER_ROLES}><Subscriptions /></ModuleRoute>} />
 
                   {/* ── Human Resources ── */}
@@ -437,7 +471,9 @@ const App = () => (
                   <Route path="/time-off" element={<ModuleRoute moduleId="time-off"><TimeOff /></ModuleRoute>} />
                   <Route path="/attendances" element={<ModuleRoute moduleId="attendances"><Attendances /></ModuleRoute>} />
                   <Route path="/appraisals" element={<ModuleRoute moduleId="appraisals" roles={MANAGER_ROLES}><Appraisals /></ModuleRoute>} />
-                  <Route path="/timesheets" element={<ModuleRoute moduleId="timesheets"><Timesheets /></ModuleRoute>} />
+                  {/* All-staff timesheets. Workers submit + review their OWN in /worker (timesheets
+                      tab); this page is the manager view over everyone's. */}
+                  <Route path="/timesheets" element={<ModuleRoute moduleId="timesheets" roles={MANAGER_ROLES}><Timesheets /></ModuleRoute>} />
                   <Route path="/fleet" element={<ModuleRoute moduleId="fleet" roles={MANAGER_ROLES}><Fleet /></ModuleRoute>} />
                   {/* Staff referral program — public participant referrals live at /refer */}
                   <Route path="/hr/referrals" element={<ModuleRoute moduleId="referrals" roles={MANAGER_ROLES}><Referrals /></ModuleRoute>} />
@@ -456,7 +492,8 @@ const App = () => (
 
                   {/* ── Operations ── */}
                   <Route path="/projects" element={<ModuleRoute moduleId="projects" roles={MANAGER_ROLES}><Projects /></ModuleRoute>} />
-                  <Route path="/appointments" element={<ModuleRoute moduleId="appointments"><Appointments /></ModuleRoute>} />
+                  {/* Org-wide bookings diary (bookings / appointment_types), tenant-scoped only. */}
+                  <Route path="/appointments" element={<ModuleRoute moduleId="appointments" roles={MANAGER_ROLES}><Appointments /></ModuleRoute>} />
                   <Route path="/inventory" element={<ModuleRoute moduleId="inventory" roles={MANAGER_ROLES}><Inventory /></ModuleRoute>} />
                   <Route path="/purchase" element={<ModuleRoute moduleId="purchase" roles={MANAGER_ROLES}><Purchase /></ModuleRoute>} />
                   <Route path="/approvals" element={<ModuleRoute moduleId="approvals" roles={MANAGER_ROLES}><Approvals /></ModuleRoute>} />

@@ -129,6 +129,16 @@ serveWithSentry("enrich-knowledge-article", async (req) => {
     const { data: role } = await admin.from("user_roles").select("role").eq("user_id", user.id).in("role", ["company_admin", "platform_admin"]).maybeSingle();
     if (!role) return json(403, { error: "admin_role_required" });
 
+    // The Knowledge Hub is ONE shared public website — articles are keyed by slug across the whole
+    // table, marked is_public, and served from the public /knowledge pages and the sitemap. An
+    // admin role alone must NOT buy publishing rights to it: every subcontractor / plan-manager /
+    // support-coordinator is company_admin in their OWN tenant, which would let them publish to,
+    // or overwrite by slug, the public PRTCAS site. Publishing belongs to the platform operator.
+    const { data: callerTenant, error: tenantErr } = await admin
+      .from("tenants").select("is_platform").eq("id", tenantId).maybeSingle();
+    if (tenantErr) return json(500, { error: "tenant_lookup_failed" });
+    if (!callerTenant?.is_platform) return json(403, { error: "platform_tenant_required" });
+
     let input: Record<string, unknown>;
     try { input = await req.json(); } catch { return json(400, { error: "invalid_json" }); }
     const mode = input.mode === "location_variant" ? "location_variant" : "enrich";
@@ -184,8 +194,12 @@ serveWithSentry("enrich-knowledge-article", async (req) => {
       if (typeof e.word_count === "number") e.article_schema.wordCount = e.word_count;
     }
 
-    // Upsert by slug (partial unique index — resolve manually).
-    const { data: existing } = await admin.from("knowledge_articles").select("id, published_at").eq("slug", slug).is("deleted_at", null).maybeSingle();
+    // Upsert by slug (partial unique index — resolve manually). Scoped to the caller's tenant so a
+    // slug collision can never silently REASSIGN another tenant's article to the caller: the
+    // unique index on slug is global, so a cross-tenant collision now surfaces as a loud
+    // save_failed instead of a quiet takeover.
+    const { data: existing } = await admin.from("knowledge_articles")
+      .select("id, published_at").eq("slug", slug).eq("tenant_id", tenantId).is("deleted_at", null).maybeSingle();
 
     const row: Record<string, unknown> = {
       tenant_id: tenantId,

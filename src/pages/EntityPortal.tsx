@@ -230,7 +230,8 @@ export default function EntityPortal() {
                 <ParticipantReports participantId={detail.participant_id} />
               </div>
               <div className="pt-2 border-t">
-                <ParticipantCareLog participantId={detail.participant_id} />
+                {/* Plan managers read the care log but don't author it — funding admin, not care. */}
+                <ParticipantCareLog participantId={detail.participant_id} canWrite={detail.service_kind !== "pm"} />
               </div>
               <p className="text-[11px] text-muted-foreground pt-1">Scoped summary only. For full plan documents, contact Protector & Care.</p>
             </div>

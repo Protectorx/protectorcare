@@ -509,10 +509,11 @@ export default function FamilyPortal() {
                           <TableHead>Date</TableHead>
                           <TableHead>Worker</TableHead>
                           <TableHead>Time</TableHead>
-                          <TableHead>Notes</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
+                        {/* Attendance only — shift progress notes are clinical and are no longer
+                            sent to the family portal (family-portal-data whitelists the fields). */}
                         {completedShifts.map((s: any) => (
                           <TableRow key={s.id}>
                             <TableCell className="text-sm font-medium">
@@ -520,9 +521,6 @@ export default function FamilyPortal() {
                             </TableCell>
                             <TableCell className="text-sm">{s.worker_name || "—"}</TableCell>
                             <TableCell className="text-sm">{s.start_time} – {s.end_time}</TableCell>
-                            <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
-                              {s.notes || "—"}
-                            </TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -586,7 +584,8 @@ export default function FamilyPortal() {
                             {" → "}
                             {cp.plan_end_date && format(parseISO(cp.plan_end_date), "dd MMM yyyy")}
                           </p>
-                          {cp.notes && <p className="text-xs text-muted-foreground mt-2">{cp.notes}</p>}
+                          {/* Plan dates + status only. The plan's clinical narrative is not sent to
+                              the family portal — ask the provider for the full plan. */}
                         </CardContent>
                       </Card>
                     ))}

@@ -96,6 +96,43 @@ d("SECURITY DEFINER anon-exposure gate", () => {
     ).toEqual([]);
   });
 
+  it("every RLS-enabled public table carries the auditor read-only write-block", async () => {
+    // Tables the auditor workflow legitimately writes, or that every user writes. Adding an entry
+    // here means "an auditor may write this table" — justify it before you do.
+    //   audit_logs            : app-wide view/action logging (logAudit runs for every user)
+    //   audit_results         : auditor records their own audit outcome
+    //   audit_section_reviews : auditor's per-section findings
+    //   auditor_assignments   : assignment lifecycle (admin-managed; no permissive auditor write)
+    // Keep in sync with the `exempt` array in 20260804090000_auditor_write_block_resweep.sql.
+    const AUDITOR_WRITABLE_ALLOWLIST = new Set<string>([
+      "audit_logs",
+      "audit_results",
+      "audit_section_reviews",
+      "auditor_assignments",
+    ]);
+
+    const { data, error } = await (admin as any).rpc("_tables_missing_auditor_block");
+    if (error) {
+      throw new Error(
+        "CI gate helper _tables_missing_auditor_block() missing — apply migration " +
+          "20260804090000. Underlying error: " + error.message,
+      );
+    }
+
+    const offenders = (data as { tablename: string }[])
+      .map((r) => r.tablename)
+      .filter((name) => !AUDITOR_WRITABLE_ALLOWLIST.has(name))
+      .sort();
+
+    expect(
+      offenders,
+      `RLS tables an auditor can still WRITE (missing auditor_no_insert/update/delete):\n  ${offenders.join(
+        "\n  ",
+      )}\nA read-only auditor must never be able to alter the data they audit. Re-run the sweep in ` +
+        `20260804090000_auditor_write_block_resweep.sql, or add to AUDITOR_WRITABLE_ALLOWLIST with justification.`,
+    ).toEqual([]);
+  });
+
   it("no PERMISSIVE write policy uses a `true` predicate outside the allowlist", async () => {
     // Risk-accepted public-form INSERTs (rate-limited by triggers). Any new entry here
     // needs a written justification in docs/security/.

@@ -11,8 +11,12 @@ type Note = { id: string; content: string; note_type: string; created_at: string
 /** Quick progress-note log for an engaged participant, for the ENGAGED subcontractor. Notes are stored
  *  in the participant's (umbrella) tenant, attributed to this subcontractor; only their own notes come
  *  back (fairness firewall). Disengagement removes access automatically. Delivered SHIFTS are rostered
- *  natively via Client Management (mirror client) → the shift/payroll pipeline, not here. */
-export default function ParticipantCareLog({ participantId }: { participantId: string }) {
+ *  natively via Client Management (mirror client) → the shift/payroll pipeline, not here.
+ *
+ *  `canWrite=false` (plan managers) hides the composer: plan management administers the participant's
+ *  FUNDING, not their care, so it does not author the clinical record. log_participant_note() refuses
+ *  a plan_management entity server-side — this just stops us showing a control that would fail. */
+export default function ParticipantCareLog({ participantId, canWrite = true }: { participantId: string; canWrite?: boolean }) {
   const qc = useQueryClient();
   const [draft, setDraft] = useState("");
 
@@ -39,12 +43,16 @@ export default function ParticipantCareLog({ participantId }: { participantId: s
   return (
     <div className="space-y-2">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1"><NotebookPen className="h-3.5 w-3.5" /> Progress notes</p>
-      <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} placeholder="Record the care you delivered…" />
-      <div className="flex justify-end">
-        <Button size="sm" disabled={addNote.isPending || !draft.trim()} onClick={() => addNote.mutate()}>
-          {addNote.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />} Add note
-        </Button>
-      </div>
+      {canWrite && (
+        <>
+          <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} placeholder="Record the care you delivered…" />
+          <div className="flex justify-end">
+            <Button size="sm" disabled={addNote.isPending || !draft.trim()} onClick={() => addNote.mutate()}>
+              {addNote.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />} Add note
+            </Button>
+          </div>
+        </>
+      )}
       {isLoading ? (
         <div className="flex justify-center py-2"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
       ) : notes.length === 0 ? (
