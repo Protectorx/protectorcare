@@ -55,6 +55,39 @@ jobs:
       # Pacific, and the defaults were timing out on files-bucket-isolation and worker-scoped-rls
       # even though both pass. These are latency budgets, not a way to mask slow/hanging tests: the
       # job still fails closed, and 15min job-level timeout above remains the real backstop.
+      # TEMPORARY DIAGNOSTIC — remove once the storage-upload failure is understood.
+      - name: Diagnose storage reachability
+        continue-on-error: true
+        env:
+          URL: ${{ secrets.SECURITY_TEST_SUPABASE_URL }}
+          SVC: ${{ secrets.SECURITY_TEST_SERVICE_ROLE_KEY }}
+        run: |
+          echo "--- curl: REST (known working) ---"
+          curl -sS -o /dev/null -w "http=%{http_code} time=%{time_total}\n" \
+            -H "apikey: $SVC" -H "Authorization: Bearer $SVC" "$URL/rest/v1/tenants?select=id&limit=1" || echo "curl REST failed rc=$?"
+          echo "--- curl: storage upload ---"
+          echo probe > /tmp/probe.txt
+          curl -sS -o /tmp/out.txt -w "http=%{http_code} time=%{time_total}\n" -X POST \
+            -H "apikey: $SVC" -H "Authorization: Bearer $SVC" -H "Content-Type: text/plain" \
+            --data-binary @/tmp/probe.txt \
+            "$URL/storage/v1/object/files/diag/probe-$GITHUB_RUN_ID.txt" || echo "curl STORAGE failed rc=$?"
+          head -c 400 /tmp/out.txt; echo
+          echo "--- node fetch: storage upload, with error.cause ---"
+          node -e '
+            const url=process.env.URL, svc=process.env.SVC;
+            (async()=>{
+              try{
+                const r=await fetch(url+"/storage/v1/object/files/diag/nodeprobe-"+Date.now()+".txt",{
+                  method:"POST",
+                  headers:{apikey:svc,Authorization:"Bearer "+svc,"Content-Type":"text/plain"},
+                  body:new Blob(["probe"])});
+                console.log("node fetch status",r.status,(await r.text()).slice(0,200));
+              }catch(e){
+                console.log("node fetch THREW:",e.name,e.message);
+                console.log("cause:",require("util").inspect(e.cause,{depth:4}));
+              }
+            })();'
+
       - name: Run RLS / authz / isolation suite
         env:
           SUPABASE_URL: ${{ secrets.SECURITY_TEST_SUPABASE_URL }}
