@@ -103,7 +103,7 @@ d("SECURITY DEFINER anon-exposure gate", () => {
     //   audit_results         : auditor records their own audit outcome
     //   audit_section_reviews : auditor's per-section findings
     //   auditor_assignments   : assignment lifecycle (admin-managed; no permissive auditor write)
-    // Keep in sync with the `exempt` array in 20260804090000_auditor_write_block_resweep.sql.
+    // Keep in sync with the `exempt` array in 20260804100000_auditor_write_block_resweep.sql.
     const AUDITOR_WRITABLE_ALLOWLIST = new Set<string>([
       "audit_logs",
       "audit_results",
@@ -115,7 +115,7 @@ d("SECURITY DEFINER anon-exposure gate", () => {
     if (error) {
       throw new Error(
         "CI gate helper _tables_missing_auditor_block() missing — apply migration " +
-          "20260804090000. Underlying error: " + error.message,
+          "20260804100000. Underlying error: " + error.message,
       );
     }
 
@@ -129,7 +129,7 @@ d("SECURITY DEFINER anon-exposure gate", () => {
       `RLS tables an auditor can still WRITE (missing auditor_no_insert/update/delete):\n  ${offenders.join(
         "\n  ",
       )}\nA read-only auditor must never be able to alter the data they audit. Re-run the sweep in ` +
-        `20260804090000_auditor_write_block_resweep.sql, or add to AUDITOR_WRITABLE_ALLOWLIST with justification.`,
+        `20260804100000_auditor_write_block_resweep.sql, or add to AUDITOR_WRITABLE_ALLOWLIST with justification.`,
     ).toEqual([]);
   });
 
