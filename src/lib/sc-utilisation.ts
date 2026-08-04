@@ -249,6 +249,14 @@ export function summariseParticipantUtilisation(
     exhaustsBeforePlanEnd = lead !== null && lead > EXHAUST_TOLERANCE_DAYS;
   }
 
+  // Keep the two readings consistent. The pace tolerance is a fraction of the plan (±10%) while the
+  // exhaust tolerance is in days, so on a long plan the projection can flag "runs out early" while
+  // the ratio still looks on-pace — which rendered as the contradiction "On pace / runs out 29 Dec".
+  // If the money is projected to run out materially early then the burn rate IS too high, so let the
+  // projection win. One threshold (EXHAUST_TOLERANCE_DAYS) now governs the whole "spending too fast"
+  // story, and pace can never disagree with the flag beside it.
+  if (exhaustsBeforePlanEnd && pace === "on_pace") pace = "overspending";
+
   // Flags, most urgent first.
   const flags: string[] = [];
   if (pace === "exhausted") flags.push("Funding fully committed — no budget left to allocate");

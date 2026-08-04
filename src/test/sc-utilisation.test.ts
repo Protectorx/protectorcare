@@ -132,6 +132,21 @@ describe("summariseParticipantUtilisation — pace", () => {
     expect(early.exhaustsBeforePlanEnd).toBe(true);
   });
 
+  it("never shows a pace that contradicts the run-out flag", () => {
+    // Found by walking the real portal: 58% used at 55% elapsed is inside the ±10% pace tolerance,
+    // but the straight-line projection still landed 18 days before plan end — so the row rendered
+    // "On pace" next to "runs out ~29 Dec". If the money runs out materially early, the burn rate is
+    // too high; the projection wins so the two readings can never disagree.
+    const u = summariseParticipantUtilisation(
+      [bucket(50_000, 27_400, 1_500)],
+      { planStartDate: "2026-01-16", planEndDate: "2027-01-16", asOf: "2026-08-04" },
+    );
+    expect(u.exhaustsBeforePlanEnd).toBe(true);
+    expect(u.pace).toBe("overspending");
+    // And the invariant, stated generally.
+    if (u.exhaustsBeforePlanEnd) expect(u.pace).not.toBe("on_pace");
+  });
+
   it("reports exhausted when everything is spent or committed", () => {
     const u = summariseParticipantUtilisation([bucket(10_000, 6_000, 4_000)], plan);
     expect(u.pace).toBe("exhausted");
