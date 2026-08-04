@@ -27,10 +27,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # 22, not 20: the storage-isolation suites upload a `new Blob([...])`, and on Node 20's
-          # undici that body fails with `StorageUnknownError: fetch failed` while every non-storage
-          # call in the same run succeeds. Passes on modern Node. Node 20 is also deprecated on
-          # GitHub runners. Scoped to this workflow — ci.yml stays on its known-good version.
+          # 22 simply because Node 20 is deprecated on GitHub runners. This is NOT what fixed the
+          # storage-upload failures — bumping the Node version alone did not; the actual cause was
+          # the suites inheriting the global jsdom environment (see the @vitest-environment docblock
+          # in each suite). Scoped here so ci.yml keeps its known-good version.
           node-version: 22
           cache: npm
       - run: npm ci
@@ -55,45 +55,6 @@ jobs:
       # Pacific, and the defaults were timing out on files-bucket-isolation and worker-scoped-rls
       # even though both pass. These are latency budgets, not a way to mask slow/hanging tests: the
       # job still fails closed, and 15min job-level timeout above remains the real backstop.
-      # TEMPORARY DIAGNOSTIC — remove once the storage-upload failure is understood.
-      - name: Diagnose storage reachability
-        continue-on-error: true
-        env:
-          URL: ${{ secrets.SECURITY_TEST_SUPABASE_URL }}
-          SVC: ${{ secrets.SECURITY_TEST_SERVICE_ROLE_KEY }}
-        run: |
-          echo "--- curl: REST (known working) ---"
-          curl -sS -o /dev/null -w "http=%{http_code} time=%{time_total}\n" \
-            -H "apikey: $SVC" -H "Authorization: Bearer $SVC" "$URL/rest/v1/tenants?select=id&limit=1" || echo "curl REST failed rc=$?"
-          echo "--- curl: storage upload ---"
-          echo probe > /tmp/probe.txt
-          curl -sS -o /tmp/out.txt -w "http=%{http_code} time=%{time_total}\n" -X POST \
-            -H "apikey: $SVC" -H "Authorization: Bearer $SVC" -H "Content-Type: text/plain" \
-            --data-binary @/tmp/probe.txt \
-            "$URL/storage/v1/object/files/diag/probe-$GITHUB_RUN_ID.txt" || echo "curl STORAGE failed rc=$?"
-          head -c 400 /tmp/out.txt; echo
-          echo "--- node: EXACT test path (anon key + signed-in user JWT via supabase-js) ---"
-          ANON="${{ secrets.SECURITY_TEST_ANON_KEY }}" node --input-type=module -e '
-            import { createClient } from "@supabase/supabase-js";
-            const url=process.env.URL, svc=process.env.SVC, anon=process.env.ANON;
-            const rnd=()=>Math.random().toString(36).slice(2);
-            const admin=createClient(url,svc,{auth:{persistSession:false}});
-            const { data:t } = await admin.from("tenants").insert({name:"DIAG "+Date.now(),slug:"diag-"+Date.now()}).select("id").single();
-            const email=`diag-${Date.now()}@example.test`, pw="diag-"+rnd()+rnd();
-            const { data:u, error:ue } = await admin.auth.admin.createUser({email,password:pw,email_confirm:true});
-            if(ue) throw ue;
-            await admin.from("profiles").upsert({id:u.user.id,tenant_id:t.id,full_name:"U"});
-            const c=createClient(url,anon,{auth:{persistSession:false}});
-            const { error:se } = await c.auth.signInWithPassword({email,password:pw});
-            console.log("signIn error:",se?se.message:"none");
-            const path=`${t.id}/test/diag-${rnd()}.txt`;
-            const { data:up, error:upErr } = await c.storage.from("files").upload(path,new Blob(["probe"]));
-            console.log("USER upload ->", upErr ? ("ERR "+upErr.name+": "+upErr.message) : ("OK "+JSON.stringify(up)));
-            if (upErr) { console.log("cause:", (await import("util")).inspect(upErr.cause ?? upErr.originalError ?? upErr, {depth:5})); }
-            await admin.from("tenants").delete().eq("id",t.id);
-            await admin.auth.admin.deleteUser(u.user.id);
-          '
-
       - name: Run RLS / authz / isolation suite
         env:
           SUPABASE_URL: ${{ secrets.SECURITY_TEST_SUPABASE_URL }}

@@ -1,3 +1,8 @@
+// @vitest-environment node
+// Pure Node integration suite: it talks to a real Supabase project over the network and touches no
+// DOM. Under the global jsdom environment, `new Blob([...])` is jsdom's Blob, which Node's undici
+// fetch does not accept as a body — storage uploads failed with `StorageUnknownError: fetch failed`
+// on CI while passing locally by luck. Node's own Blob/fetch are consistent everywhere.
 import { describe, it, expect, beforeAll } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 
