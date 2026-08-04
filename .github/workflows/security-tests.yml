@@ -27,7 +27,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # 22, not 20: the storage-isolation suites upload a `new Blob([...])`, and on Node 20's
+          # undici that body fails with `StorageUnknownError: fetch failed` while every non-storage
+          # call in the same run succeeds. Passes on modern Node. Node 20 is also deprecated on
+          # GitHub runners. Scoped to this workflow — ci.yml stays on its known-good version.
+          node-version: 22
           cache: npm
       - run: npm ci
 
