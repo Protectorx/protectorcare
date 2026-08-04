@@ -75,3 +75,45 @@ tab; don't delete it.
   narrowing rules over dropping `--error`.
 - **Build-tool advisory in the prod gate:** it means the tool is miscategorised — move it to
   `devDependencies` (build tools never ship to the browser), don't allowlist it.
+
+## Security-test project (wired 2026-08-04)
+
+The `RLS & authorization integration` job is now wired. It runs against a **dedicated test project**,
+never production:
+
+- Project: `protectorcare-ci-test` — ref `qiktlavddcsrqhprpuku`, region `ap-southeast-2`, free tier ($0/mo).
+- Repo secrets: `SECURITY_TEST_SUPABASE_URL`, `SECURITY_TEST_SERVICE_ROLE_KEY`, `SECURITY_TEST_ANON_KEY`.
+
+**Why fidelity matters.** The gates in `security-definer-guard.test.ts` enumerate the *whole* schema
+(anon-executable definer functions, RLS-enabled tables, permissive-true write policies, auditor
+write-block coverage). Against a partial replica they pass trivially and produce false confidence —
+worse than no gate. So the test project must stay a faithful copy of prod. Verified at wiring time:
+
+| | prod | test |
+|---|---|---|
+| public tables | 334 | 334 |
+| RLS-enabled | 334 | 334 |
+| policies | 1551 | 1551 |
+| functions | 313 | 313 |
+| SECURITY DEFINER | 261 | 261 |
+| ndis tables / extensions / storage buckets | 5 / 8 / 7 | 5 / 8 / 7 |
+
+Re-check that parity table after any significant schema change; if test drifts below prod, the
+gates are under-measuring.
+
+**How it was built.** Replaying the 365 local migrations gets ~94% of the way; the rest is the
+documented ledger drift (DDL applied out-of-band, so some migrations reference objects that a
+clean replay creates later or not at all). Objects that exist only in prod and had to be copied
+from its catalog: `provider_remittances`, `employees.provider_id`, `client_shifts.provider_authorized_at`
+/ `_by` / `subcontractor_liability`, several `sc_recommendations` AI columns, `rls_auto_enable()`
+(+ its `ddl_command_end` event trigger, which is what keeps prod at 334/334 RLS), and
+`authorize_shift()`. `pgcrypto` also has to be moved to `public` to match prod, or unqualified
+`digest()` calls fail.
+
+**Deliberately NOT replicated:** prod-specific seed data — the NDIS knowledge-article batches, the
+8 `@prtcas.test` accounts, and the test-password rotation. The suites seed and tear down their own
+scratch tenants, so none of it is needed, and copying real rows into a second project would be
+gratuitous PII duplication.
+
+**Maintenance:** the suites create and delete tenants, so never point these secrets at production.
+If the test project is ever rebuilt, re-verify the parity table above before trusting a green run.
