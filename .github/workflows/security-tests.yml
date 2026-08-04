@@ -72,21 +72,27 @@ jobs:
             --data-binary @/tmp/probe.txt \
             "$URL/storage/v1/object/files/diag/probe-$GITHUB_RUN_ID.txt" || echo "curl STORAGE failed rc=$?"
           head -c 400 /tmp/out.txt; echo
-          echo "--- node fetch: storage upload, with error.cause ---"
-          node -e '
-            const url=process.env.URL, svc=process.env.SVC;
-            (async()=>{
-              try{
-                const r=await fetch(url+"/storage/v1/object/files/diag/nodeprobe-"+Date.now()+".txt",{
-                  method:"POST",
-                  headers:{apikey:svc,Authorization:"Bearer "+svc,"Content-Type":"text/plain"},
-                  body:new Blob(["probe"])});
-                console.log("node fetch status",r.status,(await r.text()).slice(0,200));
-              }catch(e){
-                console.log("node fetch THREW:",e.name,e.message);
-                console.log("cause:",require("util").inspect(e.cause,{depth:4}));
-              }
-            })();'
+          echo "--- node: EXACT test path (anon key + signed-in user JWT via supabase-js) ---"
+          ANON="${{ secrets.SECURITY_TEST_ANON_KEY }}" node --input-type=module -e '
+            import { createClient } from "@supabase/supabase-js";
+            const url=process.env.URL, svc=process.env.SVC, anon=process.env.ANON;
+            const rnd=()=>Math.random().toString(36).slice(2);
+            const admin=createClient(url,svc,{auth:{persistSession:false}});
+            const { data:t } = await admin.from("tenants").insert({name:"DIAG "+Date.now(),slug:"diag-"+Date.now()}).select("id").single();
+            const email=`diag-${Date.now()}@example.test`, pw="diag-"+rnd()+rnd();
+            const { data:u, error:ue } = await admin.auth.admin.createUser({email,password:pw,email_confirm:true});
+            if(ue) throw ue;
+            await admin.from("profiles").upsert({id:u.user.id,tenant_id:t.id,full_name:"U"});
+            const c=createClient(url,anon,{auth:{persistSession:false}});
+            const { error:se } = await c.auth.signInWithPassword({email,password:pw});
+            console.log("signIn error:",se?se.message:"none");
+            const path=`${t.id}/test/diag-${rnd()}.txt`;
+            const { data:up, error:upErr } = await c.storage.from("files").upload(path,new Blob(["probe"]));
+            console.log("USER upload ->", upErr ? ("ERR "+upErr.name+": "+upErr.message) : ("OK "+JSON.stringify(up)));
+            if (upErr) { console.log("cause:", (await import("util")).inspect(upErr.cause ?? upErr.originalError ?? upErr, {depth:5})); }
+            await admin.from("tenants").delete().eq("id",t.id);
+            await admin.auth.admin.deleteUser(u.user.id);
+          '
 
       - name: Run RLS / authz / isolation suite
         env:
