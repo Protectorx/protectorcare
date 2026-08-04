@@ -55,25 +55,22 @@ export function serveWithSentry(
 ): void {
   Deno.serve(async (req) => {
     const requestId = getOrCreateRequestId(req);
-    try {
-      const response = await withSentry(
-        functionName,
-        () => handler(req),
-        { request_id: requestId },
-      );
-      // Echo the correlation ID. Clone headers so the handler's own
-      // Content-Type / CORS headers are preserved.
-      const headers = new Headers(response.headers);
-      if (!headers.has("x-request-id")) headers.set("x-request-id", requestId);
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-      });
-    } catch (e) {
-      // Re-throw so Deno's runtime treats it as a 500; the inner
-      // withSentry has already captured the exception.
-      throw e;
-    }
+    // Errors are deliberately NOT caught here: the inner withSentry has already
+    // captured the exception, and letting it propagate is what makes Deno's
+    // runtime return a 500.
+    const response = await withSentry(
+      functionName,
+      () => handler(req),
+      { request_id: requestId },
+    );
+    // Echo the correlation ID. Clone headers so the handler's own
+    // Content-Type / CORS headers are preserved.
+    const headers = new Headers(response.headers);
+    if (!headers.has("x-request-id")) headers.set("x-request-id", requestId);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
   });
 }

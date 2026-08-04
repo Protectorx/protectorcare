@@ -188,7 +188,9 @@ serveWithSentry("submit-super-batch", async (req) => {
   // Finance the money is on its way when it isn't. Record a manual reference and
   // leave the batch as manual_pending so it's clearly awaiting real lodgement.
   let providerReference: string;
-  let submittedToProvider = false;
+  // const until the Beam call below is implemented (see the TODO) — at which point
+  // this becomes `let` again and is set from the provider response.
+  const submittedToProvider = false;
   if (provider === "beam") {
     const BEAM_API_KEY = Deno.env.get("BEAM_API_KEY");
     if (!BEAM_API_KEY) {

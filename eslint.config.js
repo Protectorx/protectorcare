@@ -7,7 +7,10 @@ import tseslint from "typescript-eslint";
 const denoGlobals = { Deno: "readonly", EdgeRuntime: "readonly" };
 
 export default tseslint.config(
-  { ignores: ["dist", "supabase/functions/**/*.d.ts"] },
+  // `gstack/` is gitignored vendored tooling with its own package.json — it never reaches CI
+  // (fresh checkout doesn't have it), so linting it locally only produced ~196 phantom errors
+  // that masked the handful of real ones. Ignoring it makes a local `npx eslint .` match CI.
+  { ignores: ["dist", "gstack", "supabase/functions/**/*.d.ts"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

@@ -98,7 +98,7 @@ function openPrintWindow(html: string, title: string): boolean {
 ${html}
 <script>
   window.onload = function () { window.focus(); window.print(); };
-<\/script>
+</script>
 </body>
 </html>`);
   printWindow.document.close();

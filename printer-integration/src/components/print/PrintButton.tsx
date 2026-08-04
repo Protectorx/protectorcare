@@ -118,7 +118,7 @@ ${html}
     window.focus();
     window.print();
   };
-<\/script>
+</script>
 </body>
 </html>`);
   printWindow.document.close();
