@@ -4,6 +4,7 @@ import { Building2, Users, Package, Activity, Plus, UserPlus, Trash2, Loader2, S
 import { AuditorAssignmentManager } from "@/components/admin/AuditorAssignmentManager";
 import FairnessOverviewPanel from "@/components/admin/FairnessOverviewPanel";
 import DisclosureRegisterPanel from "@/components/admin/DisclosureRegisterPanel";
+import ScAuditQueuePanel from "@/components/admin/ScAuditQueuePanel";
 import { TenantRegistrationPanel } from "@/components/admin/TenantRegistrationPanel";
 import { ProdaSetupPanel } from "@/components/admin/ProdaSetupPanel";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -463,6 +464,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
 
         <TabsContent value="fairness" className="mt-4 space-y-4">
           <FairnessOverviewPanel />
+          <ScAuditQueuePanel />
           <DisclosureRegisterPanel />
         </TabsContent>
 
