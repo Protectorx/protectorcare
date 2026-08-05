@@ -54,73 +54,83 @@ describe("CSV export escaping", () => {
 });
 
 /**
- * Mirrors the commit/spend transitions in create_pm_payment_batch, mark_pm_payment_batch_paid and
- * cancel_pm_payment_batch.
+ * Mirrors how a participant's budget balance is actually derived.
  *
- * The invariant: batching ring-fences an amount as `committed` so the participant's remaining
- * balance reflects it immediately; paying converts that commitment into `spent`; cancelling gives
- * it back. Remaining = allocated - spent - committed must be correct at every step, and a
- * cancelled run must leave the budget exactly as it found it.
+ * `budget_ledger` is the single source of truth, and `recompute_funding_bucket_balance` rebuilds
+ * both bucket columns from it ABSOLUTELY on every ledger write:
+ *
+ *     spent     = SUM(amount) WHERE entry_type = 'debit'
+ *     committed = GREATEST(0, SUM(commits) - SUM(debits))
+ *
+ * The first cut of the payment run updated `funding_buckets.spent_amount` directly instead. That
+ * looked right in isolation and was verified as right in isolation — but the columns are derived,
+ * so the next ledger entry for that bucket (the next shift rostered through commitFunding, say)
+ * recomputed them from the ledger and erased the PM spend. The participant's plan silently gained
+ * back money that had already left the bank, with no error anywhere.
+ *
+ * These tests model the recompute, so the invariant under test is the one the database enforces
+ * rather than the one the RPC happens to write.
  */
-type Bucket = { allocated: number; spent: number; committed: number };
-const remaining = (b: Bucket) => b.allocated - b.spent - b.committed;
+type Entry = { type: "commit" | "debit"; amount: number };
 
-const commit = (b: Bucket, amount: number): Bucket => ({ ...b, committed: b.committed + amount });
-const pay = (b: Bucket, amount: number): Bucket => ({
-  ...b,
-  committed: Math.max(b.committed - amount, 0),
-  spent: b.spent + amount,
-});
-const release = (b: Bucket, amount: number): Bucket => ({ ...b, committed: Math.max(b.committed - amount, 0) });
+const ALLOCATED = 10000;
+const sum = (es: Entry[], t: Entry["type"]) =>
+  es.filter((e) => e.type === t).reduce((s, e) => s + e.amount, 0);
 
-describe("funding bucket commit → spend lifecycle", () => {
-  const start: Bucket = { allocated: 10000, spent: 0, committed: 0 };
+/** The recompute trigger, in TypeScript. */
+function recompute(entries: Entry[]) {
+  const spent = sum(entries, "debit");
+  const committed = Math.max(0, sum(entries, "commit") - spent);
+  return { spent, committed, remaining: ALLOCATED - spent - committed };
+}
 
+// What each RPC appends to the ledger.
+const batched = (amount: number): Entry => ({ type: "commit", amount });
+const paid = (amount: number): Entry => ({ type: "debit", amount });
+/** Cancelling offsets with a negative commit; it never deletes, so the ledger stays append-only. */
+const cancelled = (amount: number): Entry => ({ type: "commit", amount: -amount });
+
+describe("funding bucket balance, derived from budget_ledger", () => {
   it("ring-fences the money at batch time so remaining drops immediately", () => {
-    const b = commit(start, 500);
-    expect(b.committed).toBe(500);
-    expect(b.spent).toBe(0);
-    expect(remaining(b)).toBe(9500);
+    expect(recompute([batched(500)])).toEqual({ spent: 0, committed: 500, remaining: 9500 });
   });
 
-  it("converts the commitment into spend on payment, without double-counting", () => {
-    const b = pay(commit(start, 500), 500);
-    expect(b.committed).toBe(0);
-    expect(b.spent).toBe(500);
-    // The failure this guards: forgetting to release the commitment leaves remaining at 9000,
-    // understating the plan by the amount of every invoice ever paid.
-    expect(remaining(b)).toBe(9500);
+  it("turns the commitment into spend on payment, without double-counting it", () => {
+    // Only a debit is written. The trigger nets it against the commit, so writing a release too
+    // would subtract the amount twice.
+    expect(recompute([batched(500), paid(500)])).toEqual({ spent: 500, committed: 0, remaining: 9500 });
+  });
+
+  it("keeps the spend when a later, unrelated entry recomputes the bucket", () => {
+    // This is the regression. A roster commit for the same participant recomputes both columns
+    // from the whole ledger; the PM payment must still be there afterwards.
+    const after = recompute([batched(500), paid(500), batched(120)]);
+    expect(after.spent).toBe(500);
+    expect(after.committed).toBe(120);
+    expect(after.remaining).toBe(9380);
   });
 
   it("returns a cancelled run's money, leaving the budget exactly as it was", () => {
-    const b = release(commit(start, 800), 800);
-    expect(b).toEqual(start);
-    expect(remaining(b)).toBe(10000);
+    expect(recompute([batched(800), cancelled(800)])).toEqual({ spent: 0, committed: 0, remaining: 10000 });
   });
 
   it("tracks several invoices in one run independently", () => {
-    let b = start;
-    for (const amt of [100, 250.5, 49.5]) b = commit(b, amt);
-    expect(b.committed).toBe(400);
-    for (const amt of [100, 250.5, 49.5]) b = pay(b, amt);
-    expect(b.committed).toBe(0);
-    expect(b.spent).toBe(400);
-    expect(remaining(b)).toBe(9600);
+    const amounts = [100, 250.5, 49.5];
+    const entries = [...amounts.map(batched), ...amounts.map(paid)];
+    expect(recompute(entries)).toEqual({ spent: 400, committed: 0, remaining: 9600 });
   });
 
-  it("never drives committed negative, even if a release is somehow applied twice", () => {
-    // greatest(committed - amount, 0) in SQL. A negative commitment would inflate remaining
-    // above allocated and let a participant appear to have more money than they do.
-    const b = release(release(commit(start, 300), 300), 300);
-    expect(b.committed).toBe(0);
-    expect(remaining(b)).toBe(10000);
+  it("never reports a negative commitment, which would inflate remaining above allocated", () => {
+    // GREATEST(0, ...) in SQL. Without the floor, a debit arriving before its commit — or a
+    // double release — would make the participant look better funded than they are.
+    const after = recompute([paid(300)]);
+    expect(after.committed).toBe(0);
+    expect(after.remaining).toBe(9700);
   });
 
-  it("lets a line with no budget category be paid without touching any bucket", () => {
-    // A payment run may include an invoice the operator did not assign a category to. It is paid,
-    // but nothing is charged to the plan — and the UI has to say so rather than imply it balanced.
-    const b = start;
-    expect(remaining(b)).toBe(10000);
-    expect(b.spent).toBe(0);
+  it("leaves the budget untouched for a line with no category, since nothing is written", () => {
+    // Such a line is still paid. It is simply not charged to the plan, and the UI says so rather
+    // than implying the numbers balance.
+    expect(recompute([])).toEqual({ spent: 0, committed: 0, remaining: 10000 });
   });
 });
