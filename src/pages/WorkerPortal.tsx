@@ -888,20 +888,11 @@ export default function WorkerPortal() {
       await enqueueWrite({ table: "client_attendance", action: "update", payload, tempId: crypto.randomUUID(), userId: user?.id, tenantId: tenantId! });
       if (navigator.onLine) setTimeout(() => processSyncQueue(), 300);
 
-      if (navigator.onLine && workedHours && workedHours > 0 && tenantId && record) {
-        try {
-          await insertMutation("attendances", {
-            tenant_id: tenantId,
-            employee_id: currentEmployee!.id,
-            check_in: record.check_in,
-            check_out: new Date().toISOString(),
-            worked_hours: workedHours,
-            notes: `Client attendance: ${record.clients?.name || "Unknown"}`,
-          }, { tenantId: tenantId!, userId: user?.id });
-        } catch (err) {
-          console.error("Failed to sync to payroll attendance:", err);
-        }
-      }
+      // NOTE: this used to ALSO insert a mirror row into `attendances` "to sync to payroll".
+      // That double-paid every care shift: payroll-engine reads BOTH `attendances` and
+      // `client_attendance` for the period and concatenates them, so the same hours were counted
+      // twice. The mirror was never needed — client_attendance is already a payroll source.
+      // Do not reintroduce it; see src/test/payroll-attendance-dedupe.test.ts.
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["worker_attendance"] });

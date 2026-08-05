@@ -69,7 +69,7 @@ export function formatError(field: string, kind: string, value = ""): string {
     case "ndis_number":
     case "too_short":
       if (field === "ndis_number") {
-        return `NDIS number must be 10 digits (got "${value}", which is ${value.length} characters).`;
+        return `NDIS number must be 9 digits starting with 43 (got "${value}", which is ${value.length} characters).`;
       }
       return `${f} is too short (got "${value}").`;
     case "date":
@@ -105,7 +105,9 @@ export function validateField(field: string, value: string): string | null {
   if (field === "phone" && !AU_PHONE.test(value.replace(/\s/g, ""))) {
     return formatError(field, "phone", value);
   }
-  if (field === "ndis_number" && !/^\d{10}$/.test(value)) {
+  // NINE digits starting with 43 — same identifier the claim file validates (ndis-bulk-claim.ts).
+  // Bulk import previously demanded 10, so a correct spreadsheet was rejected row by row.
+  if (field === "ndis_number" && !/^43\d{7}$/.test(value)) {
     return formatError(field, "ndis_number", value);
   }
   if ((field === "due_date" || field === "shift_date") && !DATE_DDMMYYYY.test(value)) {

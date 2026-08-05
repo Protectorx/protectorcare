@@ -198,7 +198,9 @@ export async function onClientShiftCompleted(
     sort_order: 1,
   });
 
-  // Auto-create NDIS claim for completed shift if it has a support item
+  // Auto-create NDIS claim for completed shift if it has a support item.
+  // Tracked so the audit log records what ACTUALLY happened, not what was attempted.
+  let ndisClaimCreated = false;
   if (shiftRecord?.ndis_support_item_number && shiftRecord?.segment === "ndis") {
     const { data: existingClaim } = await dbUntyped.from("ndis_claims")
       .select("id")
@@ -207,7 +209,7 @@ export async function onClientShiftCompleted(
       .maybeSingle();
 
     if (!existingClaim) {
-      await dbUntyped.from("ndis_claims").insert({
+      const { error: claimErr } = await dbUntyped.from("ndis_claims").insert({
         tenant_id: tenantId,
         client_id: shift.clientId,
         support_item_number: shiftRecord.ndis_support_item_number,
@@ -220,6 +222,26 @@ export async function onClientShiftCompleted(
         shift_id: shift.id,
         notes: `Auto-generated from completed shift on ${shift.shiftDate}`,
       });
+      // This insert was previously unchecked, which hid a real refusal. A BEFORE INSERT trigger
+      // (enforce_claim_registration) rejects the claim unless the tenant is a VERIFIED registered
+      // provider for NDIS — so an unregistered tenant got an invoice and silently no claim, with
+      // nothing on screen. The service is delivered and billed but never claimable, and nobody
+      // finds out until someone reconciles. Surface it; the invoice itself still stands.
+      if (claimErr) {
+        const registrationRefused = /not a verified|insufficient_privilege|registration/i.test(
+          claimErr.message ?? "",
+        );
+        toast.error(
+          registrationRefused
+            ? "Invoice created, but no NDIS claim: this business isn't a verified registered provider yet, so claims must go through your umbrella provider."
+            : `Invoice created, but the NDIS claim couldn't be drafted: ${claimErr.message}`,
+        );
+        console.error("[clientmgmt-finance] ndis_claims insert failed", claimErr);
+      } else {
+        ndisClaimCreated = true;
+      }
+    } else {
+      ndisClaimCreated = true; // already drafted by an earlier run
     }
   }
 
@@ -229,7 +251,7 @@ export async function onClientShiftCompleted(
     shift_id: shift.id,
     ndis_support_item: shiftRecord?.ndis_support_item_number || null,
     rate_source: Number(shiftRecord?.unit_price) > 0 ? "ndis_price_guide" : "manual",
-    ndis_claim_created: !!shiftRecord?.ndis_support_item_number,
+    ndis_claim_created: ndisClaimCreated,
   });
 
   // Stage E: debit the client's funding bucket (converts the roster-time commit → spent).

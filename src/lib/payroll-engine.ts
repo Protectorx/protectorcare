@@ -103,7 +103,30 @@ export async function generateSchadsPayrollRun(
   const tagShift = (rows: any[] | null, hasShift: boolean) =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (rows ?? []).map((r: any) => ({ ...r, _sleepover: hasShift && !!r.client_shifts?.is_sleepover, _broken: hasShift && !!r.client_shifts?.is_broken_shift }));
-  const attendances = [...tagShift(attRes.data, false), ...tagShift(careRes.data, true)];
+  // De-duplicate across the two sources before summing. The worker portal used to mirror every
+  // care check-out into `attendances` as well as `client_attendance`, so the same hours appeared in
+  // both result sets and were paid TWICE. That mirror is gone (WorkerPortal check-out), but this
+  // guard stays: payroll is money leaving the business, and any future writer that lands the same
+  // shift in both tables must not silently double it. A duplicate is the same employee with the
+  // same check-in instant.
+  //
+  // The care row wins, because only it carries the sleepover / broken-shift flags that drive SCHADS
+  // allowances — dropping it in favour of the flag-less HR row would quietly underpay.
+  const careRows = tagShift(careRes.data, true);
+  const hrRows = tagShift(attRes.data, false);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const key = (r: any) => {
+    const t = Date.parse(r.check_in);
+    return `${r.employee_id}|${Number.isFinite(t) ? t : String(r.check_in)}`;
+  };
+  const careKeys = new Set(careRows.map(key));
+  const hrDeduped = hrRows.filter((r) => !careKeys.has(key(r)));
+  if (hrDeduped.length !== hrRows.length) {
+    console.warn(
+      `payroll: ignored ${hrRows.length - hrDeduped.length} attendance row(s) duplicating a care shift`,
+    );
+  }
+  const attendances = [...hrDeduped, ...careRows];
   if (attendances.length === 0) throw new Error("No attendance records found for this period");
 
   // Public holidays for the period → SCHADS public-holiday penalty (getDayType). Jurisdiction is

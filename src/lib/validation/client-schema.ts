@@ -1,7 +1,12 @@
 import { z } from "zod";
 
-// AU NDIS number: 10 digits starting with "43"
-const NDIS_NUMBER_REGEX = /^43\d{8}$/;
+// AU NDIS participant number: NINE digits, starting with "43".
+// Source: NDIS myplace provider portal — Bulk payment requests (ndis.gov.au/media/4014).
+// This was previously /^43\d{8}$/ — ten digits — which rejected every genuine number. Staff worked
+// around it by padding to 10, which saves and invoices fine and then fails at claim export
+// (ndis-bulk-claim.ts requires exactly 9), i.e. AFTER the service has been delivered and billed.
+// Keep this in lockstep with the claim validator; they describe the same government identifier.
+const NDIS_NUMBER_REGEX = /^43\d{7}$/;
 // AU postcode: 4 digits
 const AU_POSTCODE_REGEX = /^\d{4}$/;
 // AU phone (mobile or landline)
@@ -22,7 +27,7 @@ export const clientFormSchema = z.object({
   email: optionalStr(z.string().email("Please enter a valid email address").max(255)),
   phone: optionalStr(z.string().regex(AU_PHONE_REGEX, "Enter a valid Australian phone (e.g. 0412 345 678)")),
   ndis_number: optionalStr(
-    z.string().regex(NDIS_NUMBER_REGEX, "NDIS number must be 10 digits starting with 43"),
+    z.string().regex(NDIS_NUMBER_REGEX, "NDIS number must be 9 digits starting with 43"),
   ),
   zip_code: optionalStr(z.string().regex(AU_POSTCODE_REGEX, "Postcode must be 4 digits")),
   date_of_birth: z

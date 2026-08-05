@@ -31,7 +31,7 @@ describe("parseCsv", () => {
 describe("plain-English errors", () => {
   it("formats NDIS number error with character count", () => {
     const msg = formatError("ndis_number", "too_short", "12345");
-    expect(msg).toContain("10 digits");
+    expect(msg).toContain("9 digits");
     expect(msg).toContain("5 characters");
   });
 
@@ -58,9 +58,15 @@ describe("validateField", () => {
   it("rejects bad email", () => {
     expect(validateField("email", "not-an-email")).toContain("valid email");
   });
-  it("requires NDIS to be 10 digits", () => {
-    expect(validateField("ndis_number", "12345")).toContain("10 digits");
-    expect(validateField("ndis_number", "4301234567")).toBeNull();
+  // Nine digits starting with 43 — see NDIS_NUMBER_REGEX in client-schema.ts. These assertions
+  // previously locked in a 10-digit rule that rejected every genuine participant number.
+  it("requires NDIS to be 9 digits starting with 43", () => {
+    expect(validateField("ndis_number", "12345")).toContain("9 digits");
+    expect(validateField("ndis_number", "431234567")).toBeNull();
+    // 10 digits was the old (wrong) rule — must now be rejected.
+    expect(validateField("ndis_number", "4301234567")).toContain("9 digits");
+    // Right length, wrong prefix.
+    expect(validateField("ndis_number", "123456789")).toContain("9 digits");
   });
   it("requires DD/MM/YYYY for due_date", () => {
     expect(validateField("due_date", "2026-05-31")).toContain("DD/MM/YYYY");

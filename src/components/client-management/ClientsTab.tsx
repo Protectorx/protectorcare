@@ -273,7 +273,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
               <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">NDIS & Disability Details</h4>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <Input placeholder="NDIS Number (10 digits, starts with 43)" inputMode="numeric" maxLength={10} value={form.ndis_number} onChange={e => set("ndis_number", e.target.value)} aria-invalid={!!errors.ndis_number} />
+                  <Input placeholder="NDIS Number (9 digits, starts with 43)" inputMode="numeric" maxLength={9} value={form.ndis_number} onChange={e => set("ndis_number", e.target.value)} aria-invalid={!!errors.ndis_number} />
                   {errors.ndis_number && <p className="text-xs text-destructive mt-1">{errors.ndis_number}</p>}
                 </div>
                 <div>
