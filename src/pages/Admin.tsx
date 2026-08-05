@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { Building2, Users, Package, Activity, Plus, UserPlus, Trash2, Loader2, ScrollText, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { AuditorAssignmentManager } from "@/components/admin/AuditorAssignmentManager";
 import FairnessOverviewPanel from "@/components/admin/FairnessOverviewPanel";
+import DisclosureRegisterPanel from "@/components/admin/DisclosureRegisterPanel";
 import { TenantRegistrationPanel } from "@/components/admin/TenantRegistrationPanel";
 import { ProdaSetupPanel } from "@/components/admin/ProdaSetupPanel";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -460,8 +461,9 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
           <AuditorAssignmentManager />
         </TabsContent>
 
-        <TabsContent value="fairness" className="mt-4">
+        <TabsContent value="fairness" className="mt-4 space-y-4">
           <FairnessOverviewPanel />
+          <DisclosureRegisterPanel />
         </TabsContent>
 
         <TabsContent value="registration" className="mt-4">
