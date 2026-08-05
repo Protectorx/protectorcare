@@ -24,6 +24,7 @@ import EntityOrganisationPanel from "@/components/entities/EntityOrganisationPan
 import EntityWorkQueue from "@/components/entities/EntityWorkQueue";
 import CoordinationBillingPanel from "@/components/entities/CoordinationBillingPanel";
 import { NotificationCenter } from "@/components/NotificationCenter";
+import ScRecommendationHistory from "@/components/entities/ScRecommendationHistory";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
@@ -131,6 +132,7 @@ export default function EntityPortal() {
             <TabsTrigger value="participants">Participants</TabsTrigger>
             <TabsTrigger value="budgets">Budgets</TabsTrigger>
             {hasPM && <TabsTrigger value="invoices">Invoices</TabsTrigger>}
+            {hasSC && <TabsTrigger value="recommendations">Recommendations</TabsTrigger>}
             {hasSC && <TabsTrigger value="billing">My billing</TabsTrigger>}
             <TabsTrigger value="organisation">Organisation</TabsTrigger>
             {ownedEntity && <TabsTrigger value="team">Team</TabsTrigger>}
@@ -215,6 +217,12 @@ export default function EntityPortal() {
           </Card>
         )}
 
+          </TabsContent>
+          )}
+
+          {hasSC && (
+          <TabsContent value="recommendations" className="mt-4">
+            <ScRecommendationHistory />
           </TabsContent>
           )}
 

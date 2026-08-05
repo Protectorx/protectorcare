@@ -8,6 +8,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { submitPortalRequest } from "@/lib/portal-requests";
 import { SpeakUpLinks } from "@/components/SpeakUpLinks";
+import ProviderChoicePanel from "@/components/ProviderChoicePanel";
 import { Helmet } from "react-helmet-async";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -232,6 +233,9 @@ export default function ClientPortal() {
               </TabsList>
 
               <TabsContent value="overview" className="space-y-4">
+                {/* Provider options the coordinator has offered but the participant hasn't answered
+                    yet sit ABOVE the current-providers list — it's the one thing here awaiting them. */}
+                <ProviderChoicePanel />
                 <Card>
                   <CardHeader className="pb-2">
                     <CardTitle className="text-sm flex items-center gap-2"><Users className="h-4 w-4" /> Your providers &amp; coordinators</CardTitle>
