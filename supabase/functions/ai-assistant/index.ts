@@ -127,6 +127,12 @@ serveWithSentry("ai-assistant", async (req) => {
       forecast: "You are a business forecasting analyst. Analyze the data trends provided and give forecasts with confidence levels. Use data-driven reasoning.",
       care_notes: "You are a care documentation assistant for disability and aged care services. Given the client name, service type, shift duration, and care plan goals, generate a structured shift note. The note should be professional, factual, and follow NDIS/Aged Care documentation standards. Include: what support was provided, client engagement/response, any observations, and outcomes. Keep it 2-4 sentences. Do NOT include medical diagnoses or clinical assessments. Format as plain text, not markdown.",
       agent_assist: "You are a proactive ProtectorCare assistant. Analyze recent user activity, pending tasks, and system events to provide actionable suggestions. Focus on: upcoming deadlines, compliance gaps, workflow bottlenecks, and efficiency improvements. Be specific and data-driven.",
+      // Owned server-side because this function DROPS caller system messages (by design) — the
+      // note-quality scorer used to send its entire instruction as a system message, which was
+      // silently discarded, and the messages-array shape also forced an SSE stream the client
+      // couldn't parse. Net effect: every note scored 0 and reviewers "agreed" with a fabricated
+      // number. Callers now send { message, mode: "note_quality" } and get a JSON reply.
+      note_quality: "You are a care note quality assessor for NDIS/aged-care progress notes. Score the note in the user message from 0-100 based on: specificity, objectivity, professional language, actionable detail, and relevance to care delivery. The message may end with a 'LEARN FROM PAST' block of supervisor corrections — apply them. Return ONLY a JSON object: {\"score\": <number>, \"feedback\": \"<brief feedback>\"}.",
       security_review: "You are a ProtectorCare security analyst. Review security logs, access patterns, and system events to identify risks. Summarize threat levels, anomalies, and recommended actions. Be concise and prioritize critical issues.",
     };
 
