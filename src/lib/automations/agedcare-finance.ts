@@ -7,6 +7,7 @@ import { resolveUmbrellaFee, buildFeeSchedule } from "@/lib/umbrella-fee";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { nextInvoiceNumber } from "@/lib/invoice-number";
 
 /**
  * Aged Care (HCP) → Finance
@@ -108,13 +109,8 @@ export async function onAgedCareShiftCompleted(
 
   if (existing) return;
 
-  const { data: count } = await supabase
-    .from("invoices")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenantId);
-
   const hcpLabel = rateLabel ? ` [${rateLabel}]` : "";
-  const invoiceNumber = `INV-HCP-${String(((count as unknown as number) || 0) + 1).padStart(4, "0")}`;
+  const invoiceNumber = await nextInvoiceNumber(tenantId, "INV-HCP");
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
   const billingPartnerId = await resolveBillingPartner(tenantId, shift.clientId, userId, "aged_care");

@@ -8,6 +8,7 @@ import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { checkFunding, spendFunding } from "@/lib/funding-engine";
 import { normalizeCategory } from "@/lib/budget-consumption";
 import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
+import { nextInvoiceNumber } from "@/lib/invoice-number";
 
 // Helper: lock shift + notify on invoice creation
 async function lockShiftAndNotify(tenantId: string, userId: string, shiftId: string, invoiceId: string, clientName: string) {
@@ -130,16 +131,11 @@ export async function onClientShiftCompleted(
 
   if (existing) return;
 
-  const { data: count } = await supabase
-    .from("invoices")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenantId);
-
   const supportItemLabel = shiftRecord?.ndis_support_item_number
     ? ` [${shiftRecord.ndis_support_item_number}]`
     : "";
 
-  const invoiceNumber = `INV-CARE-${String(((count as unknown as number) || 0) + 1).padStart(4, "0")}`;
+  const invoiceNumber = await nextInvoiceNumber(tenantId, "INV-CARE");
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
   const billingPartnerId = await resolveBillingPartner(tenantId, shift.clientId, userId, shiftRecord?.segment || "ndis");
