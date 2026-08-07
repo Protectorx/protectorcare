@@ -175,6 +175,15 @@ function WorkerSelfLinkFlow({ userId, tenantId }: { userId?: string; tenantId?: 
           </CardContent>
         </Card>
       )}
+      {/* Audit fix: this screen renders outside AppLayout (no sidebar) and previously had NO way
+          out — a worker whose record wasn't linked yet was simply trapped here. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={async () => { await supabase.auth.signOut(); window.location.assign("/login"); }}
+      >
+        <LogOut className="h-4 w-4 mr-1" /> Sign out
+      </Button>
     </div>
   );
 }

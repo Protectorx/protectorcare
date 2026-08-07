@@ -188,6 +188,21 @@ export function AppSidebar() {
   // auditors (read-only, review everything) still see them.
   const MANAGER_ONLY_GROUPS = new Set(["finance", "hr", "platform"]);
 
+  // Route-gate parity (audit fix): these tiles' ROUTES demand roles beyond `manager`, but the
+  // tiles rendered for managers anyway — clicking one ejected the user from the app (the old
+  // role-denied redirect landed on the public marketing homepage). Tile visibility must match
+  // the route's actual gate, or the sidebar advertises doors that slam.
+  const ADMIN_ONLY_TILE_IDS = new Set(["install", "monitoring", "enterprise", "data-migration"]);
+  const tileMatchesRouteGate = (id: string): boolean => {
+    if (devBypass || isReadOnly) return true;
+    if (ADMIN_ONLY_TILE_IDS.has(id)) return isAdmin;
+    // /worker admits employees (and admins via ?admin_preview=1) — a plain manager is rejected.
+    if (id === "worker-portal") return isWorkerOnly || isAdmin || roles.includes("employee");
+    // /auditor admits auditors and admins.
+    if (id === "auditor-portal") return isAdmin || roles.includes("auditor");
+    return true;
+  };
+
   const renderGroup = (group: SidebarGroupDef) => {
     if (MANAGER_ONLY_GROUPS.has(group.key) && !isManagerPlus && !isReadOnly) {
       return null;
@@ -201,7 +216,8 @@ export function AppSidebar() {
       .filter((m) => !SIDEBAR_HIDDEN_MODULE_IDS.has(m.id))
       // Compliance/legal-docs store: registered-provider tenant admins only.
       .filter((m) => m.id !== "compliance-docs" || canSeeComplianceDocs || devBypass)
-      .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id));
+      .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id))
+      .filter((m) => tileMatchesRouteGate(m.id));
     if (visible.length === 0) return null;
 
     const isOpen = openCategory === group.key;

@@ -43,7 +43,11 @@ export default function AcceptInvite() {
     onSuccess: (_d, accept) => {
       if (accept) {
         toast.success("Invitation accepted — loading your workspace…");
-        setTimeout(() => window.location.assign("/"), 900);
+        // Audit fix: "/" is the public marketing homepage — "loading your workspace" then dumped
+        // the new team member outside the app. A hard reload through /login refetches the roles
+        // the acceptance just granted, and Login's authed-redirect routes them to the right
+        // portal (worker → /worker, partner → /entity, …).
+        setTimeout(() => window.location.assign("/login"), 900);
       } else {
         toast.success("Invitation declined.");
         navigate("/", { replace: true });
@@ -80,7 +84,7 @@ export default function AcceptInvite() {
                 may have expired, or it was sent to a different email. Make sure you're signed in with the email
                 the invitation was sent to.
               </p>
-              <Button variant="outline" size="sm" onClick={() => navigate("/", { replace: true })}>Go to ProtectorCare</Button>
+              <Button variant="outline" size="sm" onClick={() => navigate("/login", { replace: true })}>Go to my workspace</Button>
             </div>
           ) : (
             <div className="space-y-4">
