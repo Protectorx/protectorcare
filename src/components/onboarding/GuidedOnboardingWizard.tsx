@@ -198,7 +198,9 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
         plan_start_date: new Date().toISOString().split("T")[0],
         plan_end_date: new Date(Date.now() + 365 * 86400000).toISOString().split("T")[0],
         status: "active",
-        segment: planType === "ndis" ? "ndis" : "hcp",
+        // Audit fix: was "hcp", a segment string nothing else uses — every segment-scoped
+        // funding-bucket lookup ('aged_care' everywhere else) silently missed forever.
+        segment: planType === "ndis" ? "ndis" : "aged_care",
         total_budget: 0,
       });
       toast.success("Care plan created!");
@@ -266,8 +268,11 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
         client_id: createdClientId,
         employee_id: createdWorkerId,
         shift_date: shiftDate,
-        start_time: `${shiftDate}T${shiftStart}:00`,
-        end_time: `${shiftDate}T${shiftEnd}:00`,
+        // Audit fix: start_time/end_time are `time` columns; the old value interpolated the DATE
+        // into them (`2026-08-07T09:00:00`), which Postgres rejects — this insert failed on
+        // every run and the wizard's "Shift assigned!" step never actually created a shift.
+        start_time: `${shiftStart}:00`,
+        end_time: `${shiftEnd}:00`,
         status: "scheduled",
       });
       if (error) throw error;

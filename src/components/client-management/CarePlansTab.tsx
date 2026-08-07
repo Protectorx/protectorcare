@@ -106,7 +106,20 @@ export default function CarePlansTab() {
       if (editId) {
         await updateMutation("care_plans", editId, payload, { tenantId: tenantId!, userId: user?.id });
       } else {
-        await insertMutation("care_plans", payload, { tenantId: tenantId!, userId: user?.id });
+        const created = await insertMutation<{ id: string }>("care_plans", payload, {
+          tenantId: tenantId!, userId: user?.id, select: "id", single: true,
+        });
+        // Audit fix: a manually-created plan initialised NO funding buckets, so every budget
+        // gate downstream passed vacuously and nothing could ever be committed or debited
+        // against the plan. Same default category split the funding engine defines.
+        const budget = parseFloat(form.total_budget) || 0;
+        if (created?.id && budget > 0) {
+          const { initializeFundingFromCarePlan } = await import("@/lib/funding-engine");
+          await initializeFundingFromCarePlan(
+            tenantId!, user?.id ?? "", created.id, selectedClientId,
+            form.plan_type === "ndis" ? "ndis" : "aged_care", budget,
+          );
+        }
       }
     },
     onSuccess: () => {
