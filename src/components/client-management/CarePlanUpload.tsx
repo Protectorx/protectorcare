@@ -222,12 +222,19 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       }
     }
 
-    // Try fuzzy match by name (case-insensitive contains)
+    // Fuzzy match by name. The substring arms are BOUNDED: an unbounded two-way `includes`
+    // matched an extracted "Joanne Smith" to an existing client named "Ann", silently attaching
+    // a care plan — and, before the review gate was real, immediately creating shifts — against
+    // the wrong participant. Require a substantial name (>= 6 chars) and a token-boundary hit,
+    // so "Ann" can no longer swallow "Joanne".
+    const hasWordBoundaryMatch = (haystack: string, needle: string) =>
+      needle.length >= 6 &&
+      new RegExp(`(^|\\s)${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`).test(haystack);
     const nameMatch = existingClients.find(
       (c: any) => c.name && (
         c.name.toLowerCase() === extractedName ||
-        c.name.toLowerCase().includes(extractedName) ||
-        extractedName.includes(c.name.toLowerCase())
+        hasWordBoundaryMatch(c.name.toLowerCase(), extractedName) ||
+        hasWordBoundaryMatch(extractedName, c.name.toLowerCase())
       )
     );
     if (nameMatch) {
@@ -387,6 +394,11 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       // show and approve_pending_care_plan's goal/support review branches were
       // dead. Best-effort: never fail the upload over this.
       try {
+        // review_status must match the PLAN's. These columns default to 'active', so an
+        // un-reviewed plan's children used to be created live and approve_pending_care_plan's
+        // "UPDATE ... WHERE review_status='pending_review'" matched nothing — the review gate
+        // was cosmetic for every child record.
+        const childReviewStatus = goesLive ? "active" : "pending_review";
         if (plan?.id && extractedData?.goals?.length) {
           await dbUntyped.from("care_plan_goals").insert(
             extractedData.goals.map((g) => ({
@@ -395,6 +407,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
               goal_text: g,
               category: "general",
               status: "active",
+              review_status: childReviewStatus,
             }))
           );
         }
@@ -409,6 +422,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
               allocated_amount: cat.allocated_amount || 0,
               allocated_hours: cat.allocated_hours ?? null,
               unit_price: cat.unit_price ?? null,
+              review_status: childReviewStatus,
             }))
           );
         }
@@ -485,12 +499,16 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             client_id: selectedClientId,
             care_plan_id: plan.id,
             segment,
-            employee_id: assignedWorker?.employee_id || null,
             title: cat.support_item_name || cat.category,
             shift_date: form.plan_start_date,
             start_time: "09:00",
             end_time: `${String(endHour).padStart(2, "0")}:00`,
-            status: assignedWorker ? "scheduled" : "draft",
+            // An un-reviewed plan produces DRAFT shifts only — never rostered, never assigned.
+            // Previously they went in as 'scheduled' with a worker attached and the worker was
+            // notified, all before any human looked at the extraction. The roster-gap suggester
+            // surfaces drafts, so nothing is lost while the plan waits for review.
+            status: goesLive && assignedWorker ? "scheduled" : "draft",
+            employee_id: goesLive ? (assignedWorker?.employee_id || null) : null,
             is_recurring: true,
             recurrence_pattern: "weekly",
             ndis_support_item_number: cat.support_item_number || null,
@@ -514,7 +532,9 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         // auto-assigned to the best-ranked available worker and flipped to
         // "scheduled". Previously the engine was never called, so these stayed
         // draft/unassigned forever — the flagship AI path's first broken link.
-        if (insertedShifts?.length && user?.id) {
+        // Only for a live plan — auto-assigning workers to an un-reviewed extraction rosters
+        // real people against figures nobody has checked.
+        if (goesLive && insertedShifts?.length && user?.id) {
           for (const s of insertedShifts as any[]) {
             if (s.employee_id) continue;
             try {
@@ -527,7 +547,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         }
 
         // Notify assigned workers for each shift that has an employee
-        if (insertedShifts?.length) {
+        if (goesLive && insertedShifts?.length) {
           const workerNotifications = insertedShifts
             .filter((s: any) => s.employee_id)
             .map((s: any) => {
@@ -550,8 +570,10 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
           }
         }
 
-        // Auto-create NDIS service bookings for each support category
-        if (segment === "ndis") {
+        // Auto-create NDIS service bookings for each support category. Live plans only: a
+        // service booking is a commitment against the participant's plan, so it must not exist
+        // before a human has confirmed the extraction. approve_pending_care_plan creates them.
+        if (goesLive && segment === "ndis") {
           const serviceBookings = extractedData.support_categories
             .filter(cat => cat.support_item_number)
             .map((cat) => ({
@@ -637,7 +659,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             ? `Care plan created with ${shiftCount} generated shift${shiftCount === 1 ? "" : "s"}.`
             : "Care plan created.";
       const description = needsReview
-        ? `Review the extracted details in Client Management → Review Queue. ${shiftCount} draft shift${shiftCount === 1 ? "" : "s"} will activate on approval.`
+        ? `Review the extracted details in Client Management → Review Queue. ${shiftCount} draft shift${shiftCount === 1 ? "" : "s"} and the plan's service bookings activate on approval — nothing is rostered or billable until then.`
         : shiftCount === 0
           ? "Add support categories or create shifts manually."
           : assignedShiftCount === shiftCount

@@ -80,7 +80,11 @@ serveWithSentry("ai-assistant", async (req) => {
     // sanitise body.context against prompt injection.
     const MAX_MESSAGES = 50;
     const MAX_CONTENT_CHARS = 8000;
-    const MAX_CONTEXT_CHARS = 4000;
+    // Care-plan extraction sends the whole plan document here as `context`. At 4,000 chars the
+    // model saw roughly page one of a ~18,000-char NDIS plan and extracted from it CONFIDENTLY —
+    // the remaining ~78% (most support items and budgets) was discarded with no warning and no
+    // effect on the reported confidence. Raised to match the uploader's own 18,000-char cap.
+    const MAX_CONTEXT_CHARS = 18000;
     const MAX_TOTAL_CHARS = 60000;
     const jsonErr = (code: string, extra: Record<string, unknown> = {}) =>
       new Response(JSON.stringify({ error: code, ...extra }), {
