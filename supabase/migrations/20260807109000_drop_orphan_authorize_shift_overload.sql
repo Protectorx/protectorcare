@@ -1,0 +1,18 @@
+-- Found while double-checking fix #2: production carried a HIDDEN authorize_shift overload —
+-- authorize_shift(_shift_id uuid, _as text, _approve boolean) — that exists in no repo migration.
+-- It is the original F2 implementation, applied to prod and then lost from version control,
+-- which is why the audit (correctly, from the repo's point of view) concluded the RPC "does not
+-- exist" while the docs referenced it.
+--
+-- It must go, for three reasons:
+--   * CROSS-TENANT HOLE: it fetches the shift's tenant_id and never compares it to the caller's.
+--     Any manager of ANY tenant could authorize (or reject) another tenant's shifts. Granted to
+--     authenticated.
+--   * It bypasses everything the current authorize_shift(uuid, text, boolean, text) does on top
+--     of flipping the status: no billing of the now-authorized completed shift, no liability
+--     alert resolution, no audit rows.
+--   * Overload ambiguity: two same-named RPCs resolved only by argument names (_as vs _role) is
+--     a foot-gun for every future caller.
+--
+-- Nothing in the repo (src/, supabase/functions/) references the 3-arg form.
+drop function if exists public.authorize_shift(uuid, text, boolean);
