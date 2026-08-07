@@ -580,3 +580,16 @@ begin
 
   return _hours;
 end; $$;
+
+-- invoice_counters is written only inside SECURITY DEFINER functions and its deny-all policy
+-- already blocks auditors — but _tables_missing_auditor_block() matches on the three house
+-- policy NAMES, so CI reads it as unprotected. Satisfy the gate's shape, not just its intent.
+drop policy if exists auditor_no_insert on public.invoice_counters;
+create policy auditor_no_insert on public.invoice_counters as restrictive for insert to authenticated
+  with check (not public.current_user_is_auditor());
+drop policy if exists auditor_no_update on public.invoice_counters;
+create policy auditor_no_update on public.invoice_counters as restrictive for update to authenticated
+  using (not public.current_user_is_auditor());
+drop policy if exists auditor_no_delete on public.invoice_counters;
+create policy auditor_no_delete on public.invoice_counters as restrictive for delete to authenticated
+  using (not public.current_user_is_auditor());
