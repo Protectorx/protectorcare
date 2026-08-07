@@ -44,22 +44,12 @@ registerAutomation({
 // would double-invoice alongside the direct call. Keep the direct call as the
 // single source of truth.
 
-registerAutomation({
-  key: "shift_family_notify",
-  trigger_event: "shift_completed",
-  module_source: "client_management",
-  module_target: "notifications",
-  description: "Notify family members when a care shift is completed",
-  handler: async (tenantId, userId, payload) => {
-    const { onShiftCompletedNotifyFamily } = await import("@/lib/automations/shift-family-notify");
-    await onShiftCompletedNotifyFamily(tenantId, userId, {
-      id: payload.id as string || payload.shift_id as string,
-      client_id: payload.client_id as string || payload.clientId as string,
-      shift_date: payload.shift_date as string || payload.shiftDate as string || "",
-      employee_name: payload.employee_name as string,
-    });
-  },
-});
+// NOTE: shift_family_notify is deliberately NOT registered. Family notification through the
+// `notifications` table is structurally impossible — family_portal_users are token/email-based
+// with no auth user_id, and RLS makes a NULL-user row invisible to everyone. All this chain
+// ever produced was unreadable orphan rows, duplicated alongside the wizard's own direct
+// notification. Family-facing "shift completed" updates belong in the family portal's own
+// channel (or the email pipeline) — build it there, not here.
 
 registerAutomation({
   key: "incident_lifecycle",

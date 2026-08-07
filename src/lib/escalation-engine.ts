@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 
 interface EscalationParams {
   tenantId: string;
@@ -33,6 +33,18 @@ async function createEscalation(params: EscalationParams): Promise<void> {
         message: params.notificationMessage || "",
         type: "warning",
         link: "/manager-dashboard",
+      });
+    } else if (params.notificationTitle) {
+      // No explicit recipient. Every call site in the codebase omitted managerId, which meant an
+      // escalation wrote a system_escalations row and told NOBODY — a billing failure was only
+      // discoverable by opening ManagerDashboard on the right day. The RPC notifies every manager
+      // of the tenant server-side (a client-side manager lookup sees only what RLS shows the
+      // caller, which for a worker is nothing).
+      await dbRpc("notify_tenant_managers", {
+        _title: params.notificationTitle,
+        _message: params.notificationMessage || "",
+        _type: "error",
+        _link: "/manager-dashboard",
       });
     }
   } catch (err) {

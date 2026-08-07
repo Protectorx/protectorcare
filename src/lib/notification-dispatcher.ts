@@ -1,11 +1,11 @@
 import { supabase } from "@/integrations/supabase/client";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 
 // Map a notification entity type to a REAL route. There are no item-detail
 // routes, so `/${entityType}/${entityId}` (e.g. /shift/uuid) 404s — link to the
 // relevant list page instead. Unknown types get no link rather than a dead one.
 const ENTITY_ROUTE: Record<string, string> = {
-  shift: "/planning", roster: "/planning",
+  shift: "/planning", roster: "/planning", client_shift: "/client-management",
   client: "/client-management", participant: "/client-management",
   care_plan: "/client-management", claim: "/client-management", ndis_claim: "/client-management",
   invoice: "/finance", payment: "/finance", finance: "/finance",
@@ -66,18 +66,34 @@ export async function dispatchNotification(
 
     // 2. In-app notification (always)
     if (channels.has("in_app")) {
-      promises.push(
-        dbUntyped.from("notifications").insert({
-          tenant_id: tenantId,
-          user_id: context.recipientUserId || null,
-          title: context.title,
-          message: context.message,
-          type: event,
-          // Deep link → a real list route for the entity type (item-detail routes
-          // don't exist). Unknown types get no link instead of a 404.
-          link: context.entityType ? (ENTITY_ROUTE[context.entityType] ?? null) : null,
-        }).then(() => {})
-      );
+      const link = context.entityType ? (ENTITY_ROUTE[context.entityType] ?? null) : null;
+      if (context.recipientUserId) {
+        promises.push(
+          dbUntyped.from("notifications").insert({
+            tenant_id: tenantId,
+            user_id: context.recipientUserId,
+            title: context.title,
+            message: context.message,
+            type: event,
+            // Deep link → a real list route for the entity type (item-detail routes
+            // don't exist). Unknown types get no link instead of a 404.
+            link,
+          }).then(() => {})
+        );
+      } else {
+        // A NULL-user notification is unreadable by EVERYONE — the RLS policy is
+        // user_id = auth.uid(), and NULL never equals anything. Both original call sites
+        // omitted the recipient, so every row this branch used to write was an invisible
+        // orphan. Route recipient-less notifications to the tenant's managers instead.
+        promises.push(
+          dbRpc("notify_tenant_managers", {
+            _title: context.title,
+            _message: context.message,
+            _type: "warning",
+            _link: link ?? "/manager-dashboard",
+          }).then(() => {})
+        );
+      }
     }
 
     // 3. Email channel
