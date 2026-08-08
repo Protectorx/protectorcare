@@ -135,7 +135,7 @@ export async function onClientShiftCompleted(
     ? ` [${shiftRecord.ndis_support_item_number}]`
     : "";
 
-  const invoiceNumber = await nextInvoiceNumber(tenantId, "INV-CARE");
+  const invoiceNumber = await nextInvoiceNumber(tenantId, "NDIS");
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
   const billingPartnerId = await resolveBillingPartner(tenantId, shift.clientId, userId, shiftRecord?.segment || "ndis");

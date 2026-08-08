@@ -110,7 +110,7 @@ export async function onAgedCareShiftCompleted(
   if (existing) return;
 
   const hcpLabel = rateLabel ? ` [${rateLabel}]` : "";
-  const invoiceNumber = await nextInvoiceNumber(tenantId, "INV-HCP");
+  const invoiceNumber = await nextInvoiceNumber(tenantId, "SAH");
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
   const billingPartnerId = await resolveBillingPartner(tenantId, shift.clientId, userId, "aged_care");
