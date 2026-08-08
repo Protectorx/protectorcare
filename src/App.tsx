@@ -252,6 +252,22 @@ function MobileRedirector() {
     const onboardingNoRole = !!user && (roles ?? []).length === 0;
     if (isStaff || onboardingNoRole) return;
 
+    // Audit fix: an employee-only user with a Supabase login but NO mobile PIN session was
+    // force-navigated to /m/today, which bounced them to /m/login — a dead end that locked them
+    // out of /worker (which their auth already opens). Only hijack to the mobile app when a PIN
+    // session actually exists; otherwise the responsive worker portal is the right destination.
+    let hasPinSession = false;
+    try {
+      const raw = localStorage.getItem("pc_worker_session");
+      const parsed = raw ? JSON.parse(raw) : null;
+      hasPinSession = !!parsed?.token && new Date(parsed.expires_at).getTime() > Date.now();
+    } catch { /* treat as no session */ }
+    if (!hasPinSession) {
+      if (!!user && (path === "/worker" || path.startsWith("/worker/"))) return;
+      if (user) { navigate("/worker", { replace: true }); return; }
+      // Logged out entirely: the mobile login IS the right front door.
+    }
+
     navigate("/m/today", { replace: true });
   }, [location.pathname, location.search, navigate, user, roles]);
   return null;

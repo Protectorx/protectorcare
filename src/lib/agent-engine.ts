@@ -319,6 +319,25 @@ export async function reviewApproval(approvalId: string, status: "approved" | "r
   }).eq("id", approvalId);
   logSession("agents", `approval_${status}`, "agent_approval", approvalId, { notes });
   emitEvent(`agent_approval_${status}`, { approval_id: approvalId }, "agents");
+
+  // Learning loop (audit fix #8): the agent functions inject "recent corrections" for flows like
+  // 'sales_agent' into their prompts, but NOTHING ever recorded a verdict for those flows — the
+  // loop read from a ledger nobody wrote. The human review of an agent's proposed action IS the
+  // verdict; record it under the per-agent-type flow key the functions read.
+  try {
+    const { data: approval } = await dbUntyped
+      .from("agent_approvals")
+      .select("agent_id, agents:agent_id ( type )")
+      .eq("id", approvalId)
+      .maybeSingle();
+    const agentType = (approval as { agents?: { type?: string } } | null)?.agents?.type;
+    if (agentType) {
+      const { recordAiFeedback } = await import("@/lib/ai-learning");
+      await recordAiFeedback(`${agentType}_agent`, status, { notes, refId: approvalId });
+    }
+  } catch (e) {
+    console.warn("agent approval feedback not recorded:", e);
+  }
 }
 
 export async function getPendingApprovals(): Promise<AgentApproval[]> {

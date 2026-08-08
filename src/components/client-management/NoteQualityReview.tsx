@@ -65,24 +65,25 @@ export default function NoteQualityReview() {
     setScoring((s) => ({ ...s, [note.id]: true }));
     try {
       const hint = buildCorrectionHint(await getAiStats(FLOW), "supervisor corrections on note scoring");
+      // Single-message + mode call, NOT a messages array. The old shape sent the scoring
+      // instruction as a system message — which ai-assistant deliberately DROPS (callers don't
+      // own the system prompt) — and the messages-array shape forced an SSE stream this client
+      // couldn't parse. Every note therefore scored 0, and reviewer verdicts on that fabricated
+      // 0 poisoned the learning ledger. The instruction now lives server-side (mode
+      // "note_quality"); the correction hint travels in the message body, capped so a long
+      // hint can never push the payload over the function's 8,000-char limit.
       const { data, error } = await supabase.functions.invoke("ai-assistant", {
         body: {
-          messages: [
-            {
-              role: "system",
-              content:
-                "You are a care note quality assessor. Score the following progress note from 0-100 based on: specificity, objectivity, professional language, actionable detail, and relevance to care delivery. Return ONLY a JSON object: {\"score\": <number>, \"feedback\": \"<brief feedback>\"}." +
-                hint,
-            },
-            { role: "user", content: note.content },
-          ],
+          mode: "note_quality",
+          message: `${note.content}\n\n${hint}`.slice(0, 7900),
         },
       });
       if (error) throw error;
       const text = typeof data === "string" ? data : JSON.stringify(data?.reply ?? data);
       const scoreMatch = text.match(/"score"\s*:\s*(\d+)/);
       const fbMatch = text.match(/"feedback"\s*:\s*"([^"]*)"/);
-      const score = scoreMatch ? Math.min(100, Math.max(0, parseInt(scoreMatch[1], 10))) : 0;
+      if (!scoreMatch) throw new Error("The scorer returned no score");
+      const score = Math.min(100, Math.max(0, parseInt(scoreMatch[1], 10)));
       const feedback = fbMatch ? fbMatch[1] : "";
       setScores((s) => ({ ...s, [note.id]: { score, feedback } }));
     } catch {

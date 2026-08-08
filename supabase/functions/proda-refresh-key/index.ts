@@ -22,6 +22,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 import {
   buildAssertion,
   exchangeForAccessToken,
@@ -92,9 +93,11 @@ serveWithSentry("proda-refresh-key", async (req) => {
   let credentials: CredRow[];
 
   if (body.all_tenants) {
-    // Cron mode — service role only.
-    const authHeader = req.headers.get("Authorization") ?? "";
-    if (!authHeader.includes(serviceKey)) {
+    // Cron mode — service role only. isServiceRoleAuth accepts the pg_cron VAULT service-role
+    // key, which differs from the runtime env key (the outage class service-auth.ts documents);
+    // an exact env-key match here would 403 every scheduled refresh. Safe because this function
+    // deploys with verify_jwt=true — the gateway has verified the JWT before claims are trusted.
+    if (!isServiceRoleAuth(req)) {
       return jsonResponse({ error: "Cron mode requires service role" }, 403);
     }
     const thresholdHours = body.threshold_hours ?? DEFAULT_THRESHOLD_HOURS;

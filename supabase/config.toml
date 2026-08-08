@@ -30,6 +30,16 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.process-email-queue]
     verify_jwt = true
+  # Pinned true: check-rate-updates trusts gateway-verified JWT claims (isServiceRoleAuth).
+  # It was once deployed with --no-verify-jwt, which combined with an exact-string key compare
+  # to 401 every scheduled run — the regulatory rate-watch never ran. Do not flip this off.
+  [functions.check-rate-updates]
+    verify_jwt = true
+  # Pinned true: proda-refresh-key trusts gateway-verified JWT claims (isServiceRoleAuth) for its
+  # all-tenants cron mode. Without verification a hand-crafted unsigned JWT with role=service_role
+  # would pass. Do not flip this off.
+  [functions.proda-refresh-key]
+    verify_jwt = true
   [functions.send-transactional-email]
     verify_jwt = true
   [functions.worker-mobile-issue-invite]

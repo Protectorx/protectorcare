@@ -130,6 +130,9 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
           </nav>
 
           <div className="hidden items-center gap-2 lg:flex">
+            {/* Audit fix: /join (plan manager / support coordinator / provider self-registration)
+                was linked from nowhere — three personas had no discoverable way in. */}
+            <Button asChild variant="ghost" size="sm"><Link to="/join">Partner with us</Link></Button>
             <Button asChild variant="ghost" size="sm"><Link to="/login">Sign in</Link></Button>
             <Button asChild size="sm"><Link to="/refer">Refer a participant</Link></Button>
           </div>
@@ -154,6 +157,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
               </NavLink>
             ))}
             <div className="mt-3 flex gap-2">
+              <Button asChild variant="outline" className="flex-1"><Link to="/join" onClick={() => setOpen(false)}>Partner with us</Link></Button>
               <Button asChild variant="outline" className="flex-1"><Link to="/login" onClick={() => setOpen(false)}>Sign in</Link></Button>
               <Button asChild className="flex-1"><Link to="/refer" onClick={() => setOpen(false)}>Refer</Link></Button>
             </div>

@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { toast } from "sonner";
+import { nextInvoiceNumber } from "@/lib/invoice-number";
 
 /**
  * Projects → Finance
@@ -41,12 +42,7 @@ export async function onProjectCompleted(
     return;
   }
 
-  const { data: count } = await supabase
-    .from("invoices")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenantId);
-
-  const invoiceNumber = `INV-PROJ-${String((count as unknown as number) || 0 + 1).padStart(4, "0")}`;
+  const invoiceNumber = await nextInvoiceNumber(tenantId, "INV-PROJ");
 
   const { data: invoice, error } = await supabase
     .from("invoices")

@@ -7,6 +7,7 @@ import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { MODULE_REGISTRY } from "@/lib/modules";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
+import { landingRouteForRoles } from "@/pages/Login";
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -148,7 +149,9 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
     } else {
       const hasRequiredRole = requiredRoles.some((role) => roles.includes(role));
       if (!hasRequiredRole) {
-        return <Navigate to="/" replace />;
+        // Audit fix: "/" is the public MARKETING homepage — a role mismatch used to eject an
+        // authenticated user out of the app entirely. Send them to their own home instead.
+        return <Navigate to={landingRouteForRoles(roles)} replace />;
       }
     }
   }

@@ -143,6 +143,11 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       } else {
         payload.tenant_id = tenantId!;
         payload.created_by = user?.id;
+        // Persist the programme the operator is working in. Without this the client fell to the
+        // clients.segment default ('ndis'), so an aged-care participant added from the Aged Care
+        // tab was silently filed — and later claimed — as NDIS. Set only on create; editing must
+        // never silently flip an existing client's programme.
+        payload.segment = segment === "aged_care" ? "aged_care" : "ndis";
         const created = await insertMutation<{ id: string }>("clients", payload, {
           tenantId: tenantId!, userId: user?.id, select: "id", single: true,
         });

@@ -8,6 +8,7 @@ import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { checkFunding, spendFunding } from "@/lib/funding-engine";
 import { normalizeCategory } from "@/lib/budget-consumption";
 import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
+import { nextInvoiceNumber } from "@/lib/invoice-number";
 
 // Helper: lock shift + notify on invoice creation
 async function lockShiftAndNotify(tenantId: string, userId: string, shiftId: string, invoiceId: string, clientName: string) {
@@ -130,16 +131,11 @@ export async function onClientShiftCompleted(
 
   if (existing) return;
 
-  const { data: count } = await supabase
-    .from("invoices")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenantId);
-
   const supportItemLabel = shiftRecord?.ndis_support_item_number
     ? ` [${shiftRecord.ndis_support_item_number}]`
     : "";
 
-  const invoiceNumber = `INV-CARE-${String(((count as unknown as number) || 0) + 1).padStart(4, "0")}`;
+  const invoiceNumber = await nextInvoiceNumber(tenantId, "NDIS");
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
   const billingPartnerId = await resolveBillingPartner(tenantId, shift.clientId, userId, shiftRecord?.segment || "ndis");
@@ -164,7 +160,15 @@ export async function onClientShiftCompleted(
     .single();
 
   if (error || !invoice) {
+    // Audit H2: this used to be console.error + return — the worker saw "Shift completed with
+    // full compliance" while the service was never billed and nobody was told. Now it's loud on
+    // screen AND escalates to managers (escalateFailure notifies them via notify_tenant_managers).
     console.error("Failed to create client shift invoice:", error);
+    toast.error(`Invoice was NOT created for ${shift.clientName}'s shift.`, {
+      description: error?.message ?? "Unknown error. Managers have been notified; billing will need to be re-run.",
+    });
+    const { escalateFailure } = await import("@/lib/escalation-engine");
+    await escalateFailure(tenantId, shift.id, "invoice", error);
     return;
   }
 
@@ -263,7 +267,14 @@ export async function onClientShiftCompleted(
     // the Claims Manager), the same invoice debits the budget exactly once — no double-debit.
     if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId, { type: "invoice", id: invoice.id });
   } catch (e) {
+    // Audit M9: a silent debit failure means the participant's budget quietly over-runs.
     console.warn("Budget debit failed (non-fatal):", e);
+    toast.warning(`Invoice created, but ${shift.clientName}'s budget was not debited.`, {
+      description: "The plan balance will overstate what's left until this is reconciled.",
+    });
+    logAuditAction(tenantId, userId, "budget_debit_failed", "client_shift", shift.id, null, {
+      error: e instanceof Error ? e.message : String(e),
+    });
   }
 
   // F7: subcontractor remittance. For an authorized subcontractor shift, PRTCAS retains the
@@ -323,7 +334,23 @@ export async function onClientShiftCompleted(
         provider_id: shiftProviderId, gross: total, fee_pct: feePct, fee: feeAmount, remittance: remitAmount, fee_tier: tier,
       });
     } catch (e) {
+      // Audit H4: the invoice/claim/debit stand but the subcontractor was never queued for
+      // payment — real money silently dropped. Loud on screen + managers notified.
       console.warn("Provider remittance record failed (non-fatal):", e);
+      toast.error("Invoice created, but the subcontractor remittance was NOT recorded.", {
+        description: "The provider will not be paid for this shift until this is fixed. Managers have been notified.",
+      });
+      try {
+        await dbRpc("notify_tenant_managers", {
+          _title: "Subcontractor remittance failed",
+          _message: `Shift ${shift.id.slice(0, 8)} (${shift.clientName}, ${shift.shiftDate}) was invoiced but the provider remittance could not be recorded: ${e instanceof Error ? e.message : String(e)}`,
+          _type: "error",
+          _link: "/admin/subcontractor-claims",
+        });
+      } catch { /* notification is best-effort */ }
+      logAuditAction(tenantId, userId, "provider_remittance_failed", "client_shift", shift.id, null, {
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 
@@ -333,7 +360,9 @@ export async function onClientShiftCompleted(
   triggerWorkflow("invoice_created", tenantId, { id: invoice.id, source: "client_shift" }, userId);
 
   toast.success(`Invoice ${invoiceNumber} created for ${shift.clientName} shift`, {
-    description: `$${total.toFixed(2)} — NDIS rate: $${effectiveRate.toFixed(2)}/h${shiftRecord?.ndis_support_item_number ? " · Claim created" : ""}`,
+    // Audit M8: gate the "Claim created" claim on what ACTUALLY happened, not on whether a
+    // support item was present — a refused claim used to show an error toast AND this success.
+    description: `$${total.toFixed(2)} — NDIS rate: $${effectiveRate.toFixed(2)}/h${ndisClaimCreated ? " · Claim created" : ""}`,
     action: { label: "View", onClick: () => window.location.assign("/finance") },
   });
 }

@@ -1,0 +1,59 @@
+name: DB regression (money paths)
+
+# Audit #10 (money-function regression) + #9/#13 (drift gate).
+#
+# This job builds a THROWAWAY database FROM THE COMMITTED MIGRATIONS on every run and executes the
+# money-path regression against it. That gives two guarantees a hand-seeded test project cannot:
+#   1. The migrations still replay cleanly from scratch — catches prod<->repo drift the moment a
+#      prod-only object (a function, a column, a whole table like provider_remittances used to be)
+#      is depended on but never committed. `supabase start` FAILS if any migration errors.
+#   2. The money functions still behave — bill_completed_shift hours/total, the zero-length-shift
+#      no-bill guard, the overnight span, invoice idempotency, and the budget-ledger source-of-truth
+#      (see supabase/tests/money_functions_regression.sql). The regression seeds a scratch scenario
+#      and rolls it back, so it leaves nothing behind.
+#
+# Needs NO secrets and NO external project — the database is ephemeral and local to the runner, so
+# it never touches production or the RLS test project.
+#
+# ⚠ ADVISORY ONLY: like the RLS security job, branch protection cannot BLOCK a merge on this repo's
+#   plan (GitHub Free/private — required-status-checks and rulesets return 403; verified 2026-08-04).
+#   Check this job before merging until the plan allows enforcement. See docs/security/ci-security-scanning.md.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  money-regression:
+    name: Build-from-migrations + money regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      # Boots the local stack and applies EVERY committed migration from scratch. A migration that
+      # references an object no migration creates (drift) fails here — which is the point.
+      - name: Start local Supabase (applies all migrations)
+        run: supabase start
+
+      - name: Run money-path regression
+        run: |
+          set -euo pipefail
+          DB_URL="$(supabase status -o env | sed -n 's/^DB_URL="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')"
+          if [ -z "$DB_URL" ]; then
+            echo "::error::Could not resolve local DB_URL from 'supabase status'."
+            supabase status || true
+            exit 1
+          fi
+          echo "Running money regression against the ephemeral local database…"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/money_functions_regression.sql
+
+      - name: Stop local Supabase
+        if: always()
+        run: supabase stop --no-backup || true

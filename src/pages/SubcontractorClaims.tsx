@@ -34,7 +34,7 @@ const AUD = (n: number) => new Intl.NumberFormat("en-AU", { style: "currency", c
  *  it reviews each staged delivery, authorises it (which creates the provider remittance at gross minus
  *  the tiered umbrella fee) and then claims NDIS, or rejects it. */
 export default function SubcontractorClaims() {
-  const { tenant } = useAuth();
+  const { tenant, roles } = useAuth();
   const qc = useQueryClient();
   const [reviewing, setReviewing] = useState<Claim | null>(null);
   const [gross, setGross] = useState("");
@@ -95,6 +95,44 @@ export default function SubcontractorClaims() {
     enabled: !!tenant,
   });
 
+  // Shifts delivered by subcontractor WORKERS (employees.provider_id) blocked at the
+  // authorization gate. These have no staged claim to review — the wizard blocked them at
+  // completion — so without this queue nothing could ever authorize them (the F2 gap).
+  type AuthShift = {
+    shift_id: string; shift_date: string; status: string; client_name: string | null;
+    employee_name: string | null; provider_name: string | null; authorization_status: string;
+    subcontractor_liability: boolean; coordinator_done: boolean; provider_done: boolean;
+  };
+  const { data: authQueue = [] } = useQuery({
+    queryKey: ["shifts_awaiting_authorization", tenant?.id],
+    queryFn: async (): Promise<AuthShift[]> => { const { data, error } = await dbRpc<AuthShift[]>("get_shifts_awaiting_authorization"); if (error) throw error; return data ?? []; },
+    enabled: !!tenant,
+  });
+  const isPlatformAdmin = roles?.includes("platform_admin");
+
+  const authorize = useMutation({
+    mutationFn: async ({ shiftId, role, approve }: { shiftId: string; role: "coordinator" | "provider"; approve: boolean }) => {
+      const { data, error } = await dbRpc<{ status: string; billing?: { billed?: boolean; invoice_number?: string } | null }>(
+        "authorize_shift", { _shift_id: shiftId, _role: role, _approve: approve, _note: null });
+      if (error) throw new Error(error.message);
+      return data;
+    },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["shifts_awaiting_authorization"] });
+      qc.invalidateQueries({ queryKey: ["pending_remittances"] });
+      if (res?.status === "authorized") {
+        toast.success(res.billing?.billed
+          ? `Shift authorised and billed (${res.billing.invoice_number ?? "invoice created"}).`
+          : "Shift authorised.");
+      } else if (res?.status === "rejected") {
+        toast.success("Shift authorization rejected.");
+      } else {
+        toast.success("Authorization recorded — awaiting the other leg.");
+      }
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   const markPaid = useMutation({
     mutationFn: async (id: string) => { const { error } = await dbRpc("mark_remittance_paid", { _remittance_id: id }); if (error) throw new Error(error.message); },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["pending_remittances"] }); qc.invalidateQueries({ queryKey: ["subcontractor_claims"] }); toast.success("Remittance marked as paid."); },
@@ -123,6 +161,49 @@ export default function SubcontractorClaims() {
                 <p className="text-[11px] text-muted-foreground">{c.shift_date || "—"}{c.hours ? ` · ${c.hours}h` : ""}{c.service_type ? ` · ${c.service_type}` : ""}</p>
               </div>
               <Button size="sm" variant="outline" onClick={() => { setReviewing(c); setGross(""); setNote(""); setTier((TIER_OPTIONS as readonly string[]).includes(c.service_type ?? "") ? (c.service_type as string) : "direct"); }}>Review</Button>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-sm">Shift authorizations ({authQueue.length})</CardTitle>
+          <CardDescription>Subcontractor-delivered shifts needing the two authorization legs: support coordinator (any manager) and PRTCAS (platform admin). Once both are recorded, a completed shift is billed automatically.</CardDescription></CardHeader>
+        <CardContent className="p-0 divide-y">
+          {authQueue.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">No shifts awaiting authorization.</div>
+          : authQueue.map((s) => (
+            <div key={s.shift_id} className="flex items-center justify-between gap-3 p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium truncate">
+                  {s.client_name || "Participant"}
+                  <span className="text-muted-foreground font-normal"> · {s.employee_name || s.provider_name || "Subcontractor"}</span>
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {s.shift_date} · {s.status}
+                  {s.authorization_status === "rejected" && <Badge variant="outline" className="ml-1 text-[10px] text-destructive border-destructive/40">Rejected</Badge>}
+                  {s.subcontractor_liability && <Badge variant="outline" className="ml-1 text-[10px] border-amber-500 text-amber-600">Liability</Badge>}
+                  {s.coordinator_done && <span className="ml-1">· SC ✓</span>}
+                  {s.provider_done && <span className="ml-1">· PRTCAS ✓</span>}
+                </p>
+              </div>
+              <div className="flex gap-1 shrink-0">
+                {!s.coordinator_done && (
+                  <Button size="sm" variant="outline" className="h-7 text-xs" disabled={authorize.isPending}
+                    onClick={() => authorize.mutate({ shiftId: s.shift_id, role: "coordinator", approve: true })}>
+                    Authorise (SC)
+                  </Button>
+                )}
+                {!s.provider_done && isPlatformAdmin && (
+                  <Button size="sm" className="h-7 text-xs" disabled={authorize.isPending}
+                    onClick={() => authorize.mutate({ shiftId: s.shift_id, role: "provider", approve: true })}>
+                    Authorise (PRTCAS)
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" className="h-7 text-xs text-destructive" disabled={authorize.isPending}
+                  onClick={() => authorize.mutate({ shiftId: s.shift_id, role: isPlatformAdmin ? "provider" : "coordinator", approve: false })}>
+                  Reject
+                </Button>
+              </div>
             </div>
           ))}
         </CardContent>

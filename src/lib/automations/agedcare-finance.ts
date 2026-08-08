@@ -7,6 +7,7 @@ import { resolveUmbrellaFee, buildFeeSchedule } from "@/lib/umbrella-fee";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { nextInvoiceNumber } from "@/lib/invoice-number";
 
 /**
  * Aged Care (HCP) → Finance
@@ -108,13 +109,8 @@ export async function onAgedCareShiftCompleted(
 
   if (existing) return;
 
-  const { data: count } = await supabase
-    .from("invoices")
-    .select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenantId);
-
   const hcpLabel = rateLabel ? ` [${rateLabel}]` : "";
-  const invoiceNumber = `INV-HCP-${String(((count as unknown as number) || 0) + 1).padStart(4, "0")}`;
+  const invoiceNumber = await nextInvoiceNumber(tenantId, "SAH");
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
   const billingPartnerId = await resolveBillingPartner(tenantId, shift.clientId, userId, "aged_care");
@@ -139,7 +135,13 @@ export async function onAgedCareShiftCompleted(
     .single();
 
   if (error || !invoice) {
+    // Audit H2 (aged-care twin): loud on screen + managers escalated, never a silent return.
     console.error("Failed to create HCP shift invoice:", error);
+    toast.error(`Invoice was NOT created for ${shift.clientName}'s shift.`, {
+      description: error?.message ?? "Unknown error. Managers have been notified; billing will need to be re-run.",
+    });
+    const { escalateFailure } = await import("@/lib/escalation-engine");
+    await escalateFailure(tenantId, shift.id, "invoice", error);
     return;
   }
 
@@ -215,7 +217,22 @@ export async function onAgedCareShiftCompleted(
       logAuditAction(tenantId, userId, "provider_remittance_created", "provider_remittances", invoice.id, null, {
         provider_id: shiftProviderId, gross: total, fee_pct: feePct, fee: feeAmount, remittance: remitAmount, fee_tier: tier, segment: "aged_care",
       });
-    } catch (e) { console.warn("Aged-care provider remittance record failed (non-fatal):", e); }
+    } catch (e) {
+      // Audit H4 (aged-care twin): a dropped remittance is real money — surface it.
+      console.warn("Aged-care provider remittance record failed (non-fatal):", e);
+      toast.error("Invoice created, but the subcontractor remittance was NOT recorded.", {
+        description: "The provider will not be paid for this shift until this is fixed. Managers have been notified.",
+      });
+      try {
+        const { dbRpc } = await import("@/integrations/supabase/db");
+        await dbRpc("notify_tenant_managers", {
+          _title: "Subcontractor remittance failed",
+          _message: `Aged-care shift ${shift.id.slice(0, 8)} (${shift.clientName}) was invoiced but the provider remittance could not be recorded: ${e instanceof Error ? e.message : String(e)}`,
+          _type: "error",
+          _link: "/admin/subcontractor-claims",
+        });
+      } catch { /* notification is best-effort */ }
+    }
   }
 
   toast.success(`Invoice ${invoiceNumber} created for ${shift.clientName} (Aged Care)`, {

@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
 // CORS — cron-only endpoint; allow no browser callers.
 const corsHeaders = {
@@ -208,13 +209,18 @@ serveWithSentry("check-rate-updates", async (req) => {
     return json(405, { error: "method_not_allowed" });
   }
 
-  // ── Auth: cron secret OR service-role key ─────────────────────────
-  const authHeader = req.headers.get("Authorization") ?? "";
+  // ── Auth: service-role caller (cron) OR cron secret ───────────────
+  // isServiceRoleAuth accepts the pg_cron VAULT service-role key, which is a different-but-
+  // both-valid token from the runtime env key. The old exact-string compare against the env
+  // key 401'd every scheduled run since 2026-06-28 — the same outage class service-auth.ts
+  // documents for process-email-queue et al. Safe only because this function deploys with
+  // verify_jwt = true (pinned in config.toml): the gateway has already verified the JWT
+  // signature before the claims are trusted.
   const cronSecretHeader = req.headers.get("X-Cron-Secret") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   const cronSecret = Deno.env.get("DLQ_CRON_SECRET") ?? ""; // reuse same secret
   const isAuthed =
-    constEq(authHeader, `Bearer ${serviceKey}`) ||
+    isServiceRoleAuth(req) ||
     (cronSecret.length > 0 && constEq(cronSecretHeader, cronSecret));
   if (!isAuthed) {
     return json(401, { error: "unauthorized" });
