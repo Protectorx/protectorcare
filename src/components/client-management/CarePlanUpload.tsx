@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Upload, FileText, Loader2, Sparkles, Plus } from "lucide-react";
+import { Upload, FileText, Loader2, Sparkles, Plus, AlertTriangle } from "lucide-react";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -50,6 +50,11 @@ interface ExtractedData {
   low_confidence_fields?: string[]; // keys the model was unsure about
   is_complex?: boolean; // AI-detected complex / restrictive-practice participant → +2% QA levy
   complexity_reason?: string; // why the AI flagged complexity (for reviewer context)
+  // Segment detection: what the AI judges the document to be from its CONTENT, independent of
+  // which tab it was uploaded in. Drives auto-correction of a misfiled plan (NDIS vs aged care).
+  detected_segment?: "ndis" | "aged_care";
+  segment_signal?: string;      // short phrase quoting the evidence
+  segment_confidence?: number;  // 0..1 confidence in detected_segment
 }
 
 const MAX_EXTRACTION_CHARS = 18000;
@@ -105,10 +110,32 @@ function parseExtractedData(reply: string): ExtractedData | null {
         : undefined,
       is_complex: parsed.is_complex === true || parsed.is_complex === "true" || undefined,
       complexity_reason: parsed.complexity_reason?.trim?.() || undefined,
+      detected_segment: parsed.detected_segment === "ndis" ? "ndis"
+        : (parsed.detected_segment === "aged_care" || parsed.detected_segment === "aged care" || parsed.detected_segment === "hcp")
+          ? "aged_care" : undefined,
+      segment_signal: parsed.segment_signal?.trim?.() || undefined,
+      segment_confidence: (() => {
+        const c = toNumber(parsed.segment_confidence, NaN);
+        return Number.isFinite(c) ? Math.max(0, Math.min(1, c)) : undefined;
+      })(),
     };
   } catch {
     return null;
   }
+}
+
+// The programme a plan should be FILED under: the AI's content-based detection when it is present
+// and reasonably confident, otherwise the programme the user picked. Detection only overrides the
+// user's tab when the model is confident (>= 0.6) — a low-confidence guess never wins.
+function effectiveSegmentOf(parsed: ExtractedData | null, chosen: "ndis" | "aged_care"): "ndis" | "aged_care" {
+  const det = parsed?.detected_segment;
+  const conf = parsed?.segment_confidence ?? 0;
+  return det && det !== chosen && conf >= 0.6 ? det : chosen;
+}
+
+// True when the AI confidently judges the document to be a DIFFERENT programme than the one chosen.
+function segmentMismatch(parsed: ExtractedData | null, chosen: "ndis" | "aged_care"): boolean {
+  return effectiveSegmentOf(parsed, chosen) !== chosen;
 }
 
 async function extractPdfText(file: File) {
@@ -249,7 +276,9 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       tenant_id: tenantId,
       name: parsed.client_name.trim(),
       status: "active",
-      segment,
+      // Create the client under the programme the AI detected, not just the tab, so a
+      // misfiled upload doesn't create an aged-care client for an NDIS participant.
+      segment: effectiveSegmentOf(parsed, segment),
     };
     if (extractedNdis) newClient.ndis_number = extractedNdis;
     if (parsed.is_complex === true) newClient.is_complex = true;
@@ -301,8 +330,18 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       setExtracting(true);
       const { data: extractResult, error: extractError } = await supabase.functions.invoke("ai-assistant", {
         body: {
-          message: `Extract structured care plan details from this ${segment === "ndis" ? "NDIS" : "Home Care Package"} document. Return ONLY valid JSON with these keys: client_name, ${segment === "ndis" ? "ndis_number" : "hcp_level"}, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes, confidence, low_confidence_fields, is_complex, complexity_reason. support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing. Only use values that actually appear in the document — never invent an NDIS number, price, date, or amount. "confidence" is a number 0-1 for your OVERALL confidence that the extracted values faithfully match the document. "low_confidence_fields" is an array naming any keys you were unsure about or had to guess. "is_complex" is a boolean: true ONLY when the plan clearly indicates a complex or restrictive-practice participant — e.g. an authorised restrictive practice, a positive behaviour support plan, high-intensity daily personal activities, complex/24-hour or clinical care needs, or explicit high-risk behaviours of concern. "complexity_reason" is a short phrase quoting the signal you used (empty when is_complex is false). Be conservative: if complexity is not clearly evidenced, set is_complex=false. Be conservative overall: if a value is not clearly stated, leave it empty and lower the confidence.${correctionHint}`,
-          context: `Document filename: ${file.name}\nSegment: ${segment}\n\nExtracted care plan text:\n${documentText}`,
+          message: `Extract structured care plan details from this Australian care document. FIRST determine which programme it belongs to from its CONTENT — do NOT assume; the person may have uploaded it under the wrong programme. Return ONLY valid JSON with these keys: detected_segment, segment_signal, segment_confidence, client_name, ndis_number, hcp_level, plan_start_date, plan_end_date, total_budget, plan_manager, support_coordinator, goals, support_categories, notes, confidence, low_confidence_fields, is_complex, complexity_reason.
+
+"detected_segment" is "ndis" or "aged_care" — WHICH PROGRAMME THIS DOCUMENT IS FOR, judged only from the content:
+  • NDIS signals → "ndis": the words NDIS / National Disability Insurance Scheme / NDIA; a participant number of 9 digits starting 43; "plan managed / self managed / agency managed"; "support coordination"; "reasonable and necessary"; NDIS support-item numbers like 01_011_0107_1_1; a disability plan for a person typically under 65.
+  • Aged-care signals → "aged_care": Home Care Package / HCP Level 1-4; Support at Home; My Aged Care; ACAT / ACAS assessment; AN-ACC; CHSP; an aged-care recipient / My Aged Care ID; "package budget", "care management" / "package management"; a plan for an older person.
+"segment_signal" is a short phrase quoting the exact evidence you used (e.g. "Home Care Package Level 3" or "NDIS number 43xxxxxxx"). "segment_confidence" is 0-1.
+Populate "ndis_number" ONLY if a real NDIS number appears (9 digits starting 43), else null. Populate "hcp_level" (1-4) ONLY for an aged-care package, else null. Provide BOTH keys regardless of programme.
+
+support_categories must be an array of objects with category, support_item_number, support_item_name, unit_price, allocated_hours, allocated_amount. Use YYYY-MM-DD for dates. Use null, 0, or [] when values are missing. Only use values that actually appear in the document — never invent an NDIS number, price, date, or amount. "confidence" is a number 0-1 for your OVERALL confidence that the extracted values faithfully match the document. "low_confidence_fields" is an array naming any keys you were unsure about or had to guess. "is_complex" is a boolean: true ONLY when the plan clearly indicates a complex or restrictive-practice participant — e.g. an authorised restrictive practice, a positive behaviour support plan, high-intensity daily personal activities, complex/24-hour or clinical care needs, or explicit high-risk behaviours of concern. "complexity_reason" is a short phrase quoting the signal you used (empty when is_complex is false). Be conservative: if complexity is not clearly evidenced, set is_complex=false. Be conservative overall: if a value is not clearly stated, leave it empty and lower the confidence.${correctionHint}`,
+          // The user-selected programme is a HINT only — the AI must verify it against the content
+          // and correct it in detected_segment if the document says otherwise.
+          context: `Document filename: ${file.name}\nUser-selected programme (verify against the content; correct it if wrong): ${segment}\n\nExtracted care plan text:\n${documentText}`,
         },
       });
       if (!extractResult?.reply) throw new Error("AI extraction returned no data.");
@@ -324,7 +363,18 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         total_budget: String(parsed.total_budget || 0),
         notes: parsed.notes || parsed.goals?.join("\n") || "",
       }));
-      toast.success("Care plan data extracted successfully!");
+
+      // Segment auto-correction: if the AI is confident the document is for the OTHER programme,
+      // tell the reviewer loudly. The plan will be filed under the detected programme at save
+      // (see effectiveSegment in savePlan), so an NDIS plan uploaded in Aged Care lands under NDIS.
+      if (segmentMismatch(parsed, segment)) {
+        toast.warning(
+          `This looks like ${parsed.detected_segment === "ndis" ? "an NDIS" : "an Aged Care"} plan, not ${segment === "ndis" ? "NDIS" : "Aged Care"}.`,
+          { description: `${parsed.segment_signal ? `Signal: ${parsed.segment_signal}. ` : ""}It will be filed under ${parsed.detected_segment === "ndis" ? "NDIS" : "Aged Care"} — change the programme if that's wrong.` },
+        );
+      } else {
+        toast.success("Care plan data extracted successfully!");
+      }
 
       const currentClients = await loadClients();
       await autoMatchOrCreateClient(parsed, currentClients);
@@ -355,10 +405,16 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         && shouldAutoApprove(await getAiStats("care_plan_extraction"), extractedData?.confidence);
       const goesLive = !isAiExtracted || autoApprove;
 
+      // File the plan under the programme the AI detected from the document content when it
+      // confidently disagrees with the chosen tab — so an NDIS plan uploaded in Aged Care (or vice
+      // versa) is corrected here rather than mis-claimed later. Everything below (plan_type,
+      // segment, which id field, NDIS-only service bookings, funding init) uses this.
+      const effectiveSegment = effectiveSegmentOf(extractedData, segment);
+
       const payload: any = {
         client_id: selectedClientId,
-        plan_type: segment,
-        segment,
+        plan_type: effectiveSegment,
+        segment: effectiveSegment,
         plan_start_date: form.plan_start_date,
         plan_end_date: form.plan_end_date,
         plan_manager: form.plan_manager || null,
@@ -375,7 +431,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         uploaded_document_path: uploadedDocumentPath,
       };
 
-      if (segment === "ndis") {
+      if (effectiveSegment === "ndis") {
         payload.ndis_number = form.ndis_number || null;
       } else {
         payload.hcp_level = parseInt(form.hcp_level) || 1;
@@ -460,7 +516,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             user.id,
             plan.id,
             selectedClientId,
-            segment,
+            effectiveSegment,
             (extractedData?.support_categories as unknown as Array<Record<string, unknown>>) || [],
             parseFloat(form.total_budget) || 0,
           );
@@ -498,7 +554,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             tenant_id: tenantId,
             client_id: selectedClientId,
             care_plan_id: plan.id,
-            segment,
+            segment: effectiveSegment,
             title: cat.support_item_name || cat.category,
             shift_date: form.plan_start_date,
             start_time: "09:00",
@@ -573,7 +629,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
         // Auto-create NDIS service bookings for each support category. Live plans only: a
         // service booking is a commitment against the participant's plan, so it must not exist
         // before a human has confirmed the extraction. approve_pending_care_plan creates them.
-        if (goesLive && segment === "ndis") {
+        if (goesLive && effectiveSegment === "ndis") {
           const serviceBookings = extractedData.support_categories
             .filter(cat => cat.support_item_number)
             .map((cat) => ({
@@ -610,7 +666,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             client_id: selectedClientId,
             client_name: clientName,
             total_budget: parseFloat(form.total_budget) || 0,
-            segment,
+            segment: effectiveSegment,
             plan_start_date: form.plan_start_date,
             plan_end_date: form.plan_end_date,
             auto_approved: autoApprove,
@@ -620,7 +676,7 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             id: plan.id,
             client_id: selectedClientId,
             client_name: clientName,
-            segment,
+            segment: effectiveSegment,
             requires_admin_approval: true,
           }, user.id);
           // Route the sign-off through the generic approval engine (SLA + audit trail +
@@ -822,6 +878,24 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
             onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
             rows={3}
           />
+
+          {/* Segment auto-correction notice — the document looks like the OTHER programme, so it
+              will be filed there. Persistent (not just the toast) so the reviewer can't miss it. */}
+          {segmentMismatch(extractedData, segment) && (
+            <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+              <div className="flex items-center gap-2 font-medium">
+                <AlertTriangle className="h-4 w-4 text-amber-600" />
+                Programme corrected: filing under {extractedData?.detected_segment === "ndis" ? "NDIS" : "Aged Care"}
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                You uploaded this under {segment === "ndis" ? "NDIS" : "Aged Care"}, but the document reads as
+                {" "}{extractedData?.detected_segment === "ndis" ? "an NDIS" : "an Aged Care"} plan
+                {extractedData?.segment_signal ? ` (${extractedData.segment_signal})` : ""}. It will be saved under
+                {" "}{extractedData?.detected_segment === "ndis" ? "NDIS" : "Aged Care"} and claimed accordingly. If that's
+                wrong, upload it from the correct tab.
+              </p>
+            </div>
+          )}
 
           {/* F6: AI extraction confidence — relay how much to trust the extracted values */}
           {extractedData?.confidence !== undefined && (
