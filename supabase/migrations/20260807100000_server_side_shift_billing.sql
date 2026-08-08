@@ -1,5 +1,17 @@
 -- Audit fix #1: ONE shift-completion money path.
 --
+-- REPLAY GUARD (added after review): the F2 subcontractor-authorization columns this migration
+-- and 20260807101000 read live only in production — their original migration
+-- (20260718134409_shift_authorization_f2) was applied to prod but never committed to the repo,
+-- so a fresh `supabase db reset` had nothing to create them and died here. Recreate them
+-- idempotently up front. No-op on prod (columns already exist); makes the repo replay cleanly.
+alter table public.client_shifts add column if not exists authorization_status text default 'pending';
+alter table public.client_shifts add column if not exists coordinator_authorized_by uuid;
+alter table public.client_shifts add column if not exists coordinator_authorized_at timestamptz;
+alter table public.client_shifts add column if not exists provider_authorized_by uuid;
+alter table public.client_shifts add column if not exists provider_authorized_at timestamptz;
+alter table public.client_shifts add column if not exists subcontractor_liability boolean default false;
+--
 -- The invoice → claim → budget-debit → remittance chain lived only in TypeScript
 -- (onClientShiftCompleted), called from exactly one surface: the Shift Completion Wizard. Three
 -- other surfaces mark shifts completed WITHOUT it, so the money silently never happens:

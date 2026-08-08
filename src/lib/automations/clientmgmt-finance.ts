@@ -345,7 +345,7 @@ export async function onClientShiftCompleted(
           _title: "Subcontractor remittance failed",
           _message: `Shift ${shift.id.slice(0, 8)} (${shift.clientName}, ${shift.shiftDate}) was invoiced but the provider remittance could not be recorded: ${e instanceof Error ? e.message : String(e)}`,
           _type: "error",
-          _link: "/subcontractor-claims",
+          _link: "/admin/subcontractor-claims",
         });
       } catch { /* notification is best-effort */ }
       logAuditAction(tenantId, userId, "provider_remittance_failed", "client_shift", shift.id, null, {

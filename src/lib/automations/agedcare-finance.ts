@@ -229,7 +229,7 @@ export async function onAgedCareShiftCompleted(
           _title: "Subcontractor remittance failed",
           _message: `Aged-care shift ${shift.id.slice(0, 8)} (${shift.clientName}) was invoiced but the provider remittance could not be recorded: ${e instanceof Error ? e.message : String(e)}`,
           _type: "error",
-          _link: "/subcontractor-claims",
+          _link: "/admin/subcontractor-claims",
         });
       } catch { /* notification is best-effort */ }
     }
