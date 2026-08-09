@@ -18,6 +18,15 @@ BEGIN
   SELECT c.id INTO v_client FROM public.clients c
     JOIN auth.users u ON u.id = c.user_id WHERE u.email = 'participant@prtcas.test' LIMIT 1;
 
+  -- The participant persona is seeded by the password-guarded 20260725120000 seed, which is SKIPPED
+  -- when app.test_account_password is unset (e.g. a fresh CI build / db reset). Without a participant
+  -- there is nothing to attach this family member to, and family_portal_users requires a subject
+  -- (client_id / guardian_id) — so skip this dependent seed rather than violate that CHECK.
+  IF v_client IS NULL THEN
+    RAISE NOTICE 'Skipping family test-account seed: participant@prtcas.test not present.';
+    RETURN;
+  END IF;
+
   IF NOT EXISTS (SELECT 1 FROM auth.users WHERE email = 'family@prtcas.test') THEN
     v_uid := gen_random_uuid();
     INSERT INTO auth.users (
