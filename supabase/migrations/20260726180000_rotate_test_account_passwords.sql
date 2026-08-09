@@ -17,7 +17,15 @@ DECLARE
   v_n  int;
 BEGIN
   IF v_pw IS NULL OR length(v_pw) < 12 THEN
-    RAISE EXCEPTION 'Set app.test_account_password (>=12 chars) before applying the test-account rotation';
+    -- Fail CLOSED only when there is actually something to protect: if seeded test accounts exist and
+    -- no new password was supplied, refuse (don't leave a known/committed password on a live account).
+    -- On a fresh build / db reset the test-account seeds are all skipped (no GUC), so there are no
+    -- @prtcas.test accounts to rotate — skip cleanly instead of failing the replay.
+    IF EXISTS (SELECT 1 FROM auth.users WHERE email LIKE '%@prtcas.test') THEN
+      RAISE EXCEPTION 'Set app.test_account_password (>=12 chars) before applying the test-account rotation';
+    END IF;
+    RAISE NOTICE 'Skipping test-account password rotation: no @prtcas.test accounts present and no password set.';
+    RETURN;
   END IF;
   IF v_pw = 'PrtcasTest!2026' THEN
     RAISE EXCEPTION 'Refusing to rotate to the previously-committed password — choose a new value';

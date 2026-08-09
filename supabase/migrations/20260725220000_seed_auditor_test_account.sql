@@ -19,6 +19,15 @@ DECLARE
   v_uid      uuid;
   v_admin    uuid;
 BEGIN
+  -- Only seed test personas when test-account seeding is enabled (app.test_account_password set),
+  -- consistent with the password-guarded 20260725120000 seed. On a fresh CI build / db reset the GUC
+  -- is unset, so this skips — leaving no @prtcas.test accounts for the 20260726180000 rotation to
+  -- have to protect.
+  IF nullif(current_setting('app.test_account_password', true), '') IS NULL THEN
+    RAISE NOTICE 'Skipping auditor test-account seed: app.test_account_password not set.';
+    RETURN;
+  END IF;
+
   SELECT id INTO v_admin FROM auth.users WHERE email = 'admin@prtcas.test';
 
   IF NOT EXISTS (SELECT 1 FROM auth.users WHERE email = 'auditor@prtcas.test') THEN
