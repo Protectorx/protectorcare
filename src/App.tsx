@@ -340,7 +340,9 @@ const App = () => (
           <TooltipProvider>
             <Toaster />
             <Sonner />
-            <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            {/* React Router v7: startTransition + relativeSplatPath are the default behaviour now,
+                so the v6 `future` opt-in flags no longer exist as a prop. Same behaviour, built in. */}
+            <BrowserRouter>
               <AuthProvider>
                 <WorkerSessionProvider>
                 <MobileRedirector />
