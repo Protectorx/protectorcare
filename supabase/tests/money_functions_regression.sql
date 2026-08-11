@@ -19,6 +19,7 @@ begin;
 do $$
 declare
   v_tenant uuid; v_client uuid; v_code text; v_bucket uuid;
+  v_plan uuid; v_class uuid; v_plan_pending uuid; v_s_pending uuid; r_pending jsonb;
   v_s_zero uuid; v_s_norm uuid; v_s_night uuid;
   r_zero jsonb; r_norm jsonb; r_norm2 jsonb; r_night jsonb;
   v_inv_count int; v_debit numeric; v_spent numeric;
@@ -38,17 +39,31 @@ begin
     values (v_tenant, v_client, 'ndis', 'Core - Daily Activities', v_code, 100000, true)
     returning id into v_bucket;
 
+  -- Phase 0: billing routes from the ENGAGEMENT's classification, so a shift needs an engagement
+  -- with a CONFIRMED (active) classification to be billable. Inserted directly rather than via
+  -- set_engagement_classification() because this regression runs without an auth.uid().
+  insert into public.care_plans
+      (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
+    values (v_tenant, v_client, 'ndis', 'ndis', 'active', current_date - 30, current_date + 300, 100000)
+    returning id into v_plan;
+  insert into public.engagement_classifications
+      (tenant_id, care_plan_id, client_id, version, config_key, program, management_type,
+       status, effective_from, reason)
+    values (v_tenant, v_plan, v_client, 1, 'ndis.ndia_managed', 'ndis', 'ndia_managed',
+            'active', current_date - 30, 'regression fixture')
+    returning id into v_class;
+
   insert into public.client_shifts
-      (tenant_id, client_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
-    values (v_tenant, v_client, current_date-1, '09:00','09:00','completed',100,'ndis',v_item)
+      (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
+    values (v_tenant, v_client, v_plan, current_date-1, '09:00','09:00','completed',100,'ndis',v_item)
     returning id into v_s_zero;
   insert into public.client_shifts
-      (tenant_id, client_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
-    values (v_tenant, v_client, current_date-1, '09:00','17:00','completed',100,'ndis',v_item)
+      (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
+    values (v_tenant, v_client, v_plan, current_date-1, '09:00','17:00','completed',100,'ndis',v_item)
     returning id into v_s_norm;
   insert into public.client_shifts
-      (tenant_id, client_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
-    values (v_tenant, v_client, current_date-1, '22:00','06:00','completed',100,'ndis',v_item)
+      (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
+    values (v_tenant, v_client, v_plan, current_date-1, '22:00','06:00','completed',100,'ndis',v_item)
     returning id into v_s_night;
 
   -- ---- T1: zero-length shift must NOT bill (no invented 24h) ----
@@ -92,10 +107,42 @@ begin
     v_fail := v_fail || format(' [T5 expected total debits $1600 from 2 billed shifts, got %s]', v_debit);
   end if;
 
+  -- ---- T6 (Phase 0): a PENDING classification must BLOCK billing, never route on a guess ----
+  insert into public.clients (tenant_id, name, segment) values (v_tenant, 'REGTEST pending', 'ndis')
+    returning id into v_s_pending;   -- reuse var: holds the client id briefly
+  insert into public.care_plans
+      (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
+    values (v_tenant, v_s_pending, 'ndis', 'ndis', 'active', current_date - 30, current_date + 300, 1000)
+    returning id into v_plan_pending;
+  insert into public.engagement_classifications
+      (tenant_id, care_plan_id, client_id, version, config_key, program,
+       status, effective_from, reason)
+    values (v_tenant, v_plan_pending, v_s_pending, 1, 'ndis.plan_managed', 'ndis',
+            'pending', current_date - 30, 'regression: unconfirmed management type')
+    returning id into v_class;
+  insert into public.client_shifts
+      (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
+    values (v_tenant, v_s_pending, v_plan_pending, current_date-1, '09:00','12:00','completed',100,'ndis',v_item)
+    returning id into v_s_pending;
+  r_pending := public.bill_completed_shift(v_s_pending, null);
+  if coalesce(r_pending->>'billed','') <> 'false' then
+    v_fail := v_fail || format(' [T6 pending classification WAS billed: %s]', r_pending);
+  end if;
+
+  -- ---- T7 (Phase 0): a client can never hold two concurrent shifts (one shift, one worker) ----
+  begin
+    insert into public.client_shifts
+        (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment)
+      values (v_tenant, v_client, v_plan, current_date-1, '12:00','15:00','scheduled',100,'ndis');
+    v_fail := v_fail || ' [T7 overlapping shift for the same client was ALLOWED]';
+  exception when exclusion_violation then
+    null;  -- expected: client_shifts_no_client_overlap rejected it
+  end;
+
   if v_fail <> '' then
     raise exception 'MONEY_REGRESSION_FAIL ::%', v_fail;
   end if;
-  raise notice 'MONEY_REGRESSION_PASS :: 5/5 (norm=$%, overnight=$%, bucket.spent=$% == debits=$%)',
+  raise notice 'MONEY_REGRESSION_PASS :: 7/7 (norm=$%, overnight=$%, bucket.spent=$% == debits=$%, pending blocked, overlap blocked)',
     r_norm->>'total', r_night->>'total', v_spent, v_debit;
 end $$;
 
