@@ -177,12 +177,10 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       { heading: "Invoicing", body: ["Submit invoices with the correct NDIS support item number. We validate every line against the current price limit for the service date and pay promptly once approved."] },
       { heading: "Compliance", bullets: ["Current NDIS Worker Screening Check for anyone delivering supports", "National Police Check", "Certificate III or IV where the participant's needs require it", "Public liability, professional indemnity and WorkCover insurance", "Comprehensive car insurance for anyone transporting participants", "A signed service agreement", "Support workers paid at or above the SCHADS award rate"] },
       { heading: "Working under our umbrella — fee schedule", bullets: [
-        "Direct support (weekday / evening / weekend): 17% platform fee — you receive 83% of the amount claimed and paid by the NDIA.",
-        "Supported Independent Living (all ratios): 20% — you receive 80%.",
-        "Sleepover and active-night supports: 20% — you receive 80%.",
-        "Group and centre-based programs: 20% — you receive 80%.",
-        "Support coordination delivered under our umbrella: 15% — you receive 85%.",
-        "Complex and restrictive-practice participants: an additional 2% quality-assurance levy on top of the service fee, covering behaviour-support oversight and enhanced reporting.",
+        "One flat platform fee of 18% on the amount claimed and paid — you receive 82%.",
+        "The same rate applies to every service type: direct support, Supported Independent Living, sleepover and active-night, group and centre-based programs, and support coordination.",
+        "No complexity or restrictive-practice loading — a participant with complex needs is charged at the same 18%.",
+        "The same rate applies whether the support is delivered under NDIS or Support at Home.",
       ] },
       { heading: "How the umbrella fee works", bullets: [
         "We are the registered provider and lodge all NDIA/PRODA claims — you don't claim the plan-managed portion.",

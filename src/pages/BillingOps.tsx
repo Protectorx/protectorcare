@@ -11,7 +11,7 @@ import { toast } from "sonner";
 /**
  * Staff billing operations (manager+):
  *  - F3.2: approve DRAFT coordination (0106) billing entries → invoice + Coordination-bucket debit.
- *  - F7.2: mark subcontractor remittances (85/15) as paid.
+ *  - F7.2: mark subcontractor remittances (82/18 — flat 18% platform fee) as paid.
  */
 interface CoordEntry {
   id: string; client_id: string; duration_minutes: number | null; unit_price: number | null;

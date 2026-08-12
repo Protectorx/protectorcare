@@ -308,7 +308,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                 <span className="text-sm">
                   <span className="font-medium">Complex / restrictive-practice participant</span>
                   <span className="block text-xs text-muted-foreground">
-                    Adds a 2% quality-assurance levy to umbrella fees (behaviour-support oversight + enhanced reporting). Auto-suggested from the care plan when detected.
+                    Flags behaviour-support oversight and enhanced reporting for this participant. Auto-suggested from the care plan when detected. Does not change the umbrella fee — that is a flat 18%.
                   </span>
                 </span>
               </label>

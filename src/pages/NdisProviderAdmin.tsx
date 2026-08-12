@@ -131,7 +131,7 @@ export default function NdisProviderAdmin() {
                 </div>
                 {form.kind === "subcontractor" && (
                   <p className="rounded-md border border-border bg-secondary/40 p-2.5 text-xs text-muted-foreground">
-                    Umbrella terms: PRTCAS retains a <strong className="text-foreground">17%</strong> platform fee and remits 83% to the subcontractor, paid within ~7 days of cleared NDIA payment (PRODA cycle). Subcontractor maintains current worker screening, insurance, a signed service agreement, and SCHADS-compliant pay. Two compliance faults in 90 days may hold remittances until remediated.
+                    Umbrella terms: PRTCAS retains a flat <strong className="text-foreground">18%</strong> platform fee and remits 82% to the subcontractor, paid within ~7 days of cleared NDIA payment (PRODA cycle). Subcontractor maintains current worker screening, insurance, a signed service agreement, and SCHADS-compliant pay. Two compliance faults in 90 days may hold remittances until remediated.
                   </p>
                 )}
                 <Button className="w-full" disabled={!form.entity_name || createProvider.isPending}

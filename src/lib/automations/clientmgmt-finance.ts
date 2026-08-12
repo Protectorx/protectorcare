@@ -278,12 +278,11 @@ export async function onClientShiftCompleted(
   }
 
   // F7: subcontractor remittance. For an authorized subcontractor shift, PRTCAS retains the
-  // umbrella platform fee and remits the balance to the delivering subcontractor. The fee is
-  // TIERED by service type (see src/lib/umbrella-fee.ts): 17% direct / 20% SIL/sleepover/group /
-  // 15% coordination, plus a +2% QA levy for complex / restrictive-practice participants. The
-  // tier is derived from the shift's NDIS support-item number (+ description); the schedule is
-  // tenant-tunable via tenants.umbrella_fee_schedule, with tenants.umbrella_fee_percent as the
-  // legacy 'direct' override.
+  // umbrella platform fee and remits the balance to the delivering subcontractor. The fee is a
+  // FLAT 18% (see src/lib/umbrella-fee.ts) — no service-type tiering and no complexity uplift.
+  // The tier is still derived and recorded on the remittance for reporting/dispute history only.
+  // NOTE: the tenant fee columns and clients.is_complex are still read below but no longer affect
+  // the rate; resolveUmbrellaFee ignores them. Retained so historical rows stay interpretable.
   if (shiftProviderId) {
     let feeSchedule = buildFeeSchedule(null, null);
     let isComplex = false;

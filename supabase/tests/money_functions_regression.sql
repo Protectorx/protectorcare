@@ -139,10 +139,20 @@ begin
     null;  -- expected: client_shifts_no_client_overlap rejected it
   end;
 
+  -- ---- T8 (Phase 2): the umbrella platform fee is a FLAT 18% / 82% remitted ----
+  -- Guards against a silent return to per-service-type tiering or a complexity uplift.
+  if public.umbrella_fee_fraction() <> 0.18 then
+    v_fail := v_fail || format(' [T8 umbrella fee should be 0.18, got %s]', public.umbrella_fee_fraction());
+  end if;
+  if round(1000 * public.umbrella_fee_fraction(), 2) <> 180.00
+     or round(1000 - 1000 * public.umbrella_fee_fraction(), 2) <> 820.00 then
+    v_fail := v_fail || ' [T8 $1000 gross should split 180 fee / 820 remittance]';
+  end if;
+
   if v_fail <> '' then
     raise exception 'MONEY_REGRESSION_FAIL ::%', v_fail;
   end if;
-  raise notice 'MONEY_REGRESSION_PASS :: 7/7 (norm=$%, overnight=$%, bucket.spent=$% == debits=$%, pending blocked, overlap blocked)',
+  raise notice 'MONEY_REGRESSION_PASS :: 8/8 (norm=$%, overnight=$%, bucket.spent=$% == debits=$%, pending blocked, overlap blocked)',
     r_norm->>'total', r_night->>'total', v_spent, v_debit;
 end $$;
 

@@ -246,7 +246,7 @@ export default function ProviderPortal() {
             <CardContent>
               {remittances.length === 0 ? (
                 <p className="text-center text-sm text-muted-foreground py-10">
-                  No remittances yet. When PRTCAS bills supports you've delivered, your 85% share appears here.
+                  No remittances yet. When PRTCAS bills supports you've delivered, your 82% share appears here.
                 </p>
               ) : (
                 <div className="overflow-x-auto">

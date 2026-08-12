@@ -176,10 +176,10 @@ export async function onAgedCareShiftCompleted(
 
   triggerWorkflow("invoice_created", tenantId, { id: invoice.id, source: "client_shift_hcp" }, userId);
 
-  // Subcontractor remittance + umbrella fee — the SAME umbrella chain as NDIS (subcontractor → PRTCAS).
-  // Aged-care shifts carry no NDIS support item, so the fee tier defaults to the tenant's 'direct' rate
-  // (via umbrella_fee_percent / schedule) unless an explicit service_type tier is set. Aged-care-specific
-  // umbrella tiers can be added to the schedule later.
+  // Subcontractor remittance + umbrella fee — the SAME umbrella chain as NDIS (subcontractor → PRTCAS)
+  // and now the SAME rate: a flat 18%, identical for aged care and NDIS. Aged-care shifts carry no NDIS
+  // support item, so the recorded tier falls back to 'direct' unless an explicit service_type is set —
+  // that label is descriptive only and does not change the fee.
   if (shiftProviderId) {
     let feeSchedule = buildFeeSchedule(null, null);
     let isComplex = false;
