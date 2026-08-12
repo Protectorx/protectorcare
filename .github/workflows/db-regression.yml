@@ -35,11 +35,18 @@ jobs:
 
       - uses: supabase/setup-cli@v1
         with:
-          # PINNED deliberately. `version: latest` resolves through the GitHub releases API, which is
-          # rate-limited on shared runners — it failed a run with "Failed to resolve latest Supabase
-          # CLI release: rate limit exceeded" before a single migration was applied. A pin also means
-          # the gate cannot change behaviour underneath us when a new CLI ships.
-          version: 2.108.0
+          # Keep `latest`. Two failure modes were observed here, and this is the lesser one:
+          #   * `latest` resolves through the GitHub releases API, which is occasionally rate-limited
+          #     on shared runners ("Failed to resolve latest Supabase CLI release: rate limit
+          #     exceeded"). Transient — a re-run clears it.
+          #   * Pinning to an OLDER CLI (2.108.0 was tried) breaks the run deterministically: it
+          #     applies migrations with insufficient privileges and
+          #     20260805100000_quarantine_enforced_in_storage.sql fails with
+          #     "must be owner of relation objects (SQLSTATE 42501)" because it alters storage.objects
+          #     RLS. A newer CLI runs migrations with the rights that migration needs.
+          # If pinning again, pin FORWARD to a version verified green against the storage-quarantine
+          # migration — never backward.
+          version: latest
 
       # Boots the local stack and applies EVERY committed migration from scratch. A migration that
       # references an object no migration creates (drift) fails here — which is the point.
