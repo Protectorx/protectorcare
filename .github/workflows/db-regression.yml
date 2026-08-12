@@ -35,7 +35,11 @@ jobs:
 
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # PINNED deliberately. `version: latest` resolves through the GitHub releases API, which is
+          # rate-limited on shared runners — it failed a run with "Failed to resolve latest Supabase
+          # CLI release: rate limit exceeded" before a single migration was applied. A pin also means
+          # the gate cannot change behaviour underneath us when a new CLI ships.
+          version: 2.108.0
 
       # Boots the local stack and applies EVERY committed migration from scratch. A migration that
       # references an object no migration creates (drift) fails here — which is the point.

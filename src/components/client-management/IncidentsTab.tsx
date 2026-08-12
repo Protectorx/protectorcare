@@ -21,12 +21,11 @@ import { startApproval } from "@/lib/approval-engine";
 
 // Shared across NDIS + aged care. Includes the reportable types that drive regulator routing
 // (NDIS Commission / SIRS via route_incident_to_regulator) — SIRS aged-care types are the last row.
-const INCIDENT_TYPES = [
-  "fall", "behaviour", "medication_error", "injury", "serious_injury", "near_miss",
-  "abuse", "neglect", "assault", "sexual_misconduct", "restrictive_practice",
-  "unauthorised_use_of_restraint", "property_damage",
-  "unexpected_death", "unexplained_absence", "psychological_abuse", "financial_abuse", "death", "other",
-];
+// Non-reportable, programme-neutral types. The REPORTABLE taxonomy is not hardcoded here — it is
+// loaded from public.incident_categories so SIRS and NDIS categories stay in one place and can be
+// corrected without a redeploy (spec §7). A previous hardcoded copy in a test had already drifted
+// from production, so the list below deliberately excludes anything that drives regulator routing.
+const LOCAL_INCIDENT_TYPES = ["fall", "behaviour", "injury", "near_miss", "property_damage", "other"];
 const SEVERITIES = ["low", "medium", "high", "critical"];
 const STATUSES = ["open", "investigating", "resolved", "closed"];
 
@@ -35,6 +34,11 @@ const severityColor: Record<string, string> = {
   medium: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
   high: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
   critical: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+};
+
+const triageBadge: Record<string, { label: string; cls: string }> = {
+  needs_triage: { label: "Needs triage — NOT reported", cls: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200" },
+  routed: { label: "Routed to regulator", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200" },
 };
 
 const statusIcon: Record<string, React.ReactNode> = {
@@ -52,8 +56,10 @@ export default function IncidentsTab() {
   const [filterSeverity, setFilterSeverity] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [triageOnly, setTriageOnly] = useState(false);
   const [form, setForm] = useState({
     client_id: "",
+    program: "",            // "" = let the server resolve it from the participant's engagement
     incident_type: "other",
     severity: "low",
     description: "",
@@ -81,12 +87,23 @@ export default function IncidentsTab() {
     },
   });
 
+  // Reportable categories come from the config table, not a hardcoded list.
+  const { data: categories = [] } = useQuery({
+    queryKey: ["incident-categories"],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("incident_categories")
+        .select("program, code, label, priority").eq("is_active", true).order("program").order("label");
+      return (data || []) as { program: string; code: string; label: string; priority: number | null }[];
+    },
+  });
+
   const { data: incidents, isLoading } = useQuery({
-    queryKey: ["incidents", filterSeverity, filterStatus],
+    queryKey: ["incidents", filterSeverity, filterStatus, triageOnly],
     queryFn: async () => {
       let q = dbUntyped.from("incidents").select("*, clients(name), employees!incidents_assigned_to_fkey(full_name)").order("created_at", { ascending: false });
       if (filterSeverity !== "all") q = q.eq("severity", filterSeverity);
       if (filterStatus !== "all") q = q.eq("status", filterStatus);
+      if (triageOnly) q = q.eq("triage_status", "needs_triage");
       const { data, error } = await q;
       if (error) throw error;
       return data || [];
@@ -122,7 +139,7 @@ export default function IncidentsTab() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["incidents"] });
       setOpen(false);
-      setForm({ client_id: "", incident_type: "other", severity: "low", description: "", immediate_action_taken: "", reported_to: "", follow_up_required: false, follow_up_notes: "" });
+      setForm({ client_id: "", program: "", incident_type: "other", severity: "low", description: "", immediate_action_taken: "", reported_to: "", follow_up_required: false, follow_up_notes: "" });
       toast.success("Incident reported");
     },
     onError: (e: any) => toast.error(e.message),
@@ -152,8 +169,40 @@ export default function IncidentsTab() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  // Resolving triage = telling the system which programme the incident belongs to. The database
+  // router re-runs on update and computes the regulator + deadline, so this is the whole fix.
+  const classifyMut = useMutation({
+    mutationFn: async ({ id, program }: { id: string; program: string }) => {
+      await updateMutation("incidents", id, { program }, { tenantId: tenantId!, userId: user?.id });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["incidents"] });
+      toast.success("Programme confirmed — the incident has been routed and its deadline calculated.");
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not classify the incident"),
+  });
+
+  const triageCount = (incidents ?? []).filter((i: any) => i.triage_status === "needs_triage").length;
+
   return (
     <div className="space-y-4">
+      {triageCount > 0 && !triageOnly && (
+        <div className="rounded-md border border-red-300 bg-red-50 dark:bg-red-950/30 p-3 text-sm">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+            <div>
+              <span className="font-medium">
+                {triageCount} reportable incident{triageCount === 1 ? "" : "s"} awaiting triage.
+              </span>{" "}
+              These have <strong>not</strong> been reported to any regulator and no deadline is running.
+              Confirm the programme on each to route it.
+              <Button variant="link" className="h-auto p-0 ml-1 align-baseline" onClick={() => setTriageOnly(true)}>
+                Show them
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <Select value={filterSeverity} onValueChange={setFilterSeverity}>
           <SelectTrigger className="w-[140px]"><SelectValue placeholder="Severity" /></SelectTrigger>
@@ -169,6 +218,15 @@ export default function IncidentsTab() {
             {STATUSES.map(s => <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>)}
           </SelectContent>
         </Select>
+        <Button
+          type="button"
+          variant={triageOnly ? "default" : "outline"}
+          onClick={() => setTriageOnly(v => !v)}
+          title="Reportable incidents that could not be tied to a programme. These are NOT reported to any regulator until classified."
+        >
+          <AlertTriangle className="h-4 w-4 mr-1" />
+          Needs triage{triageCount > 0 ? ` (${triageCount})` : ""}
+        </Button>
         <div className="ml-auto">
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
@@ -184,12 +242,39 @@ export default function IncidentsTab() {
                     <SelectContent>{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
+                <div>
+                  <Label>Programme</Label>
+                  <Select value={form.program || "auto"} onValueChange={v => setForm(p => ({ ...p, program: v === "auto" ? "" : v }))}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">Detect from the participant's plan</SelectItem>
+                      <SelectItem value="ndis">NDIS</SelectItem>
+                      <SelectItem value="aged_care">Aged care</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Leave on detect unless you know which programme this incident belongs to. If the participant
+                    holds both an NDIS plan and an aged-care package, the incident is held for triage rather than
+                    reported to the wrong regulator.
+                  </p>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <Label>Type</Label>
                     <Select value={form.incident_type} onValueChange={v => setForm(p => ({ ...p, incident_type: v }))}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>{INCIDENT_TYPES.map(t => <SelectItem key={t} value={t} className="capitalize">{t.replace(/_/g, " ")}</SelectItem>)}</SelectContent>
+                      <SelectContent>
+                        {LOCAL_INCIDENT_TYPES.map(t => (
+                          <SelectItem key={t} value={t} className="capitalize">{t.replace(/_/g, " ")}</SelectItem>
+                        ))}
+                        {categories
+                          .filter(c => !form.program || c.program === form.program)
+                          .map(c => (
+                            <SelectItem key={`${c.program}:${c.code}`} value={c.code}>
+                              {c.label} · reportable ({c.program === "aged_care" ? "SIRS" : "NDIS"})
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
                     </Select>
                   </div>
                   <div>
@@ -250,6 +335,31 @@ export default function IncidentsTab() {
                     </CardTitle>
                     <div className="flex items-center gap-2">
                       <Badge className={severityColor[inc.severity]}>{inc.severity}</Badge>
+                      {inc.triage_status && triageBadge[inc.triage_status] && (
+                        <Badge className={triageBadge[inc.triage_status].cls}>
+                          {triageBadge[inc.triage_status].label}
+                        </Badge>
+                      )}
+                      {inc.triage_status === "needs_triage" && (
+                        <span
+                          className="inline-flex items-center gap-1"
+                          onClick={e => e.stopPropagation()}
+                          role="presentation"
+                        >
+                          <Select
+                            onValueChange={v => classifyMut.mutate({ id: inc.id, program: v })}
+                            disabled={classifyMut.isPending}
+                          >
+                            <SelectTrigger className="h-7 w-[190px] text-xs">
+                              <SelectValue placeholder="Confirm programme…" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="ndis">NDIS — NDIS Commission</SelectItem>
+                              <SelectItem value="aged_care">Aged care — ACQSC (SIRS)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </span>
+                      )}
                       <Badge variant="outline" className="capitalize">{inc.status}</Badge>
                       {inc.assigned_to && <Badge variant="secondary" className="text-xs"><UserCheck className="h-3 w-3 mr-1" />Assigned</Badge>}
                     </div>
