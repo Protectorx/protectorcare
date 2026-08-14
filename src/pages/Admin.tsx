@@ -6,6 +6,7 @@ import FairnessOverviewPanel from "@/components/admin/FairnessOverviewPanel";
 import DisclosureRegisterPanel from "@/components/admin/DisclosureRegisterPanel";
 import ScAuditQueuePanel from "@/components/admin/ScAuditQueuePanel";
 import { TenantRegistrationPanel } from "@/components/admin/TenantRegistrationPanel";
+import { RegistrationWorkflowPanel } from "@/components/admin/RegistrationWorkflowPanel";
 import { ProdaSetupPanel } from "@/components/admin/ProdaSetupPanel";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { TIER_CONFIGS } from "@/lib/module-tiers";
@@ -498,8 +499,12 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
           <DisclosureRegisterPanel />
         </TabsContent>
 
-        <TabsContent value="registration" className="mt-4">
+        <TabsContent value="registration" className="mt-4 space-y-4">
+          {/* Own-tenant declaration + (for platform staff) the pending-verification queue. */}
           <TenantRegistrationPanel />
+          {/* Platform-only: register load state, the declaration funnel, and source configuration.
+              Renders null for company admins. */}
+          <RegistrationWorkflowPanel />
         </TabsContent>
 
         <TabsContent value="proda" className="mt-4">
