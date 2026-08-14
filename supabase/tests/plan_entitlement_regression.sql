@@ -78,6 +78,42 @@ begin
     v_fail := v_fail || ' [P3 anon can write tenant tables]';
   end if;
 
+  -- P4: no permissive WRITE policy may name anon or `public` outside the two deliberate public-form
+  -- tables. `TO public` means every role in Postgres, so such a policy reads as "anon is welcome here"
+  -- even when its predicate denies anon — which is precisely how a grant-derivation script (mine, on
+  -- 2026-08-14) was misled into handing anon INSERT/UPDATE/DELETE on 20/17/15 tables. Keeping the
+  -- stated audience honest is what stops that recurring.
+  declare v_loose text;
+  begin
+    select string_agg(tablename || '.' || policyname || '(' || cmd || ')', ', ' order by tablename)
+      into v_loose
+      from pg_policies
+     where schemaname = 'public' and permissive = 'PERMISSIVE'
+       and cmd in ('INSERT','UPDATE','DELETE','ALL')
+       and ('anon' = any(roles) or 'public' = any(roles))
+       and tablename not in ('demo_requests','family_verification_attempts');
+    if v_loose is not null then
+      v_fail := v_fail || format(' [P4 write policies still target anon/public: %s]', v_loose);
+    end if;
+  end;
+
+  -- P5: every table anon can still READ must have a policy that admits anon, so the grant surface and
+  -- the policy surface cannot drift apart again.
+  declare v_unbacked int;
+  begin
+    select count(*) into v_unbacked
+      from information_schema.role_table_grants g
+     where g.table_schema = 'public' and g.grantee = 'anon' and g.privilege_type = 'SELECT'
+       and not exists (
+         select 1 from pg_policies p
+          where p.schemaname = 'public' and p.tablename = g.table_name
+            and p.permissive = 'PERMISSIVE' and p.cmd in ('SELECT','ALL')
+            and ('anon' = any(p.roles) or 'public' = any(p.roles)));
+    if v_unbacked > 0 then
+      v_fail := v_fail || format(' [P5 %s anon SELECT grant(s) have no backing policy]', v_unbacked);
+    end if;
+  end;
+
   -- ================= STRUCTURAL: the guard must not be column-scoped =================
   -- `BEFORE UPDATE OF plan` matches the columns named in the UPDATE *statement*, not the columns
   -- whose values changed — so a client sending only {max_modules: 999} would never fire it. A guard
