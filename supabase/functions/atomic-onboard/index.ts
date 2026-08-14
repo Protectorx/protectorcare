@@ -15,28 +15,28 @@ const corsHeaders = {
 // below are duplicated by hand; keep them in sync when module-tiers.ts changes.
 const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];
 const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
-// Pricing v3 tiers (12 / 20 / 31 / 48 non-platform modules), each a strict superset of the one
+// Pricing v3 tiers (13 / 21 / 32 / 49 non-platform modules), each a strict superset of the one
 // below. Mirrors src/lib/module-tiers.ts and plan_default_modules() in the DB — keep all three in
 // sync.
-// Starter (12) — A$299/mo: deliver care, stay compliant, get paid.
+// Starter (13) — A$299/mo: deliver care, stay compliant, get paid.
 const STARTER_MODULES = [
   "client-management", "worker-portal", "manager-dashboard", "family-portal",
   "compliance-docs", "planning", "timesheets", "attendances", "time-off",
-  "finance", "documents", "discuss",
+  "finance", "documents", "discuss", "mcp",
 ];
-// Growth (20) — A$549/mo: + workforce & operations + U-Sign e-signature.
+// Growth (21) — A$549/mo: + workforce & operations + U-Sign e-signature.
 const PROFESSIONAL_MODULES = [
   ...STARTER_MODULES,
   "hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications",
   "usign",
 ];
-// Business (31) — A$899/mo: + commercial, service desk, learning, automation.
+// Business (32) — A$899/mo: + commercial, service desk, learning, automation.
 const BUSINESS_MODULES = [
   ...PROFESSIONAL_MODULES,
   "crm", "contacts", "sales", "projects", "helpdesk", "appointments", "knowledge",
   "elearning", "live-chat", "workflows", "locations",
 ];
-// Enterprise-only add-ons (17). Business (31) + these = 48.
+// Enterprise-only add-ons (17). Business (32) + these = 49.
 const PREMIUM_ADDON_IDS = [
   "payroll", "auditor-portal", "field-service",
   "ai", "agents", "sales-agent",
@@ -52,11 +52,11 @@ const PLAN_DEFAULTS: Record<string, { modules: string[]; maxModules: number }> =
   },
   starter: {
     modules: [...PLATFORM_MODULES, ...STARTER_MODULES],
-    maxModules: 12,
+    maxModules: 13,
   },
   professional: {
     modules: [...PLATFORM_MODULES, ...PROFESSIONAL_MODULES],
-    maxModules: 20,
+    maxModules: 21,
   },
   business: {
     modules: [...PLATFORM_MODULES, ...BUSINESS_MODULES],

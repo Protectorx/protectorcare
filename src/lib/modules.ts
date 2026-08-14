@@ -8,7 +8,7 @@ import {
   Mail, Calendar, Star, Target, Landmark,
   Boxes, Search, Lightbulb, MapPin, Award,
   Bot, Eye, ArrowUpDown, ShieldAlert, Home, GitBranch,
-  Heart, FileSignature, Repeat, Send, Baby,
+  Heart, FileSignature, Repeat, Send, Baby, Plug, MapPin as MapPinIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -78,6 +78,8 @@ export const MODULE_REGISTRY: ERPModule[] = [
   // MANAGER_ONLY_GROUPS below, so tile visibility matches the route's real gate. It also belongs
   // beside recruitment/onboarding-approvals, which is what it is mostly used to sign.
   // Operating sites within one tenant. Franchise & Group (cross-organisation) builds on this.
+  // Bring-your-own-AI. Free per the pricing proposal, entitled from Starter up.
+  { id: "mcp", name: "MCP / AI Connection", description: "Connect your own Claude, ChatGPT or MCP endpoint so AI onboarding runs on your account", icon: Plug, route: "/settings/ai-connection", category: "ai", status: "installed", version: "1.0.0", permissions: ["view_settings"] },
   { id: "locations", name: "Locations & Multi-site", description: "Operating sites, and attribution of clients, staff and shifts to each", icon: MapPin, route: "/locations", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_clients"], isPaid: true },
   { id: "usign", name: "U-Sign", description: "Send documents for legally-binding e-signature with a sealed audit trail", icon: FileSignature, route: "/esign", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_documents"], isPaid: true, dependencies: ["documents"] },
   { id: "time-off", name: "Leave Management", description: "Allocate and track annual, sick, and carer leave", icon: CalendarDays, route: "/time-off", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_timeoff"], dependencies: ["hr"] },
