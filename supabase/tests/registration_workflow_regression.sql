@@ -18,12 +18,8 @@
 
 begin;
 
--- Privilege parity with production — see the note in plan_entitlement_regression.sql. A fresh
--- migration-built database grants `authenticated` nothing on these tables, so without this the
--- impersonated steps would fail on a missing GRANT rather than on authorisation. Rolled back.
-grant select, insert, update on public.tenants to authenticated;
-grant select, insert, update, delete on public.tenant_modules to authenticated;
-grant select, insert, update on public.tenant_registrations to authenticated;
+-- Privileges come from 20260814180000_codify_table_grants.sql — see the note in
+-- plan_entitlement_regression.sql for why this suite must not grant them itself.
 
 do $$
 declare

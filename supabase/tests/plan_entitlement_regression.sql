@@ -22,20 +22,10 @@
 
 begin;
 
--- PRIVILEGE PARITY WITH PRODUCTION.
--- On a database built FRESH from the migrations, `authenticated` holds NO table privileges on
--- public.tenants or public.tenant_modules, so every impersonated assertion below aborts with
--- "permission denied for table ..." before it ever reaches the RLS policy or the guard trigger this
--- test is about. Production DOES hold those privileges — they are broad Supabase-era GRANTs that no
--- migration records, i.e. genuine prod<->repo drift (the same class as the prod-only objects fixed in
--- August). Granting them here, inside the always-rolled-back transaction, reproduces production's
--- privilege surface so the assertions measure authorisation rather than a missing GRANT.
---
--- These are the minimum the app actually exercises (Settings edits the tenant; AppStore upserts
--- tenant_modules). Deliberately NOT mirroring prod's TRUNCATE/TRIGGER grants, which are over-broad.
--- RLS still governs which ROWS are visible; a GRANT only opens the table.
-grant select, insert, update on public.tenants to authenticated;
-grant select, insert, update, delete on public.tenant_modules to authenticated;
+-- Privileges now come from 20260814180000_codify_table_grants.sql, NOT from this file. They were
+-- briefly granted here to get the gate green, but a test that grants what it needs cannot detect the
+-- migration failing to grant it — it would mask exactly the drift this suite is meant to catch. The
+-- assertion below verifies the migration did its job instead.
 
 do $$
 declare
@@ -68,6 +58,25 @@ begin
     on conflict (id) do update set tenant_id = excluded.tenant_id;
   insert into public.user_roles (user_id, role) values (v_uid, 'company_admin')
     on conflict do nothing;
+
+  -- ================= PRIVILEGES ARE CODIFIED, NOT INHERITED FROM PROD =================
+  -- The gate first went red here because `authenticated` had no privileges on a fresh build: prod had
+  -- them only as out-of-band GRANTs no migration recorded. If this fails, the migrations again produce
+  -- a schema that is correct but an app that cannot function.
+  if not has_table_privilege('authenticated', 'public.tenants', 'UPDATE')
+     or not has_table_privilege('authenticated', 'public.tenant_modules', 'INSERT') then
+    v_fail := v_fail || ' [P1 authenticated lacks the table privileges the app needs — the grant migration did not run]';
+  end if;
+  -- TRUNCATE bypasses RLS, so no client role may ever hold it.
+  if has_table_privilege('authenticated', 'public.tenants', 'TRUNCATE')
+     or has_table_privilege('anon', 'public.tenants', 'TRUNCATE') then
+    v_fail := v_fail || ' [P2 a client role holds TRUNCATE, which is not row-filtered]';
+  end if;
+  -- anon must not have regained DML beyond the two deliberate public-form tables.
+  if has_table_privilege('anon', 'public.tenants', 'INSERT')
+     or has_table_privilege('anon', 'public.tenant_modules', 'INSERT') then
+    v_fail := v_fail || ' [P3 anon can write tenant tables]';
+  end if;
 
   -- ================= STRUCTURAL: the guard must not be column-scoped =================
   -- `BEFORE UPDATE OF plan` matches the columns named in the UPDATE *statement*, not the columns
@@ -203,13 +212,22 @@ begin
   exception when others then null;  -- RLS refusal is the expected outcome
   end;
 
-  -- An entitled module must still install, or the app store is broken.
+  -- An entitled module must still install, or the app store is broken. Uses `reporting`, which is in
+  -- Growth's set. This assertion previously used `helpdesk` and started failing when pricing v3 shrank
+  -- Growth from 29 modules to 19+usign and moved helpdesk up to Business — the RLS refusal was correct
+  -- and the fixture was stale. Keep this module inside plan_default_modules('professional').
   begin
-    insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_t,'helpdesk',true)
+    insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_t,'reporting',true)
       on conflict (tenant_id, module_id) do update set is_enabled=true;
   exception when others then
     v_fail := v_fail || format(' [A5 an ENTITLED module was refused: %s]', sqlerrm);
   end;
+
+  -- Guard the fixture itself, so a future tier reshuffle fails loudly here rather than as a confusing
+  -- RLS error above.
+  if not ('reporting' = any(public.plan_default_modules('professional'))) then
+    v_fail := v_fail || ' [A5b fixture stale: reporting is no longer in the Growth module set]';
+  end if;
 
   -- Disabling anything must always be allowed, including a module the plan no longer grants —
   -- otherwise a tenant is stranded, unable to uninstall legacy rows.
