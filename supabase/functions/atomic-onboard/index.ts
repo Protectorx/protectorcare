@@ -15,7 +15,7 @@ const corsHeaders = {
 // below are duplicated by hand; keep them in sync when module-tiers.ts changes.
 const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];
 const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
-// Pricing v3 tiers (13 / 21 / 32 / 49 non-platform modules), each a strict superset of the one
+// Pricing v3 tiers (13 / 22 / 33 / 50 non-platform modules), each a strict superset of the one
 // below. Mirrors src/lib/module-tiers.ts and plan_default_modules() in the DB — keep all three in
 // sync.
 // Starter (13) — A$299/mo: deliver care, stay compliant, get paid.
@@ -24,19 +24,19 @@ const STARTER_MODULES = [
   "compliance-docs", "planning", "timesheets", "attendances", "time-off",
   "finance", "documents", "discuss", "mcp",
 ];
-// Growth (21) — A$549/mo: + workforce & operations + U-Sign e-signature.
+// Growth (22) — A$549/mo: + workforce & operations + U-Sign e-signature.
 const PROFESSIONAL_MODULES = [
   ...STARTER_MODULES,
   "hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications",
-  "usign",
+  "funding-periods", "usign",
 ];
-// Business (32) — A$899/mo: + commercial, service desk, learning, automation.
+// Business (33) — A$899/mo: + commercial, service desk, learning, automation.
 const BUSINESS_MODULES = [
   ...PROFESSIONAL_MODULES,
   "crm", "contacts", "sales", "projects", "helpdesk", "appointments", "knowledge",
   "elearning", "live-chat", "workflows", "locations",
 ];
-// Enterprise-only add-ons (17). Business (32) + these = 49.
+// Enterprise-only add-ons (17). Business (33) + these = 50.
 const PREMIUM_ADDON_IDS = [
   "payroll", "auditor-portal", "field-service",
   "ai", "agents", "sales-agent",
@@ -56,7 +56,7 @@ const PLAN_DEFAULTS: Record<string, { modules: string[]; maxModules: number }> =
   },
   professional: {
     modules: [...PLATFORM_MODULES, ...PROFESSIONAL_MODULES],
-    maxModules: 21,
+    maxModules: 22,
   },
   business: {
     modules: [...PLATFORM_MODULES, ...BUSINESS_MODULES],

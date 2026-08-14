@@ -4,7 +4,7 @@
 // business. The billing-code → entitlement-tier bridge lives in
 // supabase/functions/payments-webhook (paid) and supabase/functions/atomic-onboard (signup).
 //
-// Billable (non-platform) module counts: free 4, Starter 13, Growth 21, Business 32, Enterprise 49.
+// Billable (non-platform) module counts: free 4, Starter 13, Growth 22, Business 33, Enterprise 50.
 export type PlanTier = "free" | "starter" | "professional" | "business" | "enterprise";
 
 export interface TierConfig {
@@ -39,18 +39,20 @@ export const STARTER_MODULES = [
   "mcp",
 ];
 
-// Growth (21) = Starter + workforce & operations + U-Sign. `professional` is the billing code;
+// Growth (22) = Starter + workforce & operations + U-Sign. `professional` is the billing code;
 // "Growth" is the display name. Pricing v3 SHRANK this set from 29 — the 10 commercial/service-desk/
 // learning/automation modules it used to carry moved up to the new Business tier.
 export const PROFESSIONAL_MODULES = [
   ...STARTER_MODULES,
   "hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications",
+  // NDIS funding tranches — Growth+ per the pricing proposal.
+  "funding-periods",
   // U-Sign (e-signature). Growth+ per the operator ruling — it used to be entitled via `documents`,
   // which is in the FREE set, so every tier including Free had sealed e-signature.
   "usign",
 ];
 
-// Business (32) = Growth + commercial, service desk, learning, automation. Apart from U-Sign this
+// Business (33) = Growth + commercial, service desk, learning, automation. Apart from U-Sign this
 // is exactly what Growth included before pricing v3.
 export const BUSINESS_MODULES = [
   ...PROFESSIONAL_MODULES,
@@ -129,7 +131,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
     price: "A$549",
     period: "month",
     description: "For growing providers hiring, reporting and scaling their roster",
-    maxModules: 21,
+    maxModules: 22,
     highlighted: true,
     features: [
       "Everything in Starter",
@@ -138,6 +140,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
       "Worker onboarding approvals",
       "Expenses & reimbursements",
       "Advanced reporting",
+      "NDIS funding periods",
       "Bulk communications",
       "Fleet management",
       "E-signature (U-Sign)",
