@@ -237,7 +237,11 @@ export default function SubcontractorClaims() {
                 <span className="text-muted-foreground">Staged service</span><span className="font-medium">{reviewing.service_type || "—"}</span>
               </div>
               <div>
-                <Label className="text-xs">Fee tier {reviewing.is_complex ? "(+2% complex levy applies)" : ""}</Label>
+                {/* The umbrella fee is a flat 18% for every service type — the tiered schedule and
+                    the +2% complex levy were removed in the Phase 2 flat-fee change. is_complex is
+                    still captured on the client for clinical / QA routing, but it no longer changes
+                    the fee, so it must not be advertised here as if it did. */}
+                <Label className="text-xs">Fee tier</Label>
                 <Select value={tier} onValueChange={setTier}>
                   <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>

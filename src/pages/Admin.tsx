@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, Link } from "react-router-dom";
 import { Building2, Users, Package, Activity, Plus, UserPlus, Trash2, Loader2, ScrollText, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { AuditorAssignmentManager } from "@/components/admin/AuditorAssignmentManager";
 import FairnessOverviewPanel from "@/components/admin/FairnessOverviewPanel";
@@ -23,7 +23,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import type { Database } from "@/integrations/supabase/types";
-import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { insertMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
@@ -32,6 +32,7 @@ const ALL_ROLES: AppRole[] = ["platform_admin", "company_admin", "manager", "emp
 
 const planColors: Record<string, string> = {
   free: "bg-muted text-muted-foreground",
+  starter: "bg-success/10 text-success border-success/20",
   professional: "bg-info/10 text-info border-info/20",
   enterprise: "bg-primary/10 text-primary border-primary/20",
 };
@@ -390,11 +391,21 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
         </TabsContent>
 
         <TabsContent value="billing" className="mt-4">
-          <div className="mb-4">
+          <div className="mb-4 space-y-1">
             <p className="text-sm text-muted-foreground">Current plan: <Badge variant="outline" className={planColors[tenant?.plan || "free"]}>{tenant?.plan || "free"}</Badge></p>
+            {/* This tab used to write tenants.plan straight from the client, so a company admin
+                could grant themselves Enterprise — and the plan→modules sync trigger would then
+                enable every premium module — without paying. Plan changes now go through Stripe
+                (the payments-webhook sets the plan server-side); platform staff can still override
+                via the set_tenant_plan RPC. A DB trigger enforces this even if this UI regresses. */}
+            <p className="text-sm text-muted-foreground">
+              {isPlatformAdmin
+                ? "Platform staff: you can set this tenant's plan directly. Customer-initiated changes go through Stripe checkout."
+                : "Plans are changed through billing — subscribe or switch tiers in Settings → Subscription."}
+            </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {(["free", "professional", "enterprise"] as const).map((planKey) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            {(["free", "starter", "professional", "enterprise"] as const).map((planKey) => {
               const cfg = TIER_CONFIGS[planKey];
               const isCurrent = (tenant?.plan || "free") === planKey;
               return (
@@ -417,7 +428,10 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                         </li>
                       ))}
                     </ul>
-                    {!isCurrent && (
+                    {/* Platform staff override — goes through the definer RPC, which re-checks
+                        platform_admin server-side. The tenants UPDATE policy is own-tenant-only,
+                        so the RPC is also what makes cross-tenant administration possible. */}
+                    {!isCurrent && isPlatformAdmin && (
                       <Button
                         className="w-full"
                         variant={cfg.highlighted ? "default" : "outline"}
@@ -426,20 +440,36 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                           if (!tenant?.id) return;
                           setUpgradingPlan(planKey);
                           try {
-                            await updateMutation("tenants", tenant.id, { plan: planKey, updated_at: new Date().toISOString() });
+                            const { error } = await dbUntyped.rpc("set_tenant_plan", {
+                              _tenant_id: tenant.id,
+                              _plan: planKey,
+                            });
+                            if (error) throw error;
                           } catch (err: any) {
-                            toast.error(err?.message || "Failed to update plan");
+                            toast.error(err?.message || "Failed to set plan");
                             setUpgradingPlan(null);
                             return;
                           }
                           setUpgradingPlan(null);
-                          toast.success(`Plan upgraded to ${cfg.name}!`);
+                          toast.success(`Plan set to ${cfg.name}`);
                           queryClient.invalidateQueries({ queryKey: ["tenant"] });
                           window.location.reload();
                         }}
                       >
                         {upgradingPlan === planKey ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                        {planKey === "free" ? "Downgrade" : "Upgrade"} to {cfg.name}
+                        Set to {cfg.name}
+                      </Button>
+                    )}
+                    {/* Customers go to the real billing path. Enterprise is sales-gated. */}
+                    {!isCurrent && !isPlatformAdmin && (
+                      <Button className="w-full" variant={cfg.highlighted ? "default" : "outline"} asChild>
+                        {planKey === "enterprise" ? (
+                          <a href="mailto:hello@prtcas.com.au?subject=Enterprise%20plan%20enquiry">Contact sales</a>
+                        ) : (
+                          <Link to="/settings/subscription">
+                            {planKey === "free" ? "Manage billing" : `Subscribe to ${cfg.name}`}
+                          </Link>
+                        )}
                       </Button>
                     )}
                     {isCurrent && (

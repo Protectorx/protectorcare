@@ -1,4 +1,4 @@
-name: DB regression (money paths)
+name: DB regression (money, incidents, entitlements)
 
 # Audit #10 (money-function regression) + #9/#13 (drift gate).
 #
@@ -27,7 +27,7 @@ on:
 
 jobs:
   money-regression:
-    name: Build-from-migrations + money regression
+    name: Build-from-migrations + SQL regressions
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -66,6 +66,8 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/money_functions_regression.sql
           echo "Running incident-routing regression…"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/incident_routing_regression.sql
+          echo "Running plan/module entitlement regression…"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/plan_entitlement_regression.sql
 
       - name: Stop local Supabase
         if: always()

@@ -46,6 +46,46 @@ describe("Module tier system", () => {
     expect(TIER_CONFIGS.professional.maxModules).toBe(-1);
   });
 
+  // Regression: the paid Starter tier (A$199/mo) used to map onto the FREE module set, so a paying
+  // customer could not reach compliance docs, the family portal, claiming or rostering — all four
+  // advertised on the tier. Starter must grant strictly more than free, and must stay a subset of
+  // professional so the published "Everything in Starter" claim on Growth holds literally.
+  it("paid starter tier grants the features it advertises", async () => {
+    const { STARTER_MODULES, FREE_MODULES, PROFESSIONAL_MODULES, TIER_CONFIGS } =
+      await import("@/lib/module-tiers");
+
+    // Everything free gets, Starter gets.
+    for (const m of FREE_MODULES) expect(STARTER_MODULES).toContain(m);
+    // The four things the tier is sold on.
+    for (const m of ["compliance-docs", "family-portal", "finance", "planning", "timesheets"]) {
+      expect(STARTER_MODULES).toContain(m);
+    }
+    // Subset of professional — otherwise "Everything in Starter" is false.
+    for (const m of STARTER_MODULES) expect(PROFESSIONAL_MODULES).toContain(m);
+    // Not free, and capped at exactly what it grants.
+    expect(TIER_CONFIGS.starter.price).not.toBe("A$0");
+    expect(TIER_CONFIGS.starter.maxModules).toBe(STARTER_MODULES.length);
+  });
+
+  // Regression: TIER_CONFIGS.free was named "Starter" at A$0 while subscription_plans.starter is
+  // "Starter" at A$199/mo, so the in-app plan card and the public pricing page showed the same
+  // tier name at two different prices.
+  it("no two tiers share a display name", async () => {
+    const { TIER_CONFIGS } = await import("@/lib/module-tiers");
+    const names = Object.values(TIER_CONFIGS).map((c) => c.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("premium add-ons stay out of the free and starter tiers", async () => {
+    const { getDefaultModulesForPlan, PREMIUM_ADDON_IDS, canAccessPremium } =
+      await import("@/lib/module-tiers");
+    for (const plan of ["free", "starter"] as const) {
+      const granted = getDefaultModulesForPlan(plan);
+      for (const premium of PREMIUM_ADDON_IDS) expect(granted).not.toContain(premium);
+      expect(canAccessPremium(plan)).toBe(false);
+    }
+  });
+
   it("enterprise tier has unlimited modules", async () => {
     const { TIER_CONFIGS } = await import("@/lib/module-tiers");
     expect(TIER_CONFIGS.enterprise.maxModules).toBe(-1);

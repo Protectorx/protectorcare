@@ -15,6 +15,13 @@ const corsHeaders = {
 // below are duplicated by hand; keep them in sync when module-tiers.ts changes.
 const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];
 const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
+// Paid Starter tier (A$199/mo). Mirrors STARTER_MODULES in src/lib/module-tiers.ts and
+// plan_default_modules('starter') in the DB — keep all three in sync.
+const STARTER_MODULES = [
+  "client-management", "worker-portal", "manager-dashboard", "family-portal",
+  "compliance-docs", "planning", "timesheets", "attendances", "time-off",
+  "finance", "documents", "discuss",
+];
 const PROFESSIONAL_MODULES = [
   "client-management", "worker-portal", "manager-dashboard", "family-portal",
   "compliance-docs", "planning", "timesheets", "attendances", "time-off",
@@ -38,6 +45,10 @@ const PLAN_DEFAULTS: Record<string, { modules: string[]; maxModules: number }> =
   free: {
     modules: [...PLATFORM_MODULES, ...FREE_MODULES],
     maxModules: 4,
+  },
+  starter: {
+    modules: [...PLATFORM_MODULES, ...STARTER_MODULES],
+    maxModules: 12,
   },
   professional: {
     modules: [...PLATFORM_MODULES, ...PROFESSIONAL_MODULES],
@@ -121,14 +132,18 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
 
     // Map the billing tier code (subscription_plans.code: starter / professional
     // / multi_segment / enterprise) onto the entitlement plan that tenants.plan
-    // and module-tiers.ts understand — tenants.plan only has free / professional
-    // / enterprise. Mirrors PLAN_CODE_TO_TENANT_PLAN in
-    // src/pages/SubscriptionSettings.tsx. Without this, a paying starter/
-    // multi_segment (and any unpassed plan) silently fell through to "free".
-    // NOTE (product): starter maps to the free module set today — revisit if
-    // Starter should include more than the free tier.
+    // and module-tiers.ts understand. This is one of exactly TWO places the
+    // bridge exists — the other is tenantPlanForCode() in
+    // supabase/functions/payments-webhook/index.ts (the paid Stripe path).
+    // Change both together.
+    //
+    // starter now has its OWN entitlement tier. It previously mapped to "free",
+    // so a paying Starter customer received the free module set and could not
+    // reach compliance docs, the family portal, claiming or rostering — all four
+    // advertised on the tier. multi_segment still maps to professional by
+    // design: same modules, more care segments (see CAP_LIMIT_BY_CODE below).
     const PLAN_CODE_TO_TENANT_PLAN: Record<string, string> = {
-      free: "free", starter: "free", professional: "professional",
+      free: "free", starter: "starter", professional: "professional",
       multi_segment: "professional", enterprise: "enterprise",
     };
     const requestedTenantPlan = PLAN_CODE_TO_TENANT_PLAN[plan] ?? plan;

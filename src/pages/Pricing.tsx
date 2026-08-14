@@ -57,7 +57,7 @@ const FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: "Is there a setup fee or contract minimum?",
-    a: "No setup fee. No contract minimum on monthly billing — cancel any time. Annual saves 15% but commits to 12 months. Migration assistance is included on annual plans and on Enterprise; it's a $499 add-on on monthly Starter, Growth, and Multi-Segment.",
+    a: "No setup fee. No contract minimum on monthly billing — cancel any time. Annual saves about 29% versus paying monthly, but commits to 12 months. Migration assistance is included on annual plans and on Enterprise; it's a $499 add-on on monthly Starter, Growth, and Multi-Segment.",
   },
   {
     q: "Do you offer discounts for charities or NFPs?",
@@ -198,7 +198,10 @@ export default function Pricing() {
               aria-pressed={cycle === "annual"}
             >
               Annual
-              <Badge variant="secondary" className="text-[10px] px-1.5">Save 15%</Badge>
+              {/* The stored annual prices are monthly x 0.85 x 10 — i.e. 15% off AND two months
+                  free — so the real saving is ~29% (Starter 28.9%, Growth and Multi 29.2%), not
+                  the 15% this badge used to claim. */}
+              <Badge variant="secondary" className="text-[10px] px-1.5">Save ~29%</Badge>
             </button>
           </div>
         </div>

@@ -16,13 +16,21 @@ function sb() {
   return _sb;
 }
 
-// billing plan_code → tenants.plan enum (free | professional | enterprise)
-function tenantPlanForCode(code: string): "free" | "professional" | "enterprise" {
+// billing plan_code → tenants.plan enum (free | starter | professional | enterprise)
+//
+// 'starter' used to fall through to 'free' here, which meant a customer who actually PAID for
+// Starter (A$199/mo) was entitled to the free module set — no compliance docs, no family portal,
+// no claiming, no rostering — despite all four being advertised on the tier. It now maps to its
+// own entitlement tier. multi_segment still maps to professional deliberately: it grants the same
+// modules and differs only in how many care segments it may enable (see CAP_LIMIT_BY_CODE in
+// atomic-onboard and max_capabilities in subscription_plans).
+function tenantPlanForCode(code: string): "free" | "starter" | "professional" | "enterprise" {
   switch (code) {
+    case "starter": return "starter";
     case "professional": return "professional";
     case "multi_segment": return "professional";
     case "enterprise": return "enterprise";
-    default: return "free"; // starter / unknown
+    default: return "free"; // unknown code → least privilege
   }
 }
 

@@ -1,0 +1,186 @@
+-- Plan/module entitlement regression.
+--
+-- Guards two defects found on 2026-08-14, both of which were live in production:
+--
+--   1. ESCALATION. `authenticated` held UPDATE on tenants.plan and tenants.max_modules, the RLS
+--      UPDATE policy had no column restriction (Postgres RLS cannot restrict columns), and no
+--      trigger guarded them. A company_admin could set their own tenant to 'enterprise' — and
+--      trg_tenant_plan_sync_modules would then enable ~50 modules including payroll / ai / agents /
+--      auditor-portal. Alternatively they could skip the plan column entirely and upsert the
+--      premium rows straight into tenant_modules, whose policy was FOR ALL with only a tenant check.
+--      Evidence it was exercised: one free-plan tenant had 30 modules enabled, and 6 non-enterprise
+--      tenants had premium modules on.
+--
+--   2. UNDER-DELIVERY. The paid Starter tier (A$199/mo) mapped onto the FREE module set in both
+--      billing bridges, so a paying customer could not reach compliance docs, the family portal,
+--      claiming or rostering — all four advertised on the tier.
+--
+-- Runs inside one always-rolled-back transaction, so it is safe against any database and persists
+-- nothing. It raises only on failure, so `psql -v ON_ERROR_STOP=1` gives the pass/fail exit code.
+--
+-- Run:  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/plan_entitlement_regression.sql
+
+begin;
+
+do $$
+declare
+  v_t uuid; v_uid uuid := gen_random_uuid();
+  v_fail text := '';
+  v_plan text; v_cap integer; v_n integer; v_attr int2vector;
+begin
+  -- ================= FIXTURES =================
+  insert into public.tenants (name, slug, plan)
+    values ('ENTTEST tenant', 'enttest-'||substr(md5(clock_timestamp()::text),1,8), 'professional')
+    returning id into v_t;
+
+  -- profiles and user_roles both FK to auth.users, so a real auth row is required. Column set
+  -- mirrors the seed migrations (20260725120000_seed_prtcas_test_accounts.sql).
+  insert into auth.users (
+    instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+    raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+    confirmation_token, recovery_token, email_change, email_change_token_new,
+    email_change_token_current, phone_change, phone_change_token, reauthentication_token
+  ) values (
+    '00000000-0000-0000-0000-000000000000', v_uid, 'authenticated', 'authenticated',
+    'enttest-'||substr(v_uid::text,1,8)||'@prtcas.test', crypt('x', gen_salt('bf')), now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    jsonb_build_object('full_name','Ent Test Admin'),
+    now(), now(), '', '', '', '', '', '', '', ''
+  );
+
+  -- on_auth_user_created may have created the profile already; make sure it points at our tenant.
+  insert into public.profiles (id, tenant_id) values (v_uid, v_t)
+    on conflict (id) do update set tenant_id = excluded.tenant_id;
+  insert into public.user_roles (user_id, role) values (v_uid, 'company_admin')
+    on conflict do nothing;
+
+  -- ================= STRUCTURAL: the guard must not be column-scoped =================
+  -- `BEFORE UPDATE OF plan` matches the columns named in the UPDATE *statement*, not the columns
+  -- whose values changed — so a client sending only {max_modules: 999} would never fire it. A guard
+  -- that is skippable by choosing your column list is not a guard. tgattr must be empty (all cols).
+  select t.tgattr into v_attr from pg_trigger t
+   where t.tgrelid = 'public.tenants'::regclass and t.tgname = 'trg_tenants_guard_billing_columns';
+  if v_attr is null then
+    v_fail := v_fail || ' [S1 trg_tenants_guard_billing_columns is missing]';
+  elsif trim(v_attr::text) <> '' then
+    -- A non-empty tgattr means the trigger was declared `UPDATE OF <cols>`.
+    v_fail := v_fail || format(' [S2 guard trigger is column-scoped (tgattr=%s); it must fire on ALL updates]', v_attr);
+  end if;
+
+  -- No blanket FOR ALL policy may remain on tenant_modules.
+  if exists (select 1 from pg_policies
+              where schemaname='public' and tablename='tenant_modules' and cmd='ALL'
+                and permissive='PERMISSIVE') then
+    v_fail := v_fail || ' [S3 a blanket PERMISSIVE FOR ALL policy is back on tenant_modules]';
+  end if;
+
+  -- ================= STARTER TIER CONTENTS =================
+  select count(*) into v_n from (select unnest(public.plan_default_modules('starter')) m) s
+   where s.m in ('compliance-docs','family-portal','finance','planning','timesheets');
+  if v_n <> 5 then
+    v_fail := v_fail || format(' [E1 starter must grant its 4 advertised features, only %s/5 present]', v_n);
+  end if;
+
+  if public.plan_max_modules('starter') <> 12 then
+    v_fail := v_fail || format(' [E2 starter cap should be 12, got %s]', public.plan_max_modules('starter'));
+  end if;
+
+  -- Starter must be a strict superset of free (it costs money) …
+  if exists (select unnest(public.plan_default_modules('free')) except
+             select unnest(public.plan_default_modules('starter'))) then
+    v_fail := v_fail || ' [E3 starter is not a superset of free]';
+  end if;
+  -- … and a subset of professional, or Growth''s published "Everything in Starter" is false.
+  if exists (select unnest(public.plan_default_modules('starter')) except
+             select unnest(public.plan_default_modules('professional'))) then
+    v_fail := v_fail || ' [E4 starter is not a subset of professional]';
+  end if;
+  -- Premium add-ons must never leak into free or starter.
+  if exists (select 1 from (select unnest(public.plan_default_modules('starter')) m) s
+              where s.m in ('payroll','ai','agents','auditor-portal','field-service','sales-agent')) then
+    v_fail := v_fail || ' [E5 a premium add-on leaked into the starter tier]';
+  end if;
+
+  -- ================= BEHAVIOUR AS A REAL COMPANY_ADMIN =================
+  -- BOTH the role and the JWT claims are required. Set only one and RLS is never evaluated, so
+  -- every negative assertion below would pass vacuously.
+  perform set_config('role','authenticated',true);
+  perform set_config('request.jwt.claims',
+                     json_build_object('sub', v_uid, 'role','authenticated')::text, true);
+
+  begin
+    update public.tenants set plan='enterprise' where id=v_t;
+    v_fail := v_fail || ' [A1 company_admin self-granted the enterprise plan]';
+  exception when others then
+    if sqlerrm not like '%plan_change_forbidden%' then
+      v_fail := v_fail || format(' [A1 blocked by the wrong error: %s]', sqlerrm);
+    end if;
+  end;
+
+  begin
+    update public.tenants set max_modules=999 where id=v_t;
+    v_fail := v_fail || ' [A2 company_admin raised their own module cap]';
+  exception when others then
+    if sqlerrm not like '%plan_change_forbidden%' then
+      v_fail := v_fail || format(' [A2 blocked by the wrong error: %s]', sqlerrm);
+    end if;
+  end;
+
+  -- The guard must not be a blanket lock on the table.
+  begin
+    update public.tenants set name = name where id=v_t;
+  exception when others then
+    v_fail := v_fail || format(' [A3 guard blocked a benign settings update: %s]', sqlerrm);
+  end;
+
+  -- payroll is an enterprise add-on; this tenant is professional.
+  begin
+    insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_t,'payroll',true);
+    v_fail := v_fail || ' [A4 enabled a non-entitled premium module via tenant_modules]';
+  exception when others then null;  -- RLS refusal is the expected outcome
+  end;
+
+  -- An entitled module must still install, or the app store is broken.
+  begin
+    insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_t,'helpdesk',true)
+      on conflict (tenant_id, module_id) do update set is_enabled=true;
+  exception when others then
+    v_fail := v_fail || format(' [A5 an ENTITLED module was refused: %s]', sqlerrm);
+  end;
+
+  -- Disabling anything must always be allowed, including a module the plan no longer grants —
+  -- otherwise a tenant is stranded, unable to uninstall legacy rows.
+  begin
+    insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_t,'inventory',false)
+      on conflict (tenant_id, module_id) do update set is_enabled=false;
+  exception when others then
+    v_fail := v_fail || format(' [A6 could not record a DISABLED non-entitled module: %s]', sqlerrm);
+  end;
+
+  -- The platform-staff RPC must refuse a non-platform caller.
+  begin
+    perform public.set_tenant_plan(v_t, 'enterprise');
+    v_fail := v_fail || ' [A7 a non-platform caller changed a plan via set_tenant_plan]';
+  exception when others then
+    if sqlerrm not like '%platform_admin required%' then
+      v_fail := v_fail || format(' [A7 refused by the wrong error: %s]', sqlerrm);
+    end if;
+  end;
+
+  reset role;
+  perform set_config('request.jwt.claims', null, true);
+
+  -- The plan must be untouched by all of the above.
+  select plan::text into v_plan from public.tenants where id=v_t;
+  if v_plan <> 'professional' then
+    v_fail := v_fail || format(' [A8 plan drifted to %s despite every write being refused]', v_plan);
+  end if;
+
+  if v_fail <> '' then
+    raise exception 'PLAN ENTITLEMENT REGRESSION FAILED:%', v_fail;
+  end if;
+
+  raise notice 'plan_entitlement_regression: all checks passed';
+end $$;
+
+rollback;
