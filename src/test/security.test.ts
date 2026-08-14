@@ -41,14 +41,15 @@ describe("Module tier system", () => {
     expect(FREE_MODULES.length).toBeLessThanOrEqual(4);
   });
 
-  // Pricing v3: Growth is CAPPED at 19 (its set shrank 29 -> 19 when Business was introduced).
-  it("growth tier is capped at its 19-module set", async () => {
+  // Pricing v3: Growth is CAPPED at its own set (shrank from 29 when Business was introduced, then
+  // +1 when U-Sign was registered as a Growth+ module).
+  it("growth tier is capped at its 20-module set", async () => {
     const { TIER_CONFIGS, PROFESSIONAL_MODULES } = await import("@/lib/module-tiers");
-    expect(TIER_CONFIGS.professional.maxModules).toBe(19);
-    expect(PROFESSIONAL_MODULES.length).toBe(19);
+    expect(TIER_CONFIGS.professional.maxModules).toBe(20);
+    expect(PROFESSIONAL_MODULES.length).toBe(20);
   });
 
-  // The published counts must reconcile: 12 -> 19 -> 29 -> 46, each a strict superset.
+  // The published counts must reconcile: 12 -> 20 -> 30 -> 47, each a strict superset.
   it("tier module counts match the published pricing ladder", async () => {
     const { getDefaultModulesForPlan, PLATFORM_MODULES } = await import("@/lib/module-tiers");
     const billable = (p: "free" | "starter" | "professional" | "business" | "enterprise") =>
@@ -56,9 +57,9 @@ describe("Module tier system", () => {
 
     expect(billable("free").length).toBe(4);
     expect(billable("starter").length).toBe(12);
-    expect(billable("professional").length).toBe(19);
-    expect(billable("business").length).toBe(29);
-    expect(billable("enterprise").length).toBe(46);
+    expect(billable("professional").length).toBe(20);
+    expect(billable("business").length).toBe(30);
+    expect(billable("enterprise").length).toBe(47);
 
     // Strict nesting, so every "Everything in <lower tier>" claim is literally true.
     const ladder = ["free", "starter", "professional", "business", "enterprise"] as const;
@@ -115,6 +116,30 @@ describe("Module tier system", () => {
     }
   });
 
+  // U-Sign (sealed e-signature) used to be entitled via `documents`, which is in FREE_MODULES — so
+  // every tier including Free had it. Operator ruling: Growth+.
+  it("e-signature is Growth+ and not available on free or starter", async () => {
+    const { getDefaultModulesForPlan } = await import("@/lib/module-tiers");
+    for (const p of ["free", "starter"] as const) {
+      expect(getDefaultModulesForPlan(p)).not.toContain("usign");
+    }
+    for (const p of ["professional", "business", "enterprise"] as const) {
+      expect(getDefaultModulesForPlan(p)).toContain("usign");
+    }
+  });
+
+  // The registry drives both the App Store card and the sidebar link, so an unregistered module is
+  // invisible however complete it is. U-Sign shipped fully built but unregistered for exactly that
+  // reason, reachable only by typing /esign.
+  it("every entitled module id exists in MODULE_REGISTRY", async () => {
+    const { getDefaultModulesForPlan, PLATFORM_MODULES } = await import("@/lib/module-tiers");
+    const { MODULE_REGISTRY } = await import("@/lib/modules");
+    const known = new Set(MODULE_REGISTRY.map((m) => m.id));
+    const granted = getDefaultModulesForPlan("enterprise").filter((m) => !PLATFORM_MODULES.includes(m));
+    const missing = granted.filter((m) => !known.has(m));
+    expect(missing).toEqual([]);
+  });
+
   it("enterprise tier has unlimited modules", async () => {
     const { TIER_CONFIGS } = await import("@/lib/module-tiers");
     expect(TIER_CONFIGS.enterprise.maxModules).toBe(-1);
@@ -130,7 +155,7 @@ describe("Module tier system", () => {
     const { getMaxModulesForPlan } = await import("@/lib/module-tiers");
     expect(getMaxModulesForPlan("free")).toBe(4);
     expect(getMaxModulesForPlan("starter")).toBe(12);
-    expect(getMaxModulesForPlan("professional")).toBe(19);
+    expect(getMaxModulesForPlan("professional")).toBe(20);
     expect(getMaxModulesForPlan("business")).toBe(-1);
     expect(getMaxModulesForPlan("enterprise")).toBe(-1);
   });

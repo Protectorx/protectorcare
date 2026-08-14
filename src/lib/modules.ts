@@ -72,6 +72,12 @@ export const MODULE_REGISTRY: ERPModule[] = [
   { id: "hr", name: "Employees", description: "Worker profiles, contracts, certifications, and departments", icon: UserCircle, route: "/hr", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_hr", "edit_hr"] },
   { id: "recruitment", name: "Recruitment", description: "Track applicants, manage hiring pipelines, and onboard new workers", icon: UserPlus, route: "/recruitment", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_recruitment"], dependencies: ["hr"] },
   { id: "onboarding-approvals", name: "Onboarding Approvals", description: "Review and approve worker-submitted onboarding documents and details", icon: ClipboardCheck, route: "/hr/onboarding-approvals", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_hr", "edit_hr"], dependencies: ["hr"] },
+  // U-Sign was fully built (7 edge functions, 5 RLS'd tables, a public /sign/:token signer) but was
+  // never registered here, so it had no App Store card and no sidebar link — reachable only by
+  // typing /esign. Filed under `hr` deliberately: the route demands manager+, and `hr` is one of the
+  // MANAGER_ONLY_GROUPS below, so tile visibility matches the route's real gate. It also belongs
+  // beside recruitment/onboarding-approvals, which is what it is mostly used to sign.
+  { id: "usign", name: "U-Sign", description: "Send documents for legally-binding e-signature with a sealed audit trail", icon: FileSignature, route: "/esign", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_documents"], isPaid: true, dependencies: ["documents"] },
   { id: "time-off", name: "Leave Management", description: "Allocate and track annual, sick, and carer leave", icon: CalendarDays, route: "/time-off", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_timeoff"], dependencies: ["hr"] },
   { id: "attendances", name: "Attendances", description: "Track worker attendance, hours, and clock-in records", icon: Clock, route: "/attendances", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_attendances"], dependencies: ["hr"] },
   { id: "appraisals", name: "Appraisals", description: "Performance reviews and worker assessments", icon: Star, route: "/appraisals", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_appraisals"], isPaid: true, dependencies: ["hr"] },

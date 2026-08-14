@@ -1,9 +1,10 @@
 // Entitlement tiers, mirroring the public.subscription_plan enum. NOTE these are ENTITLEMENT
-// tiers, not billing codes: subscription_plans sells four codes
-// (starter / professional / multi_segment / enterprise) and multi_segment maps onto the same
-// modules as professional, differing only in how many care segments it may enable. The
-// billing-code → entitlement-tier bridge lives in supabase/functions/payments-webhook (paid) and
-// supabase/functions/atomic-onboard (signup).
+// tiers, not billing codes: subscription_plans sells starter / professional ("Growth") / business /
+// enterprise, plus the RETIRED multi_segment which is de-listed but still resolvable and maps onto
+// business. The billing-code → entitlement-tier bridge lives in
+// supabase/functions/payments-webhook (paid) and supabase/functions/atomic-onboard (signup).
+//
+// Billable (non-platform) module counts: free 4, Starter 12, Growth 20, Business 30, Enterprise 47.
 export type PlanTier = "free" | "starter" | "professional" | "business" | "enterprise";
 
 export interface TierConfig {
@@ -24,7 +25,7 @@ export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", 
 // Modules included in the free (unpaid / beta) plan
 export const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
 
-// Modules included in the PAID Starter tier (A$199/mo). Scoped to what Starter is advertised as
+// Modules included in the PAID Starter tier (A$299/mo). Scoped to what Starter is advertised as
 // including — "Core operations", "Compliance docs", "In-platform claiming", "Family Portal" —
 // because the published ladder is capacity-based ("Everything in Starter" + more clients), not a
 // module ladder. Must stay a subset of PROFESSIONAL_MODULES so that claim holds literally.
@@ -35,16 +36,19 @@ export const STARTER_MODULES = [
   "finance", "documents", "discuss",
 ];
 
-// Growth (19) = Starter + workforce & operations. `professional` is the billing code; "Growth" is
-// the display name. Pricing v3 SHRANK this set from 29 to 19 — the 10 commercial/service-desk/
+// Growth (20) = Starter + workforce & operations + U-Sign. `professional` is the billing code;
+// "Growth" is the display name. Pricing v3 SHRANK this set from 29 — the 10 commercial/service-desk/
 // learning/automation modules it used to carry moved up to the new Business tier.
 export const PROFESSIONAL_MODULES = [
   ...STARTER_MODULES,
   "hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications",
+  // U-Sign (e-signature). Growth+ per the operator ruling — it used to be entitled via `documents`,
+  // which is in the FREE set, so every tier including Free had sealed e-signature.
+  "usign",
 ];
 
-// Business (29) = Growth + commercial, service desk, learning, automation. This is exactly what
-// Growth included before pricing v3.
+// Business (30) = Growth + commercial, service desk, learning, automation. Apart from U-Sign this
+// is exactly what Growth included before pricing v3.
 export const BUSINESS_MODULES = [
   ...PROFESSIONAL_MODULES,
   "crm", "contacts", "sales", "projects", "helpdesk", "appointments", "knowledge",
@@ -53,7 +57,7 @@ export const BUSINESS_MODULES = [
 
 // Premium add-ons — Enterprise only (17). `elearning` and `live-chat` used to be listed here AND in
 // the professional set, which made isPremiumModule() lie about them; Business grants both, so they
-// live there now. Business (29) + these (17) = the published Enterprise count of 46.
+// live there now. Business (30) + these (17) = the Enterprise count of 47.
 export const PREMIUM_ADDON_IDS = [
   "payroll", "auditor-portal", "field-service",
   "ai", "agents", "sales-agent",
@@ -74,7 +78,7 @@ export function canAccessPremium(plan: PlanTier): boolean {
 
 export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   free: {
-    // NOT called "Starter" — Starter is the paid A$199/mo tier below. This tier previously carried
+    // NOT called "Starter" — Starter is the paid A$299/mo tier below. This tier previously carried
     // that name at A$0, so the in-app plan card and the public pricing page showed the same tier
     // name at two different prices.
     name: "Free",
@@ -118,7 +122,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
     price: "A$549",
     period: "month",
     description: "For growing providers hiring, reporting and scaling their roster",
-    maxModules: 19,
+    maxModules: 20,
     highlighted: true,
     features: [
       "Everything in Starter",
@@ -129,6 +133,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
       "Advanced reporting",
       "Bulk communications",
       "Fleet management",
+      "E-signature (U-Sign)",
       "Priority email + chat",
     ],
     ctaLabel: "Start free trial",
