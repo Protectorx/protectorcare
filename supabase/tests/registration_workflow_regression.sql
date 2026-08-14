@@ -18,6 +18,13 @@
 
 begin;
 
+-- Privilege parity with production — see the note in plan_entitlement_regression.sql. A fresh
+-- migration-built database grants `authenticated` nothing on these tables, so without this the
+-- impersonated steps would fail on a missing GRANT rather than on authorisation. Rolled back.
+grant select, insert, update on public.tenants to authenticated;
+grant select, insert, update, delete on public.tenant_modules to authenticated;
+grant select, insert, update on public.tenant_registrations to authenticated;
+
 do $$
 declare
   v_t uuid; v_uid uuid := gen_random_uuid(); v_pa uuid; v_pa_tenant uuid;

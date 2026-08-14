@@ -22,6 +22,21 @@
 
 begin;
 
+-- PRIVILEGE PARITY WITH PRODUCTION.
+-- On a database built FRESH from the migrations, `authenticated` holds NO table privileges on
+-- public.tenants or public.tenant_modules, so every impersonated assertion below aborts with
+-- "permission denied for table ..." before it ever reaches the RLS policy or the guard trigger this
+-- test is about. Production DOES hold those privileges — they are broad Supabase-era GRANTs that no
+-- migration records, i.e. genuine prod<->repo drift (the same class as the prod-only objects fixed in
+-- August). Granting them here, inside the always-rolled-back transaction, reproduces production's
+-- privilege surface so the assertions measure authorisation rather than a missing GRANT.
+--
+-- These are the minimum the app actually exercises (Settings edits the tenant; AppStore upserts
+-- tenant_modules). Deliberately NOT mirroring prod's TRUNCATE/TRIGGER grants, which are over-broad.
+-- RLS still governs which ROWS are visible; a GRANT only opens the table.
+grant select, insert, update on public.tenants to authenticated;
+grant select, insert, update, delete on public.tenant_modules to authenticated;
+
 do $$
 declare
   v_t uuid; v_uid uuid := gen_random_uuid();
