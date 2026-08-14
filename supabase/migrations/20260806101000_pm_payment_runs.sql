@@ -379,7 +379,11 @@ begin
   );
 end; $$;
 
-comment on function public.mark_pm_payment_batch_paid(uuid,timestamptz) is
+-- Signature must match the CREATE above, which takes (_batch_id uuid, _reference text,
+-- _paid_at timestamptz). This read (uuid,timestamptz) and aborted a build-from-migrations replay with
+-- 42883 — it only ever succeeded in production because an earlier 2-arg version of the function
+-- happened to exist there when this migration was applied out of band.
+comment on function public.mark_pm_payment_batch_paid(uuid,text,timestamptz) is
   'Record a completed bank transfer for a payment run: writes payments rows, marks the invoices paid, and converts each committed amount into spent. Reports how many lines had no budget category so nothing is charged silently.';
 
 create or replace function public.cancel_pm_payment_batch(_batch_id uuid, _reason text)
