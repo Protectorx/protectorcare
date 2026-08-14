@@ -25,6 +25,9 @@ import EntityWorkQueue from "@/components/entities/EntityWorkQueue";
 import CoordinationBillingPanel from "@/components/entities/CoordinationBillingPanel";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import ScRecommendationHistory from "@/components/entities/ScRecommendationHistory";
+import PmInvoiceIntakePanel from "@/components/entities/PmInvoiceIntakePanel";
+import PmPaymentRunPanel from "@/components/entities/PmPaymentRunPanel";
+import ParticipantStatementDialog from "@/components/entities/ParticipantStatementDialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
@@ -50,6 +53,7 @@ export default function EntityPortal() {
   const [approveFor, setApproveFor] = useState<InvoiceRow | null>(null);
   const [reason, setReason] = useState("");
   const [tab, setTab] = useState("overview");
+  const [statementFor, setStatementFor] = useState<{ id: string; name: string | null } | null>(null);
 
   const { data: entities = [], isLoading: le } = useQuery({
     queryKey: ["my_entities"],
@@ -73,6 +77,11 @@ export default function EntityPortal() {
 
   const hasPM = entities.some((e) => e.entity_type === "plan_management");
   const hasSC = entities.some((e) => e.entity_type === "support_coordination");
+  // Intake, payment runs and remittances are all scoped to one plan-management entity and are
+  // administrator actions, so a plain member sees the review queue but not the money movements.
+  const pmEntity = entities.find(
+    (e) => e.entity_type === "plan_management" && e.status === "active" && ["owner", "admin"].includes(e.member_role),
+  );
   const ownedEntity = entities.find((e) => e.status === "active" && ["owner", "admin"].includes(e.member_role));
   const { data: pmQueue = [], isLoading: lq } = useQuery({
     queryKey: ["pm_invoice_queue"],
@@ -132,6 +141,7 @@ export default function EntityPortal() {
             <TabsTrigger value="participants">Participants</TabsTrigger>
             <TabsTrigger value="budgets">Budgets</TabsTrigger>
             {hasPM && <TabsTrigger value="invoices">Invoices</TabsTrigger>}
+            {pmEntity && <TabsTrigger value="payments">Payments</TabsTrigger>}
             {hasSC && <TabsTrigger value="recommendations">Recommendations</TabsTrigger>}
             {hasSC && <TabsTrigger value="billing">My billing</TabsTrigger>}
             <TabsTrigger value="organisation">Organisation</TabsTrigger>
@@ -188,7 +198,10 @@ export default function EntityPortal() {
           </TabsContent>
 
           {hasPM && (
-          <TabsContent value="invoices" className="mt-4">
+          <TabsContent value="invoices" className="mt-4 space-y-6">
+        {/* Receiving other providers' invoices — the step that feeds the review queue below. */}
+        {pmEntity && <PmInvoiceIntakePanel entityId={pmEntity.entity_id} />}
+
         {/* PM invoice review queue */}
         {hasPM && (
           <Card>
@@ -217,6 +230,12 @@ export default function EntityPortal() {
           </Card>
         )}
 
+          </TabsContent>
+          )}
+
+          {pmEntity && (
+          <TabsContent value="payments" className="mt-4">
+            <PmPaymentRunPanel entityId={pmEntity.entity_id} />
           </TabsContent>
           )}
 
@@ -283,6 +302,18 @@ export default function EntityPortal() {
                 )}
               </div>
 
+              {/* The balances above answer "how much is left". This answers "where did it go" —
+                  the question participants actually ask, and the one a plan manager must be able
+                  to answer on request. */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="w-full mt-1"
+                onClick={() => { setStatementFor({ id: detail.participant_id, name: detail.participant_name }); setDetailId(null); }}
+              >
+                <Receipt className="h-3.5 w-3.5 mr-1" /> Plan statement
+              </Button>
+
               {hasSC && detail.service_kind === "sc" && (
                 <Button size="sm" variant="outline" className="w-full mt-1" onClick={() => { setRecFor({ id: detail.participant_id, name: detail.participant_name || "Participant" }); setDetailId(null); }}>
                   <ListChecks className="h-3.5 w-3.5 mr-1" /> Recommend providers
@@ -302,6 +333,14 @@ export default function EntityPortal() {
       </Dialog>
 
       {recFor && <ScRecommendationDialog participantId={recFor.id} participantName={recFor.name} open={!!recFor} onOpenChange={(o) => { if (!o) setRecFor(null); }} />}
+
+      <ParticipantStatementDialog
+        participantId={statementFor?.id ?? null}
+        participantName={statementFor?.name ?? null}
+        open={!!statementFor}
+        onOpenChange={(o) => { if (!o) setStatementFor(null); }}
+      />
+
 
       {/* Affiliated-provider approval requires a disclosure */}
       <Dialog open={!!approveFor} onOpenChange={(o) => { if (!o) { setApproveFor(null); setReason(""); } }}>
