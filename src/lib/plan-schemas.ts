@@ -1,8 +1,12 @@
 import { z } from "zod";
 
+// Billing codes. `professional` bills as "Growth"; `business` is the pricing-v3 tier between Growth
+// and Enterprise. `multi_segment` is RETIRED (de-listed, is_public=false) but kept in the union so
+// historical rows and its Stripe price ids still parse.
 export const planCodeSchema = z.enum([
   "starter",
   "professional",
+  "business",
   "multi_segment",
   "enterprise",
 ]);
@@ -11,11 +15,13 @@ export type PlanCode = z.infer<typeof planCodeSchema>;
 /**
  * Care-segment (capability) cap per billing tier. `null` = unlimited.
  * Mirrors subscription_plans.max_capabilities — keep in sync.
+ * Pricing v3 gives every paid tier 2 segments (was 1 on Starter/Growth, 3 on Multi-Segment).
  */
 export const CAPABILITY_LIMITS: Record<PlanCode, number | null> = {
-  starter: 1,
-  professional: 1,
-  multi_segment: 3,
+  starter: 2,
+  professional: 2,
+  business: 2,
+  multi_segment: 3, // retired tier, retained for legacy rows
   enterprise: null,
 };
 

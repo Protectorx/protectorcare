@@ -15,29 +15,32 @@ const corsHeaders = {
 // below are duplicated by hand; keep them in sync when module-tiers.ts changes.
 const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];
 const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
-// Paid Starter tier (A$199/mo). Mirrors STARTER_MODULES in src/lib/module-tiers.ts and
-// plan_default_modules('starter') in the DB — keep all three in sync.
+// Pricing v3 tiers (12 / 19 / 29 / 46 non-platform modules), each a strict superset of the one
+// below. Mirrors src/lib/module-tiers.ts and plan_default_modules() in the DB — keep all three in
+// sync.
+// Starter (12) — A$299/mo: deliver care, stay compliant, get paid.
 const STARTER_MODULES = [
   "client-management", "worker-portal", "manager-dashboard", "family-portal",
   "compliance-docs", "planning", "timesheets", "attendances", "time-off",
   "finance", "documents", "discuss",
 ];
+// Growth (19) — A$549/mo: + workforce & operations.
 const PROFESSIONAL_MODULES = [
-  "client-management", "worker-portal", "manager-dashboard", "family-portal",
-  "compliance-docs", "planning", "timesheets", "attendances", "time-off",
-  "hr", "recruitment", "onboarding-approvals", "fleet",
-  "finance", "expenses", "documents", "reporting",
-  "crm", "contacts", "sales",
-  "projects", "helpdesk", "appointments",
-  "communications", "discuss", "knowledge", "elearning", "live-chat",
-  "workflows",
+  ...STARTER_MODULES,
+  "hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications",
 ];
+// Business (29) — A$899/mo: + commercial, service desk, learning, automation.
+const BUSINESS_MODULES = [
+  ...PROFESSIONAL_MODULES,
+  "crm", "contacts", "sales", "projects", "helpdesk", "appointments", "knowledge",
+  "elearning", "live-chat", "workflows",
+];
+// Enterprise-only add-ons (17). Business (29) + these = the published 46.
 const PREMIUM_ADDON_IDS = [
   "payroll", "auditor-portal", "field-service",
   "ai", "agents", "sales-agent",
   "subscriptions", "appraisals", "referrals", "purchase", "inventory",
   "approvals", "marketing-automation", "sms-marketing", "social-marketing",
-  "elearning", "live-chat",
   "enterprise", "data-migration",
 ];
 
@@ -52,10 +55,14 @@ const PLAN_DEFAULTS: Record<string, { modules: string[]; maxModules: number }> =
   },
   professional: {
     modules: [...PLATFORM_MODULES, ...PROFESSIONAL_MODULES],
+    maxModules: 19,
+  },
+  business: {
+    modules: [...PLATFORM_MODULES, ...BUSINESS_MODULES],
     maxModules: -1, // unlimited
   },
   enterprise: {
-    modules: [...PLATFORM_MODULES, ...PROFESSIONAL_MODULES, ...PREMIUM_ADDON_IDS],
+    modules: [...PLATFORM_MODULES, ...BUSINESS_MODULES, ...PREMIUM_ADDON_IDS],
     maxModules: -1, // unlimited
   },
 };
@@ -137,14 +144,15 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     // supabase/functions/payments-webhook/index.ts (the paid Stripe path).
     // Change both together.
     //
-    // starter now has its OWN entitlement tier. It previously mapped to "free",
-    // so a paying Starter customer received the free module set and could not
-    // reach compliance docs, the family portal, claiming or rostering — all four
-    // advertised on the tier. multi_segment still maps to professional by
-    // design: same modules, more care segments (see CAP_LIMIT_BY_CODE below).
+    // starter has its OWN entitlement tier. It previously mapped to "free", so a
+    // paying Starter customer received the free module set and could not reach
+    // compliance docs, the family portal, claiming or rostering — all four
+    // advertised on the tier.
+    // multi_segment is RETIRED under pricing v3; legacy references resolve to the
+    // nearest live tier, Business, which carries the module set Growth used to have.
     const PLAN_CODE_TO_TENANT_PLAN: Record<string, string> = {
       free: "free", starter: "starter", professional: "professional",
-      multi_segment: "professional", enterprise: "enterprise",
+      business: "business", multi_segment: "business", enterprise: "enterprise",
     };
     const requestedTenantPlan = PLAN_CODE_TO_TENANT_PLAN[plan] ?? plan;
     // Enterprise (and its premium add-on modules: payroll, ai, agents,
@@ -166,10 +174,11 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     // CAPABILITY_LIMITS in src/lib/plan-schemas.ts. Excess selections are kept
     // as disabled rows the admin can enable after upgrading.
     // Capability (care-segment) limit is derived from the BILLING code, not the
-    // entitlement plan: multi_segment maps to Professional modules but is
-    // entitled to 3 care segments. undefined => unlimited (enterprise).
+    // entitlement plan. Pricing v3 gives every PAID tier 2 segments; free stays at
+    // 1; retired multi_segment keeps its 3 for any legacy row.
+    // undefined => unlimited (enterprise).
     const CAP_LIMIT_BY_CODE: Record<string, number> = {
-      free: 1, starter: 1, professional: 1, multi_segment: 3,
+      free: 1, starter: 2, professional: 2, business: 2, multi_segment: 3,
     };
     const capLimit = CAP_LIMIT_BY_CODE[effectivePlanCode];
     const enabledCaps = capLimit ? selectedCaps.slice(0, capLimit) : selectedCaps;

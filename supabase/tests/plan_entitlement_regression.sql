@@ -85,12 +85,60 @@ begin
     v_fail := v_fail || format(' [E2 starter cap should be 12, got %s]', public.plan_max_modules('starter'));
   end if;
 
+  -- Pricing v3 ladder: the published module counts must reconcile exactly, 12 -> 19 -> 29 -> 46
+  -- (non-platform). Growth SHRANK from 29 to 19 when Business was introduced; if someone widens it
+  -- again, Business stops being a distinct tier and the published sheet becomes false.
+  if cardinality(public.plan_default_modules('starter'))      - 5 <> 12 then
+    v_fail := v_fail || format(' [E6 starter should grant 12 billable modules, got %s]',
+                               cardinality(public.plan_default_modules('starter')) - 5); end if;
+  if cardinality(public.plan_default_modules('professional')) - 5 <> 19 then
+    v_fail := v_fail || format(' [E7 growth should grant 19 billable modules, got %s]',
+                               cardinality(public.plan_default_modules('professional')) - 5); end if;
+  if cardinality(public.plan_default_modules('business'))     - 5 <> 29 then
+    v_fail := v_fail || format(' [E8 business should grant 29 billable modules, got %s]',
+                               cardinality(public.plan_default_modules('business')) - 5); end if;
+  if cardinality(public.plan_default_modules('enterprise'))   - 5 <> 46 then
+    v_fail := v_fail || format(' [E9 enterprise should grant 46 billable modules, got %s]',
+                               cardinality(public.plan_default_modules('enterprise')) - 5); end if;
+
+  -- Strict nesting all the way up, so every "Everything in <lower tier>" claim is literally true.
+  if exists (select unnest(public.plan_default_modules('professional')) except
+             select unnest(public.plan_default_modules('business'))) then
+    v_fail := v_fail || ' [E10 growth is not a subset of business]'; end if;
+  if exists (select unnest(public.plan_default_modules('business')) except
+             select unnest(public.plan_default_modules('enterprise'))) then
+    v_fail := v_fail || ' [E11 business is not a subset of enterprise]'; end if;
+
+  -- Premium add-ons are Enterprise-only under v3 — Business must not carry any.
+  if exists (select 1 from (select unnest(public.plan_default_modules('business')) m) s
+              where s.m in ('payroll','ai','agents','auditor-portal','field-service','sales-agent')) then
+    v_fail := v_fail || ' [E12 a premium add-on leaked into the business tier]'; end if;
+
+  -- The billing table must agree with the published sheet.
+  if not exists (select 1 from public.subscription_plans
+                  where code='starter' and monthly_price_cents=29900 and annual_price_cents=299000) then
+    v_fail := v_fail || ' [E13 starter is not priced A$299 / A$2,990]'; end if;
+  if not exists (select 1 from public.subscription_plans
+                  where code='business' and monthly_price_cents=89900 and annual_price_cents=899000
+                    and is_public) then
+    v_fail := v_fail || ' [E14 the business tier is missing or mispriced]'; end if;
+  -- Annual must be exactly ten months (two free) on every PUBLIC tier that has an annual price.
+  -- Scoped to is_public deliberately: the retired multi_segment row keeps its pre-v3 annual price
+  -- (which used the old 0.85 x 10 formula) and must not be dragged into the new rule.
+  if exists (select 1 from public.subscription_plans
+              where is_public
+                and annual_price_cents is not null and monthly_price_cents is not null
+                and annual_price_cents <> monthly_price_cents * 10) then
+    v_fail := v_fail || ' [E15 a public annual price is not exactly 10x monthly (two months free)]'; end if;
+  if exists (select 1 from public.subscription_plans where code='multi_segment' and is_public) then
+    v_fail := v_fail || ' [E16 the retired multi_segment tier is still public]'; end if;
+
   -- Starter must be a strict superset of free (it costs money) …
   if exists (select unnest(public.plan_default_modules('free')) except
              select unnest(public.plan_default_modules('starter'))) then
     v_fail := v_fail || ' [E3 starter is not a superset of free]';
   end if;
-  -- … and a subset of professional, or Growth''s published "Everything in Starter" is false.
+  -- … and a subset of Growth, or Growth''s published "Everything in Starter" is false.
   if exists (select unnest(public.plan_default_modules('starter')) except
              select unnest(public.plan_default_modules('professional'))) then
     v_fail := v_fail || ' [E4 starter is not a subset of professional]';

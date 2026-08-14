@@ -25,10 +25,11 @@ import { formatAud, type BillingCycle, type PlanCode } from "@/lib/plan-schemas"
 import { PricingComparisonMatrix } from "@/components/pricing/PricingComparisonMatrix";
 
 const PLAN_TAGLINES: Record<PlanCode, string> = {
-  starter: "For solo and small providers getting started",
-  professional: "For established providers scaling past 30 active clients",
-  multi_segment: "For diversified providers running 2 or 3 care segments",
-  enterprise: "For multi-site providers or 150+ active per segment",
+  starter: "For small care teams delivering, documenting and claiming",
+  professional: "For growing providers hiring, reporting and scaling their roster",
+  business: "For established providers running the full commercial operation",
+  multi_segment: "Retired tier — kept for legacy subscriptions",
+  enterprise: "For multi-site groups with governance, SSO and unlimited scale",
 };
 
 const ACTIVE_TOOLTIP =
@@ -53,19 +54,19 @@ const FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: "Why is ProtectorCare priced higher than per-user tools like ShiftCare?",
-    a: "Per-user tools punish you for hiring. We charge per active participant or child instead, so staff growth is free. For a provider with 15 carers and 50 participants, ShiftCare's $9/user/mo seat model costs $135/mo for staff alone — before claiming, family portal, or compliance modules sold separately. ProtectorCare Growth at $549/mo includes everything for up to 120 active participants. Most providers find the per-active model cheaper at scale and far simpler to forecast.",
+    a: "Per-user tools punish you for hiring. We charge per active participant or child instead, so staff growth is free. For a provider with 15 carers and 50 participants, ShiftCare's $9/user/mo seat model costs $135/mo for staff alone — before claiming, family portal, or compliance modules sold separately. ProtectorCare Growth at $549/mo covers up to 90 active participants across two care segments. Most providers find the per-active model cheaper at scale and far simpler to forecast.",
   },
   {
     q: "Is there a setup fee or contract minimum?",
-    a: "No setup fee. No contract minimum on monthly billing — cancel any time. Annual saves about 29% versus paying monthly, but commits to 12 months. Migration assistance is included on annual plans and on Enterprise; it's a $499 add-on on monthly Starter, Growth, and Multi-Segment.",
+    a: "No setup fee. No contract minimum on monthly billing — cancel any time. Annual billing gives you two months free versus paying monthly, but commits to a 12-month term. Migration assistance is included on annual plans and on Enterprise; it's a $499 add-on on monthly Starter, Growth, and Business.",
   },
   {
     q: "Do you offer discounts for charities or NFPs?",
     a: "Yes — 15% discount for NDIS-registered NFPs and registered charities. Contact us with your ABN.",
   },
   {
-    q: "What does 'free during beta' mean?",
-    a: "All plans are free to use during our beta period through Q2 2027. Founding customers who sign up during beta lock in their tier pricing for 12 months after we launch GA. No credit card required to start.",
+    q: "How does the free month work?",
+    a: "Every paid tier starts with one month free. A card is required to begin, and you are charged on day 30 unless you cancel before then. Your fair-use AI onboarding allowance applies during the trial.",
   },
 ];
 
@@ -74,11 +75,13 @@ export default function Pricing() {
   const navigate = useNavigate();
   const { data: plans = [], isLoading } = useSubscriptionPlans();
 
-  // Map by code for stable rendering order Starter -> Growth -> Multi -> Enterprise.
+  // Stable rendering order Starter -> Growth -> Business -> Enterprise. multi_segment is retired
+  // (is_public=false) and is excluded both by omission here and by the is_public guard, so a
+  // de-listed tier can never reappear on the public page.
   const ordered = useMemo(() => {
-    const order: PlanCode[] = ["starter", "professional", "multi_segment", "enterprise"];
+    const order: PlanCode[] = ["starter", "professional", "business", "enterprise"];
     return order
-      .map((code) => plans.find((p) => p.code === code))
+      .map((code) => plans.find((p) => p.code === code && p.is_public))
       .filter((p): p is NonNullable<typeof p> => !!p);
   }, [plans]);
 
@@ -103,12 +106,12 @@ export default function Pricing() {
         <title>Pricing — ProtectorCare</title>
         <meta
           name="description"
-          content="Simple, transparent pricing for ProtectorCare. Pay for active participants and children, not staff seats. Free during beta — founding customers lock in pricing for 12 months after GA."
+          content="Simple, transparent pricing for ProtectorCare. Pay for active participants, not staff seats. One month free on any paid tier — no charge until day 30."
         />
         <meta property="og:title" content="Pricing — ProtectorCare" />
         <meta
           property="og:description"
-          content="NDIS, Aged Care and Childcare operations software. Capability-bundle pricing from $199/month. Pay per active participant, not per staff seat."
+          content="NDIS and aged care operations software. Pricing from $299/month. Pay per active participant, not per staff seat."
         />
         <link rel="canonical" href="https://prtcas.com.au/pricing" />
       </Helmet>
@@ -166,8 +169,8 @@ export default function Pricing() {
             Built for Australian NDIS, Aged Care and Childcare providers.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Free during beta — pricing locks in at GA Q2 2027</span>
-            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> No credit card</span>
+            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> 1 month free on any paid tier</span>
+            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Cancel before day 30</span>
             <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Cancel any time</span>
           </div>
         </div>
@@ -198,10 +201,9 @@ export default function Pricing() {
               aria-pressed={cycle === "annual"}
             >
               Annual
-              {/* The stored annual prices are monthly x 0.85 x 10 — i.e. 15% off AND two months
-                  free — so the real saving is ~29% (Starter 28.9%, Growth and Multi 29.2%), not
-                  the 15% this badge used to claim. */}
-              <Badge variant="secondary" className="text-[10px] px-1.5">Save ~29%</Badge>
+              {/* Pricing v3: annual is exactly 10 x monthly, i.e. two months free. Keep this badge
+                  and the stored annual_price_cents in lockstep — they disagreed before v3. */}
+              <Badge variant="secondary" className="text-[10px] px-1.5">2 months free</Badge>
             </button>
           </div>
         </div>
@@ -364,9 +366,9 @@ export default function Pricing() {
       {/* FINAL CTA */}
       <section className="px-4 sm:px-6 py-16 bg-primary/5 border-y">
         <div className="mx-auto max-w-3xl text-center">
-          <h2 className="text-3xl sm:text-4xl font-bold text-foreground">Free during beta. Lock in founding pricing.</h2>
+          <h2 className="text-3xl sm:text-4xl font-bold text-foreground">One month free. No charge until day 30.</h2>
           <p className="mt-3 text-muted-foreground">
-            Founding customers lock in their tier pricing for 12 months after we launch GA in Q2 2027. No credit card. Migration assistance included on annual and Enterprise.
+            Start on any paid tier and pay nothing for 30 days. Cancel before day 30 and you are not charged. Migration assistance included on annual and Enterprise.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button asChild size="lg" className="rounded-full">

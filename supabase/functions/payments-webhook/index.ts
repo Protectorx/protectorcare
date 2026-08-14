@@ -16,19 +16,23 @@ function sb() {
   return _sb;
 }
 
-// billing plan_code → tenants.plan enum (free | starter | professional | enterprise)
+// billing plan_code → tenants.plan enum (free | starter | professional | business | enterprise)
 //
 // 'starter' used to fall through to 'free' here, which meant a customer who actually PAID for
-// Starter (A$199/mo) was entitled to the free module set — no compliance docs, no family portal,
-// no claiming, no rostering — despite all four being advertised on the tier. It now maps to its
-// own entitlement tier. multi_segment still maps to professional deliberately: it grants the same
-// modules and differs only in how many care segments it may enable (see CAP_LIMIT_BY_CODE in
-// atomic-onboard and max_capabilities in subscription_plans).
-function tenantPlanForCode(code: string): "free" | "starter" | "professional" | "enterprise" {
+// Starter was entitled to the free module set — no compliance docs, no family portal, no claiming,
+// no rostering — despite all four being advertised on the tier. It now maps to its own tier.
+//
+// Pricing v3 adds 'business' (A$899) between Growth and Enterprise, and RETIRES multi_segment;
+// legacy multi_segment rows resolve to business, the nearest live tier, which carries the module
+// set Growth used to have.
+function tenantPlanForCode(
+  code: string,
+): "free" | "starter" | "professional" | "business" | "enterprise" {
   switch (code) {
     case "starter": return "starter";
-    case "professional": return "professional";
-    case "multi_segment": return "professional";
+    case "professional": return "professional";   // bills as "Growth"
+    case "business": return "business";
+    case "multi_segment": return "business";      // retired tier
     case "enterprise": return "enterprise";
     default: return "free"; // unknown code → least privilege
   }

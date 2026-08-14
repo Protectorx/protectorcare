@@ -41,12 +41,40 @@ describe("Module tier system", () => {
     expect(FREE_MODULES.length).toBeLessThanOrEqual(4);
   });
 
-  it("professional tier has unlimited modules", async () => {
-    const { TIER_CONFIGS } = await import("@/lib/module-tiers");
-    expect(TIER_CONFIGS.professional.maxModules).toBe(-1);
+  // Pricing v3: Growth is CAPPED at 19 (its set shrank 29 -> 19 when Business was introduced).
+  it("growth tier is capped at its 19-module set", async () => {
+    const { TIER_CONFIGS, PROFESSIONAL_MODULES } = await import("@/lib/module-tiers");
+    expect(TIER_CONFIGS.professional.maxModules).toBe(19);
+    expect(PROFESSIONAL_MODULES.length).toBe(19);
   });
 
-  // Regression: the paid Starter tier (A$199/mo) used to map onto the FREE module set, so a paying
+  // The published counts must reconcile: 12 -> 19 -> 29 -> 46, each a strict superset.
+  it("tier module counts match the published pricing ladder", async () => {
+    const { getDefaultModulesForPlan, PLATFORM_MODULES } = await import("@/lib/module-tiers");
+    const billable = (p: "free" | "starter" | "professional" | "business" | "enterprise") =>
+      getDefaultModulesForPlan(p).filter((m) => !PLATFORM_MODULES.includes(m));
+
+    expect(billable("free").length).toBe(4);
+    expect(billable("starter").length).toBe(12);
+    expect(billable("professional").length).toBe(19);
+    expect(billable("business").length).toBe(29);
+    expect(billable("enterprise").length).toBe(46);
+
+    // Strict nesting, so every "Everything in <lower tier>" claim is literally true.
+    const ladder = ["free", "starter", "professional", "business", "enterprise"] as const;
+    for (let i = 1; i < ladder.length; i++) {
+      const lower = getDefaultModulesForPlan(ladder[i - 1]);
+      const upper = getDefaultModulesForPlan(ladder[i]);
+      for (const m of lower) expect(upper).toContain(m);
+    }
+    // No duplicates — enterprise used to list elearning/live-chat twice.
+    for (const p of ladder) {
+      const g = getDefaultModulesForPlan(p);
+      expect(new Set(g).size).toBe(g.length);
+    }
+  });
+
+  // Regression: the paid Starter tier used to map onto the FREE module set, so a paying
   // customer could not reach compliance docs, the family portal, claiming or rostering — all four
   // advertised on the tier. Starter must grant strictly more than free, and must stay a subset of
   // professional so the published "Everything in Starter" claim on Growth holds literally.
@@ -60,26 +88,27 @@ describe("Module tier system", () => {
     for (const m of ["compliance-docs", "family-portal", "finance", "planning", "timesheets"]) {
       expect(STARTER_MODULES).toContain(m);
     }
-    // Subset of professional — otherwise "Everything in Starter" is false.
+    // Subset of Growth — otherwise Growth's "Everything in Starter" is false.
     for (const m of STARTER_MODULES) expect(PROFESSIONAL_MODULES).toContain(m);
     // Not free, and capped at exactly what it grants.
-    expect(TIER_CONFIGS.starter.price).not.toBe("A$0");
+    expect(TIER_CONFIGS.starter.price).toBe("A$299");
     expect(TIER_CONFIGS.starter.maxModules).toBe(STARTER_MODULES.length);
   });
 
   // Regression: TIER_CONFIGS.free was named "Starter" at A$0 while subscription_plans.starter is
-  // "Starter" at A$199/mo, so the in-app plan card and the public pricing page showed the same
-  // tier name at two different prices.
+  // "Starter" (A$299/mo under pricing v3), so the in-app plan card and the public pricing page
+  // showed the same tier name at two different prices.
   it("no two tiers share a display name", async () => {
     const { TIER_CONFIGS } = await import("@/lib/module-tiers");
     const names = Object.values(TIER_CONFIGS).map((c) => c.name);
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it("premium add-ons stay out of the free and starter tiers", async () => {
+  // Premium add-ons are Enterprise-only under v3 — Business must NOT carry them.
+  it("premium add-ons stay out of every tier below enterprise", async () => {
     const { getDefaultModulesForPlan, PREMIUM_ADDON_IDS, canAccessPremium } =
       await import("@/lib/module-tiers");
-    for (const plan of ["free", "starter"] as const) {
+    for (const plan of ["free", "starter", "professional", "business"] as const) {
       const granted = getDefaultModulesForPlan(plan);
       for (const premium of PREMIUM_ADDON_IDS) expect(granted).not.toContain(premium);
       expect(canAccessPremium(plan)).toBe(false);
@@ -100,7 +129,9 @@ describe("Module tier system", () => {
   it("getMaxModulesForPlan returns correct limits", async () => {
     const { getMaxModulesForPlan } = await import("@/lib/module-tiers");
     expect(getMaxModulesForPlan("free")).toBe(4);
-    expect(getMaxModulesForPlan("professional")).toBe(-1);
+    expect(getMaxModulesForPlan("starter")).toBe(12);
+    expect(getMaxModulesForPlan("professional")).toBe(19);
+    expect(getMaxModulesForPlan("business")).toBe(-1);
     expect(getMaxModulesForPlan("enterprise")).toBe(-1);
   });
 });

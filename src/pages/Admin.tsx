@@ -35,6 +35,7 @@ const planColors: Record<string, string> = {
   free: "bg-muted text-muted-foreground",
   starter: "bg-success/10 text-success border-success/20",
   professional: "bg-info/10 text-info border-info/20",
+  business: "bg-warning/10 text-warning border-warning/20",
   enterprise: "bg-primary/10 text-primary border-primary/20",
 };
 
@@ -405,8 +406,8 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                 : "Plans are changed through billing — subscribe or switch tiers in Settings → Subscription."}
             </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {(["free", "starter", "professional", "enterprise"] as const).map((planKey) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
+            {(["free", "starter", "professional", "business", "enterprise"] as const).map((planKey) => {
               const cfg = TIER_CONFIGS[planKey];
               const isCurrent = (tenant?.plan || "free") === planKey;
               return (
