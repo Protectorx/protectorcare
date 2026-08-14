@@ -78,22 +78,33 @@ begin
     v_fail := v_fail || ' [P3 anon can write tenant tables]';
   end if;
 
-  -- P4: no permissive WRITE policy may name anon or `public` outside the two deliberate public-form
-  -- tables. `TO public` means every role in Postgres, so such a policy reads as "anon is welcome here"
-  -- even when its predicate denies anon — which is precisely how a grant-derivation script (mine, on
-  -- 2026-08-14) was misled into handing anon INSERT/UPDATE/DELETE on 20/17/15 tables. Keeping the
-  -- stated audience honest is what stops that recurring.
+  -- P4: NO permissive policy anywhere may be declared `TO public`, for any command. In Postgres that
+  -- means every role, anon included, so such a policy reads as "anon is welcome here" even when its
+  -- predicate denies anon — which is precisely how a grant-derivation script (mine, on 2026-08-14) was
+  -- misled into handing anon INSERT/UPDATE/DELETE on 20/17/15 tables. 33 policies were narrowed to
+  -- their real audience (22 write + 11 read); a policy must state who it is for.
   declare v_loose text;
   begin
     select string_agg(tablename || '.' || policyname || '(' || cmd || ')', ', ' order by tablename)
       into v_loose
       from pg_policies
-     where schemaname = 'public' and permissive = 'PERMISSIVE'
-       and cmd in ('INSERT','UPDATE','DELETE','ALL')
-       and ('anon' = any(roles) or 'public' = any(roles))
-       and tablename not in ('demo_requests','family_verification_attempts');
+     where schemaname = 'public' and permissive = 'PERMISSIVE' and 'public' = any(roles);
     if v_loose is not null then
-      v_fail := v_fail || format(' [P4 write policies still target anon/public: %s]', v_loose);
+      v_fail := v_fail || format(' [P4 permissive policies still declared TO public: %s]', v_loose);
+    end if;
+  end;
+
+  -- P6: anon's entire reachable surface. Reads are the two genuine public-reference tables; writes are
+  -- the two deliberate public forms. Anything else appearing here means the surface widened.
+  declare v_anon text;
+  begin
+    select string_agg(distinct table_name || ':' || privilege_type, ', ' order by table_name || ':' || privilege_type)
+      into v_anon
+      from information_schema.role_table_grants
+     where table_schema = 'public' and grantee = 'anon';
+    if coalesce(v_anon,'') <> 'demo_requests:INSERT, family_verification_attempts:INSERT, '
+                              || 'ndis_support_category_rules:SELECT, subscription_plans:SELECT' then
+      v_fail := v_fail || format(' [P6 anon grant surface changed: %s]', coalesce(v_anon,'(none)'));
     end if;
   end;
 
