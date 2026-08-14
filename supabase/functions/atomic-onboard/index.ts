@@ -15,7 +15,7 @@ const corsHeaders = {
 // below are duplicated by hand; keep them in sync when module-tiers.ts changes.
 const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];
 const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
-// Pricing v3 tiers (12 / 20 / 30 / 47 non-platform modules), each a strict superset of the one
+// Pricing v3 tiers (12 / 20 / 31 / 48 non-platform modules), each a strict superset of the one
 // below. Mirrors src/lib/module-tiers.ts and plan_default_modules() in the DB — keep all three in
 // sync.
 // Starter (12) — A$299/mo: deliver care, stay compliant, get paid.
@@ -30,13 +30,13 @@ const PROFESSIONAL_MODULES = [
   "hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications",
   "usign",
 ];
-// Business (30) — A$899/mo: + commercial, service desk, learning, automation.
+// Business (31) — A$899/mo: + commercial, service desk, learning, automation.
 const BUSINESS_MODULES = [
   ...PROFESSIONAL_MODULES,
   "crm", "contacts", "sales", "projects", "helpdesk", "appointments", "knowledge",
-  "elearning", "live-chat", "workflows",
+  "elearning", "live-chat", "workflows", "locations",
 ];
-// Enterprise-only add-ons (17). Business (30) + these = 47.
+// Enterprise-only add-ons (17). Business (31) + these = 48.
 const PREMIUM_ADDON_IDS = [
   "payroll", "auditor-portal", "field-service",
   "ai", "agents", "sales-agent",

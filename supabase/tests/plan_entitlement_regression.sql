@@ -156,7 +156,7 @@ begin
     v_fail := v_fail || format(' [E2 starter cap should be 12, got %s]', public.plan_max_modules('starter'));
   end if;
 
-  -- Pricing v3 ladder: the published module counts must reconcile exactly, 12 -> 20 -> 30 -> 47
+  -- Pricing v3 ladder: the published module counts must reconcile exactly, 12 -> 20 -> 31 -> 48
   -- (non-platform). Growth SHRANK from 29 when Business was introduced, then gained U-Sign; if
   -- someone widens it further, Business stops being a distinct tier and the sheet becomes false.
   if cardinality(public.plan_default_modules('starter'))      - 5 <> 12 then
@@ -165,11 +165,11 @@ begin
   if cardinality(public.plan_default_modules('professional')) - 5 <> 20 then
     v_fail := v_fail || format(' [E7 growth should grant 20 billable modules, got %s]',
                                cardinality(public.plan_default_modules('professional')) - 5); end if;
-  if cardinality(public.plan_default_modules('business'))     - 5 <> 30 then
-    v_fail := v_fail || format(' [E8 business should grant 30 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('business'))     - 5 <> 31 then
+    v_fail := v_fail || format(' [E8 business should grant 31 billable modules, got %s]',
                                cardinality(public.plan_default_modules('business')) - 5); end if;
-  if cardinality(public.plan_default_modules('enterprise'))   - 5 <> 47 then
-    v_fail := v_fail || format(' [E9 enterprise should grant 47 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('enterprise'))   - 5 <> 48 then
+    v_fail := v_fail || format(' [E9 enterprise should grant 48 billable modules, got %s]',
                                cardinality(public.plan_default_modules('enterprise')) - 5); end if;
 
   -- Strict nesting all the way up, so every "Everything in <lower tier>" claim is literally true.

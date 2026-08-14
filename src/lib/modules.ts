@@ -77,6 +77,8 @@ export const MODULE_REGISTRY: ERPModule[] = [
   // typing /esign. Filed under `hr` deliberately: the route demands manager+, and `hr` is one of the
   // MANAGER_ONLY_GROUPS below, so tile visibility matches the route's real gate. It also belongs
   // beside recruitment/onboarding-approvals, which is what it is mostly used to sign.
+  // Operating sites within one tenant. Franchise & Group (cross-organisation) builds on this.
+  { id: "locations", name: "Locations & Multi-site", description: "Operating sites, and attribution of clients, staff and shifts to each", icon: MapPin, route: "/locations", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_clients"], isPaid: true },
   { id: "usign", name: "U-Sign", description: "Send documents for legally-binding e-signature with a sealed audit trail", icon: FileSignature, route: "/esign", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_documents"], isPaid: true, dependencies: ["documents"] },
   { id: "time-off", name: "Leave Management", description: "Allocate and track annual, sick, and carer leave", icon: CalendarDays, route: "/time-off", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_timeoff"], dependencies: ["hr"] },
   { id: "attendances", name: "Attendances", description: "Track worker attendance, hours, and clock-in records", icon: Clock, route: "/attendances", category: "hr", status: "installed", version: "1.0.0", permissions: ["view_attendances"], dependencies: ["hr"] },
