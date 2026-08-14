@@ -1,11 +1,17 @@
 -- Gate pm_invoice_reviews entity-side reads on the member's ROLE, matching its money siblings.
 --
 -- Found in the predicate audit of 2026-08-14. business_entity_members carries a `role` column, and the
--- two sibling plan-management money tables both require an entity owner/admin:
+-- two sibling plan-management money tables both require an entity owner/admin — AS OBSERVED IN
+-- PRODUCTION, which is the only place they exist:
 --
 --   pm_invoice_intake.pm_invoice_intake_entity_admin_all  -> m.active AND m.role IN ('owner','admin')
 --   pm_payment_batches.pm_payment_batches_entity_admin    -> m.active AND m.role IN ('owner','admin')
 --   pm_invoice_reviews.pmr_member_read                    -> m.active            (no role gate)
+--
+-- Those two tables are prod-only drift: no migration on main creates them (their DDL sits on the
+-- unmerged feat/plan-management-intake-payments-statements branch), so a database built from these
+-- migrations has pm_invoice_reviews but neither of its siblings. The comparison above is real but
+-- unverifiable from the repo — which is why the assertion at the bottom does not depend on it.
 --
 -- So any active member of a plan-management entity could read invoice-review records, while the same
 -- person needed owner/admin to see the intake queue or a payment batch. Operator ruling: tighten the
@@ -52,29 +58,50 @@ create policy "pmr_member_read" on public.pm_invoice_reviews
     )
   );
 
--- Assert the three plan-management money tables now agree on the entity-side role gate.
+-- Assert what THIS migration guarantees: pmr_member_read carries the owner/admin gate.
+--
+-- An earlier version of this assertion also required pm_invoice_intake.pm_invoice_intake_entity_admin_all
+-- and pm_payment_batches.pm_payment_batches_entity_admin to carry the same gate, and the
+-- build-from-migrations gate rightly failed it: those two tables exist ONLY in production. No migration
+-- on main creates them — their DDL lives on the unmerged feat/plan-management-intake-payments-statements
+-- branch — so on a fresh build there is nothing to assert about. An assertion must verify what its own
+-- migration establishes, not what unrelated objects happen to look like in one environment.
+--
+-- The sibling comparison that motivated this change is still checked, but only where those tables are
+-- actually present, so it informs in production and stays silent on a fresh build.
 do $$
-declare v_missing text;
+declare v_qual text; v_sibling text;
 begin
+  select p.qual into v_qual
+    from pg_policies p
+   where p.schemaname = 'public' and p.tablename = 'pm_invoice_reviews'
+     and p.policyname = 'pmr_member_read';
+  if v_qual is null then
+    raise exception 'pmr_member_read is missing from pm_invoice_reviews';
+  end if;
+  if not (v_qual ilike '%business_entity_members%'
+          and v_qual ilike '%owner%' and v_qual ilike '%admin%') then
+    raise exception 'pmr_member_read does not gate entity members on an owner/admin role: %', v_qual;
+  end if;
+  if not (v_qual ilike '%participant_engagements%' and v_qual ilike '%active%') then
+    raise exception 'pmr_member_read lost its active-engagement check: %', v_qual;
+  end if;
+
+  -- Informational only: flag a sibling that is present but NOT owner/admin-gated.
   select string_agg(t.tablename || '.' || t.policyname, ', ' order by t.tablename)
-    into v_missing
-    from (values
-            ('pm_invoice_reviews','pmr_member_read'),
-            ('pm_invoice_intake','pm_invoice_intake_entity_admin_all'),
-            ('pm_payment_batches','pm_payment_batches_entity_admin')
-         ) as t(tablename, policyname)
-   where not exists (
-     select 1 from pg_policies p
-      where p.schemaname = 'public'
-        and p.tablename = t.tablename
-        and p.policyname = t.policyname
-        and p.qual ilike '%business_entity_members%'
-        and p.qual ilike '%role%'
-        and (p.qual ilike '%owner%' and p.qual ilike '%admin%')
-   );
-  if v_missing is not null then
-    raise exception
-      'these plan-management policies no longer gate entity members on an owner/admin role: %',
-      v_missing;
+    into v_sibling
+    from (values ('pm_invoice_intake','pm_invoice_intake_entity_admin_all'),
+                 ('pm_payment_batches','pm_payment_batches_entity_admin')) as t(tablename, policyname)
+   where exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                  where n.nspname = 'public' and c.relname = t.tablename)
+     and exists (select 1 from pg_policies p
+                  where p.schemaname = 'public' and p.tablename = t.tablename
+                    and p.policyname = t.policyname)
+     and not exists (select 1 from pg_policies p
+                      where p.schemaname = 'public' and p.tablename = t.tablename
+                        and p.policyname = t.policyname
+                        and p.qual ilike '%owner%' and p.qual ilike '%admin%');
+  if v_sibling is not null then
+    raise warning 'plan-management siblings present but not owner/admin-gated: %', v_sibling;
   end if;
 end $$;
