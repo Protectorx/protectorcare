@@ -49,7 +49,7 @@ describe("Module tier system", () => {
     expect(PROFESSIONAL_MODULES.length).toBe(23);
   });
 
-  // The published counts must reconcile: 14 -> 23 -> 34 -> 51, each a strict superset.
+  // The published counts must reconcile: 14 -> 23 -> 35 -> 52, each a strict superset.
   it("tier module counts match the published pricing ladder", async () => {
     const { getDefaultModulesForPlan, PLATFORM_MODULES } = await import("@/lib/module-tiers");
     const billable = (p: "free" | "starter" | "professional" | "business" | "enterprise") =>
@@ -58,8 +58,8 @@ describe("Module tier system", () => {
     expect(billable("free").length).toBe(4);
     expect(billable("starter").length).toBe(14);
     expect(billable("professional").length).toBe(23);
-    expect(billable("business").length).toBe(34);
-    expect(billable("enterprise").length).toBe(51);
+    expect(billable("business").length).toBe(35);
+    expect(billable("enterprise").length).toBe(52);
 
     // Strict nesting, so every "Everything in <lower tier>" claim is literally true.
     const ladder = ["free", "starter", "professional", "business", "enterprise"] as const;

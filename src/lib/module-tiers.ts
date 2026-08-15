@@ -4,7 +4,7 @@
 // business. The billing-code → entitlement-tier bridge lives in
 // supabase/functions/payments-webhook (paid) and supabase/functions/atomic-onboard (signup).
 //
-// Billable (non-platform) module counts: free 4, Starter 14, Growth 23, Business 34, Enterprise 51.
+// Billable (non-platform) module counts: free 4, Starter 14, Growth 23, Business 35, Enterprise 52.
 export type PlanTier = "free" | "starter" | "professional" | "business" | "enterprise";
 
 export interface TierConfig {
@@ -54,7 +54,7 @@ export const PROFESSIONAL_MODULES = [
   "usign",
 ];
 
-// Business (34) = Growth + commercial, service desk, learning, automation. Apart from U-Sign this
+// Business (35) = Growth + commercial, service desk, learning, automation. Apart from U-Sign this
 // is exactly what Growth included before pricing v3.
 export const BUSINESS_MODULES = [
   ...PROFESSIONAL_MODULES,
@@ -63,6 +63,8 @@ export const BUSINESS_MODULES = [
   // Multi-site is an established-provider concern, so it lands here rather than in Starter. The
   // proposed per-worker ladder puts it in Starter — revisit once that pricing decision is settled.
   "locations",
+  // Cross-organisation grouping is even less a solo-provider concern than multi-site.
+  "franchise",
 ];
 
 // Premium add-ons — Enterprise only (17). `elearning` and `live-chat` used to be listed here AND in
@@ -167,6 +169,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
       "Knowledge base & e-learning",
       "Live chat",
       "Workflow automation",
+      "Multi-site & group reporting",
     ],
     ctaLabel: "Start free trial",
     ctaLink: "/signup?plan=business",
