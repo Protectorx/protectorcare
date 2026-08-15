@@ -4,7 +4,7 @@
 // business. The billing-code → entitlement-tier bridge lives in
 // supabase/functions/payments-webhook (paid) and supabase/functions/atomic-onboard (signup).
 //
-// Billable (non-platform) module counts: free 4, Starter 13, Growth 22, Business 33, Enterprise 50.
+// Billable (non-platform) module counts: free 4, Starter 14, Growth 23, Business 34, Enterprise 51.
 export type PlanTier = "free" | "starter" | "professional" | "business" | "enterprise";
 
 export interface TierConfig {
@@ -34,12 +34,14 @@ export const STARTER_MODULES = [
   "client-management", "worker-portal", "manager-dashboard", "family-portal",
   "compliance-docs", "planning", "timesheets", "attendances", "time-off",
   "finance", "documents", "discuss",
+  // AI form generation — Starter per the pricing proposal.
+  "ai-forms",
   // Bring-your-own-AI is free and is the differentiator, so it is entitled from the cheapest PAID
   // tier up — not on `free`, which is an unpaid trial workspace.
   "mcp",
 ];
 
-// Growth (22) = Starter + workforce & operations + U-Sign. `professional` is the billing code;
+// Growth (23) = Starter + workforce & operations + U-Sign. `professional` is the billing code;
 // "Growth" is the display name. Pricing v3 SHRANK this set from 29 — the 10 commercial/service-desk/
 // learning/automation modules it used to carry moved up to the new Business tier.
 export const PROFESSIONAL_MODULES = [
@@ -52,7 +54,7 @@ export const PROFESSIONAL_MODULES = [
   "usign",
 ];
 
-// Business (33) = Growth + commercial, service desk, learning, automation. Apart from U-Sign this
+// Business (34) = Growth + commercial, service desk, learning, automation. Apart from U-Sign this
 // is exactly what Growth included before pricing v3.
 export const BUSINESS_MODULES = [
   ...PROFESSIONAL_MODULES,
@@ -110,7 +112,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
     price: "A$299",
     period: "month",
     description: "For small care teams delivering, documenting and claiming for up to 30 clients",
-    maxModules: 13,
+    maxModules: 14,
     features: [
       "2 care segments",
       "Up to 30 active clients",
@@ -119,6 +121,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
       "Compliance docs",
       "In-platform claiming",
       "Family & manager portals",
+      "AI form generation",
       "AI onboarding (fair-use)",
       "Connect your own AI (MCP) — free",
       "Email support",
@@ -131,7 +134,7 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
     price: "A$549",
     period: "month",
     description: "For growing providers hiring, reporting and scaling their roster",
-    maxModules: 22,
+    maxModules: 23,
     highlighted: true,
     features: [
       "Everything in Starter",

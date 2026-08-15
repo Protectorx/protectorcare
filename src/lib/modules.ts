@@ -80,6 +80,8 @@ export const MODULE_REGISTRY: ERPModule[] = [
   // Operating sites within one tenant. Franchise & Group (cross-organisation) builds on this.
   // Bring-your-own-AI. Free per the pricing proposal, entitled from Starter up.
   // NDIS funding tranches. Growth+ per the pricing proposal.
+  // AI form generation. Writes into the existing surveys table; publishing is review-gated in the DB.
+  { id: "ai-forms", name: "AI Form Generation", description: "Describe a form in plain language; review the draft and publish it", icon: Sparkles, route: "/forms", category: "ai", status: "installed", version: "1.0.0", permissions: ["view_settings"], isPaid: true },
   { id: "funding-periods", name: "NDIS Funding Periods", description: "Track spend against each funding tranche, not just the plan total", icon: CalendarDays, route: "/funding-periods", category: "finance", status: "installed", version: "1.0.0", permissions: ["view_clients"], isPaid: true, dependencies: ["client-management"] },
   { id: "mcp", name: "MCP / AI Connection", description: "Connect your own Claude, ChatGPT or MCP endpoint so AI onboarding runs on your account", icon: Plug, route: "/settings/ai-connection", category: "ai", status: "installed", version: "1.0.0", permissions: ["view_settings"] },
   { id: "locations", name: "Locations & Multi-site", description: "Operating sites, and attribution of clients, staff and shifts to each", icon: MapPin, route: "/locations", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_clients"], isPaid: true },

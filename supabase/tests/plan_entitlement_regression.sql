@@ -152,24 +152,24 @@ begin
     v_fail := v_fail || format(' [E1 starter must grant its 4 advertised features, only %s/5 present]', v_n);
   end if;
 
-  if public.plan_max_modules('starter') <> 13 then
-    v_fail := v_fail || format(' [E2 starter cap should be 13, got %s]', public.plan_max_modules('starter'));
+  if public.plan_max_modules('starter') <> 14 then
+    v_fail := v_fail || format(' [E2 starter cap should be 14, got %s]', public.plan_max_modules('starter'));
   end if;
 
-  -- Pricing v3 ladder: the published module counts must reconcile exactly, 13 -> 22 -> 33 -> 50
+  -- Pricing v3 ladder: the published module counts must reconcile exactly, 14 -> 23 -> 34 -> 51
   -- (non-platform). Growth SHRANK from 29 when Business was introduced, then gained U-Sign; if
   -- someone widens it further, Business stops being a distinct tier and the sheet becomes false.
-  if cardinality(public.plan_default_modules('starter'))      - 5 <> 13 then
-    v_fail := v_fail || format(' [E6 starter should grant 13 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('starter'))      - 5 <> 14 then
+    v_fail := v_fail || format(' [E6 starter should grant 14 billable modules, got %s]',
                                cardinality(public.plan_default_modules('starter')) - 5); end if;
-  if cardinality(public.plan_default_modules('professional')) - 5 <> 22 then
-    v_fail := v_fail || format(' [E7 growth should grant 22 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('professional')) - 5 <> 23 then
+    v_fail := v_fail || format(' [E7 growth should grant 23 billable modules, got %s]',
                                cardinality(public.plan_default_modules('professional')) - 5); end if;
-  if cardinality(public.plan_default_modules('business'))     - 5 <> 33 then
-    v_fail := v_fail || format(' [E8 business should grant 33 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('business'))     - 5 <> 34 then
+    v_fail := v_fail || format(' [E8 business should grant 34 billable modules, got %s]',
                                cardinality(public.plan_default_modules('business')) - 5); end if;
-  if cardinality(public.plan_default_modules('enterprise'))   - 5 <> 50 then
-    v_fail := v_fail || format(' [E9 enterprise should grant 50 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('enterprise'))   - 5 <> 51 then
+    v_fail := v_fail || format(' [E9 enterprise should grant 51 billable modules, got %s]',
                                cardinality(public.plan_default_modules('enterprise')) - 5); end if;
 
   -- Strict nesting all the way up, so every "Everything in <lower tier>" claim is literally true.

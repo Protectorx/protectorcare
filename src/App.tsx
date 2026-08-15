@@ -72,6 +72,7 @@ const ShiftProfitability = lazy(() => import("./pages/ShiftProfitability"));
 const LocationsPage = lazy(() => import("./pages/Locations"));
 const AiConnectionPage = lazy(() => import("./pages/AiConnection"));
 const FundingPeriodsPage = lazy(() => import("./pages/FundingPeriods"));
+const FormBuilderPage = lazy(() => import("./pages/FormBuilder"));
 const SignDocument = lazy(() => import("./pages/SignDocument"));
 const FamilyPortal = lazy(() => import("./pages/FamilyPortal"));
 const ClientPortal = lazy(() => import("./pages/ClientPortal"));
@@ -454,6 +455,7 @@ const App = () => (
                   <Route path="/worker-portal" element={<Navigate to="/worker" replace />} />
                   <Route path="/manager-dashboard" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><ManagerDashboard /></ModuleRoute>} />
                   <Route path="/audit-reports" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><AuditReports /></ModuleRoute>} />
+                  <Route path="/forms" element={<ModuleRoute moduleId="ai-forms" roles={["platform_admin", "company_admin", "manager"]}><FormBuilderPage /></ModuleRoute>} />
                   <Route path="/funding-periods" element={<ModuleRoute moduleId="funding-periods" roles={["platform_admin", "company_admin", "manager"]}><FundingPeriodsPage /></ModuleRoute>} />
                   <Route path="/settings/ai-connection" element={<ModuleRoute moduleId="mcp" roles={["platform_admin", "company_admin"]}><AiConnectionPage /></ModuleRoute>} />
                   <Route path="/locations" element={<ModuleRoute moduleId="locations" roles={["platform_admin", "company_admin", "manager"]}><LocationsPage /></ModuleRoute>} />

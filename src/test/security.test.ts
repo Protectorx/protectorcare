@@ -43,23 +43,23 @@ describe("Module tier system", () => {
 
   // Pricing v3: Growth is CAPPED at its own set (shrank from 29 when Business was introduced, then
   // +1 when U-Sign was registered as a Growth+ module).
-  it("growth tier is capped at its 22-module set", async () => {
+  it("growth tier is capped at its 23-module set", async () => {
     const { TIER_CONFIGS, PROFESSIONAL_MODULES } = await import("@/lib/module-tiers");
-    expect(TIER_CONFIGS.professional.maxModules).toBe(22);
-    expect(PROFESSIONAL_MODULES.length).toBe(22);
+    expect(TIER_CONFIGS.professional.maxModules).toBe(23);
+    expect(PROFESSIONAL_MODULES.length).toBe(23);
   });
 
-  // The published counts must reconcile: 13 -> 22 -> 33 -> 50, each a strict superset.
+  // The published counts must reconcile: 14 -> 23 -> 34 -> 51, each a strict superset.
   it("tier module counts match the published pricing ladder", async () => {
     const { getDefaultModulesForPlan, PLATFORM_MODULES } = await import("@/lib/module-tiers");
     const billable = (p: "free" | "starter" | "professional" | "business" | "enterprise") =>
       getDefaultModulesForPlan(p).filter((m) => !PLATFORM_MODULES.includes(m));
 
     expect(billable("free").length).toBe(4);
-    expect(billable("starter").length).toBe(13);
-    expect(billable("professional").length).toBe(22);
-    expect(billable("business").length).toBe(33);
-    expect(billable("enterprise").length).toBe(50);
+    expect(billable("starter").length).toBe(14);
+    expect(billable("professional").length).toBe(23);
+    expect(billable("business").length).toBe(34);
+    expect(billable("enterprise").length).toBe(51);
 
     // Strict nesting, so every "Everything in <lower tier>" claim is literally true.
     const ladder = ["free", "starter", "professional", "business", "enterprise"] as const;
@@ -154,8 +154,8 @@ describe("Module tier system", () => {
   it("getMaxModulesForPlan returns correct limits", async () => {
     const { getMaxModulesForPlan } = await import("@/lib/module-tiers");
     expect(getMaxModulesForPlan("free")).toBe(4);
-    expect(getMaxModulesForPlan("starter")).toBe(13);
-    expect(getMaxModulesForPlan("professional")).toBe(22);
+    expect(getMaxModulesForPlan("starter")).toBe(14);
+    expect(getMaxModulesForPlan("professional")).toBe(23);
     expect(getMaxModulesForPlan("business")).toBe(-1);
     expect(getMaxModulesForPlan("enterprise")).toBe(-1);
   });
