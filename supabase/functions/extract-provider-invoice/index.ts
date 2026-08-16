@@ -2,15 +2,17 @@
 // figures rather than keying them. Extraction is ADVISORY — nothing here writes an invoice or
 // touches a budget; convert_pm_intake_to_invoice does that, from values the operator has seen.
 //
-// Vision runs through Ollama (a vision-capable OLLAMA_VISION_MODEL) when configured, else Anthropic;
-// PDFs are read natively by Anthropic only (Ollama = images), which matters here because provider
-// invoices arrive as PDFs far more often than as photos. Honest degradation throughout: no vision
-// provider → { available:false } and the operator keys the invoice by hand, which still works.
+// Reading runs on the intake tenant's OWN AI connection when they have configured one (see
+// _shared/tenant-ai.ts), else the platform key — Ollama when a vision model is set, else Anthropic.
+// PDFs are read natively by Anthropic only, which matters here because provider invoices arrive as
+// PDFs far more often than as photos. Honest degradation throughout: no reader → { available:false }
+// and the operator keys the invoice by hand, which still works.
 //
 // Authorisation is entity membership, NOT a tenant staff role — the caller is a plan manager
 // operating in their own portal, and they may only read intake records for their own entity.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { platformVisionConfigured, resolveTenantAi, visionRead } from "../_shared/tenant-ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
@@ -21,44 +23,6 @@ const json = (status: number, body: unknown) =>
 
 const IMG: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" };
 const FLOW = "pm_provider_invoice";
-
-const ollamaVision = () => Deno.env.get("OLLAMA_API_KEY") && Deno.env.get("OLLAMA_VISION_MODEL");
-const anthropicVision = () => Deno.env.get("ANTHROPIC_API_KEY");
-
-// deno-lint-ignore no-explicit-any
-async function anthropicCall(key: string, prompt: string, block: any): Promise<any> {
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: "claude-haiku-4-5-20251001", max_tokens: 900, messages: [{ role: "user", content: [{ type: "text", text: prompt }, block] }] }),
-  });
-  if (!r.ok) { console.error("[extract-provider-invoice] anthropic", r.status); return { error: r.status }; }
-  const d = await r.json();
-  return { text: (d?.content || []).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text).join("") };
-}
-
-// deno-lint-ignore no-explicit-any
-async function visionExtract(prompt: string, mediaType: string, b64: string, isPdf: boolean): Promise<any> {
-  if (isPdf) {
-    const key = anthropicVision();
-    if (!key) return { unsupported: "pdf" };
-    return await anthropicCall(key, prompt, { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } });
-  }
-  if (ollamaVision()) {
-    const base = (Deno.env.get("OLLAMA_BASE_URL") || "https://ollama.com").replace(/\/+$/, "");
-    const r = await fetch(`${base}/v1/chat/completions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${Deno.env.get("OLLAMA_API_KEY")}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: Deno.env.get("OLLAMA_VISION_MODEL"), max_tokens: 900, messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mediaType};base64,${b64}` } }] }] }),
-    });
-    if (!r.ok) { console.error("[extract-provider-invoice] ollama", r.status); return { error: r.status }; }
-    const d = await r.json();
-    return { text: d?.choices?.[0]?.message?.content ?? "" };
-  }
-  const key = anthropicVision();
-  if (!key) return { none: true };
-  return await anthropicCall(key, prompt, { type: "image", source: { type: "base64", media_type: mediaType, data: b64 } });
-}
 
 /** Money as written on an invoice: strip currency and thousands separators, keep the decimal. */
 const money = (v: unknown) => {
@@ -86,7 +50,7 @@ serveWithSentry("extract-provider-invoice", async (req) => {
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const { data: intake } = await admin
       .from("pm_invoice_intake")
-      .select("id, entity_id, status, file_bucket, file_path, file_mime")
+      .select("id, entity_id, tenant_id, status, file_bucket, file_path, file_mime")
       .eq("id", intake_id).maybeSingle();
     if (!intake) return json(404, { error: "not_found" });
 
@@ -114,7 +78,9 @@ serveWithSentry("extract-provider-invoice", async (req) => {
       }
     } catch { /* the learning loop is optional; extraction still runs without it */ }
 
-    if (!ollamaVision() && !anthropicVision()) return json(200, { available: false, is_trained: isTrained });
+    // The intake's own tenant pays for this read when they have connected their AI, not the platform.
+    const conn = intake.tenant_id ? await resolveTenantAi(admin, intake.tenant_id) : null;
+    if (!conn && !platformVisionConfigured()) return json(200, { available: false, is_trained: isTrained });
 
     const ext = (intake.file_path.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]) ?? "";
     const isImg = !!IMG[ext]; const isPdf = ext === "pdf";
@@ -155,12 +121,27 @@ Extract these fields and return ONLY a JSON object with exactly these keys:
 
 Rules: use null for anything not clearly legible — never guess a figure or an ABN. If the document shows a total and a GST line, tax_amount is the GST line, not a recomputation. If it says "GST Free" or shows no GST, tax_amount is 0.${hint}`;
 
-    const vr = await visionExtract(prompt, isPdf ? "application/pdf" : IMG[ext], b64, isPdf);
-    if (vr.unsupported === "pdf") {
-      return json(200, { available: true, extracted: null, is_trained: isTrained, note: "pdf_needs_image", issues: ["This is a PDF and the configured reader only handles images. Set ANTHROPIC_API_KEY to read PDFs, or enter the details manually."] });
+    const vr = await visionRead(conn, {
+      prompt, b64, mediaType: isPdf ? "application/pdf" : IMG[ext], isPdf,
+      maxTokens: 900, label: "extract-provider-invoice",
+      svc: admin, tenantId: intake.tenant_id,
+    });
+    if ("tenantFailed" in vr) {
+      return json(200, {
+        available: true, extracted: null, is_trained: isTrained, error: "connection_failed",
+        issues: [`Your AI connection failed (${vr.tenantFailed}). Check Settings → AI connection, or enter the details manually.`],
+      });
     }
-    if (vr.none) return json(200, { available: false, is_trained: isTrained });
-    if (vr.error != null) return json(200, { available: true, extracted: null, is_trained: isTrained, error: "ocr_failed", issues: ["The document reader was unavailable — enter the details manually."] });
+    if ("unsupported" in vr) {
+      return json(200, {
+        available: true, extracted: null, is_trained: isTrained, note: "pdf_needs_image",
+        issues: [conn
+          ? "This is a PDF, and the AI connection you configured reads images only. Connect an Anthropic key to read PDFs, or enter the details manually."
+          : "This is a PDF and the configured reader only handles images. Set ANTHROPIC_API_KEY to read PDFs, or enter the details manually."],
+      });
+    }
+    if ("none" in vr) return json(200, { available: false, is_trained: isTrained });
+    if ("error" in vr) return json(200, { available: true, extracted: null, is_trained: isTrained, error: "ocr_failed", issues: ["The document reader was unavailable — enter the details manually."] });
 
     let raw: Record<string, unknown> | null = null;
     try { const m = String(vr.text ?? "").match(/\{[\s\S]*\}/); if (m) raw = JSON.parse(m[0]); } catch { raw = null; }

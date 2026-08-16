@@ -1,10 +1,11 @@
 // Receipt OCR: extract amount / date / merchant / suggested category from a receipt photo using a
-// vision-capable model. Vision runs through Ollama (a vision-capable OLLAMA_VISION_MODEL) when
-// configured, else Anthropic; if neither is set it returns { available: false } so the UI falls back
-// to manual entry with the receipt still attached. Honest degradation — never claims an extraction it
-// couldn't do. Self-contained so it deploys without the shared AI adapter bundle.
+// vision-capable model. Reading runs on the TENANT'S OWN AI connection when they have configured one
+// (see _shared/tenant-ai.ts), else the platform key — Ollama when a vision model is set, else
+// Anthropic. If nothing is available it returns { available: false } so the UI falls back to manual
+// entry with the receipt still attached. Honest degradation — never claims an extraction it couldn't do.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { platformVisionConfigured, resolveTenantAi, visionRead } from "../_shared/tenant-ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
@@ -16,35 +17,6 @@ const json = (status: number, body: unknown) =>
 const CATEGORIES = ["km_reimbursement", "participant_activity", "meals", "supplies", "phone_data", "travel", "equipment", "software", "training", "other"];
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024; // ~6 MB base64 payload cap
 
-const ollamaVision = () => Deno.env.get("OLLAMA_API_KEY") && Deno.env.get("OLLAMA_VISION_MODEL");
-const anthropicVision = () => Deno.env.get("ANTHROPIC_API_KEY");
-
-/** Read an image via the configured vision provider (Ollama preferred). Returns {text} | {error}. */
-// deno-lint-ignore no-explicit-any
-async function visionText(prompt: string, mime: string, b64: string): Promise<any> {
-  if (ollamaVision()) {
-    const base = (Deno.env.get("OLLAMA_BASE_URL") || "https://ollama.com").replace(/\/+$/, "");
-    const r = await fetch(`${base}/v1/chat/completions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${Deno.env.get("OLLAMA_API_KEY")}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: Deno.env.get("OLLAMA_VISION_MODEL"), max_tokens: 512, messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } }] }] }),
-    });
-    if (!r.ok) { console.error("[extract-receipt] ollama", r.status); return { error: r.status }; }
-    const d = await r.json();
-    return { text: d?.choices?.[0]?.message?.content ?? "" };
-  }
-  const key = anthropicVision();
-  if (!key) return { error: "no_provider" };
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: "claude-haiku-4-5-20251001", max_tokens: 512, messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image", source: { type: "base64", media_type: mime, data: b64 } }] }] }),
-  });
-  if (!r.ok) { console.error("[extract-receipt] anthropic", r.status); return { error: r.status }; }
-  const d = await r.json();
-  return { text: (d?.content || []).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text).join("") };
-}
-
 serveWithSentry("extract-receipt", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
@@ -54,8 +26,15 @@ serveWithSentry("extract-receipt", async (req) => {
     const { data: { user } } = await anon.auth.getUser();
     if (!user) return json(401, { error: "unauthorized" });
 
-    // No vision provider configured → tell the client to fall back to manual entry.
-    if (!ollamaVision() && !anthropicVision()) return json(200, { available: false });
+    // The tenant's own AI connection is preferred over the platform key, so availability depends on
+    // whether EITHER exists — a tenant who brought their own key still gets OCR when we hold none.
+    const svc = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const { data: profile } = await svc.from("profiles").select("tenant_id").eq("id", user.id).maybeSingle();
+    // A missing profile is not fatal here: the receipt still gets read on the platform key. Only the
+    // "bill it to their own account" step needs a tenant.
+    const tenantId = profile?.tenant_id as string | undefined;
+    const conn = tenantId ? await resolveTenantAi(svc, tenantId) : null;
+    if (!conn && !platformVisionConfigured()) return json(200, { available: false });
 
     const body = await req.json().catch(() => ({}));
     const imageBase64: string = body.image_base64 || "";
@@ -69,8 +48,19 @@ serveWithSentry("extract-receipt", async (req) => {
       `category (one of ${CATEGORIES.join(", ")} — best guess for a disability-support worker's expense), ` +
       "confidence (0-1). Use null for anything not clearly legible. No prose, no code fences.";
 
-    const vr = await visionText(prompt, mime, imageBase64);
-    if (vr.error != null) return json(200, { available: true, extracted: null, error: "ocr_failed" });
+    const vr = await visionRead(conn, {
+      prompt, b64: imageBase64, mediaType: mime, maxTokens: 512,
+      label: "extract-receipt", svc, tenantId,
+    });
+    if ("tenantFailed" in vr) {
+      // Their key, their problem to fix — and saying so beats a generic failure they can't act on.
+      return json(200, {
+        available: true, extracted: null, error: "connection_failed",
+        note: `Your AI connection failed (${vr.tenantFailed}). Check Settings → AI connection.`,
+      });
+    }
+    if ("none" in vr || "unsupported" in vr) return json(200, { available: false });
+    if ("error" in vr) return json(200, { available: true, extracted: null, error: "ocr_failed" });
     const text: string = vr.text ?? "";
     let extracted: Record<string, unknown> | null = null;
     try {
