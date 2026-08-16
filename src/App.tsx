@@ -94,6 +94,7 @@ const PublicIntakePage = lazy(() => import("./pages/public/IntakePage"));
 const PublicIncidentPage = lazy(() => import("./pages/public/IncidentPage"));
 const PublicFeedbackPage = lazy(() => import("./pages/public/FeedbackPage"));
 const PublicComplaintsPage = lazy(() => import("./pages/public/ComplaintsPage"));
+const PrivacyComplaintsPage = lazy(() => import("./pages/public/PrivacyComplaintsPage"));
 const PublicWhistleblowerPage = lazy(() => import("./pages/public/WhistleblowerPage"));
 const PublicReimbursementPage = lazy(() => import("./pages/public/ReimbursementPage"));
 const PublicPlanReviewRequestPage = lazy(() => import("./pages/public/PlanReviewRequestPage"));
@@ -401,7 +402,7 @@ const App = () => (
                   <Route path="/incidents" element={<LP><PublicIncidentPage /></LP>} />
                   <Route path="/feedback" element={<LP><PublicFeedbackPage /></LP>} />
                   <Route path="/complaints" element={<LP><PublicComplaintsPage /></LP>} />
-                  <Route path="/privacy-complaints" element={<Navigate to="/complaints" replace />} />
+                  <Route path="/privacy-complaints" element={<LP><PrivacyComplaintsPage /></LP>} />
                   <Route path="/whistleblower" element={<LP><PublicWhistleblowerPage /></LP>} />
                   <Route path="/reimbursement" element={<LP><PublicReimbursementPage /></LP>} />
                   <Route path="/bills" element={<Navigate to="/reimbursement" replace />} />
