@@ -74,8 +74,22 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const { data: clients = [], isLoading } = useQuery({
     queryKey: ["clients", tenantId],
     queryFn: async () => {
+      // Columns are named rather than "*" because `authenticated` no longer holds table-wide SELECT
+      // on clients — atsi_status, country_of_birth and means_test_class are revoked at the column
+      // level so a role cannot read them by going around the UI. A wildcard select now fails for
+      // everyone. Read those four through client_record_for_caller() instead.
       const { data, error } = await dbUntyped.from("clients")
-        .select("*")
+        .select(
+          "id, user_id, tenant_id, name, preferred_name, company, email, phone, " +
+          "address, city, state, zip_code, country, notes, status, segment, " +
+          "ndis_number_mask, aged_care_number_mask, date_of_birth, gender, " +
+          "primary_disability, support_level, is_complex, " +
+          "primary_language, requires_interpreter, cultural_considerations, " +
+          "support_coordination_level, plan_management_type, " +
+          "plan_manager_name, plan_manager_email, plan_manager_phone, " +
+          "support_coordinator_name, support_coordinator_email, support_coordinator_phone, " +
+          "source_participant_id, location_id, created_at, updated_at, deleted_at"
+        )
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
