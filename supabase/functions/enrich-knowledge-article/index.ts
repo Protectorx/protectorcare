@@ -7,7 +7,7 @@
 // profile, never the body.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { chatCompletions } from "../_shared/ai.ts";
+import { chatFor } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const corsHeaders = {
@@ -160,7 +160,7 @@ serveWithSentry("enrich-knowledge-article", async (req) => {
       base_article_slug: typeof input.base_article_slug === "string" ? input.base_article_slug : null,
     };
 
-    const aiRes = await chatCompletions({
+    const aiRes = await chatFor(admin, tenantId, {
       model,
       temperature: 0.3,
       max_tokens: 8000,

@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { chatCompletions } from "../_shared/ai.ts";
+import { chatFor } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const corsHeaders = {
@@ -142,7 +142,7 @@ serveWithSentry("ai-assistant", async (req) => {
 
     const systemPrompt = systemPrompts[mode] || systemPrompts.chat;
 
-    const response = await chatCompletions({
+    const response = await chatFor(adminClient, tenantId, {
       model: "google/gemini-3-flash-preview",
       messages: [
         { role: "system", content: systemPrompt },

@@ -5,6 +5,9 @@
 // (choices[0].message.content / .tool_calls, or SSE choices[0].delta.content).
 // This module translates both directions to/from Anthropic.
 
+// Type-only import, so there is no runtime cycle: tenant-ai.ts imports this module for real.
+import type { TenantAi as TenantAiConnection } from "./tenant-ai.ts";
+
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 const DEFAULT_MODEL = "claude-sonnet-5";
@@ -35,6 +38,10 @@ export function aiConfigured(): boolean {
 // ANTHROPIC_MODEL overrides the default (flash) tier.
 function toAnthropicModel(model?: string): string {
   const m = (model || "").toLowerCase();
+  // A caller that names a real Claude model means it. Without this, "claude-opus-5" matches the
+  // "opus" heuristic below and is silently rewritten to claude-opus-4-8 — a downgrade nobody asked
+  // for, and invisible at the call site.
+  if (m.startsWith("claude-")) return model!;
   if (m.includes("lite") || m.includes("haiku") || m.includes("mini") || m.includes("small")) {
     return "claude-haiku-4-5-20251001";
   }
@@ -235,18 +242,17 @@ async function ollamaChatCompletions(body: ChatBody): Promise<Response> {
   });
 }
 
-/** Drop-in replacement for a POST to the OpenAI-compatible chat/completions endpoint.
- *  Returns a Response shaped like that endpoint (JSON, or SSE when stream=true). */
-export async function chatCompletions(body: ChatBody, opts?: { provider?: "ollama" | "anthropic" }): Promise<Response> {
-  const provider = opts?.provider ?? aiProvider();
-  if (provider === "ollama") return ollamaChatCompletions(body);
-  const key = Deno.env.get("ANTHROPIC_API_KEY");
-  if (!key) {
-    return new Response(JSON.stringify({ error: { message: "ANTHROPIC_API_KEY not configured" } }), {
-      status: 500, headers: { "Content-Type": "application/json" },
-    });
-  }
+const errJson = (message: string, status: number) =>
+  new Response(JSON.stringify({ error: { message } }), {
+    status, headers: { "Content-Type": "application/json" },
+  });
+
+/** The Anthropic leg, shared by the platform key and a tenant's own Anthropic connection. */
+async function anthropicChatCompletions(
+  key: string, body: ChatBody, modelOverride?: string | null,
+): Promise<Response> {
   const req = buildAnthropicRequest(body);
+  if (modelOverride) req.model = modelOverride;
   let upstream: Response;
   try {
     upstream = await fetch(ANTHROPIC_URL, {
@@ -255,16 +261,12 @@ export async function chatCompletions(body: ChatBody, opts?: { provider?: "ollam
       body: JSON.stringify({ ...req, stream: !!body.stream }),
     });
   } catch (e) {
-    return new Response(JSON.stringify({ error: { message: `anthropic request failed: ${e instanceof Error ? e.message : String(e)}` } }), {
-      status: 503, headers: { "Content-Type": "application/json" },
-    });
+    return errJson(`anthropic request failed: ${e instanceof Error ? e.message : String(e)}`, 503);
   }
 
   if (!upstream.ok) {
     const errText = await upstream.text().catch(() => "");
-    return new Response(JSON.stringify({ error: { message: errText.slice(0, 800) } }), {
-      status: upstream.status, headers: { "Content-Type": "application/json" },
-    });
+    return errJson(errText.slice(0, 800), upstream.status);
   }
 
   if (!body.stream) {
@@ -275,4 +277,70 @@ export async function chatCompletions(body: ChatBody, opts?: { provider?: "ollam
     status: 200,
     headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
   });
+}
+
+/**
+ * Send the request to the TENANT'S OWN provider instead of ours.
+ *
+ * OpenAI and self-hosted endpoints need no translation at all — `body` is already OpenAI-shaped, so
+ * it forwards verbatim and the upstream response (JSON or SSE) passes straight back. Only Anthropic
+ * needs the existing two-way translation, which is why that leg is shared rather than duplicated.
+ */
+async function tenantChatCompletions(t: TenantAiConnection, body: ChatBody): Promise<Response> {
+  if (t.provider === "anthropic") {
+    if (!t.api_key) return errJson("No API key is saved for your Anthropic connection.", 400);
+    return await anthropicChatCompletions(t.api_key, body, t.model);
+  }
+
+  const base = t.provider === "openai" ? "https://api.openai.com" : t.endpoint_url;
+  if (!base) return errJson(`Unknown AI provider "${t.provider}".`, 400);
+  if (t.provider === "openai" && !t.api_key) {
+    return errJson("No API key is saved for your OpenAI connection.", 400);
+  }
+
+  // NEVER forward the caller's model id here. Call sites name gateway-specific models
+  // ("google/gemini-3-flash-preview", "haiku") that this adapter maps to Claude — passing one to
+  // OpenAI or a self-hosted endpoint is a guaranteed "unknown model" 400. Use what the tenant
+  // configured, or that provider's own default.
+  const model = t.model || (t.provider === "openai" ? "gpt-4o" : "default");
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${base.replace(/\/+$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(t.api_key ? { Authorization: `Bearer ${t.api_key}` } : {}),
+      },
+      body: JSON.stringify({ ...body, model }),
+    });
+  } catch (e) {
+    return errJson(`your AI endpoint failed: ${e instanceof Error ? e.message : String(e)}`, 503);
+  }
+  if (!upstream.ok) {
+    const errText = await upstream.text().catch(() => "");
+    return errJson(errText.slice(0, 800), upstream.status);
+  }
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: { "Content-Type": upstream.headers.get("Content-Type") || "application/json" },
+  });
+}
+
+/** Drop-in replacement for a POST to the OpenAI-compatible chat/completions endpoint.
+ *  Returns a Response shaped like that endpoint (JSON, or SSE when stream=true).
+ *
+ *  Pass `opts.tenant` to run the call on that tenant's own account. Prefer `chatFor()` in
+ *  tenant-ai.ts, which resolves the connection and records whether it worked. */
+export async function chatCompletions(
+  body: ChatBody,
+  opts?: { provider?: "ollama" | "anthropic"; tenant?: TenantAiConnection | null },
+): Promise<Response> {
+  if (opts?.tenant) return tenantChatCompletions(opts.tenant, body);
+
+  const provider = opts?.provider ?? aiProvider();
+  if (provider === "ollama") return ollamaChatCompletions(body);
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!key) return errJson("ANTHROPIC_API_KEY not configured", 500);
+  return await anthropicChatCompletions(key, body);
 }

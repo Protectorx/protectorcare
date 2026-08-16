@@ -7,6 +7,7 @@
 // manual review. Self-contained so it deploys without the shared AI adapter bundle.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { platformVisionConfigured, resolveTenantAi, visionRead } from "../_shared/tenant-ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
@@ -18,46 +19,6 @@ const json = (status: number, body: unknown) =>
 const CLAIM_TYPES = new Set(["reimbursement", "provider_invoice", "plan_review"]);
 const IMG: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" };
 const num = (v: unknown) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.]/g, "")); return Number.isFinite(n) ? n : null; };
-
-const ollamaVision = () => Deno.env.get("OLLAMA_API_KEY") && Deno.env.get("OLLAMA_VISION_MODEL");
-const anthropicVision = () => Deno.env.get("ANTHROPIC_API_KEY");
-
-/** Extract text from a document via the configured vision provider. Returns {text} | {unsupported} | {error} | {none}. */
-// deno-lint-ignore no-explicit-any
-async function visionExtract(prompt: string, mediaType: string, b64: string, isPdf: boolean): Promise<any> {
-  if (isPdf) {
-    // Only Anthropic reads PDFs natively.
-    const key = anthropicVision();
-    if (!key) return { unsupported: "pdf" };
-    return await anthropicCall(key, prompt, { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } });
-  }
-  // Images: prefer Ollama when configured for vision, else Anthropic.
-  if (ollamaVision()) {
-    const base = (Deno.env.get("OLLAMA_BASE_URL") || "https://ollama.com").replace(/\/+$/, "");
-    const r = await fetch(`${base}/v1/chat/completions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${Deno.env.get("OLLAMA_API_KEY")}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: Deno.env.get("OLLAMA_VISION_MODEL"), max_tokens: 700, messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mediaType};base64,${b64}` } }] }] }),
-    });
-    if (!r.ok) { console.error("[check-claim] ollama", r.status); return { error: r.status }; }
-    const d = await r.json();
-    return { text: d?.choices?.[0]?.message?.content ?? "" };
-  }
-  const key = anthropicVision();
-  if (!key) return { none: true };
-  return await anthropicCall(key, prompt, { type: "image", source: { type: "base64", media_type: mediaType, data: b64 } });
-}
-// deno-lint-ignore no-explicit-any
-async function anthropicCall(key: string, prompt: string, block: any): Promise<any> {
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: "claude-haiku-4-5-20251001", max_tokens: 700, messages: [{ role: "user", content: [{ type: "text", text: prompt }, block] }] }),
-  });
-  if (!r.ok) { console.error("[check-claim] anthropic", r.status); return { error: r.status }; }
-  const d = await r.json();
-  return { text: (d?.content || []).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text).join("") };
-}
 
 serveWithSentry("check-claim", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -90,7 +51,9 @@ serveWithSentry("check-claim", async (req) => {
       if (Array.isArray(corr) && corr.length) hint = `\n\nLEARN FROM PAST REVIEWER CORRECTIONS — do NOT repeat these:\n${corr.map((c, i) => `${i + 1}. ${c}`).join("\n")}`;
     } catch { /* optional */ }
 
-    if (!ollamaVision() && !anthropicVision()) return json(200, { available: false, is_trained: isTrained });
+    // This claim's tenant pays for the read when they have connected their own AI.
+    const conn = sub.tenant_id ? await resolveTenantAi(admin, sub.tenant_id) : null;
+    if (!conn && !platformVisionConfigured()) return json(200, { available: false, is_trained: isTrained });
 
     const ext = (filePath.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]) ?? "";
     const isImg = !!IMG[ext]; const isPdf = ext === "pdf";
@@ -120,10 +83,19 @@ serveWithSentry("check-claim", async (req) => {
       : "This is a receipt or tax invoice for a claim. Extract: supplier (string, the business billing), invoice_number (string or null), date (YYYY-MM-DD, the invoice/receipt date), total_amount (number, GST-inclusive total), abn (string or null).";
     const prompt = `You are a careful claims-verification assistant for an NDIS provider. ${goal} Also return confidence (0-1) that you read the document correctly, and notes (short string) flagging anything unusual (altered figures, illegible, wrong document type). Return ONLY a JSON object with those keys. Use null for anything not clearly legible — never guess a figure.${hint}`;
 
-    const vr = await visionExtract(prompt, isPdf ? "application/pdf" : IMG[ext], b64, isPdf);
-    if (vr.unsupported === "pdf") return json(200, { available: true, extracted: null, is_trained: isTrained, note: "pdf_needs_image", issues: ["This is a PDF and the current reader handles images — attach an image (JPG/PNG) of the receipt, or review manually."] });
-    if (vr.none) return json(200, { available: false, is_trained: isTrained });
-    if (vr.error != null) return json(200, { available: true, extracted: null, is_trained: isTrained, error: "ocr_failed", issues: ["The document reader was unavailable — please review manually."] });
+    const vr = await visionRead(conn, {
+      prompt, b64, mediaType: isPdf ? "application/pdf" : IMG[ext], isPdf,
+      maxTokens: 700, label: "check-claim", svc: admin, tenantId: sub.tenant_id,
+    });
+    if ("tenantFailed" in vr) {
+      return json(200, {
+        available: true, extracted: null, is_trained: isTrained, error: "connection_failed",
+        issues: [`Your AI connection failed (${vr.tenantFailed}). Check Settings → AI connection, or review manually.`],
+      });
+    }
+    if ("unsupported" in vr) return json(200, { available: true, extracted: null, is_trained: isTrained, note: "pdf_needs_image", issues: ["This is a PDF and the current reader handles images — attach an image (JPG/PNG) of the receipt, or review manually."] });
+    if ("none" in vr) return json(200, { available: false, is_trained: isTrained });
+    if ("error" in vr) return json(200, { available: true, extracted: null, is_trained: isTrained, error: "ocr_failed", issues: ["The document reader was unavailable — please review manually."] });
     const text: string = vr.text ?? "";
     let extracted: Record<string, unknown> | null = null;
     try { const m = text.match(/\{[\s\S]*\}/); if (m) extracted = JSON.parse(m[0]); } catch { extracted = null; }

@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
-import { chatCompletions, aiConfigured } from "../_shared/ai.ts";
+import { aiConfigured } from "../_shared/ai.ts";
+import { chatFor } from "../_shared/tenant-ai.ts";
 import { fetchCorrectionHint } from "../_shared/ai-learning.ts";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
@@ -124,6 +125,12 @@ serveWithSentry("agent-engine", async (req) => {
       global: { headers: { Authorization: authHeader || "" } },
     });
 
+    // A separate always-service-role client, used ONLY to resolve the tenant's AI credential.
+    // `supabase` above is anon-scoped for a user-authenticated call, and get_ai_connection_secret is
+    // service_role-only — going through it would raise, be swallowed, and silently bill us instead of
+    // the tenant. The credential never leaves this function.
+    const aiAdmin = createClient(supabaseUrl, serviceKey);
+
     // For chat mode, require user auth. For orchestrate mode from
     // agent-trigger, allow service role.
     let callerUserId: string | null = null;
@@ -198,7 +205,7 @@ serveWithSentry("agent-engine", async (req) => {
     if (mode === "chat" && messages) {
       const systemPrompt = AGENT_PROMPTS[agent_type] || AGENT_PROMPTS.support;
 
-      const aiResponse = await chatCompletions({
+      const aiResponse = await chatFor(aiAdmin, tenantId, {
         model: "google/gemini-3-flash-preview",
         messages: [
           {
@@ -277,7 +284,7 @@ ${memoryContext}${recentActionsContext}
 
 Respond with structured decisions using the provided tool.`;
 
-      const aiResponse = await chatCompletions({
+      const aiResponse = await chatFor(aiAdmin, tenantId, {
           model: "google/gemini-3-flash-preview",
           messages: [
             { role: "system", content: orchestratePrompt },
@@ -411,7 +418,7 @@ Respond with structured decisions using the provided tool.`;
     // ── Decision mode (legacy) — structured output ──
     const systemPrompt = AGENT_PROMPTS[agent_type] || AGENT_PROMPTS.support;
 
-    const aiResponse = await chatCompletions({
+    const aiResponse = await chatFor(aiAdmin, tenantId, {
         model: "google/gemini-3-flash-preview",
         messages: [
           { role: "system", content: `${systemPrompt}${regionBlock}` },

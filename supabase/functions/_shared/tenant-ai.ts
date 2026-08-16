@@ -16,6 +16,8 @@
 //  2. Every real call records its outcome, so Settings → AI connection reflects whether the key
 //     actually works rather than whether it merely parses.
 
+import { chatCompletions } from "./ai.ts";
+
 export type TenantAi = {
   provider: string;
   api_key: string | null;
@@ -124,61 +126,31 @@ async function openAiCompatVision(
 }
 
 /**
- * Text-only completion on the tenant's own account.
+ * Chat completion for a tenant: their own account if they have connected one, ours otherwise.
  *
- * Only call this when `conn` is non-null — a caller with no tenant connection should stay on its
- * existing platform path (the shared ai.ts gateway) rather than route through here, so the platform
- * behaviour is byte-for-byte unchanged for everyone who has not connected a key.
+ * This is the one-line swap for an existing `chatCompletions(body)` call. The returned Response has
+ * the same OpenAI shape either way — including SSE when `stream` is set — so callers parse it exactly
+ * as before and no call site needs to know which account paid for the tokens.
+ *
+ * A tenant whose connection fails gets THEIR error, never a quiet retry on the platform key.
  */
-export async function textRead(
-  conn: TenantAi,
-  opts: { system: string; user: string; maxTokens?: number; label: string; svc?: any; tenantId?: string },
-): Promise<VisionResult> {
-  const { system, user, maxTokens = 4096, label, svc, tenantId } = opts;
+export async function chatFor(svc: any, tenantId: string | null | undefined, body: any): Promise<Response> {
+  const conn = tenantId ? await resolveTenantAi(svc, tenantId) : null;
+  if (!conn) return await chatCompletions(body);
 
-  const attempt = async (): Promise<VisionResult> => {
-    if (conn.provider === "anthropic") {
-      if (!conn.api_key) return { tenantFailed: "No API key is saved for your Anthropic connection." };
-      const r = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: { "x-api-key": conn.api_key!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({
-          model: conn.model || "claude-opus-5", max_tokens: maxTokens, system,
-          messages: [{ role: "user", content: user }],
-        }),
-      });
-      if (!r.ok) { console.error(`[${label}] anthropic`, r.status); return { error: r.status }; }
-      const d = await r.json();
-      return {
-        text: (d?.content || []).filter((b: { type: string }) => b.type === "text")
-          .map((b: { text: string }) => b.text).join(""),
-      };
-    }
-    const base = conn.provider === "openai" ? "https://api.openai.com" : conn.endpoint_url;
-    if (!base) return { tenantFailed: `Unknown AI provider "${conn.provider}".` };
-    if (conn.provider === "openai" && !conn.api_key) {
-      return { tenantFailed: "No API key is saved for your OpenAI connection." };
-    }
-    const r = await fetch(`${base.replace(/\/+$/, "")}/v1/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(conn.api_key ? { Authorization: `Bearer ${conn.api_key}` } : {}),
-      },
-      body: JSON.stringify({
-        model: conn.model || (conn.provider === "openai" ? "gpt-4o" : "default"),
-        max_tokens: maxTokens,
-        messages: [{ role: "system", content: system }, { role: "user", content: user }],
-      }),
-    });
-    if (!r.ok) { console.error(`[${label}] ${base}`, r.status); return { error: r.status }; }
-    const d = await r.json();
-    return { text: d?.choices?.[0]?.message?.content ?? "" };
-  };
+  const res = await chatCompletions(body, { tenant: conn });
 
-  const out: VisionResult = await attempt()
-    .catch((e): VisionResult => ({ tenantFailed: String((e as Error)?.message ?? e) }));
-  return await settleTenantOutcome(out, svc, tenantId);
+  // Clone before reading: the caller still needs the body, and for a streaming response it has not
+  // been consumed. Only a failed call is ever read here, and those bodies are small.
+  let detail: string | undefined;
+  if (!res.ok) {
+    detail = await res.clone().text().then(
+      (t) => t.slice(0, 400),
+      () => `provider returned ${res.status}`,
+    );
+  }
+  await recordAiCheck(svc, tenantId!, res.ok, detail);
+  return res;
 }
 
 /**

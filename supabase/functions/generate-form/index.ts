@@ -12,6 +12,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { chatFor, resolveTenantAi } from "../_shared/tenant-ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -41,61 +42,6 @@ Rules:
 - Never request a payment card, password, tax file number, or government identifier beyond an
   NDIS participant number where the purpose plainly requires it.
 - Maximum 30 fields.`;
-
-async function callAnthropic(apiKey: string, model: string, prompt: string) {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model: model || "claude-opus-5",
-      max_tokens: 4096,
-      system: SYSTEM_PROMPT,
-      messages: [{ role: "user", content: prompt }],
-    }),
-  });
-  if (!res.ok) throw new Error(`Anthropic ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const j = await res.json();
-  return j?.content?.[0]?.text ?? "";
-}
-
-async function callOpenAI(apiKey: string, model: string, prompt: string) {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model: model || "gpt-4o",
-      response_format: { type: "json_object" },
-      messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: prompt }],
-    }),
-  });
-  if (!res.ok) throw new Error(`OpenAI ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const j = await res.json();
-  return j?.choices?.[0]?.message?.content ?? "";
-}
-
-async function callEndpoint(url: string, apiKey: string | null, model: string, prompt: string) {
-  // Generic MCP / self-hosted endpoint: OpenAI-compatible chat completion shape, which Ollama and
-  // most gateways speak.
-  const res = await fetch(url.replace(/\/+$/, "") + "/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
-    },
-    body: JSON.stringify({
-      model: model || "default",
-      messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: prompt }],
-      stream: false,
-    }),
-  });
-  if (!res.ok) throw new Error(`Endpoint ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const j = await res.json();
-  return j?.choices?.[0]?.message?.content ?? j?.message?.content ?? "";
-}
 
 /** Models wrap JSON in prose or fences often enough that this is required, not defensive padding. */
 function extractJson(text: string): unknown {
@@ -137,48 +83,38 @@ serveWithSentry("generate-form", async (req: Request) => {
     const tenantId = profile?.tenant_id;
     if (!tenantId) return json({ error: "No workspace" }, 403);
 
-    // Prefer the tenant's own connection. This is the module the pricing calls "Connect your API/MCP".
-    const { data: conn } = await svc.rpc("get_ai_connection_secret", { _tenant_id: tenantId });
-    const useOwn = conn?.connected === true;
-
-    let raw = "";
-    let source = "platform";
-    let model = "";
+    // Provenance is recorded on the saved form, so resolve the connection before the call rather
+    // than inferring afterwards which account paid for it.
+    const conn = await resolveTenantAi(svc, tenantId);
+    const source = conn ? `tenant:${conn.provider}` : "platform";
+    // What actually ran. A tenant connection with no model set uses their provider's default, so
+    // reporting our model id there would be a lie recorded on the saved form.
+    const model = conn ? (conn.model || `${conn.provider} default`) : "claude-opus-5";
 
     const userPrompt =
       `Design a ${form_kind || "form"} for this purpose:\n\n${String(prompt).trim()}`;
 
-    if (useOwn) {
-      source = `tenant:${conn.provider}`;
-      model = conn.model ?? "";
-      try {
-        if (conn.provider === "anthropic") raw = await callAnthropic(conn.api_key, model, userPrompt);
-        else if (conn.provider === "openai") raw = await callOpenAI(conn.api_key, model, userPrompt);
-        else raw = await callEndpoint(conn.endpoint_url, conn.api_key ?? null, model, userPrompt);
-        // Only a call that actually succeeded may mark the connection verified.
-        await svc.rpc("record_ai_connection_check", { _tenant_id: tenantId, _ok: true, _error: null });
-      } catch (e) {
-        await svc.rpc("record_ai_connection_check", {
-          _tenant_id: tenantId, _ok: false, _error: String(e?.message ?? e),
-        });
-        // Do NOT silently fall back to the platform key: the customer chose to run inference on their
-        // own account, and quietly billing us instead would be a surprise both ways.
-        return json({
-          error: `Your AI connection failed: ${String(e?.message ?? e)}`,
-          source, connection_failed: true,
-        }, 502);
-      }
-    } else {
-      const platformKey = Deno.env.get("ANTHROPIC_API_KEY");
-      if (!platformKey) {
-        return json({
-          error: "No AI is configured. Connect your own AI under Settings → AI connection.",
-          source: "none",
-        }, 503);
-      }
-      model = "claude-opus-5";
-      raw = await callAnthropic(platformKey, model, userPrompt);
+    const res = await chatFor(svc, tenantId, {
+      model: "claude-opus-5",
+      max_tokens: 4096,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: userPrompt },
+      ],
+    });
+
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => "")).slice(0, 300);
+      // A tenant connection that fails is NOT retried on our key: they chose their own account, and
+      // quietly billing us instead would be a surprise in both directions.
+      return conn
+        ? json({ error: `Your AI connection failed: ${detail}`, source, connection_failed: true }, 502)
+        : json({ error: "No AI is configured. Connect your own AI under Settings, AI connection.", source: "none" }, 503);
     }
+
+    const completion = await res.json();
+    const raw: string = completion?.choices?.[0]?.message?.content ?? "";
 
     let parsed: unknown;
     try { parsed = extractJson(raw); }

@@ -9,7 +9,7 @@
 // correction hint and don't persist.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { chatCompletions } from "../_shared/ai.ts";
+import { chatFor } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { fetchCorrectionHint } from "../_shared/ai-learning.ts";
 
@@ -88,7 +88,7 @@ serveWithSentry("score-sc-reasoning", async (req) => {
       correctionHint;
 
     const optionsText = options.length ? options.map((o) => `- ${o.name}${o.affiliated ? " (AFFILIATED)" : ""}`).join("\n") : "(none provided)";
-    const aiResponse = await chatCompletions({
+    const aiResponse = await chatFor(admin, tenantId, {
       model: "haiku",
       temperature: 0,
       response_format: { type: "json_object" },

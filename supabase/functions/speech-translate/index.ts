@@ -7,7 +7,8 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
-import { chatCompletions, aiConfigured } from "../_shared/ai.ts";
+import { aiConfigured } from "../_shared/ai.ts";
+import { chatFor } from "../_shared/tenant-ai.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
@@ -78,7 +79,7 @@ serveWithSentry("speech-translate", async (req) => {
 
     if (needsTranslation) {
       // Translate via the AI provider (Anthropic)
-      const translationResponse = await chatCompletions({
+      const translationResponse = await chatFor(supabase, callerTenantId, {
         model: "google/gemini-2.5-flash",
         messages: [
           {
@@ -100,7 +101,7 @@ serveWithSentry("speech-translate", async (req) => {
       }
     } else if (!source_language) {
       // Auto-detect language
-      const detectResponse = await chatCompletions({
+      const detectResponse = await chatFor(supabase, callerTenantId, {
         model: "google/gemini-2.5-flash-lite",
         messages: [
           {
@@ -120,7 +121,7 @@ serveWithSentry("speech-translate", async (req) => {
 
       // Translate if not English
       if (detectedLanguage !== "en") {
-        const translationResponse = await chatCompletions({
+        const translationResponse = await chatFor(supabase, callerTenantId, {
           model: "google/gemini-2.5-flash",
           messages: [
             {

@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { chatCompletions, aiConfigured } from "../_shared/ai.ts";
+import { aiConfigured } from "../_shared/ai.ts";
+import { chatFor } from "../_shared/tenant-ai.ts";
 import { fetchCorrectionHint } from "../_shared/ai-learning.ts";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
@@ -25,6 +26,14 @@ serveWithSentry("sales-agent", async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_ANON_KEY")!,
       { global: { headers: { Authorization: authHeader } } }
+    );
+
+    // Service-role client used ONLY to resolve this tenant's AI credential. The client above is
+    // anon-scoped and get_ai_connection_secret is service_role-only, so resolving through it would
+    // fail silently and bill us instead of the tenant. The credential never leaves this function.
+    const aiAdmin = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
 
     const {
@@ -146,7 +155,7 @@ REFUSE: Compliance checks, invoicing, support tickets, end-client service recomm
       // Use the PII-redacted, length-capped string built at the top
       // of this handler. Raw `data` MUST NOT be passed to the model.
       const leadData = safeDataStr;
-      const response = await chatCompletions({
+      const response = await chatFor(aiAdmin, tenantId, {
           model: "google/gemini-3-flash-preview",
           messages: [
             {
@@ -277,7 +286,7 @@ You help with:
 
 Be professional, data-driven, and actionable. Use markdown for readability.${crmContext}`;
 
-      const response = await chatCompletions({
+      const response = await chatFor(aiAdmin, tenantId, {
         model: "google/gemini-3-flash-preview",
         messages: [{ role: "system", content: systemPrompt }, ...messages],
         stream: true,

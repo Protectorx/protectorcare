@@ -98,20 +98,28 @@ export default function AiConnection() {
         </p>
       </div>
 
-      {/* Naming what is and isn't covered, rather than implying everything is. A vague "powers AI
-          features" would leave an operator believing their key covers work it doesn't. */}
+      {/* Naming the features rather than saying "powers AI features". The list is the honest claim:
+          if something moves off this connection, this list is what has to change. */}
       <div className="rounded-md border bg-muted/40 p-3 text-sm">
         <p className="font-medium">What runs on your connection</p>
-        <ul className="mt-1 space-y-0.5 text-muted-foreground">
-          <li>· Form generation from a plain-language description</li>
-          <li>· Receipt scanning for expense claims</li>
-          <li>· Reading provider invoices received for payment</li>
-          <li>· Reading Home Care Package price schedules</li>
-        </ul>
-        <p className="mt-2 font-medium">Still on the platform's AI</p>
         <p className="text-muted-foreground">
-          Care-plan and medical-summary parsing during onboarding, the assistant, and the automation
-          agents. These are not billed to you and are unaffected by what you set here.
+          Every AI feature in ProtectorCare, once connected:
+        </p>
+        <ul className="mt-1 grid gap-0.5 text-muted-foreground sm:grid-cols-2">
+          <li>· The in-app assistant</li>
+          <li>· Automation agents</li>
+          <li>· Form generation</li>
+          <li>· Receipt scanning</li>
+          <li>· Provider invoice reading</li>
+          <li>· Claim document checks</li>
+          <li>· Price schedule reading</li>
+          <li>· Voice note translation</li>
+          <li>· Support-coordination scoring</li>
+          <li>· Sales and lead qualification</li>
+        </ul>
+        <p className="mt-2 text-muted-foreground">
+          If a call on your connection fails we <strong>do not</strong> quietly re-run it on ours —
+          you get the error, so a broken key is visible rather than silently absorbed.
         </p>
       </div>
 
