@@ -18,6 +18,7 @@
     "test:consent-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/consent_regression.sql",
     "test:fieldvis-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/field_visibility_regression.sql",
     "test:changereq-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/change_request_regression.sql",
+    "test:claiming-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/claiming_gates_regression.sql",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "prepare": "husky || true"
   },
