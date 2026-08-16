@@ -27,7 +27,9 @@ begin
 
   insert into public.profiles (id, tenant_id, full_name) values (v_user, v_tenant, 'Consent Tester')
   on conflict (id) do update set tenant_id = excluded.tenant_id;
-  insert into public.user_roles (user_id, role, tenant_id) values (v_user, 'company_admin', v_tenant)
+  -- user_roles has NO tenant_id column — the role is scoped by the profile's tenant, not by the
+  -- role row. Naming a column that does not exist is how this suite failed its first CI run.
+  insert into public.user_roles (user_id, role) values (v_user, 'company_admin')
   on conflict do nothing;
 
   insert into public.clients (tenant_id, name, segment, status)
