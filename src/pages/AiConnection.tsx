@@ -93,8 +93,25 @@ export default function AiConnection() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Connect your API / MCP</h1>
         <p className="text-sm text-muted-foreground">
-          Bring your own AI. Onboarding still parses care plans and medical summaries, but the inference
-          runs on your account and your key — so there is no allowance to run out of.
+          Bring your own AI. Where a feature runs on your connection, the inference happens on your
+          account and your key — so there is no allowance to run out of.
+        </p>
+      </div>
+
+      {/* Naming what is and isn't covered, rather than implying everything is. A vague "powers AI
+          features" would leave an operator believing their key covers work it doesn't. */}
+      <div className="rounded-md border bg-muted/40 p-3 text-sm">
+        <p className="font-medium">What runs on your connection</p>
+        <ul className="mt-1 space-y-0.5 text-muted-foreground">
+          <li>· Form generation from a plain-language description</li>
+          <li>· Receipt scanning for expense claims</li>
+          <li>· Reading provider invoices received for payment</li>
+          <li>· Reading Home Care Package price schedules</li>
+        </ul>
+        <p className="mt-2 font-medium">Still on the platform's AI</p>
+        <p className="text-muted-foreground">
+          Care-plan and medical-summary parsing during onboarding, the assistant, and the automation
+          agents. These are not billed to you and are unaffected by what you set here.
         </p>
       </div>
 
