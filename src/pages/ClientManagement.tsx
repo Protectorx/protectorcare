@@ -7,7 +7,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -18,6 +18,7 @@ import ComplianceChecklistManager from "@/components/compliance/ComplianceCheckl
 import ComplianceDashboard from "@/components/compliance/ComplianceDashboard";
 import CarePlansTab from "@/components/client-management/CarePlansTab";
 import ClientContactsTab from "@/components/client-management/ClientContactsTab";
+import ConsentTab from "@/components/client-management/ConsentTab";
 import NDISPriceGuide from "@/components/client-management/NDISPriceGuide";
 import NDISServiceBookings from "@/components/client-management/NDISServiceBookings";
 import NDISClaimsManager from "@/components/client-management/NDISClaimsManager";
@@ -113,6 +114,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "ndis_claims", label: "Claims", icon: Receipt, ndisOnly: true },
       { id: "budget_reports", label: "Budget Reports", icon: DollarSign },
       { id: "contacts", label: "Contacts", icon: Contact },
+      { id: "consent", label: "Consent", icon: ShieldCheck },
       { id: "checklists", label: "Checklists", icon: Shield },
       { id: "pm_sc_providers", label: "PM/SC Providers", icon: Contact },
       { id: "participant_services", label: "Participant PM/SC", icon: Users2 },
@@ -223,6 +225,7 @@ export default function ClientManagement() {
       case "note_review": return <NoteQualityReview />;
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
+      case "consent": return <ConsentTab />;
       case "incidents": return <IncidentsTab />;
       case "restrictive_practices": return <RestrictivePracticeTab />;
       case "emar": return <EMARTab />;
