@@ -245,7 +245,7 @@ export default function Payroll() {
               <div className="space-y-4">
                 <p className="text-sm text-muted-foreground">
                   Calculates wages using SCHADS Award rates with penalties, loadings, and overtime.
-                  Super (11.5% SG) and tax (20% PAYG) are computed automatically.
+                  Super (12% SG) and PAYG tax (progressive 2025-26 scale) are computed automatically.
                 </p>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
@@ -552,7 +552,7 @@ export default function Payroll() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Superannuation (SG 11.5%)</CardTitle>
+                  <CardTitle>Superannuation (SG 12%)</CardTitle>
                   <CardDescription>Super Guarantee tracking per employee per pay run</CardDescription>
                 </div>
                 <div className="flex gap-3">

@@ -366,6 +366,9 @@ export async function generateSchadsPayrollRun(
         taxMethod: "PAYG_FY2025-26",
         periodsPerYear,
         superRate,
+        // Effective PAYG rate for payslip display — the $ figure comes from tax_amount;
+        // without this the payslip template falls back to a flat "20%".
+        taxRate: totalGross > 0 ? Math.round((tax / totalGross) * 10000) / 10000 : 0,
         shifts: shiftBreakdowns,
       },
     });

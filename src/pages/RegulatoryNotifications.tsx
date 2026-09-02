@@ -21,7 +21,7 @@ type RegNotif = {
   id: string;
   incident_id: string;
   client_id: string | null;
-  regulator: "acecqa" | "ndis_commission" | "sirs";
+  regulator: "acecqa" | "ndis_commission" | "sirs" | "acqsc";
   program: "childcare" | "ndis" | "aged_care";
   priority: 1 | 2;
   status: "pending" | "submitted" | "acknowledged" | "overdue" | "withdrawn";
@@ -37,6 +37,7 @@ const REGULATOR_LABEL: Record<RegNotif["regulator"], string> = {
   acecqa: "ACECQA",
   ndis_commission: "NDIS Commission",
   sirs: "SIRS (Aged Care)",
+  acqsc: "ACQSC (Aged Care)",
 };
 
 function statusVariant(status: RegNotif["status"]): "default" | "secondary" | "destructive" | "outline" {

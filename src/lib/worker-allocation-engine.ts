@@ -272,6 +272,7 @@ export async function autoAssignShift(
   const today = new Date().toISOString().slice(0, 10);
   const { data: docs } = await dbUntyped.from("document_compliance")
     .select("expiry_date, status")
+    .eq("tenant_id", tenantId)
     .eq("employee_id", best.employeeId)
     .eq("blocks_shifts", true);
   const hasComplianceGap = ((docs as Array<{ expiry_date: string | null; status: string | null }> | null) || [])
