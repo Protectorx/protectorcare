@@ -1,0 +1,388 @@
+openapi: 3.1.0
+info:
+  title: ProtectorCare Public API
+  version: 1.0.0-draft
+  description: >
+    Contract skeleton for the public API (INTEGRATION-ARCHITECTURE §4).
+    Conventions: OAuth2 client-credentials; scopes = resource:verb (RBAC-MATRIX §4);
+    every POST/PUT honours Idempotency-Key (duplicate key returns the original result,
+    409 on same-key-different-body); errors are RFC 7807 problem+json; cursor pagination;
+    all timestamps RFC 3339 UTC; money as integer cents + currency. Sandbox base URL serves
+    seeded fake data only. Rate limits per token: 429 + Retry-After.
+servers:
+  - url: https://api.protectorcare.example/v1
+  - url: https://sandbox.api.protectorcare.example/v1
+security:
+  - oauth2: []
+tags:
+  - name: participants
+  - name: shifts
+  - name: timesheets
+  - name: claims
+  - name: bookings
+  - name: exceptions
+  - name: webhooks
+
+paths:
+  /participants:
+    get:
+      tags: [participants]
+      summary: List participants (scope participants:read)
+      parameters: [ { $ref: '#/components/parameters/Cursor' }, { $ref: '#/components/parameters/Limit' } ]
+      responses:
+        '200':
+          description: Page of participants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Participant' } }
+                  next_cursor: { type: [string, 'null'] }
+        default: { $ref: '#/components/responses/Problem' }
+  /participants/{id}:
+    get:
+      tags: [participants]
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: Participant, content: { application/json: { schema: { $ref: '#/components/schemas/Participant' } } } }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /shifts:
+    get:
+      tags: [shifts]
+      summary: List shifts (scope shifts:read)
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: worker_id, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/ShiftState' } }
+      responses:
+        '200':
+          description: Page of shifts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Shift' } }
+                  next_cursor: { type: [string, 'null'] }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [shifts]
+      summary: Create a shift (scope shifts:write). Screening gate enforced server-side (403 SCREENING_BLOCKED).
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ShiftCreate' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Shift' } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /timesheets/{id}:
+    get:
+      tags: [timesheets]
+      summary: Timesheet with its SCHADS-priced pay items (scope timesheets:read)
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: Timesheet, content: { application/json: { schema: { $ref: '#/components/schemas/Timesheet' } } } }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /claims:
+    get:
+      tags: [claims]
+      summary: List claim lines (scope claims:read)
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: state, in: query, schema: { type: string, enum: [staged, exported, paid, rejected, written_off] } }
+      responses:
+        '200':
+          description: Page of claim lines
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ClaimLine' } }
+                  next_cursor: { type: [string, 'null'] }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /bookings/availability:
+    get:
+      tags: [bookings]
+      summary: Search open clinical slots across connected adapters + directory (scope bookings:read)
+      parameters:
+        - { name: participant_id, in: query, required: true, schema: { type: string } }
+        - { name: discipline, in: query, required: true, schema: { type: string, enum: [gp, physio, psychology, hydrotherapy, ot, speech] } }
+        - { name: treating_only, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Slots grouped by clinic with tier + practitioner (treating flagged)
+          content: { application/json: { schema: { $ref: '#/components/schemas/AvailabilityResult' } } }
+        default: { $ref: '#/components/responses/Problem' }
+  /bookings:
+    post:
+      tags: [bookings]
+      summary: >
+        Book an appointment (scope bookings:write). Tier A writes into the clinic PMS; Tier C returns a
+        handoff booking in state handed_off. escort=true creates the linked escort shift
+        (travel_lead_min default 30) and returns it. 409 SLOT_TAKEN on availability race — re-search, don't retry.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/BookingCreate' } } }
+      responses:
+        '201': { description: Booked, content: { application/json: { schema: { $ref: '#/components/schemas/Booking' } } } }
+        '409': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+  /bookings/{id}/cancel:
+    post:
+      tags: [bookings]
+      summary: Cancel; triggers the escort-shift cancellation chain (payability -> pay item -> fill pool).
+      parameters: [ { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      responses:
+        '200': { description: Cancelled with chain summary, content: { application/json: { schema: { $ref: '#/components/schemas/CancellationOutcome' } } } }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /exceptions:
+    get:
+      tags: [exceptions]
+      summary: Ops-inbox exceptions (scope exceptions:read). Machine tokens can read, never resolve.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: severity, in: query, schema: { type: string, enum: [statutory, money, operational] } }
+        - { name: open, in: query, schema: { type: boolean, default: true } }
+      responses:
+        '200':
+          description: Page of exceptions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ExceptionItem' } }
+                  next_cursor: { type: [string, 'null'] }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhook-endpoints:
+    post:
+      tags: [webhooks]
+      summary: Register an endpoint (scope webhooks:manage). Deliveries are HMAC-SHA256 signed, at-least-once, backoff to 24h.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url: { type: string, format: uri }
+                events:
+                  type: array
+                  items: { $ref: '#/components/schemas/WebhookEventType' }
+      responses:
+        '201': { description: 'Registered; signing secret returned ONCE.', content: { application/json: { schema: { type: object, properties: { id: {type: string}, secret: {type: string} } } } } }
+        default: { $ref: '#/components/responses/Problem' }
+
+webhooks:
+  event:
+    post:
+      summary: >
+        Delivery contract for all events. Headers: X-Signature (hex HMAC-SHA256 of body with endpoint secret),
+        X-Timestamp (reject outside 5-min window), X-Event-Id (dedupe key — at-least-once delivery).
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/WebhookEvent' } } }
+      responses:
+        '200': { description: Ack fast; process async. }
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.protectorcare.example/oauth/token
+          scopes:
+            participants:read: Read participants in grant scope
+            shifts:read: Read shifts
+            shifts:write: Create/update shifts
+            timesheets:read: Read timesheets + pay items
+            claims:read: Read claim lines/batches
+            claims:write: Stage claim corrections
+            bookings:read: Search availability
+            bookings:write: Create/cancel bookings
+            exceptions:read: Read ops-inbox exceptions
+            webhooks:manage: Manage webhook endpoints
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Cursor: { name: cursor, in: query, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, maxLength: 128 }
+  responses:
+    Problem:
+      description: RFC 7807 problem
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [type, title, status]
+            properties:
+              type: { type: string, format: uri, description: 'e.g. https://docs.protectorcare.example/errors/SCREENING_BLOCKED' }
+              title: { type: string }
+              status: { type: integer }
+              detail: { type: string }
+              code: { type: string, enum: [SCREENING_BLOCKED, SLOT_TAKEN, FUNDING_PERIOD_CLOSED, IDEMPOTENCY_CONFLICT, VALIDATION, RATE_LIMITED, FORBIDDEN_SCOPE, NOT_FOUND, CONFLICT] }
+              errors: { type: array, items: { type: object, properties: { field: {type: string}, message: {type: string} } } }
+  schemas:
+    Money:
+      type: object
+      required: [cents, currency]
+      properties: { cents: { type: integer }, currency: { type: string, enum: [AUD] } }
+    Participant:
+      type: object
+      properties:
+        id: { type: string }
+        ndis_number: { type: string }
+        name: { type: string }
+        plan_management_type: { type: string, enum: [agency, plan, self] }
+        care_team: { type: array, items: { type: object, properties: { discipline: {type: string}, practitioner: {type: string}, clinic_id: {type: string}, treating: {type: boolean} } } }
+    ShiftState:
+      type: string
+      enum: [offered, accepted, in_progress, completed, cancelled_by_clinic, cancelled_by_participant, cancelled_by_provider]
+    Shift:
+      type: object
+      properties:
+        id: { type: string }
+        owner: { type: object, properties: { house_id: {type: [string,'null']}, participant_id: {type: [string,'null']} } }
+        worker_id: { type: [string, 'null'] }
+        planned_start: { type: string, format: date-time }
+        planned_end: { type: string, format: date-time }
+        type: { type: string, enum: [active_day, evening, sleepover, active_night, escort, community] }
+        state: { $ref: '#/components/schemas/ShiftState' }
+        appointment_id: { type: [string, 'null'] }
+        cost_preview: { type: object, properties: { pay_hours: {type: string}, loaded_cost: {$ref: '#/components/schemas/Money'}, claimable: {$ref: '#/components/schemas/Money'}, margin_pct: {type: number}, min_engagement_applied: {type: boolean}, broken_shift_allowance: {type: boolean} } }
+    ShiftCreate:
+      type: object
+      required: [owner, planned_start, planned_end, type]
+      properties:
+        owner: { type: object, properties: { house_id: {type: string}, participant_id: {type: string} } }
+        worker_id: { type: string }
+        planned_start: { type: string, format: date-time }
+        planned_end: { type: string, format: date-time }
+        type: { type: string }
+    Timesheet:
+      type: object
+      properties:
+        id: { type: string }
+        shift_id: { type: string }
+        actual_start: { type: string, format: date-time }
+        actual_end: { type: string, format: date-time }
+        state: { type: string, enum: [auto_approved, pending_exception, approved, trimmed] }
+        stp_rule_version: { type: string }
+        pay_items:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [ordinary, penalty, overtime, sleepover_allowance, broken_shift, cancelled_shift, min_engagement_topup] }
+              rate_window: { type: string, enum: [wd, eve, night, sat, sun, ph] }
+              hours: { type: string, description: 'HHH:MM' }
+              rate: { $ref: '#/components/schemas/Money' }
+              schads_refs: { type: object, additionalProperties: true }
+    ClaimLine:
+      type: object
+      properties:
+        id: { type: string }
+        participant_id: { type: string }
+        item_number: { type: string, description: 'SIL uses the 0138 series (01_801..01_832)' }
+        hours: { type: string, description: 'HHH:MM' }
+        unit_price: { $ref: '#/components/schemas/Money' }
+        claim_type: { type: string, enum: ['', CANC, TRAN, NF2F, THLT, REPW, IRSS] }
+        state: { type: string }
+        rejection_code: { type: [string, 'null'] }
+    AvailabilityResult:
+      type: object
+      properties:
+        clinics:
+          type: array
+          items:
+            type: object
+            properties:
+              clinic_id: { type: string }
+              name: { type: string }
+              tier: { type: string, enum: [A, B, C] }
+              treating_practitioner_here: { type: boolean }
+              slots:
+                type: array
+                items: { type: object, properties: { start: {type: string, format: date-time}, practitioner: {type: string}, treating: {type: boolean} } }
+              handoff_url: { type: [string, 'null'], description: 'Tier C only' }
+    BookingCreate:
+      type: object
+      required: [participant_id, clinic_id, start, discipline, consent]
+      properties:
+        participant_id: { type: string }
+        clinic_id: { type: string }
+        start: { type: string, format: date-time }
+        practitioner: { type: string }
+        discipline: { type: string }
+        funding_line_id: { type: [string, 'null'], description: 'null => flagged unfunded (GP/Medicare etc.)' }
+        consent: { type: boolean, description: 'Recorded against the appointment; required true' }
+        escort:
+          type: object
+          properties:
+            enabled: { type: boolean, default: true }
+            travel_lead_min: { type: integer, default: 30 }
+            worker_id: { type: [string, 'null'], description: 'null => auto-match (screening-cleared only)' }
+    Booking:
+      type: object
+      properties:
+        id: { type: string }
+        state: { type: string, enum: [draft, handed_off, confirmed, cancelled_by_clinic, completed, expired] }
+        tier: { type: string, enum: [A, B, C] }
+        external_ref: { type: [string, 'null'] }
+        invoice_routing: { type: string, enum: [pm, participant, ndia, medicare] }
+        escort_shift: { $ref: '#/components/schemas/Shift' }
+    CancellationOutcome:
+      type: object
+      properties:
+        appointment_state: { type: string }
+        shift_removed_from_roster: { type: boolean }
+        payable: { type: boolean }
+        notice_hours: { type: number }
+        pay_item: { type: object, properties: { id: {type: string}, hours: {type: string}, loaded_cost: {$ref: '#/components/schemas/Money'} } }
+        fill_pool_candidates: { type: integer }
+    ExceptionItem:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [incident_clock, screening_block, claim_rejection, timesheet_delta, cancellation_payable, remittance_mismatch, funding_period_gap, handoff_expiring, roc_drift, unfunded_booking, document_missing] }
+        severity: { type: string, enum: [statutory, money, operational] }
+        cause: { type: string }
+        rule: { type: string }
+        impact: { type: object, properties: { cost: {$ref: '#/components/schemas/Money'}, revenue: {$ref: '#/components/schemas/Money'}, net: {$ref: '#/components/schemas/Money'} } }
+        deadline: { type: [string, 'null'], format: date-time }
+        group_key: { type: [string, 'null'] }
+        state: { type: string, enum: [open, resolved, expired] }
+    WebhookEventType:
+      type: string
+      enum: [shift.completed, timesheet.approved, claim.submitted, claim.rejected, incident.reported, booking.confirmed, booking.cancelled_by_clinic, screening.expiring, exception.raised]
+    WebhookEvent:
+      type: object
+      required: [id, type, created_at, data]
+      properties:
+        id: { type: string, description: 'Dedupe key (at-least-once delivery)' }
+        type: { $ref: '#/components/schemas/WebhookEventType' }
+        created_at: { type: string, format: date-time }
+        tenant_id: { type: string }
+        data: { type: object, additionalProperties: true, description: 'Snapshot of the subject resource' }

@@ -17,6 +17,11 @@ handoff/
 ├── engine/
 │   ├── rates.js                   ← THE single source of truth (see §2)
 │   └── engine.test.js             ← 18 assertions; must stay green
+├── specs/
+│   ├── DATA-MODEL.md              ← ERD + tables + DB-enforced invariants
+│   ├── RBAC-MATRIX.md             ← roles × capabilities, hard gates, API scopes
+│   ├── openapi.yaml               ← public API contract (validated skeleton)
+│   └── NFR-SPEC.md                ← tenancy isolation, audit chain, DR, security; CI gates
 ├── docs/
 │   ├── README-ADDENDUM-regulatory.md   ← behavioural REQUIREMENTS (not suggestions)
 │   ├── VERIFICATION-STATUS.md          ← what is verified against which primary source
@@ -100,6 +105,10 @@ Run: `node engine/engine.test.js` · `node design/modernist-ports/verify-ports.j
 4. Casual-cell rounding policy (published cell vs computed) — payroll signoff.
 5. Read the **32 Senate amendments** (C2026A00066) before relying on clause-level Act detail.
 
-## 8. Known unknowns / flagged assumptions
+## 8. Reading order for a new engineer
+
+`HANDOFF.md` → `specs/DATA-MODEL.md` → `specs/RBAC-MATRIX.md` → `docs/README-ADDENDUM-regulatory.md` → open the prototypes for the domain you're building → `specs/openapi.yaml` + `docs/INTEGRATION-ARCHITECTURE.md` when you touch the boundary → `specs/NFR-SPEC.md` before your first deploy. The NFR §7 CI gates and §5's harness patterns are the definition of done.
+
+## 9. Known unknowns / flagged assumptions
 
 Aged-care doc carries explicit `UNVERIFIED-PRIMARY` flags — don't build on those without the checks listed in it. SCHADS overtime in the engine is simplified (`verify clause detail`). Super OTE base for sleepover allowance needs signoff. HotDoc/HealthEngine have **no self-serve API** — Tier B is a commercial conversation; don't roadmap it as an engineering task.
