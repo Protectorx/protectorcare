@@ -165,24 +165,32 @@ export async function getSchadsRate(
   payPoint: number = 1,
   opts?: { stream?: string | null; employmentType?: string | null }
 ): Promise<SchadsRate | null> {
-  // Stream/employment_type are optional for backward-compatibility during the award cutover:
-  // award rows are is_active=false until a tenant is cut over, so a caller that doesn't yet pass a
-  // stream keeps resolving the single is_active=true legacy row exactly as before. Once an employee
-  // is remapped (stream + employment_type known) and their tenant activated, the caller passes both
-  // and resolves the real award row. IMPORTANT: post-cutover every caller MUST pass a stream — with
-  // multiple active streams per (level, pay_point), an unqualified lookup is ambiguous.
-  let q = dbUntyped.from("schads_pay_rates")
-    .select("*")
-    .eq("tenant_id", tenantId)
-    .eq("classification_level", level)
-    .eq("pay_point", payPoint)
-    .eq("is_active", true)
-    .lte("effective_from", new Date().toISOString().split("T")[0]);
-  if (opts?.stream) q = q.eq("stream", opts.stream);
-  if (opts?.employmentType) q = q.eq("employment_type", opts.employmentType);
+  const lookup = async (stream: string | null): Promise<SchadsRate | null> => {
+    let q = dbUntyped.from("schads_pay_rates")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .eq("classification_level", level)
+      .eq("pay_point", payPoint)
+      .eq("is_active", true)
+      .lte("effective_from", new Date().toISOString().split("T")[0]);
+    if (stream) q = q.eq("stream", stream);
+    if (opts?.employmentType) q = q.eq("employment_type", opts.employmentType);
+    const { data } = await q.order("effective_from", { ascending: false }).limit(1).maybeSingle();
+    return data;
+  };
 
-  const { data } = await q.order("effective_from", { ascending: false }).limit(1).maybeSingle();
-  return data;
+  // A caller with a confirmed mapping passes the stream and resolves exactly
+  // that award row (a miss returns null so payroll falls through loudly, never
+  // to a different stream's cell).
+  if (opts?.stream) return lookup(opts.stream);
+
+  // No stream (worker unmapped). Post-cutover a fully unqualified lookup is
+  // AMBIGUOUS — several streams share a level/pay-point at the same effective
+  // date and limit(1) would pick arbitrarily. Prefer the SACS disability
+  // stream (the platform's primary segment and the engine's declared award
+  // source), then fall back unqualified — which is how a not-yet-cut-over
+  // tenant resolves its single active legacy row exactly as before.
+  return (await lookup("sacs")) ?? lookup(null);
 }
 
 // ─── Award cutover readiness (payroll guard) ──────────────────────────────────
