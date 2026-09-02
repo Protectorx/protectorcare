@@ -1,0 +1,191 @@
+/* ============================================================
+   NDIS SaaS — Design Tokens
+   Single source of truth for marketing site, web app, mobile app.
+   Two tiers: primitives (raw values) → semantic roles (what UI uses).
+   UI must NEVER reference a primitive directly.
+   ============================================================ */
+
+:root {
+  /* ---------- TIER 1: PRIMITIVES ---------- */
+
+  /* Teal — brand. Deliberately not NDIS purple (avoids implying endorsement)
+     and not the generic SaaS blue every competitor uses. */
+  --teal-50:  #eaf6f5;
+  --teal-100: #c7e8e5;
+  --teal-200: #96d4cf;
+  --teal-300: #5fbcb5;
+  --teal-400: #33a29b;
+  --teal-500: #148781;   /* base */
+  --teal-600: #0e6d69;
+  --teal-700: #0b5754;
+  --teal-800: #084341;
+  --teal-900: #052e2d;
+
+  /* Neutrals — slightly warm, easier on the eye for all-day admin use */
+  --gray-0:   #ffffff;
+  --gray-25:  #fafafa;
+  --gray-50:  #f4f5f6;
+  --gray-100: #e9ebed;
+  --gray-200: #d8dbdf;
+  --gray-300: #b9bec5;
+  --gray-400: #8b929c;
+  --gray-500: #6b727c;
+  --gray-600: #515861;
+  --gray-700: #3b414a;
+  --gray-800: #262b32;
+  --gray-900: #171b21;
+  --gray-950: #0f1216;
+
+  /* Status */
+  --green-100: #d6f2e4;  --green-500: #12855c;  --green-600: #0d6b4a;  --green-900:#06301f;
+  --amber-100: #fdefd2;  --amber-500: #a86c07;  --amber-600: #8a5805;  --amber-900:#3d2701;
+  --red-100:   #fbe0de;  --red-500:   #b8322c;  --red-600:   #99251f;  --red-900:  #400f0c;
+  --blue-100:  #dde9fb;  --blue-500:  #2461c4;  --blue-600:  #1d4e9e;  --blue-900: #0c2246;
+
+  /* ---------- TYPE SCALE ---------- */
+  /* 7 steps. Line-height and weight are fixed per step — never overridden. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+
+  --text-xs:   0.75rem;   --text-xs-lh:   1.4;   --text-xs-w:   500;  /* 12 — meta, labels */
+  --text-sm:   0.8125rem; --text-sm-lh:   1.5;   --text-sm-w:   400;  /* 13 — secondary */
+  --text-base: 0.9375rem; --text-base-lh: 1.55;  --text-base-w: 400;  /* 15 — body */
+  --text-md:   1.0625rem; --text-md-lh:   1.45;  --text-md-w:   500;  /* 17 — list titles */
+  --text-lg:   1.3125rem; --text-lg-lh:   1.3;   --text-lg-w:   600;  /* 21 — screen title */
+  --text-xl:   1.75rem;   --text-xl-lh:   1.2;   --text-xl-w:   650;  /* 28 — page heading */
+  --text-2xl:  2.375rem;  --text-2xl-lh:  1.12;  --text-2xl-w:  700;  /* 38 — marketing hero */
+
+  /* ---------- SPACING: 4pt ramp ---------- */
+  /* Anything off this ramp is a bug, not a decision. */
+  --space-1:  4px;   --space-2:  8px;   --space-3: 12px;  --space-4: 16px;
+  --space-5: 24px;   --space-6: 32px;   --space-7: 48px;  --space-8: 64px;
+
+  /* ---------- RADII ---------- */
+  --radius-sm: 6px;  --radius-md: 10px;  --radius-lg: 14px;  --radius-full: 999px;
+
+  /* ---------- ELEVATION ---------- */
+  /* Rule: only overlays and sticky bars elevate. Cards use borders, not shadows. */
+  --elev-1: 0 1px 2px rgba(15,18,22,.06);
+  --elev-2: 0 4px 12px rgba(15,18,22,.10);
+  --elev-3: 0 12px 32px rgba(15,18,22,.16);
+
+  /* ---------- MOTION ---------- */
+  --dur-fast:   120ms;
+  --dur-base:   200ms;
+  --dur-slow:   320ms;
+  --ease-out:   cubic-bezier(.2,.8,.3,1);
+  --ease-inout: cubic-bezier(.4,0,.2,1);
+
+  /* ---------- TOUCH ---------- */
+  /* WCAG 2.2 SC 2.5.8 floor is 24px. We design to 48 — support workers tap
+     one-handed, standing, often in poor light or gloves. */
+  --target-min: 48px;
+  --target-comfortable: 56px;
+
+  /* ---------- BREAKPOINTS (window size classes) ---------- */
+  --bp-compact:  600px;   /* < 600  single column, bottom tabs, sheets  */
+  --bp-medium:   840px;   /* 600-839 two-pane viable, nav rail          */
+  --bp-expanded: 1200px;  /* 840-1199 multi-pane, persistent side nav   */
+  --bp-large:    1600px;  /* 1200+   detail rail / full desktop         */
+
+  /* ============================================================
+     TIER 2: SEMANTIC ROLES — light theme
+     ============================================================ */
+  --color-bg:            var(--gray-50);
+  --color-surface:       var(--gray-0);
+  --color-surface-sunk:  var(--gray-100);
+  --color-border:        var(--gray-200);  /* decorative dividers only */
+  --color-border-strong: var(--gray-300);
+  /* Control boundaries must clear 3:1 per WCAG 2.2 SC 1.4.11. Inputs,
+     checkboxes, switches and unfilled buttons use this — never --color-border. */
+  --color-border-input:  var(--gray-400);  /* 3.14:1 on white */
+
+  --color-text:          var(--gray-900);
+  --color-text-muted:    var(--gray-600);
+  /* Not gray-500. Subtle text sits on --color-bg and --color-surface-sunk as
+     often as on white, and gray-500 only clears 4.5:1 against pure white. */
+  --color-text-subtle:   #626973;          /* 5.08:1 on bg, 4.64:1 on sunk */
+  --color-text-on-action:var(--gray-0);
+  --color-text-on-danger:var(--gray-0);    /* 5.95:1 on --color-danger */
+
+  --color-action:        var(--teal-600);
+  --color-action-hover:  var(--teal-700);
+  --color-action-sunk:   var(--teal-50);
+
+  /* Two variants per status: -on-surface for text on white, -on-tint for text
+     sitting inside its own tinted background. A single value cannot clear 4.5:1
+     against both — this is the mistake most systems ship. */
+  --color-success:         var(--green-500);   /* 4.63:1 on surface */
+  --color-success-bg:      var(--green-100);
+  --color-success-on-tint: var(--green-600);   /* 5.49:1 on success-bg */
+  --color-warning:         var(--amber-600);   /* 6.04:1 on surface */
+  --color-warning-bg:      var(--amber-100);
+  --color-warning-on-tint: #7a4d04;            /* 6.38:1 on warning-bg */
+  --color-danger:          var(--red-500);     /* 5.95:1 on surface */
+  --color-danger-bg:       var(--red-100);
+  --color-danger-on-tint:  var(--red-600);     /* 6.37:1 on danger-bg */
+  --color-info:            var(--blue-500);    /* 5.86:1 on surface */
+  --color-info-bg:         var(--blue-100);
+  --color-info-on-tint:    var(--blue-600);    /* 6.50:1 on info-bg */
+
+  --color-focus:         var(--teal-500);
+
+  /* Domain-specific roles. Naming these as tokens keeps compliance
+     severity consistent across roster, incidents and claims. */
+  --color-compliance-ok:      var(--green-500);
+  --color-compliance-expiring:var(--amber-600);
+  --color-compliance-expired: var(--red-500);
+  --color-sync-pending:       var(--amber-500);
+  --color-sync-done:          var(--green-500);
+}
+
+/* ============================================================
+   Dark theme — explicitly mapped, never auto-inverted.
+   ============================================================ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg:            var(--gray-950);
+    --color-surface:       var(--gray-900);
+    --color-surface-sunk:  var(--gray-800);
+    --color-border:        #2a303a;
+    --color-border-strong: #3b414a;
+    --color-border-input:  #626a75;  /* 3.16:1 on dark surface */
+
+    --color-text:          #eceef1;
+    --color-text-muted:    #a2a9b4;
+    --color-text-subtle:   #868d98;   /* 5.17:1 on surface, 5.61:1 on bg */
+    --color-text-on-action:#04211f;
+    /* Dark-mode status colours are light, so filled danger buttons take dark ink.
+       Carrying #fff through from light mode gives 2.67:1 — a silent AA failure. */
+    --color-text-on-danger:#2b0b09;   /* 6.81:1 on --color-danger */
+
+    --color-action:        var(--teal-300);
+    --color-action-hover:  var(--teal-200);
+    --color-action-sunk:   #0a2c2b;
+
+    /* Dark mode tints are dark, so text sits lighter — the -on-tint values
+       point back at the base colour rather than a darker shade. */
+    --color-success: #4fc48d;  --color-success-bg: #0c3324;  --color-success-on-tint: #4fc48d;
+    --color-warning: #e0a94a;  --color-warning-bg: #3a2a08;  --color-warning-on-tint: #e0a94a;
+    --color-danger:  #ef7d76;  --color-danger-bg:  #3d1512;  --color-danger-on-tint:  #ef7d76;
+    --color-info:    #7aa8f0;  --color-info-bg:    #12233f;  --color-info-on-tint:    #7aa8f0;
+
+    --color-focus:         var(--teal-300);
+
+    --color-compliance-ok:       #4fc48d;
+    --color-compliance-expiring: #e0a94a;
+    --color-compliance-expired:  #ef7d76;
+    --color-sync-pending:        #e0a94a;
+    --color-sync-done:           #4fc48d;
+  }
+}
+
+/* Reduced motion: every transition collapses, nothing is lost. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

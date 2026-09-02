@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auditor access — evidence by clause (prototype)</title>
+<style>
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-400:#8b929c;
+  --gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+  --radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;--color-text-on-action:#04211f;
+    --color-action:var(--teal-300);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.num{font-variant-numeric:tabular-nums}
+.scopebar{background:var(--color-info-bg);color:var(--color-info-on-tint);padding:9px 22px;font-size:12.5px;
+ font-weight:600;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.scopebar b{font-weight:750}
+.scopebar .sp{flex:1}
+.topbar{display:flex;align-items:center;gap:16px;padding:12px 22px;background:var(--color-surface);
+ border-bottom:1px solid var(--color-border);position:sticky;top:0;z-index:8}
+.logo{font-weight:750;font-size:15px;display:flex;align-items:center;gap:8px}
+.logo i{width:26px;height:26px;border-radius:8px;background:var(--color-action);display:inline-block}
+.ro{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;background:var(--color-warning-bg);
+ color:var(--color-warning-on-tint);padding:4px 10px;border-radius:99px}
+.topbar .sp{flex:1}
+.main{display:flex;gap:16px;padding:16px 22px 40px;max-width:1500px;margin:0 auto;align-items:flex-start}
+.col-nav{width:290px;min-width:250px}
+.col{flex:1;min-width:0}
+.col-r{width:360px;min-width:320px}
+h2.h{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);font-weight:700;margin:6px 0 10px}
+.card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:14px;margin-bottom:12px}
+.clause{display:flex;gap:10px;align-items:center;border:1px solid var(--color-border);border-radius:var(--radius-md);
+ padding:10px 12px;margin-bottom:8px;cursor:pointer;background:var(--color-surface);width:100%;text-align:left;font:inherit;color:inherit}
+.clause:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.clause.sel{box-shadow:0 0 0 1.5px var(--color-action);border-color:var(--color-action)}
+.clause .grow{flex:1}
+.clause .t1{font-weight:700;font-size:13px}
+.clause .t2{font-size:11.5px;color:var(--color-text-muted)}
+.dot{width:10px;height:10px;min-width:10px;border-radius:99px}
+.dot.ok{background:var(--color-success)}
+.dot.warn{background:var(--color-warning)}
+.ev{border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px;margin-bottom:10px}
+.ev .t1{font-weight:700;font-size:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ev .t2{font-size:12.5px;color:var(--color-text-muted);margin-top:3px;line-height:1.5}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:2.5px 9px;border-radius:99px}
+.pill-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.pill-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.pill-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.pill-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.pill-neutral{background:var(--color-surface-sunk);color:var(--color-text-muted)}
+.evlinks{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap}
+.evlinks button{min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--color-border-input);
+ background:var(--color-surface);font:inherit;font-size:12.5px;font-weight:650;color:var(--color-text);cursor:pointer}
+.evlinks button:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.alert{display:flex;gap:9px;padding:10px 12px;border-radius:var(--radius-md);font-size:12.5px;line-height:1.5;margin:10px 0;align-items:flex-start}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.alert b{font-weight:700}
+.find{border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px;margin-bottom:10px}
+.find .hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.find .t2{font-size:12.5px;color:var(--color-text-muted);margin-top:5px;line-height:1.5}
+.resp{border-left:3px solid var(--color-success);background:var(--color-surface-sunk);padding:8px 11px;
+ border-radius:0 8px 8px 0;font-size:12.5px;color:var(--color-text-muted);margin-top:9px}
+.resp b{color:var(--color-text)}
+label.fld{display:block;margin-bottom:10px}
+label.fld .lb{font-size:12px;font-weight:650;color:var(--color-text-muted);display:block;margin-bottom:5px}
+select,textarea{width:100%;font:inherit;font-size:13.5px;color:var(--color-text);background:var(--color-surface);
+ border:1.5px solid var(--color-border-input);border-radius:var(--radius-md);padding:9px;min-height:40px}
+textarea{min-height:74px}
+select:focus,textarea:focus{outline:2px solid var(--color-focus);border-color:var(--color-focus)}
+.btn{min-height:42px;border-radius:var(--radius-md);border:1px solid transparent;font:inherit;font-weight:650;
+ font-size:13.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 14px;width:100%;margin-top:6px}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+.log{font-size:12px;color:var(--color-text-muted);line-height:1.7;max-height:180px;overflow:auto}
+.log b{color:var(--color-text)}
+.toast{position:fixed;left:50%;transform:translateX(-50%) translateY(10px);bottom:24px;z-index:30;
+ background:var(--gray-900);color:#fff;border-radius:var(--radius-md);padding:11px 16px;
+ font-size:13.5px;font-weight:600;box-shadow:var(--elev-2);opacity:0;transition:all var(--dur-base);pointer-events:none}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.foot{max-width:1500px;margin:0 auto;padding:0 22px 30px;color:var(--color-text-subtle);font-size:12px;line-height:1.6}
+@media (max-width:1100px){.main{flex-direction:column}.col-nav,.col-r{width:100%;min-width:0}}
+</style>
+</head>
+<body>
+
+<div class="scopebar" role="status">
+  <span>🔍 <b>Scoped access:</b> Stage 2 certification audit · Provider OS Care Pty Ltd</span>
+  <span>Modules: <b>Core + Module 5A</b></span>
+  <span>Expires in <b>9 days</b></span>
+  <span class="sp"></span>
+  <span>Every view is logged and visible to the provider and affected participants</span>
+</div>
+
+<div class="topbar">
+  <span class="logo"><i></i>Provider OS <span style="font-weight:500;color:var(--color-text-muted)">· Audit workspace</span></span>
+  <span class="ro">Read-only</span>
+  <span class="sp"></span>
+  <span style="font-size:12.5px;color:var(--color-text-muted)">H. Okafor · Lead auditor, QualCert (approved quality auditor)</span>
+</div>
+
+<div class="main">
+  <nav class="col-nav">
+    <h2 class="h">Practice Standards</h2>
+    <div id="clauses"></div>
+  </nav>
+
+  <div class="col">
+    <h2 class="h" id="evTitle">Evidence</h2>
+    <div id="evList"></div>
+  </div>
+
+  <aside class="col-r">
+    <h2 class="h">Findings <span class="pill pill-neutral num" id="fCount" style="margin-left:6px">1</span></h2>
+    <div id="findings">
+      <div class="find">
+        <div class="hd"><span class="pill pill-warn">Minor NC</span><b style="font-size:13.5px">Core cl.15 — HR management</b></div>
+        <div class="t2">1 of 5 sampled worker files lacks evidence of orientation-module completion (worker commenced 11 Jun 2026).</div>
+        <div class="resp"><b>Provider response — 2 days later:</b> certificate located and attached; HR checklist updated to block first shift until orientation evidence uploads. Corrective action closed, effectiveness check due at surveillance.</div>
+      </div>
+    </div>
+    <div class="card">
+      <label class="fld"><span class="lb">Clause</span>
+        <select id="fClause"><option>Core cl.9 — Governance</option><option>Core cl.12 — Information management</option>
+        <option>Core cl.14 — Incident management</option><option selected>Module 5A cl.5 — Tenancy &amp; support</option></select></label>
+      <label class="fld"><span class="lb">Grade</span>
+        <select id="fGrade"><option>Conformity</option><option selected>Minor non-conformity</option><option>Major non-conformity</option></select></label>
+      <label class="fld"><span class="lb">Finding</span><textarea id="fText" placeholder="What the evidence shows, against which requirement."></textarea></label>
+      <button class="btn btn-primary" id="fAdd">Record finding</button>
+    </div>
+
+    <h2 class="h" style="margin-top:14px">My access log</h2>
+    <div class="card log" id="log">
+      <div><b>09:41</b> Viewed incident register summary (cl.14)</div>
+      <div><b>09:38</b> Opened sampled file P-102 (consent verified)</div>
+      <div><b>09:31</b> Sample request approved by provider — 5 participant files, de-identified fields per consent</div>
+      <div><b>09:14</b> Session started · scope token issued, expiry 24 Aug</div>
+    </div>
+  </aside>
+</div>
+
+<p class="foot">Access model: the provider grants a time-boxed, module-scoped, read-only token; participant-identifying fields stay masked until a sample request is approved against recorded consent; every retrieval is appended to a log the provider and affected participants can see (Core cl.12 — a participant's record notes who viewed it and why). Findings and corrective actions live in one thread, so the mid-term audit (within 18 months of registration, Rules s13B) starts from the last audit's state instead of a fresh document hunt. Prototype data is illustrative.</p>
+
+<div class="toast" id="toast"></div>
+
+<script>
+var clauses=[
+ {id:'c9', t:'Core cl.9 — Governance',n:'12 evidence items',dot:'ok'},
+ {id:'c10',t:'Core cl.10 — Risk management',n:'8 items',dot:'ok'},
+ {id:'c12',t:'Core cl.12 — Information mgmt',n:'9 items',dot:'ok'},
+ {id:'c13',t:'Core cl.13 — Complaints',n:'6 items · 3 complaints YTD',dot:'ok'},
+ {id:'c14',t:'Core cl.14 — Incidents',n:'11 items · 445 records',dot:'ok'},
+ {id:'c15',t:'Core cl.15 — Human resources',n:'7 items · 1 minor NC (closed)',dot:'warn'},
+ {id:'c20',t:'Core cl.20 — Service agreements',n:'5 items',dot:'ok'},
+ {id:'m5a',t:'Module 5A — SIL (cl.2–5)',n:'14 items · 2 houses',dot:'ok'}
+];
+var evidence={
+ c14:[
+  {t:'Incident register — full export',pills:[['pill-ok','system-generated'],['pill-neutral','445 records · 7-yr retention']],
+   d:'Every incident since go-live with immutable timestamps and version history. Reportable subset flagged with notification times.',
+   links:['Open register','Export CSV']},
+  {t:'Notification performance vs statutory clocks',pills:[['pill-ok','mean 9.4 h vs 24 h']],
+   d:'All 6 reportable incidents YTD notified inside their windows; slowest was 19h 12m (category 3, overnight). Clock starts at key-personnel awareness — timestamps are worker-app native, not reconstructed.',
+   links:['View analysis']},
+  {t:'Sampled incident files (5)',pills:[['pill-info','sample approved'],['pill-neutral','consent-checked']],
+   d:'Selected by you at 09:31: 2 reportable, 3 internal. s12 required content (harm assessment, witnesses, participant consultation) itemised per file.',
+   links:['INC-181','INC-194','INC-203','INC-209','INC-214']},
+  {t:'Incident management policy v4',pills:[['pill-neutral','doc · reviewed May 2026']],
+   d:'Procedure incl. worker in-app reporting path and the s18/s19 escalation duties.',links:['Open document']}],
+ c15:[
+  {t:'Worker screening register',pills:[['pill-ok','live system view'],['pill-neutral','s18(3) fields']],
+   d:'Check numbers, outcomes, expiries, exceptions. Expired check → automatic roster exclusion (demonstrated on file W-31).',
+   links:['Open register']},
+  {t:'Sampled worker files (5)',pills:[['pill-warn','1 minor NC — closed']],
+   d:'One file initially missing orientation-module evidence; certificate since attached and a hard gate added at first-shift.',
+   links:['W-08','W-14','W-19','W-27','W-31']},
+  {t:'Supervision & competence log',pills:[['pill-neutral','quarterly']],
+   d:'Supervision entries linked to note-quality reviews; high-intensity supports mapped to required competencies.',links:['Open log']}],
+ m5a:[
+  {t:'Roster of care — Rose St (v3) & Beach Rd (v5)',pills:[['pill-ok','versioned'],['pill-neutral','claim-linked']],
+   d:'Every claimed hour traces to a RoC version effective on its service date. Coverage-gap incidents auto-linked (1 YTD).',
+   links:['Rose St v3','Beach Rd v5']},
+  {t:'Supported-decision-making records (cl.2)',pills:[['pill-ok','participant-visible']],
+   d:'Decisions logged with the support given to make them; RoC changes reference a recorded resident consultation.',
+   links:['Open sample']},
+  {t:'Tenancy / support separation (cl.5)',pills:[['pill-ok','declared']],
+   d:'Tenancy agreements held distinct from service agreements; related-party declaration on file for Beach Rd (SDA provider is a related entity).',
+   links:['View declarations']}]
+};
+evidence.c9=evidence.c10=evidence.c12=evidence.c13=evidence.c20=[
+ {t:'Evidence pack',pills:[['pill-neutral','assembled continuously']],
+  d:'Policies, registers and system views for this clause, with timestamps and version history. (Populated in the full product; this prototype details cl.14, cl.15 and Module 5A.)',
+  links:['Open pack']}];
+var sel='c14';
+function renderClauses(){
+  var el=document.getElementById('clauses');el.innerHTML='';
+  clauses.forEach(function(c){
+    var b=document.createElement('button');b.className='clause'+(c.id===sel?' sel':'');
+    b.innerHTML='<span class="dot '+c.dot+'"></span><div class="grow"><div class="t1">'+c.t+'</div><div class="t2">'+c.n+'</div></div>';
+    b.addEventListener('click',function(){sel=c.id;renderClauses();renderEv();});
+    el.appendChild(b);
+  });
+}
+function renderEv(){
+  var c=clauses.find(function(x){return x.id===sel});
+  document.getElementById('evTitle').textContent='Evidence — '+c.t;
+  var el=document.getElementById('evList');el.innerHTML='';
+  (evidence[sel]||[]).forEach(function(e){
+    var d=document.createElement('div');d.className='ev';
+    d.innerHTML='<div class="t1">'+e.t+' '+e.pills.map(function(p){return '<span class="pill '+p[0]+'">'+p[1]+'</span>'}).join(' ')+'</div>'
+     +'<div class="t2">'+e.d+'</div>'
+     +'<div class="evlinks">'+e.links.map(function(l){return '<button data-l="'+l+'">'+l+'</button>'}).join('')+'</div>';
+    el.appendChild(d);
+  });
+  var req=document.createElement('div');req.className='alert alert-info';
+  req.innerHTML='ⓘ&nbsp;<span><b>Need more?</b> Request an additional sample — the provider approves scope, consent is checked, and the request itself becomes part of the audit trail.</span>';
+  el.appendChild(req);
+  var btn=document.createElement('button');btn.className='btn btn-secondary';btn.style.maxWidth='300px';
+  btn.textContent='Request additional sample';btn.id='sampleBtn';
+  btn.addEventListener('click',function(){log('Requested additional sample ('+c.t+')');toast('Sample request sent to the provider for scope approval.')});
+  el.appendChild(btn);
+  el.querySelectorAll('[data-l]').forEach(function(b){
+    b.addEventListener('click',function(){log('Viewed “'+b.dataset.l+'” ('+c.t+')');toast('Opened read-only: '+b.dataset.l+'. Logged.')});
+  });
+}
+var fN=1;
+document.getElementById('fAdd').addEventListener('click',function(){
+  var txt=document.getElementById('fText').value.trim();
+  if(!txt){toast('Write the finding first — evidence against requirement.');return;}
+  var grade=document.getElementById('fGrade').value, cl=document.getElementById('fClause').value;
+  var pill=grade==='Conformity'?'pill-ok':grade==='Minor non-conformity'?'pill-warn':'pill-danger';
+  var d=document.createElement('div');d.className='find';
+  d.innerHTML='<div class="hd"><span class="pill '+pill+'">'+grade.replace(' non-conformity',' NC')+'</span><b style="font-size:13.5px">'+cl+'</b></div>'
+   +'<div class="t2">'+txt.replace(/</g,'&lt;')+'</div>'
+   +'<div class="resp" style="border-left-color:var(--color-border-input)"><b>Awaiting provider response.</b> The provider sees this immediately and responds in-thread.</div>';
+  document.getElementById('findings').appendChild(d);
+  fN++;document.getElementById('fCount').textContent=fN;
+  document.getElementById('fText').value='';
+  log('Recorded finding: '+grade+' against '+cl);
+  toast('Finding recorded and visible to the provider.');
+});
+function log(m){
+  var el=document.getElementById('log');
+  var t=new Date().toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'});
+  var d=document.createElement('div');d.innerHTML='<b>'+t+'</b> '+m;
+  el.insertBefore(d,el.firstChild);
+}
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3200);}
+renderClauses();renderEv();
+</script>
+</body>
+</html>

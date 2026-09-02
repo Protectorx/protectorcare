@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Support coordination — caseload (prototype)</title>
+<style>
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-400:#8b929c;
+  --gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+  --radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;--color-text-on-action:#04211f;
+    --color-action:var(--teal-300);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.num{font-variant-numeric:tabular-nums}
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 22px;background:var(--color-surface);
+ border-bottom:1px solid var(--color-border);position:sticky;top:0;z-index:8}
+.logo{font-weight:750;font-size:15px;display:flex;align-items:center;gap:8px}
+.logo i{width:26px;height:26px;border-radius:8px;background:var(--color-action);display:inline-block}
+.topbar nav{display:flex;flex-wrap:wrap;gap:2px;margin-left:12px}
+.topbar nav a{padding:8px 12px;border-radius:8px;color:var(--color-text-muted);text-decoration:none;font-weight:600;font-size:13.5px}
+.topbar nav a[aria-current]{background:var(--color-action-sunk);color:var(--color-action)}
+.topbar .sp{flex:1}
+.me{font-size:12.5px;color:var(--color-text-muted)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:16px 22px 4px;max-width:1460px;margin:0 auto}
+.kpi{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px 14px}
+.kpi .l{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-subtle)}
+.kpi .v{font-size:21px;font-weight:700;margin-top:2px}
+.kpi .s{font-size:12px;color:var(--color-text-muted)}
+.kpi.warn .v{color:var(--color-warning)}.kpi.danger .v{color:var(--color-danger)}.kpi.ok .v{color:var(--color-success)}
+.main{display:flex;gap:16px;padding:14px 22px 40px;max-width:1460px;margin:0 auto;align-items:flex-start}
+.col{flex:1;min-width:0}
+.col-r{width:400px;min-width:340px}
+h2.h{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);font-weight:700;margin:6px 0 10px}
+.card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:14px;margin-bottom:12px}
+.person{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--color-border);border-radius:var(--radius-md);
+ padding:12px;margin-bottom:10px;cursor:pointer;background:var(--color-surface);width:100%;text-align:left;font:inherit;color:inherit}
+.person:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.person.sel{box-shadow:0 0 0 1.5px var(--color-action);border-color:var(--color-action)}
+.ava{width:40px;height:40px;min-width:40px;border-radius:99px;background:var(--color-action-sunk);
+ color:var(--color-action);display:grid;place-items:center;font-weight:700;font-size:14px}
+.person .grow{flex:1;min-width:0}
+.person .t1{font-weight:700;font-size:14.5px}
+.person .t2{font-size:12.5px;color:var(--color-text-muted);margin-top:1px}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:2.5px 9px;border-radius:99px;margin-top:6px;margin-right:5px}
+.pill-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.pill-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.pill-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.pill-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.pill-neutral{background:var(--color-surface-sunk);color:var(--color-text-muted)}
+.burn{width:120px;min-width:120px;text-align:right}
+.burn .p{font-size:17px;font-weight:750}
+.burn .s{font-size:11px;color:var(--color-text-subtle)}
+.bar{height:6px;border-radius:99px;background:var(--color-surface-sunk);overflow:hidden;margin-top:5px}
+.bar i{display:block;height:100%;background:var(--color-action)}
+.bar i.warn{background:var(--color-warning)}
+.bar i.danger{background:var(--color-danger)}
+.panel h2{font-size:16px;margin:0 0 2px}
+.panel .sub{font-size:12.5px;color:var(--color-text-muted);margin-bottom:10px}
+.sect{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);font-weight:700;margin:14px 0 7px}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:3.5px 0}
+.ln .lb{color:var(--color-text-muted)}
+.ln .v{font-weight:600;text-align:right}
+.alert{display:flex;gap:9px;padding:10px 12px;border-radius:var(--radius-md);font-size:12.5px;line-height:1.5;margin:10px 0;align-items:flex-start}
+.alert-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.alert-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert b{font-weight:700}
+.btn{min-height:42px;border-radius:var(--radius-md);border:1px solid transparent;font:inherit;font-weight:650;
+ font-size:13.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 14px;width:100%;margin-top:8px}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+.t th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--color-text-subtle);font-weight:700;
+ text-align:left;padding:7px 8px;border-bottom:1px solid var(--color-border)}
+.t td{padding:8px;border-bottom:1px solid var(--color-border);vertical-align:middle}
+.t tr:last-child td{border-bottom:0}
+.t .r{text-align:right}
+.toast{position:fixed;left:50%;transform:translateX(-50%) translateY(10px);bottom:24px;z-index:30;
+ background:var(--gray-900);color:#fff;border-radius:var(--radius-md);padding:11px 16px;
+ font-size:13.5px;font-weight:600;box-shadow:var(--elev-2);opacity:0;transition:all var(--dur-base);pointer-events:none}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.foot{max-width:1460px;margin:0 auto;padding:0 22px 30px;color:var(--color-text-subtle);font-size:12px;line-height:1.6}
+@media (max-width:1000px){.main{flex-direction:column}.col-r{width:100%;min-width:0}.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="logo"><i></i>Provider OS <span style="font-weight:500;color:var(--color-text-muted)">· Coordination</span></span>
+  <nav><a href="#" aria-current="page">Caseload</a><a href="#">My time</a><a href="#">Reports due</a><a href="#">Referrals</a></nav>
+  <span class="sp"></span>
+  <span class="me">Nadia R. · Support coordinator (L2)</span>
+</div>
+
+<div class="kpis">
+  <div class="kpi"><div class="l">Caseload</div><div class="v num">31</div><div class="s">participants · 4 shown in this demo</div></div>
+  <div class="kpi danger"><div class="l">Budget risk</div><div class="v num">1</div><div class="s">Jacob N — trajectory exhausts core 9 weeks early</div></div>
+  <div class="kpi warn"><div class="l">Reports due ≤ 14 d</div><div class="v num">2</div><div class="s">NDIA implementation reports</div></div>
+  <div class="kpi ok"><div class="l">My unclaimed time</div><div class="v num">12:15</div><div class="s">this month · ready to claim</div></div>
+</div>
+
+<div class="main">
+  <div class="col">
+    <h2 class="h">Caseload — sorted by who needs you, not by surname</h2>
+    <div id="list"></div>
+    <div class="alert alert-info" style="margin-top:4px">ⓘ&nbsp;<span><b>Sorting is by intervention urgency:</b> budget trajectory, plan reassessment windows, report deadlines and unactioned incidents feed a single triage score. Alphabetical is a filing order, not a work order.</span></div>
+  </div>
+
+  <aside class="col-r">
+    <h2 class="h">Participant</h2>
+    <div class="card panel" id="panel"></div>
+
+    <h2 class="h" style="margin-top:16px">My time today</h2>
+    <div class="card" style="padding:0 0 8px">
+      <table class="t">
+        <tr><th>Entry</th><th class="r">Time</th><th class="r">Item</th></tr>
+        <tr><td>Phone consult — Maria T.<br><span style="font-size:11.5px;color:var(--color-text-subtle)">provider follow-up, OT report chased</span></td><td class="r num">0:45</td><td class="r mono" style="font-size:11px">07_002_0106_8_3</td></tr>
+        <tr><td>Provider meeting — Jacob N.<br><span style="font-size:11.5px;color:var(--color-text-subtle)">budget review with SIL provider</span></td><td class="r num">1:30</td><td class="r mono" style="font-size:11px">07_002_0106_8_3</td></tr>
+      </table>
+      <div style="padding:8px 14px 0">
+        <button class="btn btn-secondary" id="timerBtn">▶ Start timer for next activity</button>
+        <button class="btn btn-primary" id="claimBtn">Claim this month — 12:15 unbilled</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<p class="foot">Coordination of Supports claims against <span class="mono">07_002_0106_8_3</span> from each participant's Capacity Building budget; every entry above deducts from that participant's funded SC hours, shown in their panel. The SC price limit has been frozen at $100.14 since 2019-20 — carried as config, verify against the 2026-27 Schedule. Reform watch: mandatory SC registration is paused; the pending Securing Bill would end individually-funded support coordination from 1 July 2028 — a live strategic risk for this persona, footnoted here so nobody designs around its permanence. Prototype data is illustrative.</p>
+
+<div class="toast" id="toast"></div>
+
+<script>
+var people=[
+ {id:'jn',ini:'JN',nm:'Jacob Nguyen',ndis:'434 567 891',mgmt:'Agency-managed',planEnd:'31 Jan 2027',
+  burn:{pct:91,elapsed:64,cls:'danger'},
+  pills:[['pill-danger','Core exhausts ~9 weeks early'],['pill-warn','Report due 12 d']],
+  scHrs:{funded:150,used:118},
+  budgets:[['Core supports','$61,300 of $67,400',91,'danger'],['Capacity building','$8,120 of $14,200',57,'']],
+  providers:['Rose St SIL (Provider OS Care)','NorthSide Physio','Community Transport Co'],
+  alert:['alert-danger','⚠','<b>Trajectory: core budget exhausts ~9 weeks before plan end.</b> Options to table: provider review (SIL roster intensity), unscheduled reassessment request — under the 2024 Act changes only Jacob, his nominee or guardian can request it, and the NDIA has 90 days to decide.'],
+  actions:['Convene budget review','Draft reassessment request (for Jacob to submit)']},
+ {id:'mt',ini:'MT',nm:'Maria Tran',ndis:'431 234 567',mgmt:'Plan-managed · Plan Partners',planEnd:'28 Feb 2027',
+  burn:{pct:72,elapsed:70,cls:''},
+  pills:[['pill-warn','Implementation report due 9 d'],['pill-ok','On track']],
+  scHrs:{funded:100,used:61},
+  budgets:[['Core — SIL (monthly periods)','$8,912 of $12,400 (Aug)',72,''],['Capacity building','$6,050 of $11,000',55,'']],
+  providers:['Rose St SIL (Provider OS Care)','Bright OT','Plan Partners (PM)'],
+  alert:['alert-warn','⏳','<b>NDIA implementation report due 24 Aug.</b> Evidence auto-drafts from the interaction log — 14 entries this period, 2 goals progressed. Review before it goes anywhere.'],
+  actions:['Open draft report (auto-assembled)','Log an interaction']},
+ {id:'rs',ini:'RS',nm:'Rita Salim',ndis:'435 678 912',mgmt:'Self-managed',planEnd:'31 Oct 2026',
+  burn:{pct:22,elapsed:83,cls:'warn'},
+  pills:[['pill-warn','Underspend — 22% at month 10']],
+  scHrs:{funded:60,used:24},
+  budgets:[['Core supports','$7,900 of $36,000',22,'warn'],['Capacity building','$3,400 of $8,000',43,'']],
+  providers:['Freelance support workers ×3 (self-managed)'],
+  alert:['alert-warn','⚠','<b>Deep underspend with 12 weeks left.</b> Historically underspend argued for smaller next plans; under the pending Bill, unspent funds also stop rolling over from Feb 2027. Worth a conversation about unmet need vs access barriers — the interaction log shows 3 cancelled provider intakes.'],
+  actions:['Schedule check-in','Search providers with capacity']},
+ {id:'te',ini:'TE',nm:'Tom Edwards',ndis:'436 789 123',mgmt:'Agency-managed',planEnd:'30 Jun 2027',
+  burn:{pct:4,elapsed:12,cls:''},
+  pills:[['pill-info','New — 2 service agreements pending']],
+  scHrs:{funded:120,used:9},
+  budgets:[['Core supports','$1,800 of $41,000',4,''],['Capacity building','$900 of $9,600',9,'']],
+  providers:['Provider OS Care (agreement pending)','Coastal Psychology (agreement pending)'],
+  alert:['alert-info','ⓘ','<b>Onboarding.</b> Both service agreements are drafted and with providers for signature. Agency-managed: remember every provider needs Tom\'s endorsement before they can claim — endorsement can\'t be done by you on his behalf.'],
+  actions:['Chase agreements','Check endorsement status']}
+];
+var sel=people[0];
+function bar(p,cls){return '<div class="bar"><i class="'+cls+'" style="width:'+Math.min(100,p)+'%"></i></div>'}
+function renderList(){
+  var el=document.getElementById('list');el.innerHTML='';
+  people.forEach(function(p){
+    var b=document.createElement('button');b.className='person'+(p===sel?' sel':'');
+    b.innerHTML='<span class="ava">'+p.ini+'</span><div class="grow"><div class="t1">'+p.nm+'</div>'
+     +'<div class="t2">NDIS '+p.ndis+' · '+p.mgmt+' · plan ends '+p.planEnd+'</div>'
+     +p.pills.map(function(x){return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}).join('')
+     +'</div><div class="burn"><div class="p num" style="'+(p.burn.cls==='danger'?'color:var(--color-danger)':p.burn.cls==='warn'?'color:var(--color-warning)':'')+'">'+p.burn.pct+'%</div>'
+     +'<div class="s">spent · '+p.burn.elapsed+'% of plan elapsed</div>'+bar(p.burn.pct,p.burn.cls)+'</div>';
+    b.addEventListener('click',function(){sel=p;renderList();renderPanel();});
+    el.appendChild(b);
+  });
+}
+function renderPanel(){
+  var p=sel,el=document.getElementById('panel');
+  el.innerHTML='<h2>'+p.nm+'</h2><div class="sub">NDIS '+p.ndis+' · '+p.mgmt+' · plan ends '+p.planEnd+'</div>'
+   +'<div class="alert '+p.alert[0]+'">'+p.alert[1]+'&nbsp;<span>'+p.alert[2]+'</span></div>'
+   +'<div class="sect">Budgets</div>'
+   +p.budgets.map(function(b){return '<div class="ln"><span class="lb">'+b[0]+'</span><span class="v num">'+b[1]+'</span></div>'+bar(b[2],b[3])}).join('')
+   +'<div class="sect">My coordination hours</div>'
+   +'<div class="ln"><span class="lb">Funded this plan</span><span class="v num">'+p.scHrs.funded+' h</span></div>'
+   +'<div class="ln"><span class="lb">Used (incl. unclaimed)</span><span class="v num">'+p.scHrs.used+' h</span></div>'
+   +bar(100*p.scHrs.used/p.scHrs.funded,'')
+   +'<div class="sect">Providers engaged</div>'
+   +p.providers.map(function(x){return '<div class="ln"><span class="lb">'+x+'</span></div>'}).join('')
+   +p.actions.map(function(a,i){return '<button class="btn '+(i?'btn-secondary':'btn-primary')+'" data-act>'+a+'</button>'}).join('');
+  el.querySelectorAll('[data-act]').forEach(function(b){
+    b.addEventListener('click',function(){toast('"'+b.textContent+'" — logged to '+p.nm.split(' ')[0]+'’s interaction record.')});
+  });
+}
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3200);}
+document.getElementById('claimBtn').addEventListener('click',function(){
+ toast('12:15 across 9 participants staged as claims — each deducts from that participant’s CB budget.')});
+var running=false;
+document.getElementById('timerBtn').addEventListener('click',function(){
+ running=!running;this.textContent=running?'■ Stop timer — recording':'▶ Start timer for next activity';
+ toast(running?'Timer running. It files against whichever participant you open.':'Entry saved: 0:01 — pick the participant and activity type.')});
+document.querySelectorAll('.topbar nav a').forEach(function(a){
+  a.addEventListener('click',function(e){e.preventDefault();
+    if(a.getAttribute('aria-current'))return;
+    toast(a.textContent+' — built in the full product; this prototype demos the caseload view.');});
+});
+renderList();renderPanel();
+</script>
+</body>
+</html>

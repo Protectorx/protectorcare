@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>My NDIS supports — participant portal (prototype)</title>
+<style>
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-400:#8b929c;
+  --gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+  --radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--elev-3:0 12px 32px rgba(15,18,22,.16);
+  --dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);--target-min:48px;
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;--color-text-on-action:#04211f;
+    --color-action:var(--teal-300);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:#22262d;color:var(--color-text);
+ font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+ display:flex;align-items:center;justify-content:center}
+@media (prefers-color-scheme:light){body{background:#e6e9ee}}
+.phone{width:400px;height:820px;max-height:calc(100vh - 30px);background:var(--color-bg);
+ border-radius:34px;overflow:hidden;box-shadow:var(--elev-3);display:flex;flex-direction:column;
+ border:1px solid rgba(0,0,0,.2)}
+@media (max-width:520px){body{display:block}.phone{width:100%;height:100dvh;max-height:none;border-radius:0;border:0}}
+.appbar{display:flex;align-items:center;gap:10px;padding:14px 16px 10px;background:var(--color-surface);
+ border-bottom:1px solid var(--color-border)}
+.appbar h1{font-size:20px;margin:0;flex:1;letter-spacing:-.01em}
+.er{display:flex;align-items:center;gap:7px;min-height:var(--target-min);padding:0 14px;
+ border-radius:99px;border:1.5px solid var(--color-border-input);background:var(--color-surface);
+ font:inherit;font-size:14px;font-weight:650;cursor:pointer;color:var(--color-text)}
+.er[aria-pressed=true]{background:var(--color-action);color:var(--color-text-on-action);border-color:var(--color-action)}
+.er:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.body{flex:1;overflow-y:auto;padding:16px;-webkit-overflow-scrolling:touch}
+.screen{display:none}.screen.on{display:block}
+.tabs{display:flex;background:var(--color-surface);border-top:1px solid var(--color-border);
+ padding-bottom:env(safe-area-inset-bottom)}
+.tab{flex:1;min-height:58px;border:0;background:none;display:flex;flex-direction:column;align-items:center;
+ justify-content:center;gap:2px;color:var(--color-text-subtle);font-size:11px;font-weight:650;cursor:pointer;padding:6px 0}
+.tab .ic{font-size:20px;line-height:1}
+.tab[aria-current=page]{color:var(--color-action)}
+.tab:focus-visible{outline:2px solid var(--color-focus);outline-offset:-3px}
+.card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);
+ padding:16px;margin-bottom:12px}
+.sect{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-text-subtle);
+ font-weight:700;margin:18px 0 8px}
+.sect:first-child{margin-top:0}
+.who{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--color-border)}
+.who:last-child{border-bottom:0}
+.ava{width:46px;height:46px;min-width:46px;border-radius:99px;background:var(--color-action-sunk);
+ color:var(--color-action);display:grid;place-items:center;font-weight:700;font-size:16px}
+.who .t{font-weight:650;font-size:16px}
+.who .s{font-size:13.5px;color:var(--color-text-muted)}
+.big{font-size:26px;font-weight:750;letter-spacing:-.01em}
+.bar{height:10px;border-radius:99px;background:var(--color-surface-sunk);overflow:hidden;margin:8px 0 6px}
+.bar i{display:block;height:100%;background:var(--color-action)}
+.kv{display:flex;justify-content:space-between;font-size:14.5px;padding:4px 0}
+.kv .l{color:var(--color-text-muted)}
+.kv .v{font-weight:650}
+.btn{min-height:var(--target-min);width:100%;border-radius:var(--radius-md);border:1px solid transparent;
+ font:inherit;font-weight:650;font-size:16px;cursor:pointer;display:flex;align-items:center;
+ justify-content:center;gap:8px;padding:0 16px;margin-top:8px}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+.row{display:flex;align-items:center;gap:12px;min-height:var(--target-min);padding:12px 16px;
+ border-bottom:1px solid var(--color-border);background:none;border-left:0;border-right:0;border-top:0;
+ width:100%;text-align:left;font:inherit;color:var(--color-text);cursor:pointer}
+.row:last-child{border-bottom:0}
+.row:focus-visible{outline:2px solid var(--color-focus);outline-offset:-2px}
+.row .grow{flex:1;min-width:0}
+.row .t{font-size:15.5px;font-weight:650;display:block}
+.row .s{font-size:13px;color:var(--color-text-muted);display:block;margin-top:1px}
+.chev{color:var(--color-text-subtle)}
+.pill{display:inline-flex;font-size:12px;font-weight:700;padding:3px 10px;border-radius:99px}
+.pill-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.pill-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert{display:flex;gap:10px;padding:12px;border-radius:var(--radius-md);font-size:14px;line-height:1.5;
+ margin-bottom:12px;align-items:flex-start}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert b{font-weight:700}
+.meter{margin-top:6px}
+.steps{list-style:none;margin:8px 0 0;padding:0}
+.steps li{display:flex;gap:10px;padding:6px 0;font-size:14.5px;color:var(--color-text-muted)}
+.steps .n{width:24px;height:24px;min-width:24px;border-radius:99px;background:var(--color-action-sunk);
+ color:var(--color-action);display:grid;place-items:center;font-size:12px;font-weight:800}
+.switch{position:relative;width:52px;height:30px;min-width:52px}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.switch .tr{position:absolute;inset:0;background:var(--color-border-input);border-radius:99px;transition:background var(--dur-base);pointer-events:none}
+.switch .th{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:99px;background:#fff;
+ transition:left var(--dur-base);box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:none}
+.switch input:checked ~ .tr{background:var(--color-action)}
+.switch input:checked ~ .th{left:25px}
+.switch input:focus-visible ~ .tr{outline:2px solid var(--color-focus);outline-offset:2px}
+label.fld{display:block;margin-bottom:14px}
+label.fld .lb{font-size:13.5px;font-weight:650;color:var(--color-text-muted);display:block;margin-bottom:6px}
+textarea,select{width:100%;font:inherit;color:var(--color-text);background:var(--color-surface);
+ border:1.5px solid var(--color-border-input);border-radius:var(--radius-md);padding:12px;min-height:var(--target-min)}
+textarea{min-height:110px}
+textarea:focus,select:focus{outline:2px solid var(--color-focus);border-color:var(--color-focus)}
+.toast{position:absolute;left:16px;right:16px;bottom:80px;z-index:30;background:var(--gray-900);color:#fff;
+ border-radius:var(--radius-md);padding:12px 16px;font-size:14.5px;font-weight:600;box-shadow:var(--elev-2);
+ opacity:0;transform:translateY(8px);transition:all var(--dur-base);pointer-events:none}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:none}
+/* Easy Read mode: bigger, roomier, icons visible */
+body.easy .phone{font-size:18px}
+body.easy .body{line-height:1.75}
+body.easy .row .t{font-size:17.5px}
+body.easy .kv{font-size:16.5px;padding:6px 0}
+body.easy .eicon{display:inline-block}
+.eicon{display:none;font-size:20px;margin-right:6px;vertical-align:-2px}
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="appbar">
+    <h1 data-er="hi">Hi Maria</h1>
+    <button class="er" id="erBtn" aria-pressed="false" aria-label="Easy Read mode"><span aria-hidden="true">Aa</span> Easy Read</button>
+  </div>
+
+  <div class="body" id="body">
+
+    <!-- HOME -->
+    <div class="screen on" id="s-home">
+      <div class="sect" data-er="s-week">This week</div>
+      <div class="card" style="padding:4px 0">
+        <div class="who" style="padding:10px 16px"><span class="ava">SL</span>
+          <div><div class="t"><span class="eicon">🧑‍🦱</span>Sam</div><div class="s" data-er="sam-when">Today, 10 in the morning until 2 in the afternoon</div></div>
+          <span class="pill pill-ok" style="margin-left:auto" data-er="today">Today</span></div>
+        <div class="who" style="padding:10px 16px"><span class="ava">AM</span>
+          <div><div class="t"><span class="eicon">🧑</span>Alex</div><div class="s" data-er="alex-when">Saturday morning, 8 until 4</div></div></div>
+        <div class="who" style="padding:10px 16px"><span class="ava">DK</span>
+          <div><div class="t"><span class="eicon">🧑‍🦰</span>Dana</div><div class="s" data-er="dana-when">Sunday morning, 9 until 1</div></div></div>
+      </div>
+      <p style="font-size:13.5px;color:var(--color-text-muted);margin:0 0 6px" data-er="photos">Photos of your workers show here so you always know who is coming.</p>
+
+      <div class="sect" data-er="s-goals">My goals</div>
+      <div class="card">
+        <div class="kv"><span class="l"><span class="eicon">🍳</span><span data-er="goal1">Cook meals on my own</span></span><span class="v num">64%</span></div>
+        <div class="bar meter"><i style="width:64%"></i></div>
+        <div class="kv" style="margin-top:10px"><span class="l"><span class="eicon">🚌</span><span data-er="goal2">Go to my community group</span></span><span class="v num">31%</span></div>
+        <div class="bar meter"><i style="width:31%"></i></div>
+        <p style="font-size:13.5px;color:var(--color-text-muted);margin:10px 0 0" data-er="goalnote">Your workers write a note each time they help with a goal. The bar fills as you practise.</p>
+      </div>
+    </div>
+
+    <!-- BUDGET -->
+    <div class="screen" id="s-budget">
+      <div class="alert alert-info"><span aria-hidden="true">ⓘ</span><span data-er="fpnote"><b>Your funding comes in monthly amounts.</b> This shows the money for August. What you don't use this month moves into next month, inside your plan.</span></div>
+      <div class="sect" data-er="s-sil">My home support (SIL)</div>
+      <div class="card">
+        <div class="big num">$8,912 <span style="font-size:15px;font-weight:600;color:var(--color-text-muted)">of $12,400</span></div>
+        <div class="bar"><i style="width:72%" id="silBar"></i></div>
+        <div class="kv"><span class="l" data-er="used">Used so far</span><span class="v num">72%</span></div>
+        <div class="kv"><span class="l" data-er="daysleft">Days left in August</span><span class="v num">16</span></div>
+      </div>
+      <div class="sect" data-er="s-comm">Going out &amp; community</div>
+      <div class="card">
+        <div class="big num">$1,140 <span style="font-size:15px;font-weight:600;color:var(--color-text-muted)">of $2,050</span></div>
+        <div class="bar"><i style="width:56%"></i></div>
+        <div class="kv"><span class="l" data-er="used2">Used so far</span><span class="v num">56%</span></div>
+      </div>
+      <p style="font-size:13.5px;color:var(--color-text-muted)" data-er="pmnote">Plan Partners manages the bills for you. Every claim they pay shows here the same day.</p>
+    </div>
+
+    <!-- RECORDS -->
+    <div class="screen" id="s-records">
+      <div class="alert alert-info"><span aria-hidden="true">🔒</span><span data-er="recnote"><b>These are your records.</b> You can read everything written about you, and download it any time.</span></div>
+      <div class="card" style="padding:0">
+        <button class="row" data-say="Opens your notes, newest first. You can read every one — nothing about you is hidden from you."><span class="eicon">📝</span><div class="grow"><span class="t" data-er="r1">Notes from my supports</span><span class="s" data-er="r1s">128 notes · newest from today</span></div><span class="chev">›</span></button>
+        <button class="row" data-say="Opens your agreement — the prices, the cancellation rules, and what you both signed."><span class="eicon">📄</span><div class="grow"><span class="t" data-er="r2">My service agreement</span><span class="s" data-er="r2s">Signed 3 March 2026 · what we agreed together</span></div><span class="chev">›</span></button>
+        <button class="row" data-say="Opens your roster of care — who is at your home each hour, and your share of it."><span class="eicon">🏠</span><div class="grow"><span class="t" data-er="r3">My roster of care</span><span class="s" data-er="r3s">Who supports me at home, and when</span></div><span class="chev">›</span></button>
+        <button class="row" id="dlBtn"><span class="eicon">⬇️</span><div class="grow"><span class="t" data-er="r4">Download everything</span><span class="s" data-er="r4s">All my records in one file</span></div><span class="chev">›</span></button>
+      </div>
+      <div class="sect" data-er="s-consent">Who can see my information</div>
+      <div class="card" style="padding:4px 0">
+        <div class="row" style="cursor:default"><div class="grow"><span class="t"><span class="eicon">👤</span>Tom (my brother)</span><span class="s" data-er="c1">Can see my roster and budget. Not my notes.</span></div>
+          <span class="switch"><input type="checkbox" checked aria-label="Share with Tom"><span class="tr"></span><span class="th"></span></span></div>
+        <div class="row" style="cursor:default"><div class="grow"><span class="t"><span class="eicon">💼</span>Plan Partners</span><span class="s" data-er="c2">Can see my invoices and budget.</span></div>
+          <span class="switch"><input type="checkbox" checked aria-label="Share with Plan Partners"><span class="tr"></span><span class="th"></span></span></div>
+      </div>
+      <p style="font-size:13.5px;color:var(--color-text-muted)" data-er="cnote">You can turn sharing off any time. It changes straight away.</p>
+    </div>
+
+    <!-- HELP -->
+    <div class="screen" id="s-help">
+      <div class="sect" data-er="s-talk">Tell us something</div>
+      <div class="card">
+        <label class="fld"><span class="lb" data-er="h1">What is it about?</span>
+          <select><option data-er="o1">Something is wrong (a complaint)</option><option data-er="o2">An idea to make things better</option><option data-er="o3">Saying thanks</option></select></label>
+        <label class="fld"><span class="lb" data-er="h2">Tell us in your own words</span>
+          <textarea id="fbText" placeholder="Write here, or ask someone you trust to help you write it."></textarea></label>
+        <button class="btn btn-primary" id="fbSend" data-er="send">Send</button>
+      </div>
+      <div class="card">
+        <div class="sect" style="margin-top:0" data-er="s-next">What happens next</div>
+        <ol class="steps">
+          <li><span class="n">1</span><span data-er="st1">We tell you we got it — today.</span></li>
+          <li><span class="n">2</span><span data-er="st2">A manager (not your worker) looks into it.</span></li>
+          <li><span class="n">3</span><span data-er="st3">We talk with you about what we found and what we will change.</span></li>
+        </ol>
+        <p style="font-size:13.5px;color:var(--color-text-muted);margin:10px 0 0" data-er="commnote">You can also complain straight to the NDIS Commission on 1800 035 544. Complaining will never change your supports.</p>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="tabs">
+    <button class="tab" data-t="home" aria-current="page"><span class="ic">⌂</span><span data-er="t1">Home</span></button>
+    <button class="tab" data-t="budget"><span class="ic">◔</span><span data-er="t2">My money</span></button>
+    <button class="tab" data-t="records"><span class="ic">▤</span><span data-er="t3">My records</span></button>
+    <button class="tab" data-t="help"><span class="ic">✉</span><span data-er="t4">Tell us</span></button>
+  </div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+/* tabs */
+document.querySelectorAll('.tab').forEach(function(t){
+  t.addEventListener('click',function(){
+    document.querySelectorAll('.screen').forEach(function(s){s.classList.remove('on')});
+    document.getElementById('s-'+t.dataset.t).classList.add('on');
+    document.querySelectorAll('.tab').forEach(function(x){x.removeAttribute('aria-current')});
+    t.setAttribute('aria-current','page');
+    document.getElementById('body').scrollTop=0;
+  });
+});
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3000);}
+document.getElementById('fbSend').addEventListener('click',function(){
+  var v=document.getElementById('fbText').value.trim();
+  toast(v?'Thank you. We got your message and will reply today.':'Write a few words first — anything is fine.');
+  if(v)document.getElementById('fbText').value='';
+});
+document.getElementById('dlBtn').addEventListener('click',function(){
+  toast('Getting your records ready. We will message you when the file is done.');
+});
+document.addEventListener('click',function(e){
+  var s=e.target.closest('[data-say]');if(s){e.preventDefault();toast(s.dataset.say);}
+});
+
+/* Easy Read — swaps key strings for short, direct sentences and enlarges type */
+var ER={
+ hi:['Hi Maria','Hello Maria'],
+ 's-week':['This week','Who is coming'],
+ 'sam-when':['Today, 10 in the morning until 2 in the afternoon','Today. 10 am to 2 pm.'],
+ 'alex-when':['Saturday morning, 8 until 4','Saturday. 8 am to 4 pm.'],
+ 'dana-when':['Sunday morning, 9 until 1','Sunday. 9 am to 1 pm.'],
+ today:['Today','Today'],
+ photos:['Photos of your workers show here so you always know who is coming.','You can see who is coming. No surprises.'],
+ 's-goals':['My goals','My goals'],
+ goal1:['Cook meals on my own','Cook my own food'],
+ goal2:['Go to my community group','Go to my group'],
+ goalnote:['Your workers write a note each time they help with a goal. The bar fills as you practise.','The bar gets bigger when you practise.'],
+ fpnote:['<b>Your funding comes in monthly amounts.</b> This shows the money for August. What you don\'t use this month moves into next month, inside your plan.','<b>This is your money for August.</b> Money you do not use stays in your plan.'],
+ 's-sil':['My home support (SIL)','Help at home'],
+ 's-comm':['Going out & community','Going out'],
+ used:['Used so far','Used'],used2:['Used so far','Used'],
+ daysleft:['Days left in August','Days left'],
+ pmnote:['Plan Partners manages the bills for you. Every claim they pay shows here the same day.','Plan Partners pays the bills. You can see every bill here.'],
+ recnote:['<b>These are your records.</b> You can read everything written about you, and download it any time.','<b>These are yours.</b> You can read everything about you.'],
+ r1:['Notes from my supports','Notes about me'],r1s:['128 notes · newest from today','128 notes'],
+ r2:['My service agreement','My agreement'],r2s:['Signed 3 March 2026 · what we agreed together','What we agreed'],
+ r3:['My roster of care','My home roster'],r3s:['Who supports me at home, and when','Who helps me at home'],
+ r4:['Download everything','Get a copy'],r4s:['All my records in one file','All my records in one file'],
+ 's-consent':['Who can see my information','Who can see my things'],
+ c1:['Can see my roster and budget. Not my notes.','Tom can see my roster and money. Not my notes.'],
+ c2:['Can see my invoices and budget.','They can see my bills.'],
+ cnote:['You can turn sharing off any time. It changes straight away.','You can say no any time.'],
+ 's-talk':['Tell us something','Tell us'],
+ h1:['What is it about?','What is it about?'],
+ o1:['Something is wrong (a complaint)','Something is wrong'],
+ o2:['An idea to make things better','I have an idea'],
+ o3:['Saying thanks','Saying thanks'],
+ h2:['Tell us in your own words','Your words'],
+ send:['Send','Send'],
+ 's-next':['What happens next','What happens next'],
+ st1:['We tell you we got it — today.','We say: we got it. Today.'],
+ st2:['A manager (not your worker) looks into it.','A manager looks at it. Not your worker.'],
+ st3:['We talk with you about what we found and what we will change.','We talk with you about it.'],
+ commnote:['You can also complain straight to the NDIS Commission on 1800 035 544. Complaining will never change your supports.','You can also call the NDIS Commission: 1800 035 544. Complaining is safe. Your supports will not change.'],
+ t1:['Home','Home'],t2:['My money','My money'],t3:['My records','My records'],t4:['Tell us','Tell us']
+};
+var erBtn=document.getElementById('erBtn');
+erBtn.addEventListener('click',function(){
+  var on=erBtn.getAttribute('aria-pressed')==='true';
+  erBtn.setAttribute('aria-pressed',on?'false':'true');
+  document.body.classList.toggle('easy',!on);
+  document.querySelectorAll('[data-er]').forEach(function(el){
+    var pair=ER[el.dataset.er];if(pair)el.innerHTML=pair[on?0:1];
+  });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plan management — invoice validation (prototype)</title>
+<style>
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-400:#8b929c;
+  --gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+  --radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;--color-text-on-action:#04211f;
+    --color-action:var(--teal-300);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.num{font-variant-numeric:tabular-nums}
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 22px;background:var(--color-surface);
+ border-bottom:1px solid var(--color-border);position:sticky;top:0;z-index:8}
+.logo{font-weight:750;font-size:15px;display:flex;align-items:center;gap:8px}
+.logo i{width:26px;height:26px;border-radius:8px;background:var(--color-action);display:inline-block}
+.topbar nav{display:flex;flex-wrap:wrap;gap:2px;margin-left:12px}
+.topbar nav a{padding:8px 12px;border-radius:8px;color:var(--color-text-muted);text-decoration:none;font-weight:600;font-size:13.5px}
+.topbar nav a[aria-current]{background:var(--color-action-sunk);color:var(--color-action)}
+.topbar .sp{flex:1}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:16px 22px 4px;max-width:1460px;margin:0 auto}
+.kpi{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px 14px}
+.kpi .l{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-subtle)}
+.kpi .v{font-size:21px;font-weight:700;margin-top:2px}
+.kpi .s{font-size:12px;color:var(--color-text-muted)}
+.kpi.warn .v{color:var(--color-warning)}.kpi.danger .v{color:var(--color-danger)}.kpi.ok .v{color:var(--color-success)}
+.main{display:flex;gap:16px;padding:14px 22px 40px;max-width:1460px;margin:0 auto;align-items:flex-start}
+.col{flex:1;min-width:0}
+.col-r{width:420px;min-width:360px}
+h2.h{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);font-weight:700;margin:6px 0 10px}
+.card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:14px;margin-bottom:12px}
+.inv{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--color-border);border-radius:var(--radius-md);
+ padding:12px;margin-bottom:10px;cursor:pointer;background:var(--color-surface);width:100%;text-align:left;font:inherit;color:inherit}
+.inv:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.inv.sel{box-shadow:0 0 0 1.5px var(--color-action);border-color:var(--color-action)}
+.inv.done{opacity:.55}
+.vbadge{min-width:92px;text-align:center;border-radius:10px;padding:8px 6px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+.vbadge.ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.vbadge.warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.vbadge.danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.inv .grow{flex:1;min-width:0}
+.inv .t1{font-weight:700;font-size:14.5px}
+.inv .t2{font-size:12.5px;color:var(--color-text-muted);margin-top:1px}
+.inv .amt{font-size:16px;font-weight:750;text-align:right;min-width:90px}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:2.5px 9px;border-radius:99px;margin-top:6px;margin-right:5px}
+.pill-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.pill-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.pill-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.pill-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.panel h2{font-size:16px;margin:0 0 2px}
+.panel .sub{font-size:12.5px;color:var(--color-text-muted);margin-bottom:10px}
+.sect{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);font-weight:700;margin:14px 0 7px}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:3.5px 0}
+.ln .lb{color:var(--color-text-muted)}
+.ln .v{font-weight:600;text-align:right}
+.chk{list-style:none;margin:0;padding:0}
+.chk li{display:flex;gap:9px;align-items:flex-start;padding:5px 0;font-size:13px}
+.chk .b{width:18px;height:18px;min-width:18px;border-radius:5px;display:grid;place-items:center;font-size:11px;font-weight:800;margin-top:1px}
+.chk li.ok .b{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.chk li.warn .b{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.chk li.bad .b{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.chk li.ok{color:var(--color-text-muted)}
+.alert{display:flex;gap:9px;padding:10px 12px;border-radius:var(--radius-md);font-size:12.5px;line-height:1.5;margin:10px 0;align-items:flex-start}
+.alert-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.alert-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert b{font-weight:700}
+.btn{min-height:42px;border-radius:var(--radius-md);border:1px solid transparent;font:inherit;font-weight:650;
+ font-size:13.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 14px;width:100%;margin-top:8px}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+.btn-danger{background:var(--color-danger);color:var(--color-text-on-action)}
+@media (prefers-color-scheme:dark){.btn-danger{color:#2b0b09}}
+.bar{height:6px;border-radius:99px;background:var(--color-surface-sunk);overflow:hidden;margin-top:5px}
+.bar i{display:block;height:100%;background:var(--color-action)}
+.toast{position:fixed;left:50%;transform:translateX(-50%) translateY(10px);bottom:24px;z-index:30;
+ background:var(--gray-900);color:#fff;border-radius:var(--radius-md);padding:11px 16px;
+ font-size:13.5px;font-weight:600;box-shadow:var(--elev-2);opacity:0;transition:all var(--dur-base);pointer-events:none}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.foot{max-width:1460px;margin:0 auto;padding:0 22px 30px;color:var(--color-text-subtle);font-size:12px;line-height:1.6}
+@media (max-width:1000px){.main{flex-direction:column}.col-r{width:100%;min-width:0}.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="logo"><i></i>Provider OS <span style="font-weight:500;color:var(--color-text-muted)">· Plan management</span></span>
+  <nav><a href="#" aria-current="page">Invoice queue</a><a href="#">Participants</a><a href="#">NDIA claims</a><a href="#">Statements</a></nav>
+  <span class="sp"></span>
+  <span style="font-size:12.5px;color:var(--color-text-muted)">Plan Partners · 214 participants</span>
+</div>
+
+<div class="kpis">
+  <div class="kpi"><div class="l">In queue</div><div class="v num" id="kQ">4</div><div class="s">of 14 today — 10 auto-validated &amp; claimed</div></div>
+  <div class="kpi ok"><div class="l">Auto-validation rate</div><div class="v num">71%</div><div class="s">clean invoices never touch a human</div></div>
+  <div class="kpi warn"><div class="l">Awaiting NDIA</div><div class="v num">$18,240</div><div class="s">22 claims · oldest 2 days</div></div>
+  <div class="kpi"><div class="l">Time to pay provider</div><div class="v num">2.1 d</div><div class="s">median, last 30 days</div></div>
+</div>
+
+<div class="main">
+  <div class="col">
+    <h2 class="h">Needs a human — everything else already went through</h2>
+    <div id="queue"></div>
+    <div class="alert alert-info">ⓘ&nbsp;<span><b>Why these four:</b> the engine validates every invoice against the participant's plan budget, funding period, the NDIS supports lists (Sch 1/Sch 2), the 2026-27 recommended maximums and the service agreement on file. Only failures and judgment calls queue. Since 3 Oct 2025 an out-of-list payment can be raised as a debt against the participant — the engine treats Sch 2 as a hard stop, price as a warning.</span></div>
+  </div>
+
+  <aside class="col-r">
+    <h2 class="h">Validation</h2>
+    <div class="card panel" id="panel"></div>
+  </aside>
+</div>
+
+<p class="foot">Plan managers claim their own fees against <span class="mono">14_034_0127_8_3</span> (monthly processing, $104.45 — config, verify current schedule) alongside participant claims. From 1 July 2026 price limits became recommended maximums, so above-max is a <b>warning with a participant-agreement check</b>, not a rejection; Schedule 2 of the NDIS Supports Transitional Rules remains a hard exclusion with debt-recovery risk. Statement generation for participants runs monthly per APP 12 / Core cl.12 expectations. Reform watch: the pending Securing Bill would restrict plan management to a government panel from 1 Oct 2027 — flagged, not designed around. Prototype data is illustrative.</p>
+
+<div class="toast" id="toast"></div>
+
+<script>
+var invoices=[
+ {id:'i1',badge:['ok','passes'],vendor:'Provider OS Care Pty Ltd',who:'Maria Tran',amt:'$1,214.07',
+  sub:'INV-2026-0834 · SIL week 17–23 Aug · 5 lines',
+  pills:[['pill-ok','Budget ✓'],['pill-ok','Sch 1 ✓'],['pill-ok','At recommended max']],
+  checks:[['ok','Provider ABN, participant, item numbers present (NDIA invoice minimums)'],
+   ['ok','All items in Schedule 1 — claimable NDIS supports'],
+   ['ok','Rates at the 2026-27 recommended maximums, matching the service agreement on file'],
+   ['ok','Within Maria’s August funding period — $3,488 remaining after this'],
+   ['ok','No duplicate: no overlapping service dates from this provider']],
+  alert:null,
+  actions:[['btn-primary','approve','Approve → claim from NDIA → pay provider'],['btn-secondary','hold','Hold']]},
+ {id:'i2',badge:['warn','price'],vendor:'BrightPath Therapy',who:'Jacob Nguyen',amt:'$252.00',
+  sub:'INV-4471 · OT session 2h · 1 line',
+  pills:[['pill-warn','$126.00/h vs $122.44 recommended'],['pill-ok','Sch 1 ✓'],['pill-ok','Budget ✓']],
+  checks:[['ok','Invoice fields complete; item in Schedule 1'],
+   ['warn','$126.00/h is 2.9% above the recommended maximum. Legal since 1 July 2026 — but only with the participant’s informed agreement to the price'],
+   ['bad','Service agreement v3 on file specifies the old capped rate. No agreement at $126.00 exists'],
+   ['ok','Budget sufficient in capacity building']],
+  alert:['alert-warn','⚠','<b>Price above recommended max without a matching agreement.</b> Paying it exposes Jacob to a price he never agreed to; the Code of Conduct also prohibits unjustified NDIS price discrimination. Ask the provider for the updated agreement, or pay at the agreed rate.'],
+  actions:[['btn-primary','agree','Request updated agreement from provider'],['btn-secondary','payagreed','Pay at agreed rate ($244.88)'],['btn-secondary','approve2','Approve anyway — logged with reason']]},
+ {id:'i3',badge:['danger','excluded'],vendor:'Inner Light Wellness',who:'Rita Salim',amt:'$180.00',
+  sub:'INV-0092 · “Crystal energy alignment session”',
+  pills:[['pill-danger','Schedule 2 — not an NDIS support']],
+  checks:[['bad','“Crystal therapy” appears in Schedule 2 of the NDIS Supports Transitional Rules — explicitly not an NDIS support'],
+   ['bad','No replacement-support determination on file for Rita'],
+   ['ok','Invoice fields otherwise complete']],
+  alert:['alert-danger','⛔','<b>Paying this creates a debt risk for Rita.</b> The transition grace period ended 2 October 2025 — the NDIA can raise out-of-list payments as debts against the participant regardless of amount. This is a hard stop, not a judgment call.'],
+  actions:[['btn-danger','reject','Return to provider — not claimable'],['btn-secondary','explain','Send Rita the plain-language explanation']]},
+ {id:'i4',badge:['warn','split'],vendor:'Provider OS Care Pty Ltd',who:'Maria Tran',amt:'$2,105.30',
+  sub:'INV-2026-0851 · services 28 Aug – 4 Sep · crosses funding periods',
+  pills:[['pill-warn','Spans Aug + Sep periods'],['pill-ok','Sch 1 ✓']],
+  checks:[['ok','All items valid and at recommended max'],
+   ['warn','Service dates span two monthly funding periods. August portion claims now; September lines must claim from the September release'],
+   ['ok','Split computed: $1,262.10 (Aug) + $843.20 (Sep, queued until 1 Sep)']],
+  alert:['alert-info','ⓘ','<b>Auto-split proposed.</b> Funding periods release funds through the plan, not all at once — a claim can’t draw on a period that hasn’t opened. Approve the split and the September half lodges itself on the 1st.'],
+  actions:[['btn-primary','split','Approve split claim'],['btn-secondary','hold2','Hold']]}
+];
+var sel=invoices[0], remaining=4;
+function renderQueue(){
+  var el=document.getElementById('queue');el.innerHTML='';
+  invoices.forEach(function(v){
+    var b=document.createElement('button');b.className='inv'+(v===sel?' sel':'')+(v.done?' done':'');
+    b.innerHTML='<div class="vbadge '+v.badge[0]+'">'+v.badge[1]+'</div>'
+     +'<div class="grow"><div class="t1">'+v.vendor+' → '+v.who+'</div><div class="t2">'+v.sub+'</div>'
+     +v.pills.map(function(x){return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}).join('')
+     +(v.done?'<span class="pill pill-ok">'+v.done+'</span>':'')
+     +'</div><div class="amt num">'+v.amt+'</div>';
+    b.addEventListener('click',function(){sel=v;renderQueue();renderPanel();});
+    el.appendChild(b);
+  });
+}
+function renderPanel(){
+  var v=sel,el=document.getElementById('panel');
+  el.innerHTML='<h2>'+v.vendor+'</h2><div class="sub">'+v.sub+' · participant: '+v.who+' · <b class="num">'+v.amt+'</b></div>'
+   +(v.alert?'<div class="alert '+v.alert[0]+'">'+v.alert[1]+'&nbsp;<span>'+v.alert[2]+'</span></div>':'')
+   +'<div class="sect">Engine checks</div>'
+   +'<ul class="chk">'+v.checks.map(function(c){return '<li class="'+c[0]+'"><span class="b">'+(c[0]==='ok'?'✓':c[0]==='warn'?'!':'✕')+'</span>'+c[1]+'</li>'}).join('')+'</ul>'
+   +(v.done?'<div class="alert alert-info">✓&nbsp;<span>Resolved: <b>'+v.done+'</b></span></div>'
+     :v.actions.map(function(a){return '<button class="btn '+a[0]+'" data-a="'+a[1]+'">'+a[2]+'</button>'}).join(''));
+  el.querySelectorAll('[data-a]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var msgs={approve:'Approved. Claim lodged with the NDIA; provider payment queues on remittance.',
+        hold:'Held with a note to the provider.',
+        agree:'Request sent to BrightPath. Invoice parked — Jacob notified of the price question in plain language.',
+        payagreed:'Paying $244.88 per the agreement on file. Provider notified of the $7.12 variance and why.',
+        approve2:'Approved above recommended max. Your reason and the missing-agreement flag are on the permanent record.',
+        reject:'Returned to Inner Light Wellness with the Schedule 2 citation. Rita’s budget untouched.',
+        explain:'Plain-language note sent to Rita: what Schedule 2 means and what she can do next.',
+        split:'August half claimed now; September half lodges automatically on 1 Sep.',
+        hold2:'Held.'};
+      v.done={approve:'claimed',hold:'held',agree:'awaiting agreement',payagreed:'paid at agreed rate',
+        approve2:'approved (logged)',reject:'returned',explain:'returned + explained',split:'split approved',hold2:'held'}[b.dataset.a];
+      remaining--;document.getElementById('kQ').textContent=Math.max(0,remaining);
+      renderQueue();renderPanel();toast(msgs[b.dataset.a]);
+    });
+  });
+}
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3600);}
+document.querySelectorAll('.topbar nav a').forEach(function(a){
+  a.addEventListener('click',function(e){e.preventDefault();
+    if(a.getAttribute('aria-current'))return;
+    toast(a.textContent+' — built in the full product; this prototype demos the validation queue.');});
+});
+renderQueue();renderPanel();
+</script>
+</body>
+</html>

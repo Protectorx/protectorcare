@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProtectorCare — auditor access (Modernist port)</title>
+<style>/* Modernist base — token values copied verbatim from
+   _ds/modernist-9f11442b…/styles.css so these files are self-contained.
+   In the design set, link the DS stylesheet instead and delete this block. */
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap');
+:root{
+  --color-bg:#f3f2f2;--color-surface:#eae9e9;--color-text:#201e1d;
+  --color-accent:#ec3013;--color-accent-2:#e15b47;
+  --color-divider:color-mix(in srgb,#201e1d 40%,transparent);
+  --color-neutral-100:#f8f4f4;--color-neutral-200:#eae7e7;--color-neutral-800:#444141;--color-neutral-900:#2d2b2b;
+  --color-accent-100:#fff2ef;--color-accent-600:#dd2b0f;--color-accent-700:#ae1800;--color-accent-800:#7c1405;
+  --color-accent-2-100:#fff2ef;--color-accent-2-800:#71261b;
+  --font-heading:"Archivo",system-ui,sans-serif;--font-heading-weight:800;--font-body:"Archivo",system-ui,sans-serif;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+  --radius-sm:0px;--radius-md:0px;--radius-lg:0px;
+  --shadow-lg:0 12px 32px color-mix(in srgb,#2d2b2b 22%,transparent);
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);font-size:15px;line-height:1.55}
+h1,h2,h3,h4,h5,h6{font-family:var(--font-heading);font-weight:var(--font-heading-weight);line-height:1.12;letter-spacing:-.015em;margin:0 0 var(--space-2)}
+h1{font-size:42px}h2{font-size:32px}h3{font-size:25px}h4{font-size:20px}h5{font-size:16px}
+h6{font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+p{margin:0 0 var(--space-3)}
+a{color:var(--color-accent-700);text-underline-offset:3px}
+.text-muted{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+::selection{background:color-mix(in srgb,var(--color-accent) 30%,transparent)}
+.hr{height:2px;border:0;margin:var(--space-4) 0;background:var(--color-divider)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;text-decoration:none;
+ font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:14px;line-height:1.2;
+ color:var(--color-text);background:transparent;border:1px solid transparent;
+ padding:var(--space-2) calc(var(--space-3)*1.2);border-radius:var(--radius-md);min-height:36px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--color-accent);color:var(--color-bg)}
+.btn-primary:hover{background:var(--color-accent-600)}
+.btn-primary:active{background:var(--color-accent-700)}
+.btn-secondary{border-color:var(--color-divider)}
+.btn-secondary:hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.btn-ghost{color:var(--color-accent-700);padding-inline:var(--space-1)}
+.btn-ghost:hover{background:color-mix(in srgb,var(--color-accent) 10%,transparent)}
+.btn-block{width:100%;margin-top:var(--space-2);justify-content:flex-start;text-align:left}
+.field>label{display:block;font-size:12px;margin-bottom:5px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.input{width:100%;min-height:36px;padding:6px 10px;font:inherit;font-size:14px;color:var(--color-text);
+ caret-color:var(--color-accent);background:var(--color-surface);border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.input:focus-visible{border-color:var(--color-accent);outline-offset:0}
+textarea.input{min-height:90px;resize:vertical}
+.radio{display:inline-flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:14px}
+.radio input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.radio .dot{width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid var(--color-divider);margin-top:2px}
+.radio input:checked+.dot{border-color:var(--color-accent);background:var(--color-accent);box-shadow:inset 0 0 0 4px var(--color-bg)}
+.radio input:focus-visible+.dot{outline:2px solid var(--color-accent);outline-offset:2px}
+.seg{display:inline-flex;overflow:hidden;border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.seg-opt{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;font-size:13px;cursor:pointer;
+ font-family:var(--font-heading);font-weight:600;min-height:44px}
+.seg-opt+.seg-opt{border-left:1px solid var(--color-divider)}
+.seg-opt input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.seg-opt:has(input:checked){background:var(--color-accent);color:var(--color-bg)}
+.seg-opt:not(:has(input:checked)):hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.seg-opt:has(input:focus-visible){outline:2px solid var(--color-accent);outline-offset:-2px}
+.card{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);border-radius:var(--radius-md);background:var(--color-surface)}
+.card-kicker{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-accent-700)}
+.card-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:17px;line-height:1.2}
+.card-body{margin:0;font-size:13px;color:color-mix(in srgb,var(--color-text) 78%,transparent);flex:1}
+.card-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.tag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.02em;padding:3px 10px;border-radius:0}
+.tag-accent{background:var(--color-accent-100);color:var(--color-accent-800)}
+.tag-accent-2{background:var(--color-accent-2-100);color:var(--color-accent-2-800)}
+.tag-neutral{background:var(--color-neutral-100);color:var(--color-neutral-800)}
+.tag-outline{border:1px solid var(--color-accent-700);color:var(--color-accent-700)}
+.nav{display:flex;align-items:center;gap:var(--space-4);padding:var(--space-3) var(--space-4);border-bottom:2px solid var(--color-divider);flex-wrap:wrap;background:var(--color-bg)}
+.nav-brand{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:18px;margin-right:auto}
+.nav a{color:inherit;text-decoration:none;font-size:14px;padding:6px 2px}
+.nav a:hover,.nav a[aria-current='page']{color:var(--color-accent-700)}
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+ color:color-mix(in srgb,var(--color-text) 62%,transparent);padding:var(--space-2);border-bottom:2px solid var(--color-divider)}
+.table td{padding:var(--space-2);border-bottom:1px solid var(--color-divider)}
+.table tbody tr:hover{background:color-mix(in srgb,var(--color-text) 4%,transparent)}
+.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:var(--space-4);
+ background:color-mix(in srgb,var(--color-neutral-900) 50%,transparent);z-index:40}
+.dialog{width:min(760px,100%);max-height:86vh;overflow:auto;display:flex;flex-direction:column;gap:var(--space-3);
+ padding:var(--space-4);border-radius:var(--radius-lg);background:var(--color-bg);box-shadow:var(--shadow-lg)}
+.dialog-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:20px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-2)}
+[hidden]{display:none!important}
+/* port-shared layout + toast (Modernist-voiced) */
+.wrap{max-width:1240px;margin:0 auto;padding:var(--space-4)}
+.cols{display:flex;gap:var(--space-6);align-items:flex-start}
+.col{flex:1;min-width:0}.col-side{width:400px;min-width:340px}
+@media(max-width:960px){.cols{flex-direction:column}.col,.col-side{width:100%;min-width:0}}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-3);margin:var(--space-4) 0}
+@media(max-width:960px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{border-top:2px solid var(--color-divider);padding-top:var(--space-2)}
+.kpi h6{margin:0 0 2px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.kpi .v{font-family:var(--font-heading);font-weight:800;font-size:26px;letter-spacing:-.01em}
+.kpi .s{font-size:12px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:.92em}
+.toast{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--color-surface);
+ border-top:2px solid var(--color-accent);padding:12px 18px;font-family:var(--font-heading);font-weight:600;
+ font-size:14px;transform:translateY(102%);transition:transform .18s ease-out}
+.toast.show{transform:none}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--color-text) 12%,transparent)}
+.ln:last-child{border-bottom:0}
+.ln .lb{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.ln .v{font-weight:600;text-align:right}
+.ln.tot{border-top:2px solid var(--color-divider);font-weight:800;font-family:var(--font-heading)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+.scopebar{background:var(--color-surface);border-bottom:2px solid var(--color-accent);padding:10px 16px;
+ font-size:12.5px;display:flex;gap:16px;flex-wrap:wrap;font-family:var(--font-heading);font-weight:600}
+.clause{display:flex;gap:10px;align-items:center;border:1px solid var(--color-divider);
+ padding:10px 12px;margin-bottom:8px;cursor:pointer;background:var(--color-bg);width:100%;text-align:left;font:inherit;color:inherit;min-height:44px}
+.clause.sel{border:2px solid var(--color-accent);padding:9px 11px}
+.clause .t1{font-family:var(--font-heading);font-weight:600;font-size:13px}
+.clause .t2{font-size:11.5px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.ev{border:1px solid var(--color-divider);padding:12px;margin-bottom:10px;background:var(--color-bg)}
+.evlinks{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap}
+.log{font-size:12px;color:color-mix(in srgb,var(--color-text) 70%,transparent);line-height:1.7;max-height:170px;overflow:auto}
+.log b{color:var(--color-text)}
+select.input{appearance:auto}
+</style>
+</head>
+<body>
+<div class="scopebar" role="status">
+  <span>SCOPED ACCESS — Stage 2 certification audit · Harbour Care</span>
+  <span>Modules: Core + 5A</span>
+  <span>Expires in 9 days</span>
+  <span style="margin-left:auto;font-weight:400" class="text-muted">Read-only · every view logged, visible to provider &amp; participants</span>
+</div>
+<nav class="nav">
+  <span class="nav-brand">ProtectorCare <span class="text-muted" style="font-weight:400;font-size:13px">audit workspace</span></span>
+  <span class="tag tag-outline">read-only</span>
+  <span class="text-muted" style="font-size:12.5px;margin-left:auto">H. Okafor · lead auditor, QualCert</span>
+</nav>
+
+<div class="wrap">
+  <div class="cols">
+    <nav class="col" style="max-width:290px;min-width:250px">
+      <h6 class="text-muted">Practice Standards</h6>
+      <div id="clauses"></div>
+    </nav>
+    <div class="col">
+      <h6 class="text-muted" id="evTitle">Evidence</h6>
+      <div id="evList"></div>
+    </div>
+    <aside class="col-side" style="width:360px;min-width:320px">
+      <h6 class="text-muted">Findings <span class="tag tag-neutral num" id="fCount">1</span></h6>
+      <div id="findings">
+        <div class="ev">
+          <span class="tag tag-accent-2">minor NC</span> <b style="font-family:var(--font-heading);font-size:13.5px">Core cl.15 — HR management</b>
+          <p class="card-body" style="margin:6px 0">1 of 5 sampled worker files lacked orientation-module evidence (worker commenced 11 Jun 2026).</p>
+          <p class="card-meta" style="border-left:2px solid var(--color-divider);padding-left:9px"><b>Provider response — 2 days later:</b> certificate located and attached; HR checklist now blocks first shift until orientation evidence uploads. Closed; effectiveness check at surveillance.</p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <span class="card-kicker">Record a finding</span>
+        <div class="field"><label for="fClause">Clause</label>
+          <select class="input" id="fClause"><option>Core cl.9 — Governance</option><option>Core cl.12 — Information management</option>
+          <option>Core cl.14 — Incident management</option><option selected>Module 5A cl.5 — Tenancy &amp; support</option></select></div>
+        <div class="field"><label for="fGrade">Grade</label>
+          <select class="input" id="fGrade"><option>Conformity</option><option selected>Minor non-conformity</option><option>Major non-conformity</option></select></div>
+        <div class="field"><label for="fText">Finding</label>
+          <textarea class="input" id="fText" placeholder="What the evidence shows, against which requirement."></textarea></div>
+        <button class="btn btn-primary btn-block" id="fAdd">Record finding</button>
+      </div>
+      <h6 class="text-muted" style="margin-top:16px">My access log</h6>
+      <div class="log" id="log">
+        <div><b>09:41</b> Viewed incident register summary (cl.14)</div>
+        <div><b>09:38</b> Opened sampled file P-102 (consent verified)</div>
+        <div><b>09:31</b> Sample request approved — 5 participant files, de-identified per consent</div>
+        <div><b>09:14</b> Session started · scope token issued, expiry 24 Aug</div>
+      </div>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+var clauses=[
+ {id:'c9',t:'Core cl.9 — Governance',n:'12 evidence items'},
+ {id:'c10',t:'Core cl.10 — Risk management',n:'8 items'},
+ {id:'c12',t:'Core cl.12 — Information mgmt',n:'9 items'},
+ {id:'c13',t:'Core cl.13 — Complaints',n:'6 items · 3 complaints YTD'},
+ {id:'c14',t:'Core cl.14 — Incidents',n:'11 items · 445 records'},
+ {id:'c15',t:'Core cl.15 — Human resources',n:'7 items · 1 minor NC (closed)',flag:true},
+ {id:'c20',t:'Core cl.20 — Service agreements',n:'5 items'},
+ {id:'m5a',t:'Module 5A — SIL (cl.2–5)',n:'14 items · 2 houses'}];
+var evidence={
+ c14:[
+  {t:'Incident register — full export',tags:[['tag-neutral','system-generated'],['tag-neutral','445 records · 7-yr retention']],
+   d:'Every incident since go-live with immutable timestamps and version history. Reportable subset flagged with notification times.',
+   links:['Open register','Export CSV']},
+  {t:'Notification performance vs statutory clocks',tags:[['tag-neutral','mean 9.4 h vs 24 h']],
+   d:'All 6 reportable incidents YTD notified inside their windows; slowest 19h 12m. Clocks start at key-personnel awareness — timestamps are app-native, not reconstructed.',
+   links:['View analysis']},
+  {t:'Sampled incident files (5)',tags:[['tag-outline','sample approved'],['tag-neutral','consent-checked']],
+   d:'Selected at 09:31: 2 reportable, 3 internal. s12 required content itemised per file.',
+   links:['INC-181','INC-194','INC-203','INC-209','INC-214']}],
+ c15:[
+  {t:'Worker screening register',tags:[['tag-neutral','live system view'],['tag-neutral','s18(3) fields']],
+   d:'Check numbers, outcomes, expiries, exceptions. Expired check → automatic roster exclusion (demonstrated on file W-31).',
+   links:['Open register']},
+  {t:'Sampled worker files (5)',tags:[['tag-accent-2','1 minor NC — closed']],
+   d:'One file initially missing orientation evidence; certificate attached, hard gate added at first shift.',
+   links:['W-08','W-14','W-19','W-27','W-31']}],
+ m5a:[
+  {t:'Roster of care — Rose St (v3) & Beach Rd (v5)',tags:[['tag-neutral','versioned'],['tag-neutral','claim-linked']],
+   d:'Every claimed hour traces to the RoC version effective on its service date. Coverage-gap incidents auto-linked (1 YTD).',
+   links:['Rose St v3','Beach Rd v5']},
+  {t:'Supported-decision-making records (cl.2)',tags:[['tag-neutral','participant-visible']],
+   d:'Decisions logged with the support given to make them; RoC changes reference a recorded resident consultation.',
+   links:['Open sample']},
+  {t:'Tenancy / support separation (cl.5)',tags:[['tag-neutral','declared']],
+   d:'Tenancy agreements distinct from service agreements; related-party declaration on file for Beach Rd.',
+   links:['View declarations']}]};
+evidence.c9=evidence.c10=evidence.c12=evidence.c13=evidence.c20=[
+ {t:'Evidence pack',tags:[['tag-neutral','assembled continuously']],
+  d:'Policies, registers and system views for this clause with timestamps and version history. (This port details cl.14, cl.15 and Module 5A.)',
+  links:['Open pack']}];
+var sel='c14';
+function renderClauses(){
+  var el=document.getElementById('clauses');el.innerHTML='';
+  clauses.forEach(function(c){
+    var b=document.createElement('button');b.className='clause'+(c.id===sel?' sel':'');
+    b.innerHTML='<div style="flex:1"><div class="t1">'+c.t+'</div><div class="t2">'+c.n+'</div></div>'
+     +(c.flag?'<span class="tag tag-accent-2">NC</span>':'');
+    b.addEventListener('click',function(){sel=c.id;renderClauses();renderEv();});
+    el.appendChild(b);
+  });
+}
+function renderEv(){
+  var c=clauses.find(function(x){return x.id===sel});
+  document.getElementById('evTitle').textContent='Evidence — '+c.t;
+  var el=document.getElementById('evList');el.innerHTML='';
+  (evidence[sel]||[]).forEach(function(e){
+    var d=document.createElement('div');d.className='ev';
+    d.innerHTML='<b style="font-family:var(--font-heading);font-size:14px">'+e.t+'</b> '
+     +e.tags.map(function(t){return '<span class="tag '+t[0]+'">'+t[1]+'</span>'}).join(' ')
+     +'<p class="card-body" style="margin:6px 0 0">'+e.d+'</p>'
+     +'<div class="evlinks">'+e.links.map(function(l){return '<button class="btn btn-secondary" data-l="'+l+'">'+l+'</button>'}).join('')+'</div>';
+    el.appendChild(d);
+  });
+  var btn=document.createElement('button');btn.className='btn btn-ghost';
+  btn.textContent='Request additional sample →';
+  btn.addEventListener('click',function(){log('Requested additional sample ('+c.t+')');
+   toast('Sample request sent to the provider for scope approval — the request itself joins the audit trail.')});
+  el.appendChild(btn);
+  el.querySelectorAll('[data-l]').forEach(function(b){
+    b.addEventListener('click',function(){log('Viewed “'+b.dataset.l+'” ('+c.t+')');
+     toast('Opened read-only: '+b.dataset.l+'. Logged.')});
+  });
+}
+var fN=1;
+document.getElementById('fAdd').addEventListener('click',function(){
+  var txt=document.getElementById('fText').value.trim();
+  if(!txt){toast('Write the finding first — evidence against requirement.');return;}
+  var grade=document.getElementById('fGrade').value,cl=document.getElementById('fClause').value;
+  var tag=grade==='Conformity'?'tag-neutral':grade==='Minor non-conformity'?'tag-accent-2':'tag-accent';
+  var d=document.createElement('div');d.className='ev';
+  d.innerHTML='<span class="tag '+tag+'">'+grade.replace(' non-conformity',' NC')+'</span> '
+   +'<b style="font-family:var(--font-heading);font-size:13.5px">'+cl+'</b>'
+   +'<p class="card-body" style="margin:6px 0">'+txt.replace(/</g,'&lt;')+'</p>'
+   +'<p class="card-meta" style="border-left:2px solid var(--color-divider);padding-left:9px"><b>Awaiting provider response</b> — visible to them immediately, answered in-thread.</p>';
+  document.getElementById('findings').appendChild(d);
+  fN++;document.getElementById('fCount').textContent=fN;
+  document.getElementById('fText').value='';
+  log('Recorded finding: '+grade+' against '+cl);
+  toast('Finding recorded and visible to the provider.');
+});
+function log(m){var el=document.getElementById('log');
+ var t=new Date().toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'});
+ var d=document.createElement('div');d.innerHTML='<b>'+t+'</b> '+m;el.insertBefore(d,el.firstChild);}
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3200);}
+renderClauses();renderEv();
+</script>
+</body>
+</html>

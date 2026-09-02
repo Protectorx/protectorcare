@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProtectorCare — Ops Inbox</title>
+<style>
+/* Modernist base — token values copied verbatim from
+   _ds/modernist-9f11442b…/styles.css so these files are self-contained.
+   In the design set, link the DS stylesheet instead and delete this block. */
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap');
+:root{
+  --color-bg:#f3f2f2;--color-surface:#eae9e9;--color-text:#201e1d;
+  --color-accent:#ec3013;--color-accent-2:#e15b47;
+  --color-divider:color-mix(in srgb,#201e1d 40%,transparent);
+  --color-neutral-100:#f8f4f4;--color-neutral-200:#eae7e7;--color-neutral-800:#444141;--color-neutral-900:#2d2b2b;
+  --color-accent-100:#fff2ef;--color-accent-600:#dd2b0f;--color-accent-700:#ae1800;--color-accent-800:#7c1405;
+  --color-accent-2-100:#fff2ef;--color-accent-2-800:#71261b;
+  --font-heading:"Archivo",system-ui,sans-serif;--font-heading-weight:800;--font-body:"Archivo",system-ui,sans-serif;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+  --radius-sm:0px;--radius-md:0px;--radius-lg:0px;
+  --shadow-lg:0 12px 32px color-mix(in srgb,#2d2b2b 22%,transparent);
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);font-size:15px;line-height:1.55}
+h1,h2,h3,h4,h5,h6{font-family:var(--font-heading);font-weight:var(--font-heading-weight);line-height:1.12;letter-spacing:-.015em;margin:0 0 var(--space-2)}
+h1{font-size:42px}h2{font-size:32px}h3{font-size:25px}h4{font-size:20px}h5{font-size:16px}
+h6{font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+p{margin:0 0 var(--space-3)}
+a{color:var(--color-accent-700);text-underline-offset:3px}
+.text-muted{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+::selection{background:color-mix(in srgb,var(--color-accent) 30%,transparent)}
+.hr{height:2px;border:0;margin:var(--space-4) 0;background:var(--color-divider)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;text-decoration:none;
+ font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:14px;line-height:1.2;
+ color:var(--color-text);background:transparent;border:1px solid transparent;
+ padding:var(--space-2) calc(var(--space-3)*1.2);border-radius:var(--radius-md);min-height:36px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--color-accent);color:var(--color-bg)}
+.btn-primary:hover{background:var(--color-accent-600)}
+.btn-primary:active{background:var(--color-accent-700)}
+.btn-secondary{border-color:var(--color-divider)}
+.btn-secondary:hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.btn-ghost{color:var(--color-accent-700);padding-inline:var(--space-1)}
+.btn-ghost:hover{background:color-mix(in srgb,var(--color-accent) 10%,transparent)}
+.btn-block{width:100%;margin-top:var(--space-2);justify-content:flex-start;text-align:left}
+.field>label{display:block;font-size:12px;margin-bottom:5px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.input{width:100%;min-height:36px;padding:6px 10px;font:inherit;font-size:14px;color:var(--color-text);
+ caret-color:var(--color-accent);background:var(--color-surface);border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.input:focus-visible{border-color:var(--color-accent);outline-offset:0}
+textarea.input{min-height:90px;resize:vertical}
+.radio{display:inline-flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:14px}
+.radio input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.radio .dot{width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid var(--color-divider);margin-top:2px}
+.radio input:checked+.dot{border-color:var(--color-accent);background:var(--color-accent);box-shadow:inset 0 0 0 4px var(--color-bg)}
+.radio input:focus-visible+.dot{outline:2px solid var(--color-accent);outline-offset:2px}
+.seg{display:inline-flex;overflow:hidden;border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.seg-opt{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;font-size:13px;cursor:pointer;
+ font-family:var(--font-heading);font-weight:600;min-height:44px}
+.seg-opt+.seg-opt{border-left:1px solid var(--color-divider)}
+.seg-opt input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.seg-opt:has(input:checked){background:var(--color-accent);color:var(--color-bg)}
+.seg-opt:not(:has(input:checked)):hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.seg-opt:has(input:focus-visible){outline:2px solid var(--color-accent);outline-offset:-2px}
+.card{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);border-radius:var(--radius-md);background:var(--color-surface)}
+.card-kicker{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-accent-700)}
+.card-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:17px;line-height:1.2}
+.card-body{margin:0;font-size:13px;color:color-mix(in srgb,var(--color-text) 78%,transparent);flex:1}
+.card-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.tag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.02em;padding:3px 10px;border-radius:0}
+.tag-accent{background:var(--color-accent-100);color:var(--color-accent-800)}
+.tag-accent-2{background:var(--color-accent-2-100);color:var(--color-accent-2-800)}
+.tag-neutral{background:var(--color-neutral-100);color:var(--color-neutral-800)}
+.tag-outline{border:1px solid var(--color-accent-700);color:var(--color-accent-700)}
+.nav{display:flex;align-items:center;gap:var(--space-4);padding:var(--space-3) var(--space-4);border-bottom:2px solid var(--color-divider);flex-wrap:wrap;background:var(--color-bg)}
+.nav-brand{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:18px;margin-right:auto}
+.nav a{color:inherit;text-decoration:none;font-size:14px;padding:6px 2px}
+.nav a:hover,.nav a[aria-current='page']{color:var(--color-accent-700)}
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+ color:color-mix(in srgb,var(--color-text) 62%,transparent);padding:var(--space-2);border-bottom:2px solid var(--color-divider)}
+.table td{padding:var(--space-2);border-bottom:1px solid var(--color-divider)}
+.table tbody tr:hover{background:color-mix(in srgb,var(--color-text) 4%,transparent)}
+.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:var(--space-4);
+ background:color-mix(in srgb,var(--color-neutral-900) 50%,transparent);z-index:40}
+.dialog{width:min(760px,100%);max-height:86vh;overflow:auto;display:flex;flex-direction:column;gap:var(--space-3);
+ padding:var(--space-4);border-radius:var(--radius-lg);background:var(--color-bg);box-shadow:var(--shadow-lg)}
+.dialog-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:20px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-2)}
+[hidden]{display:none!important}
+/* port-shared layout + toast (Modernist-voiced) */
+.wrap{max-width:1240px;margin:0 auto;padding:var(--space-4)}
+.cols{display:flex;gap:var(--space-6);align-items:flex-start}
+.col{flex:1;min-width:0}.col-side{width:400px;min-width:340px}
+@media(max-width:960px){.cols{flex-direction:column}.col,.col-side{width:100%;min-width:0}}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-3);margin:var(--space-4) 0}
+@media(max-width:960px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{border-top:2px solid var(--color-divider);padding-top:var(--space-2)}
+.kpi h6{margin:0 0 2px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.kpi .v{font-family:var(--font-heading);font-weight:800;font-size:26px;letter-spacing:-.01em}
+.kpi .s{font-size:12px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:.92em}
+.toast{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--color-surface);
+ border-top:2px solid var(--color-accent);padding:12px 18px;font-family:var(--font-heading);font-weight:600;
+ font-size:14px;transform:translateY(102%);transition:transform .18s ease-out}
+.toast.show{transform:none}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--color-text) 12%,transparent)}
+.ln:last-child{border-bottom:0}
+.ln .lb{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.ln .v{font-weight:600;text-align:right}
+.ln.tot{border-top:2px solid var(--color-divider);font-weight:800;font-family:var(--font-heading)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+/* page-specific */
+.panel{margin-top:var(--space-4)}
+.item{border-top:2px solid var(--color-divider);padding:var(--space-3) 0}
+.item .head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.item .head b{font-family:var(--font-heading);font-size:16px}
+.item .cause{font-size:13px;color:color-mix(in srgb,var(--color-text) 74%,transparent);margin-top:3px;max-width:78ch}
+.item .rule{font-size:11px;color:color-mix(in srgb,var(--color-text) 70%,transparent);margin-top:2px}
+.item .moneys{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:6px}
+.item .moneys span{white-space:nowrap}
+.item .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.clock{font-family:var(--font-heading);font-weight:800;color:var(--color-accent-700)}
+.item.resolved{opacity:.55}
+.item.resolved .acts{display:none}
+.grpcount{font-family:var(--font-heading);font-weight:800}
+.polrow{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid color-mix(in srgb,var(--color-text) 12%,transparent);font-size:13px;flex-wrap:wrap}
+.polrow select{min-height:32px;font:inherit;font-size:13px;background:var(--color-surface);border:1px solid var(--color-divider);padding:3px 6px;color:var(--color-text)}
+.preview{font-family:var(--font-heading);font-weight:800;font-size:22px}
+.locknote{font-size:12px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+@media(max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.seg{flex-wrap:wrap}.seg-opt{flex:1 1 auto;justify-content:center}}
+</style>
+</head>
+<body>
+<nav class="nav">
+  <span class="nav-brand">ProtectorCare</span>
+  <a href="#" data-say="Dashboard opens in the full app">Dashboard</a>
+  <a href="#" data-say="Roster opens in the full app">Roster</a>
+  <a href="#" data-say="Claims opens in the full app">Claims</a>
+  <a href="#" aria-current="page" data-say="You are on the Ops Inbox">Ops Inbox</a>
+  <a href="#" data-say="Settings opens in the full app">Settings</a>
+</nav>
+
+<div class="wrap">
+  <h6 style="color:var(--color-accent-700)">Exception-only administration</h6>
+  <h2 style="margin-bottom:4px">Ops inbox</h2>
+  <p class="text-muted" style="max-width:74ch">Everything that matched policy was processed straight through — approved, priced, claimed — without a human touch. Only what's below needs a decision. Statutory clocks pin to the top; money items rank by net impact; same-cause failures collapse into one fix.</p>
+
+  <div class="kpis">
+    <div class="kpi"><h6>Straight-through rate</h6><div class="v num" id="kpiStp">90.9%</div><div class="s">timesheets auto-approved this week (last wk 88.1%)</div></div>
+    <div class="kpi"><h6>Open exceptions</h6><div class="v num" id="kpiOpen">8</div><div class="s" id="kpiOpenSub">1 statutory · 5 money · 2 operational</div></div>
+    <div class="kpi"><h6>$ at risk in queue</h6><div class="v num" id="kpiRisk">$4,384</div><div class="s">sum of |net impact| of open items</div></div>
+    <div class="kpi"><h6>Median time to clear</h6><div class="v num">3.1 h</div><div class="s">touches per claim: 0.14</div></div>
+  </div>
+
+  <div class="cols">
+    <div class="col">
+      <div class="seg" role="tablist" id="filterSeg">
+        <label class="seg-opt"><input type="radio" name="flt" value="all" checked><span>All</span></label>
+        <label class="seg-opt"><input type="radio" name="flt" value="statutory"><span>Statutory</span></label>
+        <label class="seg-opt"><input type="radio" name="flt" value="money"><span>Money</span></label>
+        <label class="seg-opt"><input type="radio" name="flt" value="operational"><span>Operational</span></label>
+      </div>
+      <div id="queue"></div>
+    </div>
+
+    <div class="col-side">
+      <h4>Auto-approve policy</h4>
+      <p class="text-muted" style="font-size:13px">Preview recomputes against the last 4 weeks of real timesheets (176). Changes apply prospectively; every auto-approval logs the rule version.</p>
+      <div class="polrow"><span>Timesheet time tolerance</span>
+        <select id="tolSel">
+          <option value="5">± 5 min</option>
+          <option value="10">± 10 min</option>
+          <option value="15" selected>± 15 min</option>
+          <option value="20">± 20 min</option>
+        </select>
+      </div>
+      <div class="polrow"><span>Geofence radius</span>
+        <select id="geoSel"><option>100 m</option><option selected>200 m</option><option>400 m</option></select>
+      </div>
+      <div class="polrow"><span>Would have auto-approved</span><span class="preview num" id="stpPreview">90.9%</span></div>
+      <div class="polrow"><span>Reaching the inbox instead</span><span class="num" id="stpRemain">16 of 176</span></div>
+      <div class="hr"></div>
+      <div class="polrow"><span>Suggested actions require human commit</span><span class="tag tag-neutral">Locked ON</span></div>
+      <p class="locknote">Statutory items are never auto-resolved, and pre-staged suggestions are committed by a person — aligned with the Bill's human-review amendment; each suggestion is logged in the ADM register.</p>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return [].slice.call((r||document).querySelectorAll(s))};
+  var toastEl=$('#toast'), toastT;
+  function toast(m){toastEl.textContent=m;toastEl.classList.add('show');clearTimeout(toastT);toastT=setTimeout(function(){toastEl.classList.remove('show')},3600)}
+  $$('.nav a[data-say]').forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();toast(a.getAttribute('data-say'))})});
+
+  /* ---- policy preview dataset: last 4 weeks, 176 timesheets ----
+     delta-minutes distribution: 140 exact, 12 at ≤5, 8 at ≤10, 6 at ≤15, 6 at ≤20, 4 geofence fails (never STP) */
+  var DIST=[{d:0,n:140},{d:5,n:8},{d:10,n:4},{d:15,n:8},{d:20,n:8},{d:30,n:4}], GEO_FAILS=4, TOTAL=176;
+  function stpFor(tol){var okn=DIST.filter(function(x){return x.d<=tol}).reduce(function(a,x){return a+x.n},0);return okn}
+  function renderPolicy(){
+    var tol=+$('#tolSel').value, ok=stpFor(tol);
+    $('#stpPreview').textContent=(100*ok/TOTAL).toFixed(1)+'%';
+    $('#stpRemain').textContent=(TOTAL-ok)+' of '+TOTAL;
+  }
+  $('#tolSel').addEventListener('change',function(){renderPolicy();toast('Preview only — tolerance change applies prospectively after you press Save in Settings.')});
+  $('#geoSel').addEventListener('change',function(){toast('Preview only — geofence change applies prospectively. 4 geofence fails in the window would still reach the inbox.')});
+  renderPolicy();
+
+  /* ---- exception queue ---- */
+  var ITEMS=[
+    {id:'inc1',type:'incident_clock',sev:'statutory',title:'Reportable incident — notify Commission',clock:'14:22 remaining',
+     cause:'Cat 1–5 (serious injury) at Fern St house, key personnel aware 09:38 today. 24-hour clock running.',
+     rule:'Rule INC-01 v3 · clock starts at awareness, not record creation',
+     impact:null,
+     acts:[{k:'draft',label:'Open s20 draft — 7 fields pre-filled',done:'s20 notification submitted 21:38 — 9:44 before deadline. Final-report clock (60 business days) armed.'},
+           {k:'esc',label:'Escalate to on-call manager',done:'Escalated — on-call manager acknowledged.'}]},
+    {id:'grp1',type:'claim_rejection',sev:'money',title:'<span class="grpcount">12</span> claim lines rejected — same cause',
+     cause:'Batch priced against Pricing Schedule v1.1; NDIA validated against v1.2 (3 Jul). One stale price file, twelve rejections.',
+     rule:'Rule CLM-07 v2 · rejection code map: PRICE_EXCEEDS_LIMIT ×12 → grouped by price-file version',
+     impact:{net:1912.44,label:'$1,912.44 revenue held'},
+     acts:[{k:'fix',label:'Reprice to v1.2 + resubmit all 12',done:'12 lines repriced and resubmitted in tonight’s BPR. $1,912.44 back in flight — one action, twelve records.'},
+           {k:'view',label:'View lines',done:'Line detail opens in Claims.'}]},
+    {id:'ts1',type:'timesheet_delta',sev:'money',title:'Timesheet over roster — Dana W., Tue',
+     cause:'Actual finish 15:22 vs rostered 15:00 (+22 min, tolerance 15). Note: “Maria’s transport ran late.”',
+     rule:'Rule TS-04 v5 · geofence OK · all other fields match',
+     impact:{net:7.89,label:'approve: +$19.09 cost / +$26.98 claim → net +$7.89'},
+     acts:[{k:'appr',label:'Approve extra 22 min',done:'Approved — payslip and claim line both carry 15:22. Net +$7.89.'},
+           {k:'trim',label:'Trim to roster',done:'Trimmed to 15:00 — worker notified with reason, note retained on file.'}]},
+    {id:'cx1',type:'cancellation_payable',sev:'money',title:'Clinic cancelled — pay item queued',
+     cause:'Motion Health cancelled Tue 10:00 physio at 26 h notice. Escort shift removed from Dana’s roster; 2:00 minimum engagement payable.',
+     rule:'Rule CXL-02 v1 · 26 h < 48 h window → payable · fill pool: 2 candidates',
+     impact:{net:104.13,label:'$104.13 loaded cost unless filled'},
+     acts:[{k:'fill',label:'Offer fill shift (2 candidates)',done:'Fill shift accepted — pay item superseded; hours claim as delivered support. Chain kept: cancelled shift → pay item → fill shift.'},
+           {k:'pay',label:'Let pay item stand',done:'Pay item confirmed to payroll: 2:00 @ casual L2.1 = $90.55 wage / $104.13 loaded.'}]},
+    {id:'rm1',type:'remittance_mismatch',sev:'money',title:'Remittance short $73.58 vs claim',
+     cause:'NDIA remit 21 Aug pays 411 of 412 lines; line #88 (Sat hours, Nguyen) unpaid with no rejection code.',
+     rule:'Rule REM-01 v2 · auto-matched 411/412 · orphan after 48 h',
+     impact:{net:73.58,label:'$73.58 unpaid'},
+     acts:[{k:'var',label:'Raise variance with NDIA',done:'Variance raised with remit reference and line detail attached.'},
+           {k:'wo',label:'Write off',done:'Written off with reason — appears in the write-off report, not silently gone.'}]},
+    {id:'fp1',type:'funding_period_gap',sev:'money',title:'SIL claim spans funding periods',
+     cause:'Kestrel House week 34 coverage crosses the 1 Sep monthly boundary; $286.20 falls in the unopened period.',
+     rule:'Rule FND-03 v1 · split staged at boundary, both halves valid',
+     impact:{net:286.2,label:'$286.20 held until split commits'},
+     acts:[{k:'split',label:'Commit auto-split',done:'Split committed — Aug portion claims tonight, Sep portion queues for period open. Nothing stranded.'}]},
+    {id:'sc1',type:'screening_block',sev:'statutory',title:'Screening expiry — 3 shifts at risk',
+     cause:'Riley C.’s clearance expires in 9 days; 3 rostered shifts fall after expiry. Hard block applies at expiry (no warn-and-allow).',
+     rule:'Rule SCR-01 v4 · NDISWSD watch active · renewal window open 81 days',
+     impact:null,
+     acts:[{k:'re',label:'Notify Riley + stage reassignments',done:'Riley nudged in-app (renewal link); 3 shifts pre-matched to cleared workers — one tap to swap if the clearance doesn’t land.'}]},
+    {id:'ho1',type:'handoff_expiring',sev:'operational',title:'Booking handoff unconfirmed — day 5 of 7',
+     cause:'CityCare Medical GP handoff (HealthEngine) held provisional since Sun; expires in 2 days.',
+     rule:'Rule BKG-05 v1 · nagged at 24 h and 48 h',
+     impact:null,
+     acts:[{k:'mb',label:'Mark booked',done:'Confirmed — appointment locked, escort-shift prompt fired.'},
+           {k:'cxl',label:'Cancel handoff',done:'Handoff released — no ghost booking left behind.'}]},
+  ];
+  var open={}; ITEMS.forEach(function(i){open[i.id]=true});
+
+  function sevTag(s){return s==='statutory'?'<span class="tag tag-accent">Statutory</span>':(s==='money'?'<span class="tag tag-accent-2">Money</span>':'<span class="tag tag-neutral">Operational</span>')}
+  function render(){
+    var flt=$$('input[name=flt]').find(function(x){return x.checked}).value;
+    $('#queue').innerHTML=ITEMS.filter(function(i){return flt==='all'||i.sev===flt}).map(function(i){
+      var res=!open[i.id];
+      return '<div class="item'+(res?' resolved':'')+'" data-id="'+i.id+'">'
+        +'<div class="head">'+sevTag(i.sev)+'<b>'+i.title+'</b>'+(i.clock&&!res?'<span class="clock num">'+i.clock+'</span>':'')+(res?'<span class="tag tag-neutral">Resolved</span>':'')+'</div>'
+        +'<div class="cause">'+(res&&i.doneMsg?i.doneMsg:i.cause)+'</div>'
+        +'<div class="rule">'+i.rule+'</div>'
+        +(i.impact&&!res?'<div class="moneys"><span><b>'+i.impact.label+'</b></span></div>':'')
+        +'<div class="acts">'+i.acts.map(function(a,ix){return '<button class="btn '+(ix===0?'btn-primary':'btn-secondary')+'" data-item="'+i.id+'" data-k="'+a.k+'">'+a.label+'</button>'}).join('')+'</div>'
+        +'</div>';
+    }).join('')||'<p class="text-muted" style="margin-top:16px">Queue clear — nothing needs you.</p>';
+    var openItems=ITEMS.filter(function(i){return open[i.id]});
+    $('#kpiOpen').textContent=openItems.length;
+    var st=openItems.filter(function(i){return i.sev==='statutory'}).length,
+        mo=openItems.filter(function(i){return i.sev==='money'}).length,
+        op=openItems.filter(function(i){return i.sev==='operational'}).length;
+    $('#kpiOpenSub').textContent=st+' statutory · '+mo+' money · '+op+' operational';
+    var risk=openItems.reduce(function(a,i){return a+(i.impact?Math.abs(i.impact.net):0)},0);
+    $('#kpiRisk').textContent='$'+risk.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0});
+  }
+  $$('input[name=flt]').forEach(function(r){r.addEventListener('change',render)});
+  $('#queue').addEventListener('click',function(e){
+    var b=e.target.closest('[data-item]');if(!b)return;
+    var it=ITEMS.find(function(i){return i.id===b.getAttribute('data-item')});
+    var act=it.acts.find(function(a){return a.k===b.getAttribute('data-k')});
+    if(act.k==='view'){toast(act.done);return}
+    open[it.id]=false; it.doneMsg=act.done; render(); toast(act.done);
+  });
+  render();
+})();
+</script>
+</body>
+</html>

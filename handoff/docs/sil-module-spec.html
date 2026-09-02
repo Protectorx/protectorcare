@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SIL Module — Product Spec</title>
+<style>
+:root{
+  --bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;
+  --ink:#e8eaed;--ink2:#a5adba;--ink3:#8b95a3;
+  --acc:#5fbcb5;--ok:#4ec9a5;--warn:#e0b464;--crit:#e06c75;--info:#7aa8f0;
+}
+@media (prefers-color-scheme:light){
+  :root{--bg:#f7f8fa;--panel:#fff;--panel2:#f0f2f6;--line:#e0e4ea;
+   --ink:#14181f;--ink2:#4d5765;--ink3:#6b727c;--acc:#0e6d69;--ok:#128a68;--warn:#9a6b12;--crit:#c0392b;--info:#1d4e9e}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+ font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:28px 18px 90px}
+header{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:20px}
+h1{font-size:23px;margin:0 0 6px;letter-spacing:-.02em}
+.sub{color:var(--ink2);font-size:13.5px;margin:0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:15px}
+h2{font-size:16.5px;margin:0 0 5px}
+h2 .n{color:var(--ink3);font-weight:400;margin-right:8px}
+.note{color:var(--ink2);font-size:13.5px;margin:0 0 13px}
+h3{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink3);margin:18px 0 8px;font-weight:600}
+h3:first-of-type{margin-top:8px}
+p{margin:0 0 10px;font-size:14px;color:var(--ink2)}
+p b,li b{color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 6px}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink3);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+td code,p code,li code{background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px;
+ font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.scroll{overflow-x:auto}
+.cal{background:var(--panel2);border-left:3px solid var(--acc);padding:11px 13px;border-radius:0 8px 8px 0;
+ font-size:13.3px;color:var(--ink2);margin:12px 0}
+.cal.crit{border-left-color:var(--crit)}
+.cal.warn{border-left-color:var(--warn)}
+.cal b{color:var(--ink)}
+ul{margin:0 0 10px;padding-left:20px}
+li{font-size:14px;color:var(--ink2);margin-bottom:6px}
+.tag{font-size:10px;letter-spacing:.04em;text-transform:uppercase;padding:1.5px 6px;border-radius:5px;
+ margin-left:6px;white-space:nowrap;font-weight:600;vertical-align:1px}
+.t-law{background:rgba(224,108,117,.16);color:var(--crit)}
+.t-diff{background:rgba(78,201,165,.16);color:var(--ok)}
+.t-p0{background:rgba(122,168,240,.16);color:var(--info)}
+footer{color:var(--ink3);font-size:12.3px;border-top:1px solid var(--line);padding-top:15px;line-height:1.7}
+footer a{color:var(--ink2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>SIL Module — Product Spec</h1>
+  <p class="sub">Supported Independent Living for a unified NDIS platform · v1 · 15 August 2026. The beachhead module: mandatory registration commenced 1 July 2026 (group 0138, Practice Standards Module 5A), application deadline for existing unregistered providers 1 October 2026, and purpose-built tooling is close to absent.</p>
+</header>
+
+<section>
+  <h2><span class="n">01</span>Why SIL first, and what makes it different</h2>
+  <p>SIL is "constant, or immediately available, person-to-person supports" enabling autonomous living (Registration Rules s7(5)). Structurally it inverts the assumptions every SMB rostering product is built on:</p>
+  <div class="scroll"><table>
+    <tr><th>Ordinary support work</th><th>SIL</th></tr>
+    <tr><td>Shift belongs to a participant</td><td>Shift belongs to a <b>house</b>; costs apportion to residents</td></tr>
+    <tr><td>1:1 billing, one line item per shift</td><td>Shared ratios (1:2, 1:3) that change hour-by-hour as residents come and go</td></tr>
+    <tr><td>Day-bounded shifts</td><td>24/7 coverage: sleepovers, active nights, handovers, no gaps allowed</td></tr>
+    <tr><td>Notes about a visit</td><td>House log + individual notes + structured handover, running continuously</td></tr>
+    <tr><td>Budget = participant's plan</td><td>Each resident's plan funds a <b>share of the roster of care</b>; a vacancy blows the economics of everyone's share</td></tr>
+  </table></div>
+  <p>Incumbents bolt SIL onto a 1:1 model and it shows: providers run the ratio maths in spreadsheets next to the roster. The house-first data model is the moat.</p>
+</section>
+
+<section>
+  <h2><span class="n">02</span>Entities</h2>
+  <div class="scroll"><table>
+    <tr><th>Entity</th><th>Carries</th></tr>
+    <tr><td><b>House</b></td><td>Address, capacity, current occupancy, vacancy status, SDA enrolment link (if SDA-registered dwelling), house rules/access notes, emergency plan, vehicle</td></tr>
+    <tr><td><b>Residency</b></td><td>Participant ↔ house, move-in/out dates, room, tenancy agreement reference — tenancy is separate from support per Module 5A cl.5</td></tr>
+    <tr><td><b>Roster of care (RoC)</b></td><td>The funded weekly pattern per house: for every hour-block, the ratio, worker count, and each resident's share. Versioned; each version has an effective date and an NDIA-submitted flag</td></tr>
+    <tr><td><b>Coverage shift</b></td><td>Actual rostered instance: worker, house, times, type (active day / evening / sleepover / active night), planned vs actual active hours during sleepover</td></tr>
+    <tr><td><b>House log entry</b></td><td>Shift-anchored running record: events, meals, meds administered, visitors — house-level, cross-referenced to any resident it concerns</td></tr>
+    <tr><td><b>Handover</b></td><td>Structured end-of-shift record: alerts, follow-ups, med changes, incidents opened — acknowledged by the incoming worker before their shift record opens</td></tr>
+    <tr><td><b>Vacancy</b></td><td>Room, dates, funding impact per remaining resident, referral pipeline state</td></tr>
+  </table></div>
+  <div class="cal"><b>The RoC version is the claiming source of truth.</b> Claims generate from actual coverage reconciled against the RoC share model — never from the roster directly. When actual ≠ planned (extra active hours on a sleepover, a 1:3 hour that ran 1:2 because a resident was in hospital), the delta is surfaced for review before claiming, not silently billed.</div>
+</section>
+
+<section>
+  <h2><span class="n">03</span>Billing mechanics to encode</h2>
+  <h3>Shared-ratio apportionment</h3>
+  <p>An hour of support at 1:3 is claimed as each resident's share against their own plan. The 2026-27 Schedule prices SIL through standard DSW line items (SIL registration group moved 0115 → 0138; 33 items added, 25 removed — re-map on migration). The engine must:</p>
+  <ul>
+    <li>Split each coverage hour by the RoC share model, <b>per resident, per rate window</b> (weekday/evening/Sat/Sun/PH boundaries cut mid-shift)</li>
+    <li>Handle asymmetric shares — resident A funded 1:1 mornings while B and C share 1:2, all in the same hour, same worker count</li>
+    <li>Recompute shares when someone is absent: hospital, family visits, vacancy — with a rule set for whether the absent resident's share still claims (irregular SIL, <code>IRSS</code> claim type) or redistributes</li>
+    <li>Sleepovers: <code>01_010_0107_1_1</code> per occurrence ($311.79 national) + active hours at the applicable time-of-day rate; active-night alternative when the RoC requires an awake worker</li>
+    <li>Weekly claiming pattern with funding-period awareness — SIL budgets are typically <b>monthly</b> funding periods; a week spanning two periods splits</li>
+  </ul>
+  <h3>Margin at house level<span class="tag t-diff">differentiator</span></h3>
+  <p>The roster margin engine (already prototyped) extends naturally: house week view shows claimable-by-resident vs fully-loaded wage cost including sleepover allowances, and — the number owners actually manage to — <b>margin per occupied bed, and the cost of the current vacancy per week</b>.</p>
+  <div class="cal warn"><b>Verify before build:</b> exact 0138 item list and the irregular-SIL claiming rules live in the support catalogue XLSX + PAPL 2025-26 (still the operative rules doc). The RoC submission format to the NDIA (currently a spreadsheet template) needs to be pulled from the current provider guidance.</div>
+</section>
+
+<section>
+  <h2><span class="n">04</span>Screens</h2>
+  <h3>Web app (coordinator / house lead)</h3>
+  <ul>
+    <li><b>House board</b><span class="tag t-p0">P0</span> — all houses: occupancy, today's coverage state (gaps flash red — a coverage gap in SIL is an incident, not an inconvenience), open handovers, week margin</li>
+    <li><b>House detail</b><span class="tag t-p0">P0</span> — residents, RoC visual (7×24 heat grid of ratios), coverage vs RoC diff, house log, documents</li>
+    <li><b>RoC builder</b><span class="tag t-p0">P0</span> — paint hour-blocks with ratio and shares; validates every hour is covered; outputs both the claimable model and the NDIA submission; versioning with effective dates</li>
+    <li><b>Coverage roster</b><span class="tag t-p0">P0</span> — the existing roster filtered to the house, with sleepover/active-night shift types, handover chain integrity check (no unacknowledged handover between consecutive shifts), and live margin</li>
+    <li><b>Vacancy manager</b> — vacancy cost per week, referral pipeline, compatibility notes</li>
+    <li><b>Claim reconciliation</b><span class="tag t-p0">P0</span> — actual coverage × RoC shares → claim lines per resident; deltas queued for human review with reason codes</li>
+  </ul>
+  <h3>Worker app additions (extends the built prototype)</h3>
+  <ul>
+    <li><b>House shift view</b> — all residents on shift, not one participant; house alerts + per-resident alerts</li>
+    <li><b>Handover</b><span class="tag t-p0">P0</span> — incoming worker reads and acknowledges before clock-in completes; outgoing worker's checklist (meds count, keys, follow-ups) takes under two minutes; offline-first like notes</li>
+    <li><b>House log quick-add</b> — event, meal, med, visitor; tagged to residents it concerns</li>
+    <li><b>Sleepover mode</b> — one tap logs each disturbance as an actual active period (start/stop), because actual active hours drive both pay and claims. Nobody captures this well; workers reconstruct it at 6am from memory</li>
+  </ul>
+  <h3>Participant portal additions</h3>
+  <ul>
+    <li>My home — my roster of care share, who's on tonight, house log entries that concern me<span class="tag t-law">cl.12</span></li>
+    <li>Supported-decision-making record — choices made, support given to make them (Module 5A cl.2 evidence)</li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">05</span>Module 5A compliance mapping</h2>
+  <p class="note">New SIL Practice Standards apply from 1 July 2026 (Sch 7A). Map each clause to product evidence so the audit pack assembles itself:</p>
+  <div class="scroll"><table>
+    <tr><th>Clause</th><th>Requires</th><th>Product evidence</th></tr>
+    <tr><td><b>cl.2</b> Supported decision-making</td><td>Residents supported to make decisions about their supports and daily life</td><td>Decision records on the resident timeline; RoC changes linked to a recorded resident consultation</td></tr>
+    <tr><td><b>cl.3</b> Safeguarding</td><td>Proactive identification and response to risk of harm</td><td>House + resident risk registers; incident integration; pattern flags (e.g. repeated unexplained injuries) surfaced to governance</td></tr>
+    <tr><td><b>cl.4</b> Practice governance</td><td>Oversight of support quality</td><td>Supervision log, note-quality review queue, RP register per house, coverage-gap incident trail</td></tr>
+    <tr><td><b>cl.5</b> Tenancy, housing &amp; support</td><td>Tenancy separated from support provision; clear arrangements</td><td>Residency entity holds the tenancy reference distinct from service agreements; conflict-of-interest declaration where provider is also landlord/SDA provider</td></tr>
+  </table></div>
+  <p>Plus the standing registered-provider set already specced: incident clocks (24h/5BD/60BD), RP monthly reporting, worker screening gates, 7-year retention — all inherited from the core modules, filtered by house.</p>
+</section>
+
+<section>
+  <h2><span class="n">06</span>Build order</h2>
+  <ul>
+    <li><b>1.</b> House + Residency + RoC entities; RoC builder with validation (foundation for everything)</li>
+    <li><b>2.</b> Coverage roster with SIL shift types + handover chain; worker-app handover and sleepover mode</li>
+    <li><b>3.</b> Share-apportionment claim engine + reconciliation queue (the hardest, most defensible piece)</li>
+    <li><b>4.</b> House margin + vacancy economics</li>
+    <li><b>5.</b> Module 5A audit pack</li>
+  </ul>
+  <div class="cal"><b>Positioning note.</b> "Registered for SIL by October? Your software should be too" writes itself as the launch campaign — but only ships credibly if RoC builder + handover + claim reconciliation genuinely work. Steps 1–3 are the minimum lovable module.</div>
+</section>
+
+<footer>
+  <p>Sources held over from the research pass: Registration Rules compilation F2026C00527 (SIL definition s7(4)–(5), Module 5A Sch 7A, transition s32); Pricing Schedule 2026-27 (sleepover $311.79, SIL group 0115→0138); PAPL 2025-26 v1.1 (operative claiming rules, <code>IRSS</code>); Practice Standards Core cl.12. Flagged unverified: exact 0138 item list, irregular-SIL rules detail, current RoC submission template.</p>
+</footer>
+</div>
+</body>
+</html>

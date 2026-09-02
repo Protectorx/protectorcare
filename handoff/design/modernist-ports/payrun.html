@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProtectorCare — pay run (Modernist port)</title>
+<style>/* Modernist base — token values copied verbatim from
+   _ds/modernist-9f11442b…/styles.css so these files are self-contained.
+   In the design set, link the DS stylesheet instead and delete this block. */
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap');
+:root{
+  --color-bg:#f3f2f2;--color-surface:#eae9e9;--color-text:#201e1d;
+  --color-accent:#ec3013;--color-accent-2:#e15b47;
+  --color-divider:color-mix(in srgb,#201e1d 40%,transparent);
+  --color-neutral-100:#f8f4f4;--color-neutral-200:#eae7e7;--color-neutral-800:#444141;--color-neutral-900:#2d2b2b;
+  --color-accent-100:#fff2ef;--color-accent-600:#dd2b0f;--color-accent-700:#ae1800;--color-accent-800:#7c1405;
+  --color-accent-2-100:#fff2ef;--color-accent-2-800:#71261b;
+  --font-heading:"Archivo",system-ui,sans-serif;--font-heading-weight:800;--font-body:"Archivo",system-ui,sans-serif;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+  --radius-sm:0px;--radius-md:0px;--radius-lg:0px;
+  --shadow-lg:0 12px 32px color-mix(in srgb,#2d2b2b 22%,transparent);
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);font-size:15px;line-height:1.55}
+h1,h2,h3,h4,h5,h6{font-family:var(--font-heading);font-weight:var(--font-heading-weight);line-height:1.12;letter-spacing:-.015em;margin:0 0 var(--space-2)}
+h1{font-size:42px}h2{font-size:32px}h3{font-size:25px}h4{font-size:20px}h5{font-size:16px}
+h6{font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+p{margin:0 0 var(--space-3)}
+a{color:var(--color-accent-700);text-underline-offset:3px}
+.text-muted{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+::selection{background:color-mix(in srgb,var(--color-accent) 30%,transparent)}
+.hr{height:2px;border:0;margin:var(--space-4) 0;background:var(--color-divider)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;text-decoration:none;
+ font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:14px;line-height:1.2;
+ color:var(--color-text);background:transparent;border:1px solid transparent;
+ padding:var(--space-2) calc(var(--space-3)*1.2);border-radius:var(--radius-md);min-height:36px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--color-accent);color:var(--color-bg)}
+.btn-primary:hover{background:var(--color-accent-600)}
+.btn-primary:active{background:var(--color-accent-700)}
+.btn-secondary{border-color:var(--color-divider)}
+.btn-secondary:hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.btn-ghost{color:var(--color-accent-700);padding-inline:var(--space-1)}
+.btn-ghost:hover{background:color-mix(in srgb,var(--color-accent) 10%,transparent)}
+.btn-block{width:100%;margin-top:var(--space-2);justify-content:flex-start;text-align:left}
+.field>label{display:block;font-size:12px;margin-bottom:5px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.input{width:100%;min-height:36px;padding:6px 10px;font:inherit;font-size:14px;color:var(--color-text);
+ caret-color:var(--color-accent);background:var(--color-surface);border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.input:focus-visible{border-color:var(--color-accent);outline-offset:0}
+textarea.input{min-height:90px;resize:vertical}
+.radio{display:inline-flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:14px}
+.radio input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.radio .dot{width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid var(--color-divider);margin-top:2px}
+.radio input:checked+.dot{border-color:var(--color-accent);background:var(--color-accent);box-shadow:inset 0 0 0 4px var(--color-bg)}
+.radio input:focus-visible+.dot{outline:2px solid var(--color-accent);outline-offset:2px}
+.seg{display:inline-flex;overflow:hidden;border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.seg-opt{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;font-size:13px;cursor:pointer;
+ font-family:var(--font-heading);font-weight:600;min-height:44px}
+.seg-opt+.seg-opt{border-left:1px solid var(--color-divider)}
+.seg-opt input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.seg-opt:has(input:checked){background:var(--color-accent);color:var(--color-bg)}
+.seg-opt:not(:has(input:checked)):hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.seg-opt:has(input:focus-visible){outline:2px solid var(--color-accent);outline-offset:-2px}
+.card{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);border-radius:var(--radius-md);background:var(--color-surface)}
+.card-kicker{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-accent-700)}
+.card-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:17px;line-height:1.2}
+.card-body{margin:0;font-size:13px;color:color-mix(in srgb,var(--color-text) 78%,transparent);flex:1}
+.card-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.tag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.02em;padding:3px 10px;border-radius:0}
+.tag-accent{background:var(--color-accent-100);color:var(--color-accent-800)}
+.tag-accent-2{background:var(--color-accent-2-100);color:var(--color-accent-2-800)}
+.tag-neutral{background:var(--color-neutral-100);color:var(--color-neutral-800)}
+.tag-outline{border:1px solid var(--color-accent-700);color:var(--color-accent-700)}
+.nav{display:flex;align-items:center;gap:var(--space-4);padding:var(--space-3) var(--space-4);border-bottom:2px solid var(--color-divider);flex-wrap:wrap;background:var(--color-bg)}
+.nav-brand{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:18px;margin-right:auto}
+.nav a{color:inherit;text-decoration:none;font-size:14px;padding:6px 2px}
+.nav a:hover,.nav a[aria-current='page']{color:var(--color-accent-700)}
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+ color:color-mix(in srgb,var(--color-text) 62%,transparent);padding:var(--space-2);border-bottom:2px solid var(--color-divider)}
+.table td{padding:var(--space-2);border-bottom:1px solid var(--color-divider)}
+.table tbody tr:hover{background:color-mix(in srgb,var(--color-text) 4%,transparent)}
+.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:var(--space-4);
+ background:color-mix(in srgb,var(--color-neutral-900) 50%,transparent);z-index:40}
+.dialog{width:min(760px,100%);max-height:86vh;overflow:auto;display:flex;flex-direction:column;gap:var(--space-3);
+ padding:var(--space-4);border-radius:var(--radius-lg);background:var(--color-bg);box-shadow:var(--shadow-lg)}
+.dialog-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:20px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-2)}
+[hidden]{display:none!important}
+/* port-shared layout + toast (Modernist-voiced) */
+.wrap{max-width:1240px;margin:0 auto;padding:var(--space-4)}
+.cols{display:flex;gap:var(--space-6);align-items:flex-start}
+.col{flex:1;min-width:0}.col-side{width:400px;min-width:340px}
+@media(max-width:960px){.cols{flex-direction:column}.col,.col-side{width:100%;min-width:0}}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-3);margin:var(--space-4) 0}
+@media(max-width:960px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{border-top:2px solid var(--color-divider);padding-top:var(--space-2)}
+.kpi h6{margin:0 0 2px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.kpi .v{font-family:var(--font-heading);font-weight:800;font-size:26px;letter-spacing:-.01em}
+.kpi .s{font-size:12px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:.92em}
+.toast{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--color-surface);
+ border-top:2px solid var(--color-accent);padding:12px 18px;font-family:var(--font-heading);font-weight:600;
+ font-size:14px;transform:translateY(102%);transition:transform .18s ease-out}
+.toast.show{transform:none}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--color-text) 12%,transparent)}
+.ln:last-child{border-bottom:0}
+.ln .lb{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.ln .v{font-weight:600;text-align:right}
+.ln.tot{border-top:2px solid var(--color-divider);font-weight:800;font-family:var(--font-heading)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+.var{border:1px solid var(--color-divider);padding:12px;margin-bottom:10px}
+.var.done{opacity:.6}
+.payrow.sel td{background:color-mix(in srgb,var(--color-accent) 8%,transparent)}
+</style>
+</head>
+<body>
+<nav class="nav">
+  <span class="nav-brand">Harbour Care <span class="text-muted" style="font-weight:400;font-size:13px">on ProtectorCare · Business</span></span>
+  <a href="#" data-say="Roster — in the Desktop prototype; margin shows before you confirm.">Roster</a>
+  <a href="#" aria-current="page" data-say="You are on Payroll">Payroll</a>
+  <a href="#" data-say="Finance — in the Desktop prototype.">Finance</a>
+</nav>
+
+<div class="wrap">
+  <h3 style="margin-top:8px">Pay run — the roster's award interpretation IS the pay run</h3>
+  <p class="text-muted" style="font-size:13.5px;max-width:760px">Not timesheets re-derived by a payroll officer: the roster's own SCHADS costing plus clock deltas. Week ending Sun 23 Aug 2026.</p>
+
+  <div class="kpis">
+    <div class="kpi"><h6>Gross wages</h6><div class="v num" id="kGross">—</div><div class="s">3 workers</div></div>
+    <div class="kpi"><h6>Super (12%)</h6><div class="v num" id="kSuper">—</div><div class="s">accrued per run</div></div>
+    <div class="kpi"><h6>Variance vs rostered</h6><div class="v num" id="kVar">—</div><div class="s" id="kVarS">—</div></div>
+    <div class="kpi"><h6>Blocking finalise</h6><div class="v num" id="kBlock">2</div><div class="s">variances awaiting review</div></div>
+  </div>
+
+  <div class="cols">
+    <div class="col">
+      <div style="overflow-x:auto"><table class="table" id="payTable">
+        <thead><tr><th>Worker</th><th style="text-align:right">Ordinary</th><th style="text-align:right">Evening</th>
+        <th style="text-align:right">Sat</th><th style="text-align:right">Sun</th><th style="text-align:right">Sleepover</th>
+        <th style="text-align:right">Gross</th><th style="text-align:right"></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+
+      <h6 class="text-muted" style="margin-top:20px">Variances — actual vs rostered, nothing re-typed</h6>
+      <div class="var" id="v1">
+        <span class="tag tag-accent-2">+0:15</span> <b style="font-family:var(--font-heading)">Alex M. — Maria T., Thu 20 Aug</b>
+        <p class="card-body" style="margin:6px 0 8px">Clock-out 14:16 vs rostered 14:00 (community group ran late). Pays 0:15 at weekday casual (<b class="num">+$11.32</b>); the same 0:15 is claimable (<b class="num">+$18.40</b>) — margin holds.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" data-v="v1" data-a="ok">Approve — pay &amp; claim actual</button>
+          <button class="btn btn-secondary" data-v="v1" data-a="cap">Pay rostered only</button></div>
+        <p class="card-meta" id="v1res" hidden></p>
+      </div>
+      <div class="var" id="v2">
+        <span class="tag tag-accent-2">1:05 active</span> <b style="font-family:var(--font-heading)">Alex M. — Rose St sleepover, Sat 22 Aug</b>
+        <p class="card-body" style="margin:6px 0 8px">Two device-logged disturbances (01:10–02:05, 04:30–04:40). Pays 1:05 at Sunday casual on top of the $62.87 allowance (<b class="num">+$88.28</b>); the same 1:05 was approved for claiming in reconciliation (<b class="num">+$144.63</b> house). One event, both books.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" data-v="v2" data-a="ok">Approve — matches the claim</button>
+          <button class="btn btn-secondary" data-v="v2" data-a="cap">Query with worker</button></div>
+        <p class="card-meta" id="v2res" hidden></p>
+      </div>
+    </div>
+
+    <aside class="col-side">
+      <h6 class="text-muted">Payslip</h6>
+      <div class="card" id="panel"></div>
+      <div class="card" style="margin-top:12px">
+        <span class="card-kicker">Finalise</span>
+        <label class="radio" style="padding:6px 0"><input type="radio" name="dest" value="inapp" checked><span class="dot"></span>
+          <span><b>Pay &amp; lodge in-app</b><br><span class="text-muted" style="font-size:12px">ABA bank file + STP Phase 2 via certified gateway. Payslips to the worker app.</span></span></label>
+        <label class="radio" style="padding:6px 0"><input type="radio" name="dest" value="eh"><span class="dot"></span>
+          <span><b>Push to Employment Hero / KeyPay</b><br><span class="text-muted" style="font-size:12px">Finalised, interpreted lines — never raw timesheets.</span></span></label>
+        <label class="radio" style="padding:6px 0"><input type="radio" name="dest" value="xero"><span class="dot"></span>
+          <span><b>Push to Xero Payroll</b><br><span class="text-muted" style="font-size:12px">Same lines, into Xero pay runs.</span></span></label>
+        <button class="btn btn-primary btn-block" id="finBtn" disabled>Resolve 2 variances to finalise</button>
+        <p class="card-meta">Finalising locks the run. Every line keeps its trace: shift → clock events → award terms → payslip.</p>
+      </div>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+/* Same award tables as the verified Provider OS payrun — one source of truth in production. */
+var AWARD={base:{L2:36.22,L3:40.49},cas:{wd:1.25,eve:1.375,sat:1.75,sun:2.25},sleepAllow:62.87,superRate:0.12};
+var workers=[
+ {id:'sl',nm:'Sam Liu',meta:'Casual · L3.1',
+  hrs:{wd:4,eve:3,sat:0,sun:4},sleeps:0,
+  lines:[['Weekday 4.0 h @ $50.61 (125%)',4*40.49*1.25],['Evening 3.0 h @ $55.67 (137.5%)',3*40.49*1.375],['Sunday 4.0 h @ $91.10 (225%)',4*40.49*2.25]]},
+ {id:'am',nm:'Alex M.',meta:'Casual · L2.1',
+  hrs:{wd:7,eve:0,sat:8,sun:0},sleeps:1,
+  lines:[['Weekday 7.0 h @ $45.28 (125%)',7*36.22*1.25],['Saturday 8.0 h @ $63.39 (175%)',8*36.22*1.75],['Sleepover allowance × 1',62.87]]},
+ {id:'dk',nm:'Dana K.',meta:'Part-time · L2.1',
+  hrs:{wd:14,eve:0,sat:0,sun:0},sleeps:0,
+  lines:[['Weekday 14.0 h @ $36.22 (100%)',14*36.22]]}];
+var VAR={
+ v1:{w:'am',amt:0.25*36.22*1.25,line:['Overrun 0:15 @ $45.28 (approved)',0.25*36.22*1.25],
+  res:{ok:'Approved. +$11.32 pays; +$18.40 claims — one clock event updated both.',
+   cap:'Capped at rostered. The 0:15 is logged as unpaid variance and flagged — unpaid overtime is how award breaches start.'}},
+ v2:{w:'am',amt:(65/60)*36.22*2.25,line:['Sleepover active 1:05 @ $81.50 Sun (approved)',(65/60)*36.22*2.25],
+  res:{ok:'Approved. +$88.28 pays, matching the 1:05 already claimed. Cost and revenue moved together.',
+   cap:'Query sent to Alex with the device log attached. The run holds this line until resolved.'}}};
+var state={v1:null,v2:null},sel='am';
+function gross(w){var g=w.lines.reduce(function(a,l){return a+l[1]},0);
+ ['v1','v2'].forEach(function(k){if(VAR[k].w===w.id&&state[k]==='ok')g+=VAR[k].amt});return g;}
+function fm(n){return '$'+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',')}
+function render(){
+  var tb=document.querySelector('#payTable tbody');tb.innerHTML='';var G=0;
+  workers.forEach(function(w){
+    var g=gross(w);G+=g;
+    var pend=['v1','v2'].some(function(k){return VAR[k].w===w.id&&!state[k]});
+    var tr=document.createElement('tr');tr.className='payrow'+(w.id===sel?' sel':'');
+    tr.style.cursor='pointer';
+    tr.innerHTML='<td><b style="font-family:var(--font-heading)">'+w.nm+'</b><br><span class="text-muted" style="font-size:11.5px">'+w.meta+'</span></td>'
+     +'<td class="num" style="text-align:right">'+(w.hrs.wd||'—')+(w.id==='am'&&state.v1==='ok'?' <span class="text-muted" style="font-size:11px">+0:15</span>':'')+'</td>'
+     +'<td class="num" style="text-align:right">'+(w.hrs.eve||'—')+'</td>'
+     +'<td class="num" style="text-align:right">'+(w.hrs.sat||'—')+'</td>'
+     +'<td class="num" style="text-align:right">'+(w.hrs.sun||'—')+(w.id==='am'&&state.v2==='ok'?' <span class="text-muted" style="font-size:11px">+1:05</span>':'')+'</td>'
+     +'<td class="num" style="text-align:right">'+(w.sleeps||'—')+'</td>'
+     +'<td class="num" style="text-align:right;font-weight:800;font-family:var(--font-heading)">'+fm(g)+'</td>'
+     +'<td style="text-align:right">'+(pend?'<span class="tag tag-accent-2">variance</span>':'<span class="tag tag-neutral">ready</span>')+'</td>';
+    tr.addEventListener('click',function(){sel=w.id;render();});
+    tb.appendChild(tr);
+  });
+  document.getElementById('kGross').textContent=fm(G);
+  document.getElementById('kSuper').textContent=fm(G*AWARD.superRate);
+  var extra=0;['v1','v2'].forEach(function(k){if(state[k]==='ok')extra+=VAR[k].amt});
+  document.getElementById('kVar').textContent=(extra?'+':'')+fm(extra);
+  document.getElementById('kVarS').textContent=extra?'100% explained · matched claims +$163.03':'no approved variances yet';
+  var open=['v1','v2'].filter(function(k){return !state[k]}).length;
+  document.getElementById('kBlock').textContent=open;
+  var fb=document.getElementById('finBtn');
+  fb.disabled=!!open;
+  fb.textContent=open?('Resolve '+open+' variance'+(open>1?'s':'')+' to finalise'):'Finalise pay run — '+fm(G)+' gross';
+  renderPanel();
+}
+function renderPanel(){
+  var w=workers.find(function(x){return x.id===sel});
+  var lines=w.lines.slice();
+  ['v1','v2'].forEach(function(k){if(VAR[k].w===w.id&&state[k]==='ok')lines.push(VAR[k].line)});
+  var g=gross(w);
+  document.getElementById('panel').innerHTML='<span class="card-kicker">week ending 23 Aug 2026</span>'
+   +'<div class="card-title">'+w.nm+'</div>'
+   +'<p class="card-meta" style="margin:0 0 4px">'+w.meta+' · every line traces to a shift and its clock events</p>'
+   +lines.map(function(l){return '<div class="ln"><span class="lb">'+l[0]+'</span><span class="v num">'+fm(l[1])+'</span></div>'}).join('')
+   +'<div class="ln tot"><span class="lb">Gross</span><span class="v num">'+fm(g)+'</span></div>'
+   +'<div class="ln"><span class="lb">Super 12%</span><span class="v num">'+fm(g*AWARD.superRate)+'</span></div>'
+   +'<p class="card-meta">'+(w.meta.indexOf('Casual')===0
+     ?'Casual loading is inside each rate — the worker’s payslip says so in words, not just multipliers.'
+     :'Part-time: leave accruals run alongside (not shown in this port).')+'</p>';
+}
+document.querySelectorAll('[data-v]').forEach(function(b){
+  b.addEventListener('click',function(){
+    var k=b.dataset.v,a=b.dataset.a;state[k]=a;
+    var card=document.getElementById(k);card.classList.add('done');
+    var rn=document.getElementById(k+'res');rn.hidden=false;
+    rn.textContent='✓ '+VAR[k].res[a==='ok'?'ok':'cap'];
+    card.querySelectorAll('[data-v]').forEach(function(x){x.style.display='none'});
+    toast(a==='ok'?'Approved — payslip and totals updated.':'Noted — the run reflects your call.');
+    render();
+  });
+});
+document.getElementById('finBtn').addEventListener('click',function(){
+  var dest=document.querySelector('[name=dest]:checked').value;
+  toast({inapp:'Finalised. ABA file generated, STP Phase 2 event queued, payslips pushed to the worker app.',
+    eh:'Finalised and pushed to Employment Hero as interpreted lines — classifications attached. EH pays and lodges.',
+    xero:'Finalised and pushed to Xero Payroll as interpreted lines.'}[dest]);
+  this.disabled=true;this.textContent='Pay run locked ✓';
+});
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3600);}
+document.addEventListener('click',function(e){var s=e.target.closest('[data-say]');
+ if(s){e.preventDefault();toast(s.dataset.say);}});
+render();
+</script>
+</body>
+</html>

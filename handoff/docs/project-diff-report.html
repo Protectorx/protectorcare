@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProtectorCare × Provider OS — match / extra / missing</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;--ink:#e8eaed;--ink2:#a5adba;--ink3:#8b95a3;
+ --acc:#5fbcb5;--ok:#4ec9a5;--warn:#e0b464;--crit:#e06c75;--info:#7aa8f0}
+@media (prefers-color-scheme:light){:root{--bg:#f7f8fa;--panel:#fff;--panel2:#f0f2f6;--line:#e0e4ea;
+ --ink:#14181f;--ink2:#4d5765;--ink3:#6b727c;--acc:#0e6d69;--ok:#128a68;--warn:#9a6b12;--crit:#c0392b;--info:#1d4e9e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:28px 18px 90px}
+header{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:20px}
+h1{font-size:23px;margin:0 0 6px;letter-spacing:-.02em}
+.sub{color:var(--ink2);font-size:13.5px;margin:0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:15px}
+h2{font-size:16.5px;margin:0 0 5px}
+h2 .n{color:var(--ink3);font-weight:400;margin-right:8px}
+.note{color:var(--ink2);font-size:13.5px;margin:0 0 13px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 6px}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink3);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+td code,p code,li code{background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px;font-family:ui-monospace,Menlo,monospace}
+.scroll{overflow-x:auto}
+.tag{font-size:10px;letter-spacing:.04em;text-transform:uppercase;padding:1.5px 6px;border-radius:5px;font-weight:700;white-space:nowrap}
+.t-ok{background:rgba(78,201,165,.16);color:var(--ok)}
+.t-warn{background:rgba(224,180,100,.18);color:var(--warn)}
+.t-crit{background:rgba(224,108,117,.16);color:var(--crit)}
+.t-info{background:rgba(122,168,240,.16);color:var(--info)}
+.cal{background:var(--panel2);border-left:3px solid var(--acc);padding:11px 13px;border-radius:0 8px 8px 0;
+ font-size:13.3px;color:var(--ink2);margin:12px 0}
+.cal.ok{border-left-color:var(--ok)}
+.cal.crit{border-left-color:var(--crit)}
+.cal b{color:var(--ink)}
+ul{margin:0 0 8px;padding-left:20px}
+li{font-size:13.5px;color:var(--ink2);margin-bottom:6px;line-height:1.55}
+li b{color:var(--ink)}
+p{font-size:14px;color:var(--ink2);line-height:1.6;margin:0 0 10px}
+p b{color:var(--ink)}
+footer{color:var(--ink3);font-size:12.3px;border-top:1px solid var(--line);padding-top:15px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>ProtectorCare × Provider OS — match / extra / missing</h1>
+  <p class="sub">Read-only comparison · 15 August 2026 · your uploaded project vs the 16-file set built in this session. <b style="color:var(--ok)">Integrity verified: your 11 files re-hashed after analysis — byte-identical to the zip. Nothing was modified, moved or deleted.</b></p>
+</header>
+
+<section>
+  <h2><span class="n">01</span>What you have — ProtectorCare (verified working)</h2>
+  <p>Your project is far beyond a kickoff: a high-fidelity, three-artefact design handoff for a <b>multi-tenant NDIS &amp; aged-care platform</b> with its own design system and a documented business model.</p>
+  <div class="scroll"><table>
+    <tr><th>File</th><th>Size</th><th>What it is</th><th>Render check</th></tr>
+    <tr><td><code>ProtectorCare Worker.dc.html</code></td><td>264K</td><td>Mobile app — worker + participant + family roles, unified login, geofence check-in, 4-step completion wizard, dictation with translation, payslips, invite onboarding</td><td><span class="tag t-ok">renders, 0 errors</span></td></tr>
+    <tr><td><code>ProtectorCare Desktop.dc.html</code></td><td>168K</td><td>Browser workspace — Support Coordinator, Plan Manager, Provider, Tenant Admin / PRTCAS, Subcontractor roles; claims kanban, PRODA queue, module catalogue with live plan gating</td><td><span class="tag t-ok">renders, 0 errors</span></td></tr>
+    <tr><td><code>ProtectorCare Pricing.dc.html</code></td><td>16K</td><td>Public pricing — per-worker tiers A$7/12/18, module lists, Connect-your-API/MCP panel, registered vs unregistered split</td><td><span class="tag t-ok">renders, 0 errors</span></td></tr>
+    <tr><td><code>README.md</code></td><td>12K</td><td>Dense requirements doc: tenancy model, PRTCAS subcontractor economics (18% retention), AI behaviour rules, per-screen specs</td><td>—</td></tr>
+    <tr><td><code>_ds/modernist-…/styles.css</code> + manifest + cards</td><td>~32K</td><td><b>Modernist design system</b> — Archivo, single red accent <code>#ec3013</code>, radius 0, 2px rules, tonal ramps; declared source of truth</td><td>—</td></tr>
+    <tr><td><code>support.js</code> · <code>github.md</code></td><td>72K</td><td>dc-runtime (React-based prototype player) · link to the real repo <code>Protectorx/protectorcare</code> (React + shadcn/Tailwind)</td><td>—</td></tr>
+  </table></div>
+  <div class="cal"><b>One operational finding (not a defect I touched):</b> the three prototypes load React from <code>unpkg.com</code> at runtime — on a machine without internet (or with that CDN blocked, as in this sandbox) they open blank. I verified them by serving React locally via request interception, without editing your files. Worth vendoring React into the bundle so the handoff opens anywhere; say the word and I'll produce patched <i>copies</i>, originals untouched.</div>
+</section>
+
+<section>
+  <h2><span class="n">02</span>Matches — exists in both, different execution</h2>
+  <p class="note">Nine capability areas overlap. In most, the executions are complementary rather than duplicative: yours built the operational breadth, ours built rule-engine depth on the same spot.</p>
+  <div class="scroll"><table>
+    <tr><th>Capability</th><th>Yours (ProtectorCare)</th><th>Ours (this session)</th><th>Read</th></tr>
+    <tr><td><b>Worker mobile app</b></td><td>Invite→PIN login, geofence check-in, completion wizard, dictation + auto-translation, offers/roster/timesheets/leave/payslips/expenses</td><td>Offline-first autosave notes (never lose a note), 3-tap note, decline offers, availability grid, sleepover activation logging, compliance self-view</td><td><span class="tag t-ok">complementary</span></td></tr>
+    <tr><td><b>Participant / family portal</b></td><td>Family role with consent gating, request-a-service flow, budget views per funding type incl. aged care</td><td>Easy Read mode, cl.12 full records access, complaint flow with Commission number + "supports won't change"</td><td><span class="tag t-ok">complementary</span></td></tr>
+    <tr><td><b>Support coordinator</b></td><td>RFS inbox, onboarding kanban, NDIA report builder, approvals (incl. job-board), provider directory</td><td>Urgency-sorted caseload (budget trajectory, reassessment windows), SC billable time vs each participant's CB budget</td><td><span class="tag t-ok">complementary</span></td></tr>
+    <tr><td><b>Plan manager</b></td><td>OCR intake, claims kanban, PRODA submission queue with retry, NDIA error-code dashboard, remittance reconciliation</td><td>Validation rule engine: Schedule 2 hard stop with debt-risk citation, above-recommended-max warning with agreement check, funding-period auto-split</td><td><span class="tag t-ok">complementary</span></td></tr>
+    <tr><td><b>Roster / shift ops</b></td><td>Smart matching, vacant-shift job board, shift profitability (Growth module)</td><td>Live SCHADS×NDIS margin <i>before confirm</i> with full cost/revenue breakdown, screening hard-block in candidate ranking</td><td><span class="tag t-ok">complementary</span></td></tr>
+    <tr><td><b>Payroll</b></td><td>Timesheets/payroll + payslip PDFs, SCHADS visibility, &lt;48h cancellation pay rule</td><td>Full pay run from the roster's award interpretation, variance queue where each cost shows its claim twin, STP/EH/Xero destinations</td><td><span class="tag t-ok">complementary</span></td></tr>
+    <tr><td><b>AI + MCP/API connect</b></td><td>Free BYO Claude/ChatGPT via MCP/API; "never surface AI" tenant-facing rule; PRTCAS-only training register</td><td>Scoped connections (deny-by-default for sensitive data), ADM disclosure register (APP 1, 10 Dec 2026), AI audit log, Assist subscription option</td><td><span class="tag t-warn">partial conflict — §04</span></td></tr>
+    <tr><td><b>Accounting integrations</b></td><td>Xero/QuickBooks/MYOB listed (subcontractor + provider)</td><td>Stateful two-way sync design: drift queue, side-by-side reconciliation, GST/tracking-category mapping</td><td><span class="tag t-ok">complementary</span></td></tr>
+    <tr><td><b>Pricing page</b></td><td>Per-worker A$7/12/18, min 5 workers, month free, module catalogue per tier</td><td>Per-active-participant $0/12/20 + Assist $4, calculator, compliance-deadline strip</td><td><span class="tag t-crit">direct conflict — §04</span></td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2><span class="n">03</span>Yours only (extra) · Ours only (missing from yours)</h2>
+  <div class="scroll"><table>
+    <tr><th>Yours only — preserved untouched, nothing in our set replaces these</th><th>Ours only — absent from ProtectorCare</th></tr>
+    <tr><td>
+      <ul>
+        <li><b>Multi-tenancy &amp; white-label</b> — branded tenants, module gating per plan, live re-gating of sidebar</li>
+        <li><b>PRTCAS platform-operator layer</b> — approvals, audit log, regulatory notices, ROI/telemetry, AI training register</li>
+        <li><b>Subcontractor economics</b> — 18% retention, invoice-to-PRTCAS, client isolation, SC-approved job board</li>
+        <li><b>Aged-care stream</b> alongside NDIS (statements vs invoices per funding type)</li>
+        <li><b>Care plans &amp; eMAR</b>, request-a-service, family consent flows</li>
+        <li><b>Geofence visit → invoice conversion</b>; dictation with auto language detection/translation</li>
+        <li><b>Doc-expiry automation</b> (90/30/7 reminders, AI scan/verify/file)</li>
+        <li><b>Modernist design system</b> + component/foundation cards, and the live React repo</li>
+      </ul>
+    </td><td>
+      <ul>
+        <li><b>SIL module</b> — house entity, roster of care, shared-ratio claim reconciliation, sleepover activation, IRSS absences, vacancy economics. Your only SIL reference is a demo-data category string. <span class="tag t-crit">biggest gap — registration deadline 1 Oct 2026</span></li>
+        <li><b>Statutory incident clocks</b> — 24h / 5-business-day / 60-day countdowns with the s20 required-content checklist gating submission (your "Advanced Incident Management" module names the workflow; no clock mechanics)</li>
+        <li><b>Auditor portal</b> — scoped, time-boxed, consent-checked read access with findings thread (your "Tier 1 auditor views" is a governance mention)</li>
+        <li><b>Screening renewal wave logic</b> — 90-day window, WS-database verification, hard roster block at expiry (your doc-expiry covers reminders; not the rostering gate)</li>
+        <li><b>Easy Read mode</b> and the Commission-complaint flow</li>
+        <li><b>BPR CSV generator</b> (16-column spec, HHH:MM, IRSS routing) and the claim-delta review queue</li>
+        <li><b>Regulatory research corpus</b> — product brief with Rules citations and the verify-before-build list, SIL spec, competitor teardown, QA flow map</li>
+        <li><b>Compliance-deadline marketing asset</b></li>
+      </ul>
+    </td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2><span class="n">04</span>Conflicts — your decisions, not mine</h2>
+  <ul>
+    <li><b>Design language.</b> Modernist (Archivo, red, radius 0, 2px rules) vs our teal/rounded system. Your README declares <code>styles.css</code> the source of truth — the clean path is porting our missing surfaces <i>into Modernist</i>, and demoting our <code>tokens.css</code> to reference. I'd recommend exactly that; nothing of yours changes.</li>
+    <li><b>Pricing model.</b> Per-worker (A$7/12/18, min 5) vs per-active-participant. Our market research found per-user pricing punishes the sector's casual workforce (seat lockouts were a top incumbent complaint) — but your price points are low enough to blunt that. Both models are defensible; pick one, and the pricing page + calculator follow.</li>
+    <li><b>AI disclosure posture.</b> Your "never surface AI tenant-facing, T&amp;Cs only" rule can stand for UI — but from <b>10 Dec 2026</b> APP 1 requires ADM disclosure in the <i>privacy policy</i> of any tenant using decision-affecting AI (matching, ranking, flags). Our ADM register is back-office and slots behind your PRTCAS-only AI page without touching tenant UX — it makes your rule compliant rather than contradicting it.</li>
+    <li><b>Cancellation windows.</b> Your flat 48h family-cancellation / worker-pay rule vs the NDIS claiming rules (short-notice cancellation is <b>7 clear days</b> for DSW supports under PAPL 2025-26, still the operative rules doc). The 48h policy governs what you pay the worker; claimability from the participant's plan follows the 7-day rule — the two need to be reconciled or providers eat the gap.</li>
+    <li><b>Platform-registration exposure.</b> This one matters: PRTCAS's subcontractor + job-board model — connecting participants to supports and processing payments from plan funds — sits close to the statutory <b>"NDIS digital platform"</b> definition (Registration Rules s5A). Registration became mandatory 1 July 2026, and from <b>1 Jan 2027</b> s13D requires verified worker screening and displayed credentials/banning-order status for everyone offering services through the platform. Your job board already requires SC approval — good — but the README doesn't address registration group 0137. Legal advice recommended; this is a business-model-level question, and I'm not a lawyer.</li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">05</span>Recommended path — nothing executed without your say-so</h2>
+  <ul>
+    <li><b>1. Keep ProtectorCare canonical.</b> Your project, your DS, your repo. Our set becomes an input, not a replacement.</li>
+    <li><b>2. Fold our research in as requirements</b> — a README addendum: SIL module spec, statutory clocks, screening gate, APP 1 register, the 7-day cancellation interaction, the s5A/s13D platform question, and the verify-before-build list. Pure text, additive.</li>
+    <li><b>3. Port the missing surfaces into Modernist</b> — SIL suite (RoC builder, reconciliation), compliance clocks, auditor portal, pay-run — restyled to your tokens (Archivo, red, radius 0) so they drop into your design set natively.</li>
+    <li><b>4. Resolve the two hard conflicts</b> (pricing model, AI posture wording) when you're ready — everything else composes.</li>
+    <li><b>5. Optional fix:</b> vendored-React copies of your three prototypes so they open offline.</li>
+  </ul>
+  <div class="cal ok"><b>Safety status:</b> your originals sit untouched in an isolated folder, hash-verified against the zip after all analysis. Every next step above produces <i>new</i> files; none edits yours.</div>
+</section>
+
+<footer>
+  <p>Method: zip extracted to an isolated directory; 11 files catalogued with SHA-256 at ingest; all three prototypes rendered headlessly with locally-served React (your files unedited); capability probes via content search; combined tree re-hashed after analysis — <code>1f27f970…</code> matches the original zip exactly. Our side: 16 files, hashes recorded, verified by 8 test harnesses earlier today.</p>
+</footer>
+</div>
+</body>
+</html>

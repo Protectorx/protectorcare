@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProtectorCare — statutory incident clocks (Modernist port)</title>
+<style>/* Modernist base — token values copied verbatim from
+   _ds/modernist-9f11442b…/styles.css so these files are self-contained.
+   In the design set, link the DS stylesheet instead and delete this block. */
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap');
+:root{
+  --color-bg:#f3f2f2;--color-surface:#eae9e9;--color-text:#201e1d;
+  --color-accent:#ec3013;--color-accent-2:#e15b47;
+  --color-divider:color-mix(in srgb,#201e1d 40%,transparent);
+  --color-neutral-100:#f8f4f4;--color-neutral-200:#eae7e7;--color-neutral-800:#444141;--color-neutral-900:#2d2b2b;
+  --color-accent-100:#fff2ef;--color-accent-600:#dd2b0f;--color-accent-700:#ae1800;--color-accent-800:#7c1405;
+  --color-accent-2-100:#fff2ef;--color-accent-2-800:#71261b;
+  --font-heading:"Archivo",system-ui,sans-serif;--font-heading-weight:800;--font-body:"Archivo",system-ui,sans-serif;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+  --radius-sm:0px;--radius-md:0px;--radius-lg:0px;
+  --shadow-lg:0 12px 32px color-mix(in srgb,#2d2b2b 22%,transparent);
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);font-size:15px;line-height:1.55}
+h1,h2,h3,h4,h5,h6{font-family:var(--font-heading);font-weight:var(--font-heading-weight);line-height:1.12;letter-spacing:-.015em;margin:0 0 var(--space-2)}
+h1{font-size:42px}h2{font-size:32px}h3{font-size:25px}h4{font-size:20px}h5{font-size:16px}
+h6{font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+p{margin:0 0 var(--space-3)}
+a{color:var(--color-accent-700);text-underline-offset:3px}
+.text-muted{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+::selection{background:color-mix(in srgb,var(--color-accent) 30%,transparent)}
+.hr{height:2px;border:0;margin:var(--space-4) 0;background:var(--color-divider)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;text-decoration:none;
+ font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:14px;line-height:1.2;
+ color:var(--color-text);background:transparent;border:1px solid transparent;
+ padding:var(--space-2) calc(var(--space-3)*1.2);border-radius:var(--radius-md);min-height:36px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--color-accent);color:var(--color-bg)}
+.btn-primary:hover{background:var(--color-accent-600)}
+.btn-primary:active{background:var(--color-accent-700)}
+.btn-secondary{border-color:var(--color-divider)}
+.btn-secondary:hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.btn-ghost{color:var(--color-accent-700);padding-inline:var(--space-1)}
+.btn-ghost:hover{background:color-mix(in srgb,var(--color-accent) 10%,transparent)}
+.btn-block{width:100%;margin-top:var(--space-2);justify-content:flex-start;text-align:left}
+.field>label{display:block;font-size:12px;margin-bottom:5px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.input{width:100%;min-height:36px;padding:6px 10px;font:inherit;font-size:14px;color:var(--color-text);
+ caret-color:var(--color-accent);background:var(--color-surface);border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.input:focus-visible{border-color:var(--color-accent);outline-offset:0}
+textarea.input{min-height:90px;resize:vertical}
+.radio{display:inline-flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:14px}
+.radio input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.radio .dot{width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid var(--color-divider);margin-top:2px}
+.radio input:checked+.dot{border-color:var(--color-accent);background:var(--color-accent);box-shadow:inset 0 0 0 4px var(--color-bg)}
+.radio input:focus-visible+.dot{outline:2px solid var(--color-accent);outline-offset:2px}
+.seg{display:inline-flex;overflow:hidden;border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.seg-opt{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;font-size:13px;cursor:pointer;
+ font-family:var(--font-heading);font-weight:600;min-height:44px}
+.seg-opt+.seg-opt{border-left:1px solid var(--color-divider)}
+.seg-opt input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.seg-opt:has(input:checked){background:var(--color-accent);color:var(--color-bg)}
+.seg-opt:not(:has(input:checked)):hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.seg-opt:has(input:focus-visible){outline:2px solid var(--color-accent);outline-offset:-2px}
+.card{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);border-radius:var(--radius-md);background:var(--color-surface)}
+.card-kicker{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-accent-700)}
+.card-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:17px;line-height:1.2}
+.card-body{margin:0;font-size:13px;color:color-mix(in srgb,var(--color-text) 78%,transparent);flex:1}
+.card-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.tag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.02em;padding:3px 10px;border-radius:0}
+.tag-accent{background:var(--color-accent-100);color:var(--color-accent-800)}
+.tag-accent-2{background:var(--color-accent-2-100);color:var(--color-accent-2-800)}
+.tag-neutral{background:var(--color-neutral-100);color:var(--color-neutral-800)}
+.tag-outline{border:1px solid var(--color-accent-700);color:var(--color-accent-700)}
+.nav{display:flex;align-items:center;gap:var(--space-4);padding:var(--space-3) var(--space-4);border-bottom:2px solid var(--color-divider);flex-wrap:wrap;background:var(--color-bg)}
+.nav-brand{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:18px;margin-right:auto}
+.nav a{color:inherit;text-decoration:none;font-size:14px;padding:6px 2px}
+.nav a:hover,.nav a[aria-current='page']{color:var(--color-accent-700)}
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+ color:color-mix(in srgb,var(--color-text) 62%,transparent);padding:var(--space-2);border-bottom:2px solid var(--color-divider)}
+.table td{padding:var(--space-2);border-bottom:1px solid var(--color-divider)}
+.table tbody tr:hover{background:color-mix(in srgb,var(--color-text) 4%,transparent)}
+.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:var(--space-4);
+ background:color-mix(in srgb,var(--color-neutral-900) 50%,transparent);z-index:40}
+.dialog{width:min(760px,100%);max-height:86vh;overflow:auto;display:flex;flex-direction:column;gap:var(--space-3);
+ padding:var(--space-4);border-radius:var(--radius-lg);background:var(--color-bg);box-shadow:var(--shadow-lg)}
+.dialog-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:20px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-2)}
+[hidden]{display:none!important}
+/* port-shared layout + toast (Modernist-voiced) */
+.wrap{max-width:1240px;margin:0 auto;padding:var(--space-4)}
+.cols{display:flex;gap:var(--space-6);align-items:flex-start}
+.col{flex:1;min-width:0}.col-side{width:400px;min-width:340px}
+@media(max-width:960px){.cols{flex-direction:column}.col,.col-side{width:100%;min-width:0}}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-3);margin:var(--space-4) 0}
+@media(max-width:960px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{border-top:2px solid var(--color-divider);padding-top:var(--space-2)}
+.kpi h6{margin:0 0 2px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.kpi .v{font-family:var(--font-heading);font-weight:800;font-size:26px;letter-spacing:-.01em}
+.kpi .s{font-size:12px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:.92em}
+.toast{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--color-surface);
+ border-top:2px solid var(--color-accent);padding:12px 18px;font-family:var(--font-heading);font-weight:600;
+ font-size:14px;transform:translateY(102%);transition:transform .18s ease-out}
+.toast.show{transform:none}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--color-text) 12%,transparent)}
+.ln:last-child{border-bottom:0}
+.ln .lb{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.ln .v{font-weight:600;text-align:right}
+.ln.tot{border-top:2px solid var(--color-divider);font-weight:800;font-family:var(--font-heading)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+.inc{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-start;border:1px solid var(--color-divider);
+ padding:12px;margin-bottom:10px;cursor:pointer;background:var(--color-bg);width:100%;text-align:left;font:inherit;color:inherit}
+.inc.sel{border:2px solid var(--color-accent);padding:11px}
+.clock{min-width:108px;text-align:left;border-left:2px solid var(--color-divider);padding:2px 0 2px 10px}
+.clock .t{font-family:var(--font-heading);font-weight:800;font-size:19px;letter-spacing:-.01em}
+.clock .u{font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;
+ color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.clock.urgent{border-left-color:var(--color-accent)}
+.clock.urgent .t{color:var(--color-accent-700)}
+.chk{list-style:none;margin:0;padding:0}
+.chk li{display:flex;gap:9px;align-items:flex-start;padding:5px 0;font-size:13.5px;
+ border-bottom:1px solid color-mix(in srgb,var(--color-text) 10%,transparent)}
+.chk li:last-child{border-bottom:0}
+.chk .b{font-family:var(--font-heading);font-weight:800;width:18px}
+.chk li.miss .b{color:var(--color-accent-700)}
+.chk li.done{color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.cols,.col,.col-side{max-width:100%}
+.inc b,.inc div{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<nav class="nav">
+  <span class="nav-brand">Harbour Care <span class="text-muted" style="font-weight:400;font-size:13px">on ProtectorCare · Business</span></span>
+  <a href="#" data-say="Care Operations — in the Desktop prototype.">Care Operations</a>
+  <a href="#" data-say="SIL — see the sil-suite port.">SIL</a>
+  <a href="#" aria-current="page" data-say="You are on Compliance">Compliance</a>
+  <span class="text-muted num" id="nowLbl" style="font-size:12.5px">—</span>
+</nav>
+
+<div class="wrap">
+  <h3 style="margin-top:8px">Compliance — the clocks are statutory, and they're ticking</h3>
+  <div class="kpis">
+    <div class="kpi"><h6>Reportable — clock running</h6><div class="v num">2</div><div class="s">1 due within hours</div></div>
+    <div class="kpi"><h6>Screening</h6><div class="v num">1 + 1</div><div class="s">1 expired (roster-blocked) · 1 in renewal window</div></div>
+    <div class="kpi"><h6>RP monthly report</h6><div class="v num" id="kRP">—</div><div class="s">August · 14 uses, 2 houses</div></div>
+    <div class="kpi"><h6>Audit readiness</h6><div class="v num">91%</div><div class="s">mid-term window opens Mar 2027</div></div>
+  </div>
+
+  <div class="cols">
+    <div class="col">
+      <h6 class="text-muted">Incident clocks</h6>
+      <div id="incList"></div>
+
+      <h6 class="text-muted" style="margin-top:20px">Worker screening — the gate, not just the reminder</h6>
+      <div style="overflow-x:auto"><table class="table">
+        <tr><th>Worker</th><th>Check</th><th>Expiry</th><th>Status</th><th>Effect</th></tr>
+        <tr><td><b>Jordan P.</b></td><td class="mono">WSC-190882</td><td class="num">2 Aug 2026</td>
+          <td><span class="tag tag-accent">expired</span></td>
+          <td style="font-size:12.5px">Removed from all risk-assessed rosters automatically · smart matching and the job board exclude them</td></tr>
+        <tr><td><b>Dana K.</b></td><td class="mono">WSC-204417</td><td class="num">15 Oct 2026</td>
+          <td><span class="tag tag-accent-2">61 days</span></td>
+          <td style="font-size:12.5px">Renewal window open (90 d) · employment verified in the WS database ✓</td></tr>
+        <tr><td><b>Sam Liu</b></td><td class="mono">WSC-231056</td><td class="num">3 Jun 2027</td>
+          <td><span class="tag tag-neutral">current</span></td><td></td></tr>
+        <tr><td><b>Alex M.</b></td><td class="mono">WSC-268114</td><td class="num">22 Jan 2029</td>
+          <td><span class="tag tag-neutral">current</span></td><td></td></tr>
+      </table></div>
+      <p class="text-muted" style="font-size:12.5px;margin-top:8px">First 5-year renewal wave live — checks issued from Feb 2021 began expiring 1 Feb 2026. Records keep s18(3) fields for 7 years.</p>
+    </div>
+
+    <aside class="col-side">
+      <h6 class="text-muted">Selected incident</h6>
+      <div class="card" id="panel"></div>
+      <div class="card" style="margin-top:12px">
+        <span class="card-kicker">Restrictive practices — August</span>
+        <div class="ln"><span class="lb">Uses recorded</span><span class="v num">14</span></div>
+        <div class="ln"><span class="lb">Within authorised BSPs</span><span class="v num">13 of 14</span></div>
+        <div class="ln"><span class="lb">Monthly report due</span><span class="v num" id="rpDue">—</span></div>
+        <p class="card-meta">The day-of-month deadline comes from the Commissioner's form, not the Rules — configurable in Settings.</p>
+        <button class="btn btn-primary btn-block" id="rpBtn">Review &amp; submit RP report</button>
+      </div>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+var NOW=Date.now(),H=3600e3;
+function bdAdd(from,days){var d=new Date(from),n=0;
+ while(n<days){d.setDate(d.getDate()+1);var w=d.getDay();if(w!==0&&w!==6)n++;}return d.getTime();}
+var incidents=[
+ {id:'INC-218',cat:'Category 4 — unlawful physical contact',who:'Participant: James R. · reported by Sam Liu',
+  t0:NOW-22*H,due:function(){return this.t0+24*H},kind:'24 h notification',urgent:true,
+  fields:[['Provider name & contact details',1],['Description of the incident',1],['Impact / harm assessment',1],
+   ['Immediate actions taken',1],['Notifier contact details',1],['Time, date and place',1],['Persons involved',0]],
+  note:'Ready once persons-involved is complete. Remaining detail can follow within 5 business days (s20(3)).'},
+ {id:'INC-219',cat:'Category 3 — abuse or neglect (allegation)',who:'Participant: Priya W. · reported by family',
+  t0:NOW-5*H,due:function(){return this.t0+24*H},kind:'24 h notification',urgent:false,
+  fields:[['Provider name & contact details',1],['Description of the incident',1],['Impact / harm assessment',0],
+   ['Immediate actions taken',1],['Notifier contact details',1],['Time, date and place',0],['Persons involved',0]],
+  note:'Worker stood down pending investigation; participant safe and informed.'},
+ {id:'INC-214',cat:'Category 6 — RP not in accordance with BSP',who:'Participant: Maria T. · Rose St',
+  t0:NOW-2*24*H,due:function(){return bdAdd(this.t0,5)},kind:'5 business days · written',urgent:false,
+  fields:[['Description of the use and impact',1],['Behaviour that led to the use',1],['Less restrictive options considered',1],
+   ['Time, date, place & persons involved',1],['Actions taken in response',0]],
+  note:'Door lock engaged outside the BSP’s authorised hours — state authorisation alone doesn’t exempt it.'},
+ {id:'INC-209',cat:'Final report required by Commissioner',who:'Participant: Dan H. · injury, 21 Jul',
+  t0:NOW-19*24*H,due:function(){return bdAdd(this.t0,60)},kind:'60 business days · final report',urgent:false,
+  fields:[['Investigation details',1],['Findings',1],['Corrective actions taken',0],['Participant updated — confirmation',0]],
+  note:'Investigation complete; corrective actions in progress with the house lead.'}];
+function rem(ms){if(ms<=0)return 'OVERDUE';
+ var h=Math.floor(ms/H),m=Math.floor(ms%H/60e3);
+ if(h>=48)return Math.floor(h/24)+'d '+(h%24)+'h';
+ return h+'h '+String(m).padStart(2,'0')+'m';}
+var sel=incidents[0];
+function renderList(){
+  var el=document.getElementById('incList');el.innerHTML='';
+  incidents.forEach(function(i){
+    var left=i.due()-Date.now();
+    var done=i.fields.filter(function(f){return f[1]}).length;
+    var b=document.createElement('button');b.className='inc'+(i===sel?' sel':'');
+    b.innerHTML='<div class="clock'+(i.urgent?' urgent':'')+'"><div class="t num" data-clk="'+i.id+'">'+rem(left)+'</div><div class="u">'+i.kind+'</div></div>'
+     +'<div style="flex:1;min-width:0"><b style="font-family:var(--font-heading)">'+i.id+' · '+i.cat+'</b>'
+     +'<div class="text-muted" style="font-size:12.5px;margin:2px 0 6px">'+i.who+'</div>'
+     +'<span class="tag tag-neutral num">'+done+'/'+i.fields.length+' required fields</span>'
+     +(left<4*H&&left>0?' <span class="tag tag-accent">act now</span>':'')+'</div>';
+    b.addEventListener('click',function(){sel=i;renderList();renderPanel();});
+    el.appendChild(b);
+  });
+}
+function renderPanel(){
+  var i=sel,p=document.getElementById('panel');
+  var done=i.fields.filter(function(f){return f[1]}).length,ready=done===i.fields.length;
+  p.innerHTML='<span class="card-kicker">'+i.kind+'</span>'
+   +'<div class="card-title">'+i.id+'</div>'
+   +'<p class="card-body">'+i.cat+'<br>'+i.who+'<br><b>Due '
+   +new Date(i.due()).toLocaleString('en-AU',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
+   +'.</b> The clock started when key personnel became aware, not when the record was opened.</p>'
+   +'<h6 style="margin:6px 0 4px">Required content'+(i.kind.indexOf('24')===0?' — s20':'')+'</h6>'
+   +'<ul class="chk">'+i.fields.map(function(f){
+     return '<li class="'+(f[1]?'done':'miss')+'"><span class="b">'+(f[1]?'✓':'!')+'</span>'+f[0]+'</li>'}).join('')+'</ul>'
+   +'<p class="card-meta">'+i.note+'</p>'
+   +'<button class="btn btn-primary btn-block" id="notifyBtn" '+(ready?'':'disabled')+'>'
+   +(ready?'Submit notification to the Commission':'Complete '+(i.fields.length-done)+' field'+(i.fields.length-done>1?'s':'')+' to submit')+'</button>'
+   +'<button class="btn btn-secondary btn-block" data-say="Full record: s12 content, investigation thread, versions, 7-year retention lock.">Open full incident record</button>';
+  var nb=document.getElementById('notifyBtn');
+  if(ready&&nb)nb.addEventListener('click',function(){
+    toast(i.id+' submitted '+rem(i.due()-Date.now())+' before the deadline. Timestamp locked to the record.')});
+}
+(function(){var d=new Date(),due=new Date(d.getFullYear(),d.getMonth()+1,5);
+ var days=Math.ceil((due-d)/864e5);
+ document.getElementById('kRP').textContent=days+' d';
+ document.getElementById('rpDue').textContent=due.toLocaleDateString('en-AU',{day:'numeric',month:'short'})+' ('+days+' d)';})();
+document.getElementById('rpBtn').addEventListener('click',function(){
+ toast('August RP report staged: 14 uses, 1 flagged reportable (INC-214). Submits via the Commission portal form.')});
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3400);}
+document.addEventListener('click',function(e){var s=e.target.closest('[data-say]');
+ if(s){e.preventDefault();toast(s.dataset.say);}});
+function tick(){
+ document.getElementById('nowLbl').textContent=new Date().toLocaleString('en-AU',{weekday:'short',hour:'numeric',minute:'2-digit',second:'2-digit'});
+ incidents.forEach(function(i){var el=document.querySelector('[data-clk="'+i.id+'"]');
+  if(el)el.textContent=rem(i.due()-Date.now());});}
+renderList();renderPanel();tick();setInterval(tick,1000);
+</script>
+</body>
+</html>

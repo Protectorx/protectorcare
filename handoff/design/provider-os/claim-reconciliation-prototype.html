@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claim reconciliation — Rose St SIL (prototype)</title>
+<style>
+/* ===== tokens (subset of tokens.css) ===== */
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-400:#8b929c;
+  --gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+  --radius-sm:6px;--radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--elev-3:0 12px 32px rgba(15,18,22,.16);
+  --dur-fast:120ms;--dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-hover:var(--teal-700);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;--color-text-on-action:#04211f;
+    --color-action:var(--teal-300);--color-action-hover:var(--teal-200);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.num{font-variant-numeric:tabular-nums}
+
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 22px;background:var(--color-surface);
+ border-bottom:1px solid var(--color-border);position:sticky;top:0;z-index:8}
+.logo{font-weight:750;font-size:15px;display:flex;align-items:center;gap:8px}
+.logo i{width:26px;height:26px;border-radius:8px;background:var(--color-action);display:inline-block}
+.topbar nav{display:flex;flex-wrap:wrap;gap:2px;margin-left:12px}
+.topbar nav a{padding:8px 12px;border-radius:8px;color:var(--color-text-muted);text-decoration:none;font-weight:600;font-size:13.5px}
+.topbar nav a[aria-current]{background:var(--color-action-sunk);color:var(--color-action)}
+.topbar .sp{flex:1}
+.crumb{font-size:13px;color:var(--color-text-muted)}
+.crumb b{color:var(--color-text)}
+
+.pipe{display:flex;gap:8px;align-items:center;padding:14px 22px 0;max-width:1460px;margin:0 auto;flex-wrap:wrap}
+.step{display:flex;align-items:center;gap:8px;background:var(--color-surface);border:1px solid var(--color-border);
+ border-radius:99px;padding:7px 14px;font-size:12.5px;font-weight:650}
+.step .ic{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800}
+.step.done .ic{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.step.act{border-color:var(--color-warning);box-shadow:0 0 0 1px var(--color-warning)}
+.step.act .ic{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.step.wait{color:var(--color-text-subtle)}
+.step.wait .ic{background:var(--color-surface-sunk);color:var(--color-text-muted)}
+.arrow{color:var(--color-text-subtle)}
+
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:14px 22px 4px;max-width:1460px;margin:0 auto}
+.kpi{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px 14px}
+.kpi .l{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-subtle)}
+.kpi .v{font-size:21px;font-weight:700;margin-top:2px}
+.kpi .s{font-size:12px;color:var(--color-text-muted)}
+.kpi.ok .v{color:var(--color-success)}.kpi.warn .v{color:var(--color-warning)}.kpi.danger .v{color:var(--color-danger)}
+
+.main{display:flex;gap:16px;padding:14px 22px 40px;max-width:1460px;margin:0 auto;align-items:flex-start}
+.col-l{width:440px;min-width:380px}
+.col-r{flex:1;min-width:0}
+h2.h{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);
+ font-weight:700;margin:4px 0 10px}
+.card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);
+ padding:14px;margin-bottom:12px}
+.card.resolved{opacity:.62}
+.dhead{display:flex;align-items:flex-start;gap:10px;margin-bottom:8px}
+.dico{width:34px;height:34px;min-width:34px;border-radius:10px;display:grid;place-items:center;font-size:16px}
+.dico.warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.dico.danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.dico.info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.dtitle{font-weight:700;font-size:14.5px}
+.dsub{font-size:12.5px;color:var(--color-text-muted)}
+.dbody{font-size:13px;color:var(--color-text-muted);line-height:1.55;margin-bottom:10px}
+.dbody b{color:var(--color-text)}
+.ev{background:var(--color-surface-sunk);border-radius:8px;padding:8px 10px;font-size:12px;
+ color:var(--color-text-muted);margin:8px 0}
+.ev .mono{font-size:11.5px}
+.impact{display:flex;gap:14px;font-size:12.5px;margin:8px 0 10px;flex-wrap:wrap}
+.impact span b{display:block;font-size:14px}
+.btn{min-height:40px;border-radius:var(--radius-md);border:1px solid transparent;font:inherit;font-weight:650;
+ font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 14px}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+.btn-row{display:flex;gap:8px}
+.btn-row .btn{flex:1}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.resnote{font-size:12.5px;font-weight:650;padding:7px 10px;border-radius:8px;margin-top:4px;display:none}
+.card.resolved .resnote{display:block}
+.card.resolved .btn-row{display:none}
+.resnote.claimed{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.resnote.skipped{background:var(--color-surface-sunk);color:var(--color-text-muted)}
+details.auto{border:1px dashed var(--color-border-input);border-radius:var(--radius-md);padding:10px 14px;
+ font-size:12.5px;color:var(--color-text-muted)}
+details.auto summary{cursor:pointer;font-weight:650;color:var(--color-text)}
+details.auto li{margin:6px 0 0 4px}
+
+.resident{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);
+ margin-bottom:12px;overflow-x:auto;overflow-y:hidden}
+.rhead{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--color-border)}
+.rava{width:34px;height:34px;min-width:34px;border-radius:99px;background:var(--color-action-sunk);
+ color:var(--color-action);display:grid;place-items:center;font-weight:700;font-size:13px}
+.rname{font-weight:700;font-size:14.5px}
+.rmeta{font-size:12px;color:var(--color-text-muted)}
+.rtot{margin-left:auto;text-align:right}
+.rtot .a{font-weight:750;font-size:16px}
+.rtot .b{font-size:11.5px;color:var(--color-text-muted)}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:2.5px 9px;border-radius:99px}
+.pill-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.pill-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.pill-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.pill-neutral{background:var(--color-surface-sunk);color:var(--color-text-muted)}
+table.lines{width:100%;border-collapse:collapse;font-size:12.5px}
+.lines th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--color-text-subtle);
+ font-weight:700;text-align:left;padding:8px 14px 6px;border-bottom:1px solid var(--color-border)}
+.lines td{padding:7px 14px;border-bottom:1px solid var(--color-border);vertical-align:middle}
+.lines tr:last-child td{border-bottom:0}
+.lines .r{text-align:right}
+.alert{display:flex;gap:9px;padding:10px 12px;border-radius:var(--radius-md);font-size:12.5px;line-height:1.5;
+ margin-bottom:12px;align-items:flex-start}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.alert b{font-weight:700}
+
+.exportbar{display:flex;align-items:center;gap:12px;background:var(--color-surface);border:1px solid var(--color-border);
+ border-radius:var(--radius-lg);padding:14px;margin-top:4px}
+.exportbar .t{font-weight:650;font-size:13.5px}
+.exportbar .s{font-size:12px;color:var(--color-text-muted)}
+.exportbar .sp{flex:1}
+
+.scrim{position:fixed;inset:0;background:rgba(10,12,16,.5);opacity:0;pointer-events:none;transition:opacity var(--dur-base);z-index:20}
+.modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-46%);width:900px;max-width:94vw;max-height:86vh;
+ background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);
+ box-shadow:var(--elev-3);padding:18px;overflow:auto;opacity:0;visibility:hidden;pointer-events:none;z-index:21;
+ transition:opacity var(--dur-base),transform var(--dur-base),visibility 0s var(--dur-base)}
+body.modal-open .scrim{opacity:1;pointer-events:auto}
+body.modal-open .modal{opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,-50%);transition:opacity var(--dur-base),transform var(--dur-base)}
+.modal h2{font-size:16px;margin:0 0 4px}
+.modal .sub{font-size:12.5px;color:var(--color-text-muted);margin-bottom:12px}
+pre.csv{background:var(--color-surface-sunk);border-radius:8px;padding:12px;font-size:11px;overflow:auto;
+ line-height:1.7;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}
+.toast{position:fixed;left:50%;transform:translateX(-50%) translateY(10px);bottom:24px;z-index:30;
+ background:var(--gray-900);color:#fff;border-radius:var(--radius-md);padding:11px 16px;
+ font-size:13.5px;font-weight:600;box-shadow:var(--elev-3);opacity:0;transition:all var(--dur-base);pointer-events:none}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.foot{max-width:1460px;margin:0 auto;padding:0 22px 30px;color:var(--color-text-subtle);font-size:12px;line-height:1.6}
+@media (max-width:1000px){.main{flex-direction:column}.col-l{width:100%;min-width:0}.col-r{width:100%}.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="logo"><i></i>Provider OS</span>
+  <nav><a href="#">Dashboard</a><a href="#">Roster</a><a href="#">Participants</a><a href="#" aria-current="page">Claims</a><a href="#">Payroll</a><a href="#">Compliance</a><a href="#">Settings</a></nav>
+  <span class="sp"></span>
+  <span class="crumb">Claims › <b>Rose St SIL</b> › week 17–23 Aug 2026</span>
+</div>
+
+<div class="pipe" aria-label="Reconciliation pipeline">
+  <span class="step done"><span class="ic">✓</span>Coverage — 23 shifts, 100% of RoC hours</span><span class="arrow">→</span>
+  <span class="step done"><span class="ic">✓</span>RoC v3 applied — shares computed</span><span class="arrow">→</span>
+  <span class="step act" id="stDelta"><span class="ic" id="stDeltaN">3</span>Deltas need review</span><span class="arrow">→</span>
+  <span class="step wait" id="stLines"><span class="ic">18</span>Claim lines</span><span class="arrow">→</span>
+  <span class="step wait" id="stExport"><span class="ic">↓</span>Export</span>
+</div>
+
+<div class="kpis">
+  <div class="kpi ok"><div class="l">Ready to claim</div><div class="v num" id="kReady">—</div><div class="s" id="kReadyS">—</div></div>
+  <div class="kpi warn"><div class="l">Held by deltas</div><div class="v num" id="kHeld">—</div><div class="s" id="kHeldS">—</div></div>
+  <div class="kpi danger"><div class="l">Written off</div><div class="v num" id="kOff">—</div><div class="s" id="kOffS">—</div></div>
+  <div class="kpi"><div class="l">Claim window</div><div class="v num">76 d</div><div class="s">oldest unbilled service ages against the window</div></div>
+</div>
+
+<div class="main">
+  <div class="col-l">
+    <h2 class="h">Delta review — judgment calls only</h2>
+    <div id="deltaList"></div>
+    <details class="auto"><summary>12 auto-resolved — no action needed</summary>
+      <ul>
+        <li>10 × rate-window splits (weekday shifts crossing the 20:00 evening boundary billed as two lines)</li>
+        <li>1 × sleepover crossing midnight kept on the start-date line per claiming convention</li>
+        <li>1 × rounding distribution — shared hours rounded to the minute using largest-remainder so house totals stay exact</li>
+      </ul>
+    </details>
+  </div>
+
+  <div class="col-r">
+    <h2 class="h">Claim lines by resident</h2>
+    <div class="alert alert-info">ⓘ&nbsp;<span><b>Shares are fixed by the roster of care</b>, not by attendance on the day. A temporary absence never silently redistributes cost to the other residents — it becomes a delta on the absent resident only.</span></div>
+    <div id="residents"></div>
+    <div class="exportbar">
+      <div><div class="t">Export claims</div><div class="s" id="expS">Resolve all deltas to enable export</div></div>
+      <span class="sp"></span>
+      <button class="btn btn-secondary" id="btnInv" disabled>Invoice — plan-managed (1)</button>
+      <button class="btn btn-primary" id="btnBPR" disabled>Bulk payment request CSV (2)</button>
+    </div>
+  </div>
+</div>
+
+<p class="foot">Engine: RoC v3 shares × actual coverage, priced from the NDIS Pricing Schedule 2026-27 (national). Hours claims use the BPR <span class="mono">HHH:MM</span> format; the sleepover (<span class="mono">01_010_0107_1_1</span>, Each) is apportioned across residents by unit price per the RoC share. Agency-managed residents export via bulk upload (single line-item claiming was removed under PACE); the plan-managed resident routes to an invoice addressed to their plan manager with the provider ABN. Irregular SIL absences claim with <span class="mono">IRSS</span>. Prototype: one house, one week, illustrative data.</p>
+
+<div class="scrim" id="scrim"></div>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <h2 id="mTitle">—</h2>
+  <div class="sub" id="mSub">—</div>
+  <pre class="csv" id="mBody"></pre>
+  <div class="btn-row" style="max-width:340px;margin-top:12px">
+    <button class="btn btn-secondary" id="mClose">Close</button>
+    <button class="btn btn-primary" id="mCopy">Copy</button>
+  </div>
+</div>
+
+<script>
+/* =========================================================
+   RECONCILIATION ENGINE
+   coverage × RoC shares → claim lines, deltas held out for review
+   ========================================================= */
+var RATE={wd:73.58,eve:81.07,sat:103.54,sun:133.50,slp:311.79};
+var ITEM={wd:'01_011_0107_1_1',eve:'01_015_0107_1_1',sat:'01_013_0107_1_1',sun:'01_014_0107_1_1',slp:'01_010_0107_1_1'};
+var LABEL={wd:'Weekday daytime',eve:'Weekday evening',sat:'Saturday',sun:'Sunday',slp:'Sleepover'};
+
+var residents=[
+ {id:'MT',nm:'Maria Tran', ndis:'431234567',mgmt:'plan',  pm:'Plan Partners (ABN 98 111 222 333)'},
+ {id:'DH',nm:'Dan Ho',     ndis:'432345678',mgmt:'agency',endorsed:true},
+ {id:'LB',nm:'Leo Barone',  ndis:'433456789',mgmt:'agency',endorsed:true}
+];
+
+/* RoC v3 weekly planned hours per resident (decimal).
+   Morning 07–09: Maria 1:1 (2h), Dan+Leo 1:2 (1h each).
+   Day 09–20 weekdays at wd, 20–22 at eve, 1:3 (⅓ each). Sat/Sun 09–22 at day rate, 1:3.
+   Sleepover nightly, apportioned ⅓ by unit price. */
+var PLAN={
+ MT:{wd:5*(2+11/3), eve:5*(2/3), sat:2+13/3, sun:2+13/3, slp:7},
+ DH:{wd:5*(1+11/3), eve:5*(2/3), sat:1+13/3, sun:1+13/3, slp:7},
+ LB:{wd:5*(1+11/3), eve:5*(2/3), sat:1+13/3, sun:1+13/3, slp:7}
+};
+var SLP_SHARE=RATE.slp/3; // unit-price apportionment
+
+/* Deltas. Each declares its hold (which lines it freezes) and its
+   resolution effects. State drives everything else. */
+var deltas=[
+ {id:'gap',ico:'⛔',cls:'danger',title:'Coverage gap — Tue 15:00–16:00',
+  sub:'Worker no-show · linked incident INC-214',
+  body:'One hour of the 1:3 afternoon block was not delivered. Undelivered support cannot be claimed — each resident loses 0:20 from their weekday line.',
+  ev:'Roster: gap detected between clock-out 15:02 and clock-in 16:04 · incident INC-214 (open)',
+  impact:function(){return [['Revenue forgone','$'+(RATE.wd*1).toFixed(2)],['Residents affected','3 × −0:20 weekday']]},
+  holds:function(r,k){return k==='wd'},
+  actions:[{key:'skip',label:'Confirm — do not claim',primary:true}],
+  resolve:{skip:{note:'Confirmed. 1:00 house hour removed from weekday lines; write-off logged against INC-214.',
+   apply:function(){['MT','DH','LB'].forEach(function(r){PLAN[r].wd-=1/3});state.writeoff+=RATE.wd;}}}},
+
+ {id:'abs',ico:'🏥',cls:'warn',title:'Dan Ho absent — Wed & Thu (hospital)',
+  sub:'48 h admission · Royal Melbourne · returned Fri 09:10',
+  body:'Coverage continued per the RoC. Dan’s service agreement (cl 8.2) permits claiming up to 14 days of a temporary absence as <b>irregular SIL</b> (<span class="mono">IRSS</span>). Maria and Leo’s shares are unchanged either way.',
+  ev:'Affected shares: weekday 9:20 · evening 1:20 · sleepover 2 nights — $1,002.66 at RoC rates',
+  impact:function(){return [['If claimed (IRSS)','$1,002.66'],['If not claimed','written off']]},
+  holds:function(r,k){return r==='DH'},
+  actions:[{key:'claim',label:'Claim as IRSS per cl 8.2',primary:true},{key:'skip',label:'Don’t claim'}],
+  resolve:{
+   claim:{note:'Claiming 9:20 wd + 1:20 eve + 2 sleepovers as IRSS. Lines split; evidence attached to each.',
+    apply:function(){
+     state.irss={wd:2*(1+11/3)- 2, eve:2*(2/3), slp:2};
+     /* Wed+Thu shares: wd 2×4.6667=9.3333, eve 1.3333, slp 2 — carve from Dan's normal lines */
+     PLAN.DH.wd-=9+1/3; PLAN.DH.eve-=4/3; PLAN.DH.slp-=2;
+     state.irss={wd:9+1/3,eve:4/3,slp:2};}},
+   skip:{note:'Not claimed. $1,002.66 written off against the absence record.',
+    apply:function(){PLAN.DH.wd-=9+1/3;PLAN.DH.eve-=4/3;PLAN.DH.slp-=2;state.writeoff+=1002.66;}}}},
+
+ {id:'slp',ico:'🌙',cls:'info',title:'Sleepover activated — Sat night, 1:05 active',
+  sub:'Two disturbances logged in sleepover mode',
+  body:'The worker logged <b>01:10–02:05</b> (Maria, seizure watch) and <b>04:30–04:40</b> (door alarm). Active hours during a sleepover are claimable on top of the sleepover — 1:05 at the Sunday rate (post-midnight), shared 1:3.',
+  ev:'Sleepover mode log: 2 events, total 1:05 · timestamps device-recorded at the time, not reconstructed at 6am',
+  impact:function(){return [['Additional claimable','$'+(RATE.sun*(65/60)).toFixed(2)],['Per resident','+0:22 / 0:22 / 0:21 Sun']]},
+  holds:function(r,k){return k==='sun'},
+  actions:[{key:'claim',label:'Approve & add to claim',primary:true},{key:'skip',label:'Sleepover only'}],
+  resolve:{
+   claim:{note:'Added 0:22 / 0:22 / 0:21 to Sunday lines (largest-remainder rounding keeps the house total at 1:05).',
+    apply:function(){PLAN.MT.sun+=22/60;PLAN.DH.sun+=22/60;PLAN.LB.sun+=21/60;}},
+   skip:{note:'Claiming the sleepover only. Active-hour value forgone.',
+    apply:function(){state.writeoff+=RATE.sun*(65/60);}}}}
+];
+
+var state={resolved:{},writeoff:0,irss:null};
+
+/* ---- helpers ---- */
+function hm(dec){var m=Math.round(dec*60);return Math.floor(m/60)+':'+String(m%60).padStart(2,'0');}
+function fm(n){return '$'+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',')}
+function lineAmt(k,q){return k==='slp'?SLP_SHARE*q:RATE[k]*q}
+
+function residentLines(r){
+  var out=[];
+  ['wd','eve','sat','sun','slp'].forEach(function(k){
+    var q=PLAN[r.id][k]; if(q<=0.0001)return;
+    out.push({k:k,item:ITEM[k],label:LABEL[k],q:q,each:k==='slp',claimType:'',
+      amt:lineAmt(k,q),
+      held:deltas.some(function(d){return !state.resolved[d.id]&&d.holds(r.id,k)})});
+  });
+  if(r.id==='DH'&&state.irss){
+    ['wd','eve','slp'].forEach(function(k){
+      var q=state.irss[k]; if(!q)return;
+      out.push({k:k,item:ITEM[k],label:LABEL[k]+' — absence',q:q,each:k==='slp',claimType:'IRSS',
+        amt:lineAmt(k,q),held:false});
+    });
+  }
+  return out;
+}
+
+/* ---- render deltas ---- */
+var dl=document.getElementById('deltaList');
+deltas.forEach(function(d){
+  var c=document.createElement('div');c.className='card';c.id='d-'+d.id;
+  var imp=d.impact().map(function(i){return '<span><b class="num">'+i[1]+'</b>'+i[0]+'</span>'}).join('');
+  c.innerHTML='<div class="dhead"><div class="dico '+d.cls+'">'+d.ico+'</div>'
+   +'<div><div class="dtitle">'+d.title+'</div><div class="dsub">'+d.sub+'</div></div></div>'
+   +'<div class="dbody">'+d.body+'</div>'
+   +'<div class="ev">'+d.ev+'</div>'
+   +'<div class="impact">'+imp+'</div>'
+   +'<div class="btn-row">'+d.actions.map(function(a){
+      return '<button class="btn '+(a.primary?'btn-primary':'btn-secondary')+'" data-d="'+d.id+'" data-a="'+a.key+'">'+a.label+'</button>'}).join('')+'</div>'
+   +'<div class="resnote" id="rn-'+d.id+'"></div>';
+  dl.appendChild(c);
+});
+dl.addEventListener('click',function(e){
+  var b=e.target.closest('button[data-d]');if(!b)return;
+  var d=deltas.find(function(x){return x.id===b.dataset.d});
+  var res=d.resolve[b.dataset.a];
+  res.apply();state.resolved[d.id]=b.dataset.a;
+  var card=document.getElementById('d-'+d.id);card.classList.add('resolved');
+  var rn=document.getElementById('rn-'+d.id);
+  rn.textContent=res.note;rn.className='resnote '+(b.dataset.a==='claim'?'claimed':'skipped');
+  render();
+});
+
+/* ---- render residents + KPIs ---- */
+function render(){
+  var host=document.getElementById('residents');host.innerHTML='';
+  var ready=0,held=0,heldN=0,lineN=0;
+  residents.forEach(function(r){
+    var lines=residentLines(r);lineN+=lines.length;
+    var tot=lines.reduce(function(a,l){return a+l.amt},0);
+    var div=document.createElement('div');div.className='resident';
+    var rows=lines.map(function(l){
+      if(l.held){held+=l.amt;heldN++}else{ready+=l.amt}
+      return '<tr><td><span class="mono">'+l.item+'</span></td><td>'+l.label
+       +(l.claimType?' <span class="pill pill-info">'+l.claimType+'</span>':'')+'</td>'
+       +'<td class="r num">'+(l.each?Math.round(l.q)+' × '+fm(l.k==='slp'?SLP_SHARE:RATE[l.k]):hm(l.q)+' h')+'</td>'
+       +'<td class="r num">'+fm(l.amt)+'</td>'
+       +'<td class="r">'+(l.held?'<span class="pill pill-warn">held</span>':'<span class="pill pill-ok">ready</span>')+'</td></tr>';
+    }).join('');
+    div.innerHTML='<div class="rhead"><span class="rava">'+r.id+'</span>'
+     +'<div><div class="rname">'+r.nm+'</div><div class="rmeta">NDIS '+r.ndis.replace(/(\d{3})(\d{3})(\d{3})/,'$1 $2 $3')
+     +' · '+(r.mgmt==='plan'?'Plan-managed → invoice to '+r.pm:'Agency-managed · endorsed ✓ → bulk upload')+'</div></div>'
+     +'<div class="rtot"><div class="a num">'+fm(tot)+'</div><div class="b">'+lines.length+' lines</div></div></div>'
+     +'<table class="lines"><tr><th>Item</th><th>Support</th><th class="r">Qty</th><th class="r">Amount</th><th class="r">Status</th></tr>'+rows+'</table>';
+    host.appendChild(div);
+  });
+  var open=deltas.filter(function(d){return !state.resolved[d.id]}).length;
+  document.getElementById('kReady').textContent=fm(ready);
+  document.getElementById('kReadyS').textContent=(lineN-heldN)+' lines clear';
+  document.getElementById('kHeld').textContent=fm(held);
+  document.getElementById('kHeldS').textContent=open?heldN+' lines behind '+open+' delta'+(open>1?'s':''):'nothing held';
+  document.getElementById('kOff').textContent=fm(state.writeoff);
+  document.getElementById('kOffS').textContent=state.writeoff?'logged with reason codes':'no write-offs';
+  document.getElementById('stDeltaN').textContent=open||'✓';
+  document.getElementById('stDelta').className='step '+(open?'act':'done');
+  document.getElementById('stLines').className='step '+(open?'wait':'done');
+  document.getElementById('stLines').querySelector('.ic').textContent=lineN;
+  document.getElementById('stExport').className='step '+(open?'wait':'act');
+  document.getElementById('btnBPR').disabled=!!open;
+  document.getElementById('btnInv').disabled=!!open;
+  document.getElementById('expS').textContent=open
+    ?'Resolve all deltas to enable export'
+    :'Everything reconciled — '+fm(ready)+' across '+lineN+' lines';
+}
+render();
+
+/* ---- exports ---- */
+var REG='4051234567';
+function csvRows(){
+  var rows=[];
+  residents.filter(function(r){return r.mgmt==='agency'}).forEach(function(r){
+    residentLines(r).forEach(function(l){
+      var qty=l.each?String(Math.round(l.q)):'', hrs=l.each?'':hm(l.q);
+      var unit=l.k==='slp'?SLP_SHARE:RATE[l.k];
+      rows.push([REG,r.ndis,'2026-08-17','2026-08-23',l.item,
+        'ROSE-W34-'+r.id+'-'+l.k.toUpperCase()+(l.claimType?'-IRSS':''),
+        qty,hrs,unit.toFixed(2),'P2','','','',l.claimType,'','']);
+    });
+  });
+  return rows;
+}
+var HDR=['RegistrationNumber','NDISNumber','SupportsDeliveredFrom','SupportsDeliveredTo','SupportNumber','ClaimReference','Quantity','Hours','UnitPrice','GSTCode','AuthorisedBy','ParticipantApproved','InKindFundingProgram','ClaimType','CancellationReason','ABN of Support Provider'];
+
+function openModal(title,sub,body){
+  document.getElementById('mTitle').textContent=title;
+  document.getElementById('mSub').textContent=sub;
+  document.getElementById('mBody').textContent=body;
+  document.body.classList.add('modal-open');
+}
+document.getElementById('btnBPR').addEventListener('click',function(){
+  var rows=csvRows();
+  openModal('Bulk payment request — myplace upload',
+    rows.length+' rows · Dan Ho + Leo Barone (agency-managed) · filename rose_w34.csv (≤20 chars) · Maria Tran is excluded: plan-managed claims are the plan manager’s to lodge',
+    HDR.join(',')+'\n'+rows.map(function(r){return r.join(',')}).join('\n'));
+});
+document.getElementById('btnInv').addEventListener('click',function(){
+  var r=residents[0],lines=residentLines(r);
+  var tot=lines.reduce(function(a,l){return a+l.amt},0);
+  openModal('Tax invoice — '+r.pm,
+    'One participant per invoice · provider ABN + support item numbers per NDIA record-keeping requirements',
+    'TAX INVOICE  INV-2026-0834\nProvider OS Care Pty Ltd · ABN 12 345 678 901\nBill to: '+r.pm+'\nParticipant: '+r.nm+' · NDIS '+r.ndis+'\nPeriod: 17–23 Aug 2026 · Rose St SIL (share per Roster of Care v3)\n\n'
+    +lines.map(function(l){return l.item+'  '+l.label.padEnd(28)+(l.each?(Math.round(l.q)+' × '+fm(SLP_SHARE)).padStart(16):(hm(l.q)+' h @ '+fm(RATE[l.k])).padStart(16))+'  '+fm(l.amt).padStart(10)}).join('\n')
+    +'\n'+' '.repeat(46)+'TOTAL  '+fm(tot).padStart(10)+'\nGST: $0.00 — NDIS supports GST-free (P2)\nPayment terms: 14 days · reference INV-2026-0834');
+});
+function closeModal(){document.body.classList.remove('modal-open')}
+document.getElementById('mClose').addEventListener('click',closeModal);
+document.getElementById('scrim').addEventListener('click',closeModal);
+document.querySelectorAll('.topbar nav a').forEach(function(a){
+  a.addEventListener('click',function(e){e.preventDefault();
+    toast(a.textContent+' is its own surface in this system — built as a separate prototype in this set.');});
+});
+function toast(m){var t=document.getElementById('toast')||(function(){
+  var d=document.createElement('div');d.id='toast';d.className='toast';document.body.appendChild(d);return d;})();
+  t.textContent=m;t.classList.add('show');clearTimeout(t._t);
+  t._t=setTimeout(function(){t.classList.remove('show')},3200);}
+document.getElementById('mCopy').addEventListener('click',function(){
+  navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('mBody').textContent);
+  this.textContent='Copied ✓';var b=this;setTimeout(function(){b.textContent='Copy'},1500);
+});
+</script>
+</body>
+</html>

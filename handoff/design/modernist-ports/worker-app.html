@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ProtectorCare — worker app, converged (Modernist port)</title>
+<style>/* Modernist base — token values copied verbatim from
+   _ds/modernist-9f11442b…/styles.css so these files are self-contained.
+   In the design set, link the DS stylesheet instead and delete this block. */
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap');
+:root{
+  --color-bg:#f3f2f2;--color-surface:#eae9e9;--color-text:#201e1d;
+  --color-accent:#ec3013;--color-accent-2:#e15b47;
+  --color-divider:color-mix(in srgb,#201e1d 40%,transparent);
+  --color-neutral-100:#f8f4f4;--color-neutral-200:#eae7e7;--color-neutral-800:#444141;--color-neutral-900:#2d2b2b;
+  --color-accent-100:#fff2ef;--color-accent-600:#dd2b0f;--color-accent-700:#ae1800;--color-accent-800:#7c1405;
+  --color-accent-2-100:#fff2ef;--color-accent-2-800:#71261b;
+  --font-heading:"Archivo",system-ui,sans-serif;--font-heading-weight:800;--font-body:"Archivo",system-ui,sans-serif;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+  --radius-sm:0px;--radius-md:0px;--radius-lg:0px;
+  --shadow-lg:0 12px 32px color-mix(in srgb,#2d2b2b 22%,transparent);
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);font-size:15px;line-height:1.55}
+h1,h2,h3,h4,h5,h6{font-family:var(--font-heading);font-weight:var(--font-heading-weight);line-height:1.12;letter-spacing:-.015em;margin:0 0 var(--space-2)}
+h1{font-size:42px}h2{font-size:32px}h3{font-size:25px}h4{font-size:20px}h5{font-size:16px}
+h6{font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+p{margin:0 0 var(--space-3)}
+a{color:var(--color-accent-700);text-underline-offset:3px}
+.text-muted{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+::selection{background:color-mix(in srgb,var(--color-accent) 30%,transparent)}
+.hr{height:2px;border:0;margin:var(--space-4) 0;background:var(--color-divider)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;text-decoration:none;
+ font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:14px;line-height:1.2;
+ color:var(--color-text);background:transparent;border:1px solid transparent;
+ padding:var(--space-2) calc(var(--space-3)*1.2);border-radius:var(--radius-md);min-height:36px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--color-accent);color:var(--color-bg)}
+.btn-primary:hover{background:var(--color-accent-600)}
+.btn-primary:active{background:var(--color-accent-700)}
+.btn-secondary{border-color:var(--color-divider)}
+.btn-secondary:hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.btn-ghost{color:var(--color-accent-700);padding-inline:var(--space-1)}
+.btn-ghost:hover{background:color-mix(in srgb,var(--color-accent) 10%,transparent)}
+.btn-block{width:100%;margin-top:var(--space-2);justify-content:flex-start;text-align:left}
+.field>label{display:block;font-size:12px;margin-bottom:5px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.input{width:100%;min-height:36px;padding:6px 10px;font:inherit;font-size:14px;color:var(--color-text);
+ caret-color:var(--color-accent);background:var(--color-surface);border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.input:focus-visible{border-color:var(--color-accent);outline-offset:0}
+textarea.input{min-height:90px;resize:vertical}
+.radio{display:inline-flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:14px}
+.radio input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.radio .dot{width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid var(--color-divider);margin-top:2px}
+.radio input:checked+.dot{border-color:var(--color-accent);background:var(--color-accent);box-shadow:inset 0 0 0 4px var(--color-bg)}
+.radio input:focus-visible+.dot{outline:2px solid var(--color-accent);outline-offset:2px}
+.seg{display:inline-flex;overflow:hidden;border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.seg-opt{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;font-size:13px;cursor:pointer;
+ font-family:var(--font-heading);font-weight:600;min-height:44px}
+.seg-opt+.seg-opt{border-left:1px solid var(--color-divider)}
+.seg-opt input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.seg-opt:has(input:checked){background:var(--color-accent);color:var(--color-bg)}
+.seg-opt:not(:has(input:checked)):hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.seg-opt:has(input:focus-visible){outline:2px solid var(--color-accent);outline-offset:-2px}
+.card{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);border-radius:var(--radius-md);background:var(--color-surface)}
+.card-kicker{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-accent-700)}
+.card-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:17px;line-height:1.2}
+.card-body{margin:0;font-size:13px;color:color-mix(in srgb,var(--color-text) 78%,transparent);flex:1}
+.card-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.tag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.02em;padding:3px 10px;border-radius:0}
+.tag-accent{background:var(--color-accent-100);color:var(--color-accent-800)}
+.tag-accent-2{background:var(--color-accent-2-100);color:var(--color-accent-2-800)}
+.tag-neutral{background:var(--color-neutral-100);color:var(--color-neutral-800)}
+.tag-outline{border:1px solid var(--color-accent-700);color:var(--color-accent-700)}
+.nav{display:flex;align-items:center;gap:var(--space-4);padding:var(--space-3) var(--space-4);border-bottom:2px solid var(--color-divider);flex-wrap:wrap;background:var(--color-bg)}
+.nav-brand{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:18px;margin-right:auto}
+.nav a{color:inherit;text-decoration:none;font-size:14px;padding:6px 2px}
+.nav a:hover,.nav a[aria-current='page']{color:var(--color-accent-700)}
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+ color:color-mix(in srgb,var(--color-text) 62%,transparent);padding:var(--space-2);border-bottom:2px solid var(--color-divider)}
+.table td{padding:var(--space-2);border-bottom:1px solid var(--color-divider)}
+.table tbody tr:hover{background:color-mix(in srgb,var(--color-text) 4%,transparent)}
+.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:var(--space-4);
+ background:color-mix(in srgb,var(--color-neutral-900) 50%,transparent);z-index:40}
+.dialog{width:min(760px,100%);max-height:86vh;overflow:auto;display:flex;flex-direction:column;gap:var(--space-3);
+ padding:var(--space-4);border-radius:var(--radius-lg);background:var(--color-bg);box-shadow:var(--shadow-lg)}
+.dialog-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:20px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-2)}
+[hidden]{display:none!important}
+/* port-shared layout + toast (Modernist-voiced) */
+.wrap{max-width:1240px;margin:0 auto;padding:var(--space-4)}
+.cols{display:flex;gap:var(--space-6);align-items:flex-start}
+.col{flex:1;min-width:0}.col-side{width:400px;min-width:340px}
+@media(max-width:960px){.cols{flex-direction:column}.col,.col-side{width:100%;min-width:0}}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-3);margin:var(--space-4) 0}
+@media(max-width:960px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{border-top:2px solid var(--color-divider);padding-top:var(--space-2)}
+.kpi h6{margin:0 0 2px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.kpi .v{font-family:var(--font-heading);font-weight:800;font-size:26px;letter-spacing:-.01em}
+.kpi .s{font-size:12px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:.92em}
+.toast{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--color-surface);
+ border-top:2px solid var(--color-accent);padding:12px 18px;font-family:var(--font-heading);font-weight:600;
+ font-size:14px;transform:translateY(102%);transition:transform .18s ease-out}
+.toast.show{transform:none}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--color-text) 12%,transparent)}
+.ln:last-child{border-bottom:0}
+.ln .lb{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.ln .v{font-weight:600;text-align:right}
+.ln.tot{border-top:2px solid var(--color-divider);font-weight:800;font-family:var(--font-heading)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+/* phone frame */
+body{background:#c9c5c4;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:14px}
+.phone{width:392px;height:812px;max-height:calc(100vh - 28px);background:var(--color-bg);overflow:hidden;
+ display:flex;flex-direction:column;border:2px solid var(--color-text);box-shadow:var(--shadow-lg)}
+@media(max-width:520px){body{display:block;padding:0}.phone{width:100%;height:100dvh;max-height:none;border:0}}
+.appbar{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:2px solid var(--color-divider);flex:none}
+.appbar .brand{font-family:var(--font-heading);font-weight:800;font-size:15px;flex:1}
+.appbar .brand small{display:block;font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
+ color:var(--color-accent-700)}
+.netbtn{min-width:44px;min-height:44px;border:1px solid var(--color-divider);background:var(--color-bg);
+ font:inherit;font-weight:800;cursor:pointer}
+.offline{display:none;background:var(--color-text);color:var(--color-bg);font-size:12px;font-weight:600;
+ padding:7px 14px;flex:none}
+body.is-offline .offline{display:block}
+.body{flex:1;overflow-y:auto;padding:14px;-webkit-overflow-scrolling:touch}
+.screen{display:none}.screen.on{display:block}
+.tabs{display:flex;border-top:2px solid var(--color-divider);flex:none;background:var(--color-bg)}
+.tab{flex:1;min-height:54px;border:0;background:none;font-family:var(--font-heading);font-weight:600;
+ font-size:11px;cursor:pointer;color:color-mix(in srgb,var(--color-text) 62%,transparent);padding:8px 0}
+.tab[aria-current=page]{color:var(--color-accent-700);box-shadow:inset 0 3px 0 var(--color-accent)}
+.tab:focus-visible{outline:2px solid var(--color-accent);outline-offset:-3px}
+.btn{min-height:48px;font-size:15px}
+.shiftcard{border:2px solid var(--color-text);padding:14px;margin-bottom:12px}
+.savechip{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:.04em;
+ text-transform:uppercase;padding:4px 10px;border:1px solid var(--color-divider);margin-bottom:10px}
+.savechip.pending{border-color:var(--color-accent);color:var(--color-accent-700)}
+.chip{min-height:44px;padding:0 16px;border:1px solid var(--color-divider);background:var(--color-bg);
+ font:inherit;font-family:var(--font-heading);font-weight:600;font-size:13px;cursor:pointer;color:var(--color-text)}
+.chip[aria-pressed=true]{background:var(--color-accent);color:var(--color-bg);border-color:var(--color-accent)}
+.chip:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+.chipset{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 14px}
+.steps{display:flex;gap:4px;margin-bottom:12px}
+.steps i{flex:1;height:4px;background:var(--color-neutral-300)}
+.steps i.done{background:var(--color-accent)}
+.slplog{border:1px dashed var(--color-divider);padding:10px;font-size:12.5px;margin:10px 0}
+.slplog b{font-family:var(--font-heading)}
+.bigtimer{font-family:var(--font-heading);font-weight:800;font-size:34px;letter-spacing:-.02em;text-align:center;margin:6px 0}
+.row2{display:flex;gap:8px}
+.row2 .btn{flex:1}
+.toastp{position:absolute;left:12px;right:12px;bottom:66px;z-index:30;background:var(--color-text);color:var(--color-bg);
+ padding:11px 14px;font-family:var(--font-heading);font-weight:600;font-size:13px;opacity:0;transform:translateY(8px);
+ transition:all .18s ease-out;pointer-events:none}
+.toastp.show{opacity:1;transform:none}
+.phone{position:relative}
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="appbar">
+    <div class="brand">Harbour Care<small>on ProtectorCare · worker</small></div>
+    <button class="netbtn" id="netBtn" aria-label="Toggle offline (demo)">⇅</button>
+  </div>
+  <div class="offline" role="status">OFFLINE — everything keeps working. 2 items queued, will sync.</div>
+
+  <div class="body" id="body">
+
+    <!-- TODAY (their Today + our risk-first card) -->
+    <div class="screen on" id="s-today">
+      <h5 style="margin:0 0 10px">Today · Thu 20 Aug</h5>
+      <div class="shiftcard">
+        <span class="tag tag-accent">allergy: penicillin</span>
+        <h4 style="margin:8px 0 2px">Maria Tran</h4>
+        <p class="text-muted" style="margin:0 0 12px;font-size:13.5px">10:00 – 14:00 · self-care · 12 Rose St</p>
+        <button class="btn btn-primary btn-block" data-go="checkin">Check in — geofence</button>
+        <button class="btn btn-ghost btn-block" data-say="Shift detail: support plan, goals, risks, emergency contacts — one tap deep, per the Desktop prototype's participant record.">Shift details</button>
+      </div>
+      <div class="shiftcard" style="border-style:dashed;border-width:1px">
+        <span class="tag tag-accent-2">offer</span>
+        <h5 style="margin:8px 0 2px">Sat 22 Aug · Rose St sleepover</h5>
+        <p class="text-muted" style="margin:0 0 10px;font-size:13px">22:00 – 06:00 · $62.87 allowance + active hours at Sunday casual</p>
+        <div class="row2">
+          <button class="btn btn-secondary" id="declineBtn">Decline</button>
+          <button class="btn btn-primary" id="acceptBtn">Accept</button>
+        </div>
+        <p class="card-meta" id="offerNote" style="margin-top:8px">No reason needed to decline. It re-offers to the next match.</p>
+      </div>
+    </div>
+
+    <!-- CHECK-IN (their geofence) -->
+    <div class="screen" id="s-checkin">
+      <h5>Check in</h5>
+      <div class="shiftcard" style="text-align:center">
+        <p style="font-size:13.5px" class="text-muted">Location matched — 9 m from the recorded address.<br>Checked once now, once at check-out. No tracking in between.</p>
+        <button class="btn btn-primary btn-block" data-go="wizard">Start shift</button>
+        <button class="btn btn-ghost btn-block" data-say="Manual check-in: pick a reason (community meet, GPS failed), add a note — flagged to your manager, never blocked.">Location wrong?</button>
+      </div>
+    </div>
+
+    <!-- COMPLETION WIZARD (their 4-step structure + our note guarantees) -->
+    <div class="screen" id="s-wizard">
+      <h5>Finish shift — step 2 of 4</h5>
+      <div class="steps"><i class="done"></i><i class="done"></i><i></i><i></i></div>
+      <div class="savechip" id="saveChip"><span id="saveTxt">All changes saved</span></div>
+      <h6 class="text-muted">Progress note — what did you support?</h6>
+      <div class="chipset" id="goalChips">
+        <button class="chip" aria-pressed="false">Meal prep</button>
+        <button class="chip" aria-pressed="false">Community</button>
+        <button class="chip" aria-pressed="false">Personal care</button>
+      </div>
+      <div class="field"><label for="noteText">Note — or dictate; auto-detects language, translates to English</label>
+        <textarea class="input" id="noteText" style="min-height:120px" placeholder="What happened, what Maria did, what you supported."></textarea></div>
+      <p class="card-meta" id="qualityTip" hidden>✎ "Difficult" is a judgement, not an observation — describe what happened. An auditor and Maria can both read this.</p>
+      <div class="row2" style="margin-top:8px">
+        <button class="btn btn-secondary" data-say="Dictation on. Speaks any language; you review the English text before it saves.">🎤 Dictate</button>
+        <button class="btn btn-primary" id="nextStep">Next — incidents</button>
+      </div>
+      <p class="card-meta" style="margin-top:10px">Saved as you type. Closing the app, losing signal or timing out will not lose this note. Note parsing pre-fills the wellbeing step if you've already covered it.</p>
+    </div>
+
+    <!-- SLEEPOVER MODE (ours — feeds pay AND claim from one log) -->
+    <div class="screen" id="s-sleep">
+      <h5>Sleepover — Rose St</h5>
+      <p class="text-muted" style="font-size:13px">Log each disturbance as it happens. One log drives both your pay and the claim — nothing reconstructed at 6 am.</p>
+      <div class="bigtimer num" id="slpTimer">00:00</div>
+      <button class="btn btn-primary btn-block" id="slpBtn">Disturbance started</button>
+      <div class="slplog" id="slpLog"><b>Tonight:</b> no active periods yet.</div>
+      <p class="card-meta">Each active period pays at Sunday casual ($81.50/h for you) and claims at the Sunday rate — approved by your manager in the pay run, matched in reconciliation.</p>
+    </div>
+
+    <!-- PAY (their payslips + our traceability) -->
+    <div class="screen" id="s-pay">
+      <h5>Pay slips</h5>
+      <div class="shiftcard">
+        <h6 class="text-muted" style="margin-bottom:6px">Week ending 23 Aug 2026</h6>
+        <div class="ln"><span class="lb">Weekday 7.0 h @ $45.28</span><span class="v num">$316.96</span></div>
+        <div class="ln"><span class="lb">Saturday 8.0 h @ $63.39</span><span class="v num">$507.08</span></div>
+        <div class="ln"><span class="lb">Sleepover allowance × 1</span><span class="v num">$62.87</span></div>
+        <div class="ln"><span class="lb">Overrun 0:15 (approved)</span><span class="v num">$11.32</span></div>
+        <div class="ln"><span class="lb">Sleepover active 1:05 (approved)</span><span class="v num">$88.28</span></div>
+        <div class="ln tot"><span class="lb">Gross</span><span class="v num">$986.51</span></div>
+        <p class="card-meta" style="margin-top:8px">Casual loading is inside each rate. Every line traces to a shift and its clock events — tap one to see them.</p>
+        <button class="btn btn-secondary btn-block" data-say="PDF payslip downloads — same numbers, ATO-format.">Download PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab" data-t="today" aria-current="page">Today</button>
+    <button class="tab" data-t="wizard">Note</button>
+    <button class="tab" data-t="sleep">Sleepover</button>
+    <button class="tab" data-t="pay">Pay</button>
+  </div>
+  <div class="toastp" id="toast" role="status"></div>
+</div>
+
+<script>
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3200);}
+document.addEventListener('click',function(e){
+  var g=e.target.closest('[data-go]');if(g){show(g.dataset.go);return;}
+  var s=e.target.closest('[data-say]');if(s){e.preventDefault();toast(s.dataset.say);}});
+function show(id){
+  document.querySelectorAll('.screen').forEach(function(x){x.classList.remove('on')});
+  document.getElementById('s-'+id).classList.add('on');
+  document.querySelectorAll('.tab').forEach(function(t){
+    t.dataset.t===id?t.setAttribute('aria-current','page'):t.removeAttribute('aria-current')});
+  document.getElementById('body').scrollTop=0;}
+document.querySelectorAll('.tab').forEach(function(t){t.addEventListener('click',function(){show(t.dataset.t)})});
+
+/* offline */
+document.getElementById('netBtn').addEventListener('click',function(){
+  document.body.classList.toggle('is-offline');
+  toast(document.body.classList.contains('is-offline')
+    ?'Offline. Notes, check-ins and the sleepover log all keep working.'
+    :'Back online — queued items synced.');});
+
+/* offer accept/decline — decline is first-class */
+document.getElementById('acceptBtn').addEventListener('click',function(){
+  document.getElementById('offerNote').textContent='✓ Accepted — on your roster. Sleepover mode unlocks at 22:00.';
+  this.disabled=true;document.getElementById('declineBtn').disabled=true;
+  toast('Accepted. See the Sleepover tab for how active time logs.');});
+document.getElementById('declineBtn').addEventListener('click',function(){
+  document.getElementById('offerNote').textContent='Declined — re-offered to the next best match. Nothing held against you.';
+  this.disabled=true;document.getElementById('acceptBtn').disabled=true;
+  toast('Declined. No reason needed.');});
+
+/* note: autosave every keystroke + quality nudge */
+var saveT=null,chip=document.getElementById('saveChip'),stx=document.getElementById('saveTxt');
+var nt=document.getElementById('noteText');
+nt.addEventListener('input',function(){
+  chip.classList.add('pending');stx.textContent='Saving…';
+  clearTimeout(saveT);
+  saveT=setTimeout(function(){chip.classList.remove('pending');
+    stx.textContent=document.body.classList.contains('is-offline')?'Saved on phone — will sync':'All changes saved';},500);
+  document.getElementById('qualityTip').hidden=
+    !/\b(difficult|challenging|non.?compliant|refused|aggressive)\b/i.test(nt.value);});
+document.querySelectorAll('#goalChips .chip').forEach(function(c){
+  c.addEventListener('click',function(){
+    c.setAttribute('aria-pressed',c.getAttribute('aria-pressed')==='true'?'false':'true');});});
+document.getElementById('nextStep').addEventListener('click',function(){
+  if(!nt.value.trim()){toast('A few words first — even one line is fine.');nt.focus();return;}
+  toast('Step 3: wellbeing — pre-filled from your note where it already answers it.');});
+
+/* sleepover mode: device-timestamped active periods */
+var slpOn=false,slpStart=0,periods=[],tick=null;
+function fmtT(ms){var s=Math.floor(ms/1000);
+ return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
+document.getElementById('slpBtn').addEventListener('click',function(){
+  if(!slpOn){slpOn=true;slpStart=Date.now();
+    this.textContent='Disturbance ended';
+    tick=setInterval(function(){document.getElementById('slpTimer').textContent=fmtT(Date.now()-slpStart)},500);
+    toast('Logging. Timestamp is device-recorded now, not reconstructed later.');}
+  else{slpOn=false;clearInterval(tick);
+    var mins=Math.max(1,Math.round((Date.now()-slpStart)/60000));
+    periods.push(mins);
+    this.textContent='Disturbance started';
+    document.getElementById('slpTimer').textContent='00:00';
+    var tot=periods.reduce(function(a,b){return a+b},0);
+    document.getElementById('slpLog').innerHTML='<b>Tonight:</b> '+periods.length+' active period'+(periods.length>1?'s':'')
+      +' · total '+tot+' min. Pays ~$'+(81.50*tot/60).toFixed(2)+' on top of the allowance; claims the same minutes.';
+    toast('Logged '+mins+' min. Pay and claim both see this — one event, both books.');}});
+</script>
+</body>
+</html>

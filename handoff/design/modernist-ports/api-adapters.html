@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProtectorCare — API &amp; Adapters</title>
+<style>
+/* Modernist base — token values copied verbatim from
+   _ds/modernist-9f11442b…/styles.css so these files are self-contained.
+   In the design set, link the DS stylesheet instead and delete this block. */
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap');
+:root{
+  --color-bg:#f3f2f2;--color-surface:#eae9e9;--color-text:#201e1d;
+  --color-accent:#ec3013;--color-accent-2:#e15b47;
+  --color-divider:color-mix(in srgb,#201e1d 40%,transparent);
+  --color-neutral-100:#f8f4f4;--color-neutral-200:#eae7e7;--color-neutral-800:#444141;--color-neutral-900:#2d2b2b;
+  --color-accent-100:#fff2ef;--color-accent-600:#dd2b0f;--color-accent-700:#ae1800;--color-accent-800:#7c1405;
+  --color-accent-2-100:#fff2ef;--color-accent-2-800:#71261b;
+  --font-heading:"Archivo",system-ui,sans-serif;--font-heading-weight:800;--font-body:"Archivo",system-ui,sans-serif;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+  --radius-sm:0px;--radius-md:0px;--radius-lg:0px;
+  --shadow-lg:0 12px 32px color-mix(in srgb,#2d2b2b 22%,transparent);
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);font-size:15px;line-height:1.55}
+h1,h2,h3,h4,h5,h6{font-family:var(--font-heading);font-weight:var(--font-heading-weight);line-height:1.12;letter-spacing:-.015em;margin:0 0 var(--space-2)}
+h1{font-size:42px}h2{font-size:32px}h3{font-size:25px}h4{font-size:20px}h5{font-size:16px}
+h6{font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+p{margin:0 0 var(--space-3)}
+a{color:var(--color-accent-700);text-underline-offset:3px}
+.text-muted{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+::selection{background:color-mix(in srgb,var(--color-accent) 30%,transparent)}
+.hr{height:2px;border:0;margin:var(--space-4) 0;background:var(--color-divider)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;text-decoration:none;
+ font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:14px;line-height:1.2;
+ color:var(--color-text);background:transparent;border:1px solid transparent;
+ padding:var(--space-2) calc(var(--space-3)*1.2);border-radius:var(--radius-md);min-height:36px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--color-accent);color:var(--color-bg)}
+.btn-primary:hover{background:var(--color-accent-600)}
+.btn-primary:active{background:var(--color-accent-700)}
+.btn-secondary{border-color:var(--color-divider)}
+.btn-secondary:hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.btn-ghost{color:var(--color-accent-700);padding-inline:var(--space-1)}
+.btn-ghost:hover{background:color-mix(in srgb,var(--color-accent) 10%,transparent)}
+.btn-block{width:100%;margin-top:var(--space-2);justify-content:flex-start;text-align:left}
+.field>label{display:block;font-size:12px;margin-bottom:5px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.input{width:100%;min-height:36px;padding:6px 10px;font:inherit;font-size:14px;color:var(--color-text);
+ caret-color:var(--color-accent);background:var(--color-surface);border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.input:focus-visible{border-color:var(--color-accent);outline-offset:0}
+textarea.input{min-height:90px;resize:vertical}
+.radio{display:inline-flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:14px}
+.radio input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.radio .dot{width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid var(--color-divider);margin-top:2px}
+.radio input:checked+.dot{border-color:var(--color-accent);background:var(--color-accent);box-shadow:inset 0 0 0 4px var(--color-bg)}
+.radio input:focus-visible+.dot{outline:2px solid var(--color-accent);outline-offset:2px}
+.seg{display:inline-flex;overflow:hidden;border:1px solid var(--color-divider);border-radius:var(--radius-md)}
+.seg-opt{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;font-size:13px;cursor:pointer;
+ font-family:var(--font-heading);font-weight:600;min-height:44px}
+.seg-opt+.seg-opt{border-left:1px solid var(--color-divider)}
+.seg-opt input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.seg-opt:has(input:checked){background:var(--color-accent);color:var(--color-bg)}
+.seg-opt:not(:has(input:checked)):hover{background:color-mix(in srgb,var(--color-text) 7%,transparent)}
+.seg-opt:has(input:focus-visible){outline:2px solid var(--color-accent);outline-offset:-2px}
+.card{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);border-radius:var(--radius-md);background:var(--color-surface)}
+.card-kicker{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-accent-700)}
+.card-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:17px;line-height:1.2}
+.card-body{margin:0;font-size:13px;color:color-mix(in srgb,var(--color-text) 78%,transparent);flex:1}
+.card-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.tag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.02em;padding:3px 10px;border-radius:0}
+.tag-accent{background:var(--color-accent-100);color:var(--color-accent-800)}
+.tag-accent-2{background:var(--color-accent-2-100);color:var(--color-accent-2-800)}
+.tag-neutral{background:var(--color-neutral-100);color:var(--color-neutral-800)}
+.tag-outline{border:1px solid var(--color-accent-700);color:var(--color-accent-700)}
+.nav{display:flex;align-items:center;gap:var(--space-4);padding:var(--space-3) var(--space-4);border-bottom:2px solid var(--color-divider);flex-wrap:wrap;background:var(--color-bg)}
+.nav-brand{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:18px;margin-right:auto}
+.nav a{color:inherit;text-decoration:none;font-size:14px;padding:6px 2px}
+.nav a:hover,.nav a[aria-current='page']{color:var(--color-accent-700)}
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+ color:color-mix(in srgb,var(--color-text) 62%,transparent);padding:var(--space-2);border-bottom:2px solid var(--color-divider)}
+.table td{padding:var(--space-2);border-bottom:1px solid var(--color-divider)}
+.table tbody tr:hover{background:color-mix(in srgb,var(--color-text) 4%,transparent)}
+.dialog-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:var(--space-4);
+ background:color-mix(in srgb,var(--color-neutral-900) 50%,transparent);z-index:40}
+.dialog{width:min(760px,100%);max-height:86vh;overflow:auto;display:flex;flex-direction:column;gap:var(--space-3);
+ padding:var(--space-4);border-radius:var(--radius-lg);background:var(--color-bg);box-shadow:var(--shadow-lg)}
+.dialog-title{font-family:var(--font-heading);font-weight:var(--font-heading-weight);font-size:20px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-2)}
+[hidden]{display:none!important}
+/* port-shared layout + toast (Modernist-voiced) */
+.wrap{max-width:1240px;margin:0 auto;padding:var(--space-4)}
+.cols{display:flex;gap:var(--space-6);align-items:flex-start}
+.col{flex:1;min-width:0}.col-side{width:400px;min-width:340px}
+@media(max-width:960px){.cols{flex-direction:column}.col,.col-side{width:100%;min-width:0}}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-3);margin:var(--space-4) 0}
+@media(max-width:960px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{border-top:2px solid var(--color-divider);padding-top:var(--space-2)}
+.kpi h6{margin:0 0 2px;color:color-mix(in srgb,var(--color-text) 62%,transparent)}
+.kpi .v{font-family:var(--font-heading);font-weight:800;font-size:26px;letter-spacing:-.01em}
+.kpi .s{font-size:12px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:.92em}
+.toast{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--color-surface);
+ border-top:2px solid var(--color-accent);padding:12px 18px;font-family:var(--font-heading);font-weight:600;
+ font-size:14px;transform:translateY(102%);transition:transform .18s ease-out}
+.toast.show{transform:none}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--color-text) 12%,transparent)}
+.ln:last-child{border-bottom:0}
+.ln .lb{color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.ln .v{font-weight:600;text-align:right}
+.ln.tot{border-top:2px solid var(--color-divider);font-weight:800;font-family:var(--font-heading)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+/* page-specific */
+.tabs{margin:var(--space-4) 0 0}
+.panel{margin-top:var(--space-4)}
+.tablebox{overflow-x:auto}
+.pill-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.dot-ok{background:#2f7d4f}.dot-warn{background:var(--color-accent)}.dot-off{background:color-mix(in srgb,var(--color-text) 35%,transparent)}
+.clinic{border-top:2px solid var(--color-divider);padding:var(--space-3) 0;display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:flex-start}
+.clinic .info{flex:1;min-width:220px}
+.clinic .slots{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
+.slot{border:1px solid var(--color-divider);background:var(--color-surface);padding:7px 12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;text-align:left}
+.slot:hover{border-color:var(--color-accent);color:var(--color-accent-700)}
+.slot .dr{display:block;font-weight:400;font-size:11px;color:color-mix(in srgb,var(--color-text) 70%,transparent)}
+.slot.treat{border-color:var(--color-accent-700)}
+.appt{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--color-divider);padding:var(--space-2) 0;align-items:center}
+.appt:last-child{border-bottom:0}
+.appt b,.appt div{overflow-wrap:anywhere}
+.keyrow td .mono{overflow-wrap:anywhere}
+.consent{display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer}
+.consent input{width:16px;height:16px;margin-top:1px;accent-color:var(--color-accent);flex:none}
+.diag{background:var(--color-neutral-100);border-left:3px solid var(--color-accent);padding:var(--space-2) var(--space-3);font-size:13px;margin-top:var(--space-2)}
+@media(max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.seg{flex-wrap:wrap}.seg-opt{flex:1 1 auto;justify-content:center}}
+</style>
+</head>
+<body>
+<nav class="nav">
+  <span class="nav-brand">ProtectorCare</span>
+  <a href="#" data-say="Dashboard opens in the full app">Dashboard</a>
+  <a href="#" data-say="Roster opens in the full app">Roster</a>
+  <a href="#" data-say="Participants opens in the full app">Participants</a>
+  <a href="#" data-say="Claims opens in the full app">Claims</a>
+  <a href="#" aria-current="page" data-say="You are on API &amp; Adapters">API &amp; Adapters</a>
+  <a href="#" data-say="Settings opens in the full app">Settings</a>
+</nav>
+
+<div class="wrap">
+  <h6 style="color:var(--color-accent-700)">Integrations</h6>
+  <h2 style="margin-bottom:4px">API &amp; adapters</h2>
+  <p class="text-muted" style="max-width:70ch">Every external system sits behind a port with one adapter per vendor. Third parties can also adapt to us via the public API below. Clinical bookings run tiered: direct API where the clinic's system allows it, assisted handoff everywhere else.</p>
+
+  <div class="seg tabs" role="tablist">
+    <label class="seg-opt"><input type="radio" name="view" value="registry" checked><span>Adapter registry</span></label>
+    <label class="seg-opt"><input type="radio" name="view" value="api"><span>Public API &amp; webhooks</span></label>
+    <label class="seg-opt"><input type="radio" name="view" value="booking"><span>Book clinical appointment</span></label>
+  </div>
+
+  <!-- ============ REGISTRY ============ -->
+  <section id="v-registry" class="panel">
+    <div class="kpis">
+      <div class="kpi"><h6>Adapters connected</h6><div class="v num">6<span style="font-size:15px">/10</span></div><div class="s">2 partner-pending · 1 error</div></div>
+      <div class="kpi"><h6>API calls · 24h</h6><div class="v num">4,182</div><div class="s">99.2% success</div></div>
+      <div class="kpi"><h6>Webhook deliveries · 24h</h6><div class="v num">312</div><div class="s">3 retrying</div></div>
+      <div class="kpi"><h6>Circuit breakers</h6><div class="v num">1 open</div><div class="s">Xero — token expired</div></div>
+    </div>
+
+    <div class="tablebox">
+    <table class="table" id="adapterTable">
+      <thead><tr><th>Adapter</th><th>Port</th><th>Mode</th><th>Status</th><th>Last activity</th><th></th></tr></thead>
+      <tbody>
+        <tr><td><b>Cliniko</b></td><td>Clinical bookings</td><td>Direct API</td><td><span class="pill-dot dot-ok"></span>Connected</td><td class="num">2 min ago</td><td><button class="btn btn-ghost" data-act="test" data-name="Cliniko">Test</button></td></tr>
+        <tr><td><b>Splose</b></td><td>Clinical bookings</td><td>Direct API</td><td><span class="pill-dot dot-ok"></span>Connected</td><td class="num">18 min ago</td><td><button class="btn btn-ghost" data-act="test" data-name="Splose">Test</button></td></tr>
+        <tr><td><b>HotDoc</b></td><td>Clinical bookings</td><td>Partner · pending</td><td><span class="tag tag-accent-2">Handoff only</span></td><td class="num">—</td><td><button class="btn btn-ghost" data-act="partner" data-name="HotDoc">Details</button></td></tr>
+        <tr><td><b>HealthEngine</b></td><td>Clinical bookings</td><td>Partner · pending</td><td><span class="tag tag-accent-2">Handoff only</span></td><td class="num">—</td><td><button class="btn btn-ghost" data-act="partner" data-name="HealthEngine">Details</button></td></tr>
+        <tr><td><b>Xero</b></td><td>Accounting</td><td>OAuth2</td><td><span class="tag tag-accent">Error — token expired</span></td><td class="num">6 h ago</td><td><button class="btn btn-ghost" data-act="fix" data-name="Xero">Reconnect</button></td></tr>
+        <tr><td><b>Employment Hero</b></td><td>Payroll export</td><td>Signed export</td><td><span class="pill-dot dot-ok"></span>Connected</td><td class="num">Yesterday</td><td><button class="btn btn-ghost" data-act="test" data-name="Employment Hero">Test</button></td></tr>
+        <tr><td><b>NDIA (via aggregator)</b></td><td>Claims</td><td>BPR file today</td><td><span class="tag tag-neutral">File-based</span></td><td class="num">Mon</td><td><button class="btn btn-ghost" data-act="say" data-msg="Aggregator onboarding is a long-lead workstream — see INTEGRATION-ARCHITECTURE.md §5">Roadmap</button></td></tr>
+        <tr><td><b>ATO STP (via SSP)</b></td><td>STP</td><td>SSP API</td><td><span class="tag tag-neutral">Not started</span></td><td class="num">—</td><td><button class="btn btn-ghost" data-act="say" data-msg="SSP selection pending — start early, 6–12 month lead">Roadmap</button></td></tr>
+        <tr><td><b>Tenant AI (BYO MCP)</b></td><td>AI / automation</td><td>MCP endpoint</td><td><span class="pill-dot dot-ok"></span>Connected</td><td class="num">31 min ago</td><td><button class="btn btn-ghost" data-act="say" data-msg="ADM register entry active — privacy-policy paragraph auto-generated">ADM</button></td></tr>
+        <tr><td><b>Managed AI (subscribed)</b></td><td>AI / automation</td><td>Platform-hosted</td><td><span class="pill-dot dot-ok"></span>Active</td><td class="num">5 min ago</td><td><button class="btn btn-ghost" data-act="say" data-msg="Human review gates all state-changing AI actions">Policy</button></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="diag" id="diagBox" hidden></div>
+  </section>
+
+  <!-- ============ PUBLIC API ============ -->
+  <section id="v-api" class="panel" hidden>
+    <div class="cols">
+      <div class="col">
+        <h4>API keys</h4>
+        <p class="text-muted" style="font-size:13px">OAuth2 client-credentials, scoped per integration. Secrets are shown once and stored hashed. Every POST honours <span class="mono">Idempotency-Key</span>.</p>
+        <div class="tablebox">
+        <table class="table">
+          <thead><tr><th>Client</th><th>Scopes</th><th>Created</th><th></th></tr></thead>
+          <tbody id="keyRows">
+            <tr class="keyrow"><td><b>Cliniko sync</b><div class="mono text-muted">pc_live_9f2…c41</div></td><td><span class="tag tag-neutral">bookings:write</span> <span class="tag tag-neutral">participants:read</span></td><td class="num">12 Aug</td><td><button class="btn btn-ghost" data-act="revoke">Revoke</button></td></tr>
+            <tr class="keyrow"><td><b>Xero bridge</b><div class="mono text-muted">pc_live_2b8…e07</div></td><td><span class="tag tag-neutral">invoices:write</span></td><td class="num">3 Jul</td><td><button class="btn btn-ghost" data-act="revoke">Revoke</button></td></tr>
+            <tr class="keyrow"><td><b>Sandbox — all partners</b><div class="mono text-muted">pc_test_7aa…913</div></td><td><span class="tag tag-neutral">sandbox:*</span></td><td class="num">1 Jul</td><td><button class="btn btn-ghost" data-act="revoke">Revoke</button></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <button class="btn btn-primary" id="newKeyBtn" style="margin-top:10px">Create API key</button>
+      </div>
+      <div class="col-side">
+        <h4>Webhook endpoints</h4>
+        <div class="card">
+          <span class="card-kicker">Endpoint</span>
+          <div class="mono" style="font-size:12px">https://hooks.tenant.example/pc</div>
+          <div class="card-body">Events: <b>shift.completed · claim.submitted · claim.rejected · booking.confirmed · screening.expiring</b><br>HMAC-SHA256 signed · at-least-once · 5-min replay window</div>
+          <div class="card-meta"><span class="pill-dot dot-ok"></span>Last delivery 14:32 · 200 OK</div>
+        </div>
+        <div class="card" style="margin-top:10px">
+          <span class="card-kicker">Endpoint</span>
+          <div class="mono" style="font-size:12px">https://erp.tenant.example/webhooks</div>
+          <div class="card-body">Events: <b>timesheet.approved</b></div>
+          <div class="card-meta"><span class="tag tag-accent-2">3 retrying</span> backoff 8 min · circuit closed</div>
+          <button class="btn btn-secondary" data-act="redeliver">Redeliver failed</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ BOOKING ============ -->
+  <section id="v-booking" class="panel" hidden>
+    <div class="cols">
+      <div class="col">
+        <div class="field" style="max-width:340px"><label for="pSel">Participant</label>
+          <select class="input" id="pSel">
+            <option>Maria Santos — plan-managed</option>
+            <option>Ravi Chandran — agency-managed</option>
+            <option>Ellen Yu — self-managed</option>
+          </select>
+        </div>
+        <div id="careTeam" class="text-muted" style="font-size:13px;margin-top:6px"></div>
+        <div class="seg" style="margin-top:10px" id="svcSeg">
+          <label class="seg-opt"><input type="radio" name="svc" value="GP" checked><span>GP</span></label>
+          <label class="seg-opt"><input type="radio" name="svc" value="Physio"><span>Physio</span></label>
+          <label class="seg-opt"><input type="radio" name="svc" value="Psychology"><span>Psychology</span></label>
+          <label class="seg-opt"><input type="radio" name="svc" value="Hydrotherapy"><span>Hydrotherapy</span></label>
+        </div>
+        <div id="clinicList"></div>
+      </div>
+      <div class="col-side">
+        <h4>Upcoming appointments &amp; escort shifts</h4>
+        <div id="apptList">
+          <div class="appt"><div><b>Physio — Motion Health (Cliniko)</b><div class="text-muted" style="font-size:12px">Tue 25 Aug 10:00 · confirmed · funding 15_055</div></div><span class="tag tag-neutral">Confirmed</span></div>
+        </div>
+        <p class="text-muted" style="font-size:12px;margin-top:10px">Handed-off bookings nag at 24 h and 48 h, and expire unconfirmed at 7 days. If a clinic cancels: the shift disappears from the worker's roster, payability is evaluated against the notice window, a payable pay item flows to payroll, and the freed window goes to the fill pool — a fill shift supersedes the pay item (no double-pay), with the full chain kept for audit.</p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- booking dialog -->
+<div class="dialog-backdrop" id="bookDlg" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="bookTitle">
+    <div class="dialog-title" id="bookTitle">Confirm booking</div>
+    <div id="bookSummary" class="card"><span class="card-kicker" id="bkKick"></span><div class="card-title" id="bkLine"></div><div class="card-body" id="bkDetail"></div></div>
+    <div class="field"><label for="fundSel">Funding line</label>
+      <select class="input" id="fundSel">
+        <option value="15_055_0128_1_3">15_055_0128_1_3 — Therapy · Physiotherapist ($183.99/h cap) · $214.41 remaining this period</option>
+        <option value="15_054_0128_1_3">15_054_0128_1_3 — Therapy · Psychologist ($252.99/h cap) · $402.10 remaining</option>
+        <option value="none">No funding line — mark unfunded</option>
+      </select>
+    </div>
+    <div class="ln"><span class="lb">Invoice routing</span><span class="v" id="invRoute">Clinic invoices plan manager (Leap PM)</span></div>
+
+    <div class="hr" style="margin:6px 0"></div>
+    <label class="consent"><input type="checkbox" id="escortChk" checked><span><b>Assign a support worker to attend</b> — pick up at home, travel with the participant, support during the visit, return home.</span></label>
+    <div id="escortCfg">
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+        <div class="field" style="flex:1;min-width:180px"><label for="leadSel">Travel lead before appointment</label>
+          <select class="input" id="leadSel">
+            <option value="30" selected>30 min — default</option>
+            <option value="45">45 min</option>
+            <option value="60">60 min</option>
+          </select>
+        </div>
+        <div class="field" style="flex:2;min-width:240px"><label for="wSel">Support worker (screening-cleared only)</label>
+          <select class="input" id="wSel">
+            <option value="dana">Dana Whitfield — casual L2.1 · worked with participant 12×</option>
+            <option value="sam">Sam Aldridge — perm PT L3.1 · has 7–9 am shift (broken shift)</option>
+            <option value="riley" disabled>Riley Chen — BLOCKED: screening expired</option>
+          </select>
+        </div>
+      </div>
+      <div class="ln"><span class="lb">Shift window</span><span class="v num" id="shiftWin">—</span></div>
+      <div class="ln"><span class="lb">Worker cost (loaded)</span><span class="v num" id="shiftCost">—</span></div>
+      <div class="ln"><span class="lb">Claimable</span><span class="v num" id="shiftRev">—</span></div>
+      <div class="ln tot"><span class="lb">Escort margin</span><span class="v num" id="shiftMargin">—</span></div>
+      <div class="diag" id="minEngWarn" hidden></div>
+    </div>
+
+    <label class="consent" style="margin-top:6px"><input type="checkbox" id="consentChk"><span>Participant (or their decision-maker) consents to this booking being made on their behalf and to disclosure of NDIS participation to the clinic. Recorded against the appointment.</span></label>
+    <div class="dialog-actions">
+      <button class="btn btn-secondary" id="bkCancel">Cancel</button>
+      <button class="btn btn-primary" id="bkConfirm" disabled>Book appointment</button>
+    </div>
+  </div>
+</div>
+
+<!-- new key dialog -->
+<div class="dialog-backdrop" id="keyDlg" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="keyTitle">
+    <div class="dialog-title" id="keyTitle">API key created</div>
+    <p style="font-size:14px">Copy it now — this is the only time the secret is shown. It is stored hashed.</p>
+    <div class="card"><span class="card-kicker">Secret</span><div class="mono" id="keySecret" style="font-size:13px">pc_live_k3XwqB71mZtR4vN0aQ9cYd2FgH8jLpUe</div></div>
+    <div class="dialog-actions"><button class="btn btn-primary" id="keyDone">Done — I copied it</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return [].slice.call((r||document).querySelectorAll(s))};
+  var toastEl=$('#toast'), toastT;
+  function toast(m){toastEl.textContent=m;toastEl.classList.add('show');clearTimeout(toastT);toastT=setTimeout(function(){toastEl.classList.remove('show')},3400)}
+
+  /* view switching */
+  $$('input[name=view]').forEach(function(r){r.addEventListener('change',function(){
+    ['registry','api','booking'].forEach(function(v){$('#v-'+v).hidden=(r.value!==v)});
+  })});
+
+  /* registry actions */
+  var diag=$('#diagBox');
+  document.addEventListener('click',function(e){
+    var b=e.target.closest('[data-act]'); if(!b) return;
+    var act=b.getAttribute('data-act');
+    if(act==='test'){toast(b.getAttribute('data-name')+': healthcheck OK — 212 ms, token valid 41 days, circuit closed');}
+    if(act==='partner'){diag.hidden=false;diag.innerHTML='<b>'+b.getAttribute('data-name')+' — partner adapter staged.</b> No self-serve public booking API; programmatic access is partnership-gated (their booking layer writes into the clinic’s practice-management system). Adapter is built behind the BookingPort interface and activates when the partner agreement lands. Until then their clinics use assisted handoff (Tier C).';}
+    if(act==='fix'){b.closest('tr').querySelector('td:nth-child(4)').innerHTML='<span class="pill-dot dot-ok"></span>Connected';toast('Xero reconnected — refresh token stored encrypted, circuit closed');diag.hidden=true;}
+    if(act==='say'){toast(b.getAttribute('data-msg'));}
+    if(act==='revoke'){var tr=b.closest('tr');tr.style.opacity=.4;b.replaceWith(Object.assign(document.createElement('span'),{className:'tag tag-accent',textContent:'Revoked'}));toast('Key revoked — active sessions invalidated within 60 s');}
+    if(act==='redeliver'){b.disabled=true;b.textContent='Redelivering…';setTimeout(function(){b.textContent='Redeliver failed';b.disabled=false;toast('3 events redelivered — 200 OK · signature verified by receiver')},700);}
+  });
+  $$('.nav a[data-say]').forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();toast(a.getAttribute('data-say'))})});
+
+  /* ---------- booking data ---------- */
+  /* rates mirror engine/rates.js — rate-window aware (weekday/Sat/Sun cut by slot day) */
+  var NDIS_RATE={wd:73.58,sat:103.54,sun:133.50}, KM_RATE=0.99, TRIP_KM=8, ONCOST=1.15, MIN_ENG_H=2, BROKEN_ONE=21.81;
+  var MULT={casual:{wd:1.25,sat:1.75,sun:2.25},perm:{wd:1,sat:1.5,sun:2}};
+  var WORKERS={
+    dana:{name:'Dana Whitfield',base:36.22,emp:'casual',broken:0,label:'casual L2.1'},
+    sam:{name:'Sam Aldridge',base:40.49,emp:'perm',broken:BROKEN_ONE,label:'perm PT L3.1 · broken shift'}
+  };
+  function windowFor(day){return day==='Sat'?'sat':(day==='Sun'?'sun':'wd')}
+  var FUND_DEFAULT={Physio:'15_055_0128_1_3',Hydrotherapy:'15_055_0128_1_3',Psychology:'15_054_0128_1_3',GP:'none'};
+  var APPT_MIN=45, RETURN_MIN=30;
+  var TREATING={
+    'Maria':{GP:'Dr S. Chen',Physio:'B. Okafor',Psychology:'K. Múller',Hydrotherapy:'A. Reyes'},
+    'Ravi':{GP:'Dr T. Ngo',Physio:'J. Papas'},
+    'Ellen':{GP:'Dr S. Chen'}
+  };
+  var CLINICS={
+    GP:[{n:'Northside Family Practice',t:'C',via:'HotDoc',d:'GP · 1.2 km · bulk-bills NDIS participants',drs:['Dr S. Chen','Dr T. Ngo']},
+        {n:'CityCare Medical',t:'C',via:'HealthEngine',d:'GP · 3.1 km · same-day slots most mornings',drs:['Dr A. Wong']}],
+    Physio:[{n:'Motion Health',t:'A',via:'Cliniko',d:'Physio · 2.4 km · NDIS-experienced',slots:[{s:'Tue 10:00',dr:'B. Okafor'},{s:'Tue 14:30',dr:'B. Okafor'},{s:'Thu 9:15',dr:'L. Marsh'}]},
+        {n:'Reform Physio',t:'A',via:'Splose',d:'Physio · 4.0 km',slots:[{s:'Wed 11:00',dr:'J. Papas'},{s:'Fri 8:30',dr:'J. Papas'}]},
+        {n:'Allied Central',t:'C',via:'HotDoc',d:'Physio · 1.8 km'}],
+    Psychology:[{n:'Mindworks Psychology',t:'A',via:'Halaxy',d:'Psych · telehealth + rooms',slots:[{s:'Mon 13:00',dr:'K. Múller'},{s:'Wed 15:30',dr:'D. Osei'}]},
+        {n:'Calm Collective',t:'C',via:'HealthEngine',d:'Psych · 5.2 km'}],
+    Hydrotherapy:[{n:'AquaAbility Hydro',t:'A',via:'Cliniko',d:'Hydro pool · hoist access · 6.7 km',slots:[{s:'Tue 9:00',dr:'A. Reyes'},{s:'Sat 10:00',dr:'A. Reyes'}]},
+        {n:'Coastal Hydrotherapy',t:'C',via:'HotDoc',d:'Hydro · 9.9 km'}]
+  };
+
+  function firstName(){return $('#pSel').value.split(' ')[0]}
+  function treatingFor(svc){var t=TREATING[firstName()];return t&&t[svc]||null}
+  function careTeamLine(){
+    var t=TREATING[firstName()]||{};
+    var parts=Object.keys(t).map(function(k){return k+': '+t[k]});
+    $('#careTeam').textContent=parts.length?('Care team — '+parts.join(' · ')):'Care team — none recorded';
+  }
+
+  var list=$('#clinicList');
+  function render(svc){
+    var treat=treatingFor(svc);
+    var rows=CLINICS[svc].map(function(c,i){
+      var isTreatClinic=c.t==='A'?(c.slots||[]).some(function(s){return s.dr===treat}):(c.drs||[]).indexOf(treat)>-1;
+      var badge=c.t==='A'?'<span class="tag tag-neutral">Direct booking · '+c.via+'</span>':'<span class="tag tag-accent-2">Handoff · '+c.via+'</span>';
+      var treatBadge=isTreatClinic?' <span class="tag tag-outline">treating practitioner here</span>':'';
+      var act=c.t==='A'
+        ? '<div class="slots">'+c.slots.map(function(sl){
+            var isT=sl.dr===treat;
+            return '<button class="slot'+(isT?' treat':'')+'" data-book="'+i+'" data-slot="'+sl.s+'" data-dr="'+sl.dr+'" data-svc="'+svc+'">'+sl.s+(isT?' ★':'')+'<span class="dr">'+sl.dr+'</span></button>'}).join('')+'</div>'
+        : '<button class="btn btn-secondary" data-hand="'+i+'" data-svc="'+svc+'">Open booking page &amp; hold provisional</button>';
+      return '<div class="clinic"><div class="info"><b>'+c.n+'</b> '+badge+treatBadge+'<div class="text-muted" style="font-size:13px">'+c.d+'</div></div>'+act+'</div>';
+    }).join('');
+    list.innerHTML=rows;
+  }
+  function currentSvc(){var r=$$('input[name=svc]').find(function(x){return x.checked});return r?r.value:'GP'}
+  careTeamLine(); render('GP');
+  $$('input[name=svc]').forEach(function(r){r.addEventListener('change',function(){render(r.value)})});
+  $('#pSel').addEventListener('change',function(){careTeamLine();render(currentSvc())});
+
+  /* ---------- escort shift math ---------- */
+  function parseSlot(sl){ var m=sl.split(' '); var hm=m[1].split(':'); return {day:m[0],min:(+hm[0])*60+(+hm[1])} }
+  function fmt(day,mins){ var h=Math.floor(mins/60),mm=mins%60; return day+' '+h+':'+String(mm).padStart(2,'0') }
+  function money(x){ return '$'+x.toFixed(2) }
+  function escortCalc(slot,lead,workerKey){
+    var p=parseSlot(slot), w=WORKERS[workerKey], win=windowFor(p.day);
+    var start=p.min-lead, end=p.min+APPT_MIN+RETURN_MIN;
+    var hours=(end-start)/60;
+    var payHours=Math.max(hours,MIN_ENG_H);
+    var wRate=w.base*MULT[w.emp][win];
+    var cost=(payHours*wRate+w.broken)*ONCOST;
+    var rev=hours*NDIS_RATE[win] + TRIP_KM*KM_RATE;
+    return {win:fmt(p.day,start)+' – '+fmt(p.day,end), hours:hours, payHours:payHours, cost:cost, rev:rev,
+            margin:100*(rev-cost)/rev, minEng:payHours>hours, w:w, rateWin:win, ndisRate:NDIS_RATE[win]};
+  }
+  function hmm(h){var m=Math.round(h*60);return Math.floor(m/60)+':'+String(m%60).padStart(2,'0')}
+  function renderEscort(){
+    if(!pending) return;
+    var on=$('#escortChk').checked; $('#escortCfg').hidden=!on; if(!on) return;
+    var lead=+$('#leadSel').value, wk=$('#wSel').value;
+    var c=escortCalc(pending.slot,lead,wk); pending.esc=c; pending.lead=lead; pending.wk=wk;
+    var winLabel=c.rateWin==='sat'?' · Saturday rates':(c.rateWin==='sun'?' · Sunday rates':'');
+    $('#shiftWin').textContent=c.win+' ('+hmm(c.hours)+winLabel+')';
+    $('#shiftCost').textContent=money(c.cost)+(c.w.broken?' incl. broken-shift '+money(c.w.broken):'')+' · pays '+hmm(c.payHours);
+    $('#shiftRev').textContent=hmm(c.hours)+' support @ $'+c.ndisRate+' + '+TRIP_KM+' km @ $'+KM_RATE+' = '+money(c.rev);
+    $('#shiftMargin').textContent=c.margin.toFixed(1)+'%';
+    var warn=$('#minEngWarn');
+    if(c.minEng){warn.hidden=false;warn.textContent='Shift is '+hmm(c.hours)+' but SCHADS disability minimum engagement pays '+hmm(c.payHours)+' — the margin above already uses the '+hmm(c.payHours)+' cost. Extending the visit (shopping, community access) turns paid idle time into claimable support.'}
+    else{warn.hidden=true;warn.textContent=''}
+  }
+
+  /* ---------- booking flow ---------- */
+  var dlg=$('#bookDlg'), consent=$('#consentChk'), confirmBtn=$('#bkConfirm'), pending=null;
+  consent.addEventListener('change',function(){confirmBtn.disabled=!consent.checked});
+  $('#escortChk').addEventListener('change',renderEscort);
+  $('#leadSel').addEventListener('change',renderEscort);
+  $('#wSel').addEventListener('change',renderEscort);
+
+  list.addEventListener('click',function(e){
+    var s=e.target.closest('[data-book]');
+    if(s){var svc=s.getAttribute('data-svc'),c=CLINICS[svc][+s.getAttribute('data-book')];
+      pending={c:c,slot:s.getAttribute('data-slot'),dr:s.getAttribute('data-dr'),svc:svc,tier:'A'};
+      var treat=treatingFor(svc)===pending.dr;
+      $('#bkKick').textContent='Direct booking via '+c.via;
+      $('#bkLine').textContent=svc+' — '+c.n;
+      $('#bkDetail').textContent=pending.slot+' · '+pending.dr+(treat?' (treating practitioner)':'')+' · '+$('#pSel').value;
+      $('#invRoute').textContent=$('#pSel').value.indexOf('plan-managed')>-1?'Clinic invoices plan manager (Leap PM)':($('#pSel').value.indexOf('self-managed')>-1?'Clinic invoices participant':'Clinic claims NDIA directly (agency-managed)');
+      consent.checked=false;confirmBtn.disabled=true;$('#escortChk').checked=true;
+      $('#leadSel').value='30';$('#wSel').value='dana';$('#fundSel').value=FUND_DEFAULT[svc]||'none';
+      dlg.hidden=false;renderEscort();return;}
+    var h=e.target.closest('[data-hand]');
+    if(h){var svc2=h.getAttribute('data-svc'),c2=CLINICS[svc2][+h.getAttribute('data-hand')];
+      addAppt(svc2+' — '+c2.n+' ('+c2.via+' handoff)','Provisional · awaiting confirmation · expires in 7 days','handoff');
+      toast('Booking page opened in a new tab — provisional appointment held. Confirm it when the clinic accepts; the escort-shift prompt fires on confirmation.');}
+  });
+  $('#bkCancel').addEventListener('click',function(){dlg.hidden=true});
+  confirmBtn.addEventListener('click',function(){
+    dlg.hidden=true;
+    var fund=$('#fundSel').value, tagTxt=fund==='none'?'unfunded':('funding '+fund);
+    addAppt(pending.svc+' — '+pending.c.n+' ('+pending.c.via+')',pending.slot+' · '+pending.dr+' · confirmed · '+tagTxt+' · consent recorded','ok',true);
+    if($('#escortChk').checked&&pending.esc){
+      addShift('Escort shift — '+pending.esc.w.name, pending.esc.win+' · '+pending.lead+' min travel lead · cost '+money(pending.esc.cost)+' · claim '+money(pending.esc.rev)+' · margin '+pending.esc.margin.toFixed(1)+'%');
+      toast('Booked '+pending.slot+' at '+pending.c.n+' (written to '+pending.c.via+', Idempotency-Key attached). Escort shift '+pending.esc.win+' offered to '+pending.esc.w.name+' — appears in their worker app with clinic address and appointment card.');
+    } else {
+      toast('Booked '+pending.slot+' at '+pending.c.n+' — written to '+pending.c.via+' appointment book, participant calendar updated. No escort shift assigned.');
+    }
+  });
+  function addAppt(title,meta,kind,cancellable){
+    var wrap=document.createElement('div');wrap.className='appt';
+    var tag=kind==='ok'
+      ?('<span class="tag tag-neutral">Confirmed</span>'+(cancellable?'<button class="btn btn-ghost" data-cancelappt>Clinic cancelled?</button>':''))
+      :'<span class="tag tag-accent-2">Handed off</span><button class="btn btn-ghost" data-markbooked>Mark booked</button>';
+    wrap.innerHTML='<div><b>'+title+'</b><div class="text-muted" style="font-size:12px">'+meta+'</div></div><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'+tag+'</div>';
+    $('#apptList').prepend(wrap);
+  }
+  function addShift(title,meta){
+    var wrap=document.createElement('div');wrap.className='appt';wrap.setAttribute('data-shift','1');
+    wrap.innerHTML='<div><b>'+title+'</b><div class="text-muted" style="font-size:12px">'+meta+'</div></div><span class="tag tag-outline">Shift offered</span>';
+    $('#apptList').prepend(wrap);
+  }
+  $('#apptList').addEventListener('click',function(e){
+    var b=e.target.closest('[data-markbooked]');
+    if(b){var box=b.parentElement;box.innerHTML='<span class="tag tag-neutral">Confirmed</span>';
+      toast('Handoff confirmed — appointment locked. Escort-shift prompt queued for the coordinator.');return;}
+    var c=e.target.closest('[data-cancelappt]');
+    if(c){c.closest('.appt').querySelector('.tag').outerHTML='<span class="tag tag-accent">Cancelled by clinic</span>';c.remove();
+      var sh=$('#apptList [data-shift]');
+      if(sh){
+        sh.querySelector('b').textContent='Cancelled shift — removed from Dana’s roster';
+        sh.querySelector('.text-muted').innerHTML='26 h notice — inside the 48 h window → <b>payable</b>. Pay item queued to payroll: 2:00 @ casual L2.1 wd = $90.55 wage · $104.13 loaded. Window freed for redeployment (SCHADS make-up-time alternative).';
+        sh.querySelector('.tag').outerHTML='<span class="tag tag-accent-2">Payable · pay item → payroll</span><button class="btn btn-ghost" data-fill>Offer fill shift</button>';
+      }
+      toast('Clinic cancelled. Shift removed from the worker’s roster; payability evaluated — payable at 26 h notice. Pay item flows to payroll unless a fill shift supersedes it.');}
+    var f=e.target.closest('[data-fill]');
+    if(f){var card=f.closest('.appt');
+      card.querySelector('.text-muted').innerHTML='Fill shift accepted: community access Tue 9:30–11:30 with Ravi C. — <b>cancellation pay item offset</b>. Dana is paid for worked time (2:00 @ casual L2.1 = $90.55 wage · $104.13 loaded) and the hours claim as delivered support instead of dead cost.';
+      f.remove();
+      card.querySelector('.tag').outerHTML='<span class="tag tag-neutral">Filled — pay item offset</span>';
+      toast('Fill shift assigned — cancellation pay item superseded in payroll. Audit trail keeps the chain: cancelled shift → pay item → fill shift.');}
+  });
+
+  /* API keys */
+  $('#newKeyBtn').addEventListener('click',function(){$('#keyDlg').hidden=false});
+  $('#keyDone').addEventListener('click',function(){
+    $('#keyDlg').hidden=true;
+    var tr=document.createElement('tr');tr.className='keyrow';
+    tr.innerHTML='<td><b>New integration</b><div class="mono text-muted">pc_live_k3X…0aQ</div></td><td><span class="tag tag-neutral">bookings:write</span></td><td class="num">Today</td><td><button class="btn btn-ghost" data-act="revoke">Revoke</button></td>';
+    $('#keyRows').appendChild(tr);toast('Key created — scoped to bookings:write, sandbox twin issued automatically');
+  });
+})();
+</script>
+</body>
+</html>

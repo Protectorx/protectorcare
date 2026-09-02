@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unified Product Build Checklist — Marketing · Web App · Mobile</title>
+<style>
+:root{
+  --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+  --ink:#e8eaed; --ink2:#a5adba; --ink3:#6f7885;
+  --acc:#7aa2ff; --ok:#4ec9a5; --warn:#e0b464; --crit:#e06c75;
+}
+@media (prefers-color-scheme: light){
+  :root{ --bg:#f7f8fa; --panel:#fff; --panel2:#f0f2f6; --line:#e0e4ea;
+    --ink:#14181f; --ink2:#4d5765; --ink3:#8b95a3; --acc:#2f5fe0; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+ font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+ -webkit-text-size-adjust:100%}
+.wrap{max-width:940px;margin:0 auto;padding:28px 18px 80px}
+header{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:22px}
+h1{font-size:23px;margin:0 0 6px;letter-spacing:-.02em}
+.sub{color:var(--ink2);font-size:14px;margin:0}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);
+ border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:18px;
+ display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.track{flex:1;min-width:140px;height:7px;background:var(--panel2);border-radius:99px;overflow:hidden}
+.fill{height:100%;width:0;background:var(--acc);transition:width .25s}
+.count{font-variant-numeric:tabular-nums;color:var(--ink2);font-size:13px;white-space:nowrap}
+button.reset{background:none;border:1px solid var(--line);color:var(--ink2);
+ border-radius:7px;padding:5px 10px;font-size:12px;cursor:pointer}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+ padding:18px;margin-bottom:16px}
+h2{font-size:16px;margin:0 0 4px;letter-spacing:-.01em}
+h2 .n{color:var(--ink3);font-weight:400;margin-right:8px}
+.note{color:var(--ink2);font-size:13.5px;margin:0 0 14px}
+h3{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink3);
+ margin:18px 0 8px;font-weight:600}
+h3:first-of-type{margin-top:10px}
+ul.ck{list-style:none;margin:0;padding:0}
+ul.ck li{display:flex;gap:10px;align-items:flex-start;padding:6px 0;
+ border-bottom:1px solid transparent}
+ul.ck li:hover{border-bottom-color:var(--line)}
+input[type=checkbox]{appearance:none;width:18px;height:18px;min-width:18px;margin:2px 0 0;
+ border:1.5px solid var(--ink3);border-radius:5px;cursor:pointer;position:relative;background:transparent}
+input[type=checkbox]:checked{background:var(--acc);border-color:var(--acc)}
+input[type=checkbox]:checked::after{content:"";position:absolute;left:5px;top:1px;
+ width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+input[type=checkbox]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+label{cursor:pointer;flex:1}
+li.done label{color:var(--ink3);text-decoration:line-through}
+.tag{font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;padding:1.5px 6px;
+ border-radius:5px;margin-left:7px;white-space:nowrap;vertical-align:1px}
+.t-must{background:rgba(224,108,117,.16);color:var(--crit)}
+.t-a11y{background:rgba(122,162,255,.16);color:var(--acc)}
+.t-later{background:rgba(224,180,100,.16);color:var(--warn)}
+.hint{display:block;color:var(--ink3);font-size:12.5px;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 4px}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink3);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em}
+td code{background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.cal{background:var(--panel2);border-left:3px solid var(--acc);padding:11px 13px;
+ border-radius:0 8px 8px 0;font-size:13.5px;color:var(--ink2);margin:12px 0}
+.cal b{color:var(--ink)}
+footer{color:var(--ink3);font-size:12.5px;border-top:1px solid var(--line);padding-top:16px}
+footer a{color:var(--ink2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Unified Product Build Checklist</h1>
+  <p class="sub">One design system → three surfaces: marketing site, web app, mobile app. What to have, what to complete, and the flow patterns behind each.</p>
+</header>
+
+<div class="bar">
+  <div class="track"><div class="fill" id="fill"></div></div>
+  <span class="count" id="count">0 / 0</span>
+  <button class="reset" id="reset">Reset</button>
+</div>
+
+<section>
+  <h2><span class="n">01</span>Architecture: how the three surfaces share one system</h2>
+  <p class="note">The failure mode in a web+marketing+mobile trio is three parallel design languages that drift. Prevent it structurally: share the token layer and the primitive layer, let composition diverge. Marketing optimises for persuasion, the app for density, mobile for thumb reach — those are <em>composition</em> differences, not <em>token</em> differences.</p>
+  <div class="scroll"><table>
+    <tr><th>Layer</th><th>Shared?</th><th>What lives here</th></tr>
+    <tr><td><b>Tokens</b></td><td>100% shared</td><td>Color roles, type scale, spacing ramp, radii, elevation, motion durations/easings, breakpoints</td></tr>
+    <tr><td><b>Primitives</b></td><td>Shared, platform-rendered</td><td>Button, Input, Select, Checkbox, Radio, Switch, Badge, Avatar, Icon, Tooltip</td></tr>
+    <tr><td><b>Patterns</b></td><td>Partially shared</td><td>Form layout, table/list, empty state, error state, modal vs sheet, nav shell</td></tr>
+    <tr><td><b>Surfaces</b></td><td>Divergent by design</td><td>Marketing sections, app screens, mobile screens</td></tr>
+  </table></div>
+  <ul class="ck">
+    <li><input type="checkbox" id="a1"><label for="a1">Single token source of truth, one file, referenced by all three surfaces<span class="tag t-must">must</span><span class="hint">Two-tier naming: primitive (<code>blue-600</code>) → semantic (<code>color-action-primary</code>). Surfaces only ever consume semantic.</span></label></li>
+    <li><input type="checkbox" id="a2"><label for="a2">Modal (web) and bottom sheet (mobile) documented as one pattern with two renderings<span class="hint">Same content contract, same dismiss semantics, different container.</span></label></li>
+    <li><input type="checkbox" id="a3"><label for="a3">Marketing site uses the same button and type components as the app<span class="hint">If the CTA on the pricing page doesn't match the CTA in the product, the handoff feels like two companies.</span></label></li>
+    <li><input type="checkbox" id="a4"><label for="a4">Named owner per layer, and a rule for what may be added vs composed</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">02</span>Screen inventory — what to have</h2>
+  <p class="note">Count what exists against this. Most unfinished projects have the happy-path screens and none of the connective tissue.</p>
+
+  <h3>Marketing site</h3>
+  <ul class="ck">
+    <li><input type="checkbox" id="m1"><label for="m1">Home / hero<span class="tag t-must">must</span><span class="hint">Above the fold: one clear value proposition, one primary CTA, one proof element. Not three competing CTAs.</span></label></li>
+    <li><input type="checkbox" id="m2"><label for="m2">Product / features — benefit-led, not feature-list-led</label></li>
+    <li><input type="checkbox" id="m3"><label for="m3">Pricing, with the plan-comparison table and an FAQ directly beneath<span class="tag t-must">must</span></label></li>
+    <li><input type="checkbox" id="m4"><label for="m4">Social proof surface — logos, testimonials, metrics, or case studies</label></li>
+    <li><input type="checkbox" id="m5"><label for="m5">Sign up / log in entry points, consistent in every nav state</label></li>
+    <li><input type="checkbox" id="m6"><label for="m6">About / contact</label></li>
+    <li><input type="checkbox" id="m7"><label for="m7">Legal: terms, privacy, cookie/consent banner<span class="tag t-must">must</span></label></li>
+    <li><input type="checkbox" id="m8"><label for="m8">404 and maintenance pages<span class="hint">Routinely forgotten; routinely the first page a stranger sees.</span></label></li>
+    <li><input type="checkbox" id="m9"><label for="m9">Changelog / blog<span class="tag t-later">later</span></label></li>
+  </ul>
+
+  <h3>Web app</h3>
+  <ul class="ck">
+    <li><input type="checkbox" id="w1"><label for="w1">Auth set: sign up, log in, forgot password, reset password, verify email, SSO/OAuth callback<span class="tag t-must">must</span><span class="hint">Six screens, not one. Each needs its own error state.</span></label></li>
+    <li><input type="checkbox" id="w2"><label for="w2">First-run onboarding — the shortest path to one real outcome<span class="tag t-must">must</span></label></li>
+    <li><input type="checkbox" id="w3"><label for="w3">Home / dashboard, including its <em>day-one empty</em> version</label></li>
+    <li><input type="checkbox" id="w4"><label for="w4">Core object list view — filter, sort, search, pagination, bulk select</label></li>
+    <li><input type="checkbox" id="w5"><label for="w5">Core object detail view</label></li>
+    <li><input type="checkbox" id="w6"><label for="w6">Create / edit flow, with unsaved-changes guard</label></li>
+    <li><input type="checkbox" id="w7"><label for="w7">Destructive-action confirmation, with what-happens-next spelled out</label></li>
+    <li><input type="checkbox" id="w8"><label for="w8">Settings: profile, account, notifications, security/sessions</label></li>
+    <li><input type="checkbox" id="w9"><label for="w9">Billing: current plan, upgrade/downgrade, payment method, invoices, dunning/failed-payment state</label></li>
+    <li><input type="checkbox" id="w10"><label for="w10">Team: invite, roles/permissions, pending invites, remove member<span class="tag t-later">if multi-user</span></label></li>
+    <li><input type="checkbox" id="w11"><label for="w11">Search results (incl. no-results)</label></li>
+    <li><input type="checkbox" id="w12"><label for="w12">Notifications / activity feed</label></li>
+    <li><input type="checkbox" id="w13"><label for="w13">Help entry point in a consistent location on every screen<span class="tag t-a11y">WCAG 3.2.6</span></label></li>
+    <li><input type="checkbox" id="w14"><label for="w14">Session-expired, permission-denied, and offline states</label></li>
+  </ul>
+
+  <h3>Mobile app</h3>
+  <ul class="ck">
+    <li><input type="checkbox" id="p1"><label for="p1">Splash / launch, and a cold-start path that isn't a blank screen</label></li>
+    <li><input type="checkbox" id="p2"><label for="p2">Tab bar with 3–5 top-level destinations<span class="tag t-must">must</span><span class="hint">Past five, targets shrink below the 24×24 CSS px floor and labels truncate. If you need more, one tab becomes a hub.</span></label></li>
+    <li><input type="checkbox" id="p3"><label for="p3">Permission priming screens before every OS prompt (notifications, camera, location)<span class="hint">Ask in-app first with the reason; a denied OS prompt is usually permanent.</span></label></li>
+    <li><input type="checkbox" id="p4"><label for="p4">Pull-to-refresh and infinite-scroll loading states</label></li>
+    <li><input type="checkbox" id="p5"><label for="p5">Offline mode: cached read, queued write, sync-conflict resolution</label></li>
+    <li><input type="checkbox" id="p6"><label for="p6">Push notification → deep link destinations, including cold start</label></li>
+    <li><input type="checkbox" id="p7"><label for="p7">Biometric unlock and its fallback<span class="tag t-a11y">WCAG 3.3.8</span></label></li>
+    <li><input type="checkbox" id="p8"><label for="p8">Safe-area handling: notch, home indicator, keyboard avoidance</label></li>
+    <li><input type="checkbox" id="p9"><label for="p9">Force-update / minimum-version gate</label></li>
+    <li><input type="checkbox" id="p10"><label for="p10">Store assets: icon set, screenshots per device size, privacy nutrition label</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">03</span>Flow patterns — the mechanism, not just the screens</h2>
+
+  <h3>Onboarding &amp; activation</h3>
+  <p class="note">Time-to-first-value is the metric that governs this flow. Every field you ask for before the user sees value is a drop-off point. The dominant pattern is <b>progressive disclosure</b>: collect only what's needed to render something useful, defer the rest to contextual prompts inside the product.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="o1"><label for="o1">Signup form reduced to the minimum viable fields<span class="hint">Email + password, or a single OAuth button. Company size and role can be asked later, in-app.</span></label></li>
+    <li><input type="checkbox" id="o2"><label for="o2">One defined "aha" moment, and the flow drives at it in ≤3 steps</label></li>
+    <li><input type="checkbox" id="o3"><label for="o3">Empty states carry the onboarding, rather than a separate tour<span class="hint">A dashboard whose empty state has one CTA outperforms a coach-mark tour, and needs no dismissal logic.</span></label></li>
+    <li><input type="checkbox" id="o4"><label for="o4">Sample/demo data available so the product is never blank</label></li>
+    <li><input type="checkbox" id="o5"><label for="o5">Progress is resumable — a dropped signup returns where it left off<span class="tag t-a11y">WCAG 3.3.7</span></label></li>
+    <li><input type="checkbox" id="o6"><label for="o6">Every step skippable; nothing is a hard gate except legal consent</label></li>
+  </ul>
+
+  <h3>Marketing → app handoff</h3>
+  <ul class="ck">
+    <li><input type="checkbox" id="h1"><label for="h1">CTA on marketing lands on the same signup as any other entry point — one canonical route</label></li>
+    <li><input type="checkbox" id="h2"><label for="h2">Attribution/UTM survives the signup redirect</label></li>
+    <li><input type="checkbox" id="h3"><label for="h3">Mobile web visitors get an app smart banner, not a forced interstitial</label></li>
+    <li><input type="checkbox" id="h4"><label for="h4">Visual continuity: the first app screen shares the hero's type, color, and tone</label></li>
+  </ul>
+
+  <h3>Error, empty, and loading — the three states most projects skip</h3>
+  <p class="note">Rule: every screen that fetches data needs four renderings, and every form field needs three. If a screen exists in one state only, it isn't complete.</p>
+  <div class="scroll"><table>
+    <tr><th>Context</th><th>Required states</th></tr>
+    <tr><td>Data screen</td><td>Loading (skeleton, not spinner) · Empty (first-run) · Empty (filtered to nothing) · Error (retryable) · Populated</td></tr>
+    <tr><td>Form field</td><td>Default · Focus · Filled · Error with recovery text · Disabled · Read-only</td></tr>
+    <tr><td>Submit action</td><td>Idle · Pending (disabled + spinner) · Success · Failure with the input preserved</td></tr>
+    <tr><td>List</td><td>0 items · 1 item · typical (~10) · overflow (100+, virtualised) · long-string / RTL / missing-image</td></tr>
+  </table></div>
+  <ul class="ck">
+    <li><input type="checkbox" id="e1"><label for="e1">Error copy names the cause and the next action — never "Something went wrong"<span class="tag t-must">must</span></label></li>
+    <li><input type="checkbox" id="e2"><label for="e2">Failed form submissions never clear entered data</label></li>
+    <li><input type="checkbox" id="e3"><label for="e3">Skeletons match the real layout so nothing shifts on load</label></li>
+    <li><input type="checkbox" id="e4"><label for="e4">First-run empty ≠ filtered-empty ≠ error. Three distinct designs.</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">04</span>Component inventory</h2>
+  <p class="note">Ten families cover most product surface area. A component is "done" only when its variants, sizes, states, and docs all exist — a Figma frame of the default state is roughly 20% of the work.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="c1"><label for="c1"><b>Actions</b> — Button (primary/secondary/ghost/destructive × 3 sizes), Icon button, Link, Split button</label></li>
+    <li><input type="checkbox" id="c2"><label for="c2"><b>Inputs</b> — Text, Textarea, Select, Combobox, Checkbox, Radio, Switch, Slider, Date picker, File upload</label></li>
+    <li><input type="checkbox" id="c3"><label for="c3"><b>Navigation</b> — Top bar, Side nav, Tab bar, Tabs, Breadcrumb, Pagination, Stepper</label></li>
+    <li><input type="checkbox" id="c4"><label for="c4"><b>Containers</b> — Card, Panel, Accordion, Modal, Drawer, Bottom sheet, Popover</label></li>
+    <li><input type="checkbox" id="c5"><label for="c5"><b>Data display</b> — Table, List row, Key-value pair, Stat tile, Chart set, Timeline</label></li>
+    <li><input type="checkbox" id="c6"><label for="c6"><b>Feedback</b> — Toast, Inline alert, Banner, Progress bar, Skeleton, Spinner, Empty state</label></li>
+    <li><input type="checkbox" id="c7"><label for="c7"><b>Identity</b> — Avatar, Avatar group, Badge, Tag/Chip, Status dot</label></li>
+    <li><input type="checkbox" id="c8"><label for="c8"><b>Overlay</b> — Tooltip, Context menu, Dropdown menu, Command palette</label></li>
+    <li><input type="checkbox" id="c9"><label for="c9"><b>Marketing-only</b> — Hero, Feature row, Pricing card, Testimonial, Logo wall, FAQ, Footer</label></li>
+    <li><input type="checkbox" id="c10"><label for="c10"><b>Layout</b> — Grid, Stack, Divider, Page shell, Section</label></li>
+  </ul>
+  <div class="cal"><b>Definition of done for a component:</b> all variants drawn · all interaction states (default, hover, focus-visible, active, disabled, loading, error) · responsive behaviour at every breakpoint · light + dark · usage guidance with a do/don't · accessibility notes (role, keyboard, label) · content limits (max chars, truncation, wrap).</div>
+</section>
+
+<section>
+  <h2><span class="n">05</span>Foundations &amp; tokens</h2>
+  <ul class="ck">
+    <li><input type="checkbox" id="f1"><label for="f1">Type scale — one ramp, ~7 steps, with line-height and weight fixed per step</label></li>
+    <li><input type="checkbox" id="f2"><label for="f2">Spacing ramp on a 4pt base<span class="hint">4·8·12·16·24·32·48·64. Anything off-ramp is a bug, not a decision.</span></label></li>
+    <li><input type="checkbox" id="f3"><label for="f3">Semantic color roles, not raw hexes, in every component</label></li>
+    <li><input type="checkbox" id="f4"><label for="f4">Full dark-mode mapping — verified, not auto-inverted<span class="tag t-must">must</span></label></li>
+    <li><input type="checkbox" id="f5"><label for="f5">Elevation/shadow scale, and a rule for what elevates</label></li>
+    <li><input type="checkbox" id="f6"><label for="f6">Motion tokens: durations, easing curves, and a <code>prefers-reduced-motion</code> path<span class="tag t-a11y">a11y</span></label></li>
+    <li><input type="checkbox" id="f7"><label for="f7">Icon set — one family, one grid, consistent stroke weight and optical size</label></li>
+    <li><input type="checkbox" id="f8"><label for="f8">Voice &amp; tone rules for UX copy: buttons, errors, empty states, confirmations</label></li>
+  </ul>
+
+  <h3>Breakpoints</h3>
+  <p class="note">Design to window size, not device. Android's window size classes are the cleanest shared model across the three surfaces:</p>
+  <div class="scroll"><table>
+    <tr><th>Class</th><th>Width</th><th>Layout</th></tr>
+    <tr><td>Compact</td><td><code>&lt; 600dp</code></td><td>Single column, bottom tab bar, sheets over modals</td></tr>
+    <tr><td>Medium</td><td><code>600–839</code></td><td>Two-pane becomes practical, nav rail</td></tr>
+    <tr><td>Expanded</td><td><code>840–1199</code></td><td>Multi-pane, persistent side nav</td></tr>
+    <tr><td>Large</td><td><code>1200–1599</code></td><td>Multi-pane with detail rail</td></tr>
+    <tr><td>Extra-large</td><td><code>≥ 1600</code></td><td>Full desktop layout, capped content width</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2><span class="n">06</span>Accessibility gate — WCAG 2.2 AA</h2>
+  <p class="note">2.2 added nine criteria to 2.1 and dropped 4.1.1 Parsing. Five of the new ones bite hardest on exactly the flows above, so treat this as a design constraint rather than a QA pass.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="x1"><label for="x1">Pointer targets ≥ 24×24 CSS px, or spaced to an equivalent<span class="tag t-a11y">2.5.8 AA</span><span class="hint">That's the WCAG floor. Apple's HIG and Material both recommend ~44pt/48dp for primary touch targets — design to that, not to 24.</span></label></li>
+    <li><input type="checkbox" id="x2"><label for="x2">Focused element never hidden behind sticky headers, footers, or cookie bars<span class="tag t-a11y">2.4.11 AA</span></label></li>
+    <li><input type="checkbox" id="x3"><label for="x3">Every drag interaction has a single-pointer alternative<span class="tag t-a11y">2.5.7 AA</span><span class="hint">Kanban, reorderable lists, sliders, and map panning all need a tap/click path.</span></label></li>
+    <li><input type="checkbox" id="x4"><label for="x4">Help sits in the same relative place on every page<span class="tag t-a11y">3.2.6 A</span></label></li>
+    <li><input type="checkbox" id="x5"><label for="x5">No re-entering information already given in the same flow<span class="tag t-a11y">3.3.7 A</span></label></li>
+    <li><input type="checkbox" id="x6"><label for="x6">No cognitive-function test in auth without an alternative — password managers can autofill, no puzzle CAPTCHAs<span class="tag t-a11y">3.3.8 AA</span></label></li>
+    <li><input type="checkbox" id="x7"><label for="x7">Contrast: 4.5:1 body text, 3:1 large text and UI component boundaries</label></li>
+    <li><input type="checkbox" id="x8"><label for="x8">Visible focus indicator on every interactive element, in both themes</label></li>
+    <li><input type="checkbox" id="x9"><label for="x9">Full keyboard path through each core flow, with no traps</label></li>
+    <li><input type="checkbox" id="x10"><label for="x10">Color never the sole carrier of meaning</label></li>
+    <li><input type="checkbox" id="x11"><label for="x11">Layout survives 200% zoom and system font scaling</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">07</span>Ship gate — what "complete" means</h2>
+  <p class="note">Run this before calling any surface done. Each line is a common late-stage failure.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="s1"><label for="s1">Every screen exists in loading, empty, error, and populated form</label></li>
+    <li><input type="checkbox" id="s2"><label for="s2">Every screen drawn in both light and dark</label></li>
+    <li><input type="checkbox" id="s3"><label for="s3">Every screen drawn at compact and expanded widths</label></li>
+    <li><input type="checkbox" id="s4"><label for="s4">Stress-tested with real content: longest plausible name, 0 items, 500 items, missing avatar, non-Latin script</label></li>
+    <li><input type="checkbox" id="s5"><label for="s5">Zero hardcoded hex, px, or font values outside the token file</label></li>
+    <li><input type="checkbox" id="s6"><label for="s6">Every destructive action is reversible or explicitly confirmed</label></li>
+    <li><input type="checkbox" id="s7"><label for="s7">All copy written as final copy — no lorem ipsum, no placeholder labels</label></li>
+    <li><input type="checkbox" id="s8"><label for="s8">Handoff spec per component: spacing, tokens, props, states, edge cases</label></li>
+    <li><input type="checkbox" id="s9"><label for="s9">Accessibility gate above fully passed</label></li>
+    <li><input type="checkbox" id="s10"><label for="s10">One person can walk each core flow end-to-end in the prototype without hitting a dead link</label></li>
+  </ul>
+</section>
+
+<footer>
+  <p>Standards referenced: <a href="https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/">W3C — What's New in WCAG 2.2</a> · <a href="https://developer.android.com/develop/ui/compose/layouts/adaptive/window-size-classes">Android window size classes</a> · <a href="https://www.nngroup.com/articles/mobile-navigation-patterns/">NN/g — Mobile navigation patterns</a> · <a href="https://www.uxpin.com/studio/blog/design-system-components/">UXPin — Design system components</a></p>
+  <p>Progress is held in memory for this session only.</p>
+</footer>
+</div>
+
+<script>
+(function(){
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input[type=checkbox]'));
+  var fill = document.getElementById('fill');
+  var count = document.getElementById('count');
+  function sync(){
+    var done = boxes.filter(function(b){return b.checked}).length;
+    fill.style.width = (boxes.length ? (done/boxes.length*100) : 0) + '%';
+    count.textContent = done + ' / ' + boxes.length;
+  }
+  boxes.forEach(function(b){
+    b.addEventListener('change', function(){
+      b.closest('li').classList.toggle('done', b.checked);
+      sync();
+    });
+  });
+  document.getElementById('reset').addEventListener('click', function(){
+    boxes.forEach(function(b){ b.checked=false; b.closest('li').classList.remove('done'); });
+    sync();
+  });
+  sync();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roster — live shift margin (admin prototype)</title>
+<style>
+/* ===== tokens (subset of tokens.css) ===== */
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-400:#8b929c;
+  --gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+  --radius-sm:6px;--radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--elev-3:0 12px 32px rgba(15,18,22,.16);
+  --dur-fast:120ms;--dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);
+
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);--color-text-on-danger:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-hover:var(--teal-700);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;
+    --color-text-on-action:#04211f;--color-text-on-danger:#2b0b09;
+    --color-action:var(--teal-300);--color-action-hover:var(--teal-200);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;min-height:100vh}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.num{font-variant-numeric:tabular-nums}
+
+/* ===== chrome ===== */
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 22px;background:var(--color-surface);
+ border-bottom:1px solid var(--color-border);position:sticky;top:0;z-index:8}
+.logo{font-weight:750;font-size:15px;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+.logo i{width:26px;height:26px;border-radius:8px;background:var(--color-action);display:inline-block}
+.topbar nav{display:flex;flex-wrap:wrap;gap:2px;margin-left:12px}
+.topbar nav a{padding:8px 12px;border-radius:8px;color:var(--color-text-muted);text-decoration:none;font-weight:600;font-size:13.5px}
+.topbar nav a[aria-current]{background:var(--color-action-sunk);color:var(--color-action)}
+.topbar .sp{flex:1}
+.wkpick{display:flex;align-items:center;gap:6px;font-weight:650;font-size:13.5px}
+.wkpick button{width:34px;height:34px;border:1px solid var(--color-border-input);background:var(--color-surface);
+ border-radius:8px;cursor:pointer;font-size:15px;color:var(--color-text)}
+
+/* ===== KPI strip ===== */
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;padding:16px 22px 4px;max-width:1460px;margin:0 auto}
+.kpi{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px 14px}
+.kpi .l{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-subtle)}
+.kpi .v{font-size:21px;font-weight:700;margin-top:2px;letter-spacing:-.01em}
+.kpi .s{font-size:12px;color:var(--color-text-muted)}
+.kpi.warn .v{color:var(--color-warning)}
+.kpi.danger .v{color:var(--color-danger)}
+.kpi.ok .v{color:var(--color-success)}
+
+/* ===== layout ===== */
+.main{display:flex;gap:16px;padding:14px 22px 40px;max-width:1460px;margin:0 auto;align-items:flex-start}
+.rosterwrap{flex:1;min-width:0;background:var(--color-surface);border:1px solid var(--color-border);
+ border-radius:var(--radius-lg);overflow:auto}
+table.roster{border-collapse:collapse;width:100%;min-width:900px}
+.roster th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-subtle);
+ font-weight:700;text-align:left;padding:10px 10px;border-bottom:1px solid var(--color-border);
+ background:var(--color-surface);position:sticky;top:0}
+.roster th .d{display:block;font-size:13px;color:var(--color-text);letter-spacing:0;text-transform:none;font-weight:650}
+.roster td{border-bottom:1px solid var(--color-border);border-right:1px solid var(--color-border);
+ padding:6px;vertical-align:top;min-height:64px;height:64px}
+.roster td:last-child{border-right:0}
+.roster tr:last-child td{border-bottom:0}
+.wcell{width:170px;padding:10px!important}
+.wname{font-weight:650;font-size:13.5px;display:flex;align-items:center;gap:8px}
+.wava{width:30px;height:30px;min-width:30px;border-radius:99px;background:var(--color-action-sunk);
+ color:var(--color-action);display:grid;place-items:center;font-weight:700;font-size:12px}
+.wmeta{font-size:11.5px;color:var(--color-text-muted);margin-top:2px}
+.wflag{font-size:11px;font-weight:650;margin-top:4px;display:inline-flex;padding:2px 7px;border-radius:99px}
+.wflag.warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.wflag.danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.wkhrs{font-size:11px;color:var(--color-text-subtle);margin-top:3px}
+
+.shift{display:block;width:100%;text-align:left;border:1px solid var(--color-border);
+ border-left:3px solid var(--color-action);background:var(--color-surface);border-radius:8px;
+ padding:7px 9px;cursor:pointer;font:inherit;color:inherit;margin-bottom:6px;
+ transition:box-shadow var(--dur-fast) var(--ease-out)}
+.shift:hover{box-shadow:var(--elev-2)}
+.shift:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
+.shift.sel{border-color:var(--color-action);box-shadow:0 0 0 1.5px var(--color-action)}
+.shift .p{font-weight:650;font-size:12.5px;display:block}
+.shift .t{font-size:11.5px;color:var(--color-text-muted);display:block}
+.shift .m{margin-top:5px;display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;
+ padding:2px 7px;border-radius:99px}
+.m.ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.m.warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.m.danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.shift.unfilled{border-style:dashed;border-left-style:solid;border-left-color:var(--color-danger);background:transparent}
+.shift.unfilled .p{color:var(--color-danger)}
+.shift.slp{border-left-color:var(--color-info)}
+
+/* ===== detail panel ===== */
+.panel{width:360px;min-width:360px;background:var(--color-surface);border:1px solid var(--color-border);
+ border-radius:var(--radius-lg);padding:16px;position:sticky;top:70px;max-height:calc(100vh - 90px);overflow:auto}
+.panel h2{font-size:16px;margin:0 0 2px;letter-spacing:-.01em}
+.panel .sub{font-size:12.5px;color:var(--color-text-muted);margin-bottom:12px}
+.sect{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);
+ font-weight:700;margin:16px 0 7px}
+.ln{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:3.5px 0}
+.ln .lb{color:var(--color-text-muted)}
+.ln .v{font-weight:600;text-align:right}
+.ln.tot{border-top:1px solid var(--color-border);margin-top:5px;padding-top:8px;font-weight:700}
+.ln.tot .lb{color:var(--color-text)}
+.marginbig{display:flex;align-items:baseline;gap:10px;margin:6px 0 2px}
+.marginbig .pct{font-size:26px;font-weight:750;letter-spacing:-.02em}
+.marginbig .amt{font-size:13px;color:var(--color-text-muted);font-weight:600}
+.pct.okc{color:var(--color-success)}.pct.warnc{color:var(--color-warning)}.pct.dangerc{color:var(--color-danger)}
+.alert{display:flex;gap:9px;padding:10px 11px;border-radius:var(--radius-md);font-size:12.5px;
+ line-height:1.45;margin:10px 0;align-items:flex-start}
+.alert-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.alert-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert b{font-weight:700}
+.btn{min-height:42px;width:100%;border-radius:var(--radius-md);border:1px solid transparent;
+ font:inherit;font-weight:650;font-size:14px;cursor:pointer;display:flex;align-items:center;
+ justify-content:center;gap:8px;padding:0 14px;margin-top:8px}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.empty{color:var(--color-text-muted);font-size:13px;text-align:center;padding:36px 12px}
+
+/* ===== assign sheet ===== */
+.scrim{position:fixed;inset:0;background:rgba(10,12,16,.45);opacity:0;pointer-events:none;transition:opacity var(--dur-base);z-index:20}
+.assign{position:fixed;top:0;right:0;bottom:0;width:420px;max-width:94vw;background:var(--color-surface);
+ border-left:1px solid var(--color-border);box-shadow:var(--elev-3);padding:18px;overflow:auto;
+ transform:translateX(102%);visibility:hidden;z-index:21;
+ transition:transform var(--dur-base) var(--ease-out),visibility 0s var(--dur-base)}
+body.assign-open .scrim{opacity:1;pointer-events:auto}
+body.assign-open .assign{transform:none;visibility:visible;transition:transform var(--dur-base) var(--ease-out)}
+.cand{border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px;margin-bottom:10px}
+.cand .top{display:flex;align-items:center;gap:10px}
+.cand .nm{font-weight:650;font-size:14px}
+.cand .mt{font-size:12px;color:var(--color-text-muted)}
+.cand .mrow{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.cand.blocked{opacity:.75;background:var(--color-surface-sunk)}
+.toast{position:fixed;left:50%;transform:translateX(-50%) translateY(10px);bottom:24px;z-index:30;
+ background:var(--gray-900);color:#fff;border-radius:var(--radius-md);padding:11px 16px;
+ font-size:13.5px;font-weight:600;box-shadow:var(--elev-2);opacity:0;transition:all var(--dur-base);pointer-events:none}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.foot{max-width:1460px;margin:0 auto;padding:0 22px 30px;color:var(--color-text-subtle);font-size:12px;line-height:1.6}
+.foot a{color:var(--color-text-muted)}
+@media (max-width:1000px){.main{flex-direction:column}.rosterwrap{width:100%}.panel{width:100%;min-width:0;position:static;max-height:none}
+.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="logo"><i></i>Provider OS</span>
+  <nav><a href="#">Dashboard</a><a href="#" aria-current="page">Roster</a><a href="#">Participants</a><a href="#">Claims</a><a href="#">Payroll</a><a href="#">Compliance</a><a href="#">Settings</a></nav>
+  <span class="sp"></span>
+  <div class="wkpick"><button aria-label="Previous week" data-say="Week navigation — this prototype carries one week of data.">‹</button><span>Mon 17 – Sun 23 Aug 2026</span><button aria-label="Next week" data-say="Week navigation — this prototype carries one week of data.">›</button></div>
+</div>
+
+<div class="kpis" id="kpis">
+  <div class="kpi"><div class="l">Rostered revenue</div><div class="v num" id="kRev">—</div><div class="s">claimable this week</div></div>
+  <div class="kpi"><div class="l">Rostered cost</div><div class="v num" id="kCost">—</div><div class="s">wages + super + on-costs</div></div>
+  <div class="kpi ok" id="kMarginBox"><div class="l">Gross margin</div><div class="v num" id="kMargin">—</div><div class="s" id="kMarginS">—</div></div>
+  <div class="kpi danger"><div class="l">Unfilled shifts</div><div class="v">1</div><div class="s">Sat sleepover — Rose St</div></div>
+  <div class="kpi warn"><div class="l">Compliance</div><div class="v">2</div><div class="s">1 expiring · 1 expired</div></div>
+</div>
+
+<div class="main">
+  <div class="rosterwrap">
+    <table class="roster" id="rosterT">
+      <thead><tr id="hdr"><th class="wcell">Worker</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <aside class="panel" id="panel">
+    <div class="empty" id="panelEmpty">Select a shift to see its margin before you confirm it.</div>
+    <div id="panelBody" style="display:none"></div>
+  </aside>
+</div>
+
+<p class="foot">Margin engine: NDIS Pricing Schedule 2026-27 recommended maximums (DSW Level 1 self-care line items) against SCHADS SACS-stream rates from 1 July 2026 — L2.1 $36.22 / L3.1 $40.49 base, casual +25%, Sat 175% / Sun 225% / PH 275% (casual), evening 112.5% (+25% casual), sleepover allowance $62.87 + worked hours; super 12%, workers comp modelled at 3% (configurable). Rates live in a config table, not code — verify against the FWC pay guide before production. Prototype: figures are illustrative, one week, no payroll integration.</p>
+
+<div class="scrim" id="scrim"></div>
+<aside class="assign" id="assign" role="dialog" aria-modal="true" aria-labelledby="asTitle">
+  <h2 id="asTitle" style="font-size:16px;margin:0 0 2px">Fill: Sleepover — Rose St SIL</h2>
+  <div style="font-size:12.5px;color:var(--color-text-muted);margin-bottom:6px">Sat 22 Aug · 22:00 – 06:00 · sleepover + 1h active</div>
+  <div class="alert alert-info" style="margin-top:4px">ⓘ&nbsp;<span>Candidates are ranked by margin <b>after</b> compliance and award checks — not just availability.</span></div>
+  <div id="candList"></div>
+  <button class="btn btn-secondary" id="asClose">Close</button>
+</aside>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* =========================================================
+   MARGIN ENGINE
+   All rates in config, never inline. In production these two
+   tables are versioned data with effective dates.
+   ========================================================= */
+var NDIS = { // Pricing Schedule 2026-27, DSW L1 self-care, national ($/h)
+  wd:73.58, eve:81.07, sat:103.54, sun:133.50, ph:163.46,
+  sleepover:311.79 // per occurrence (01_010_0107_1_1)
+};
+var AWARD = { // SCHADS SACS stream, from 1 July 2026
+  base:{L2:36.22, L3:40.49},
+  mult:{ perm:{wd:1, eve:1.125, sat:1.5, sun:2, ph:2.5},
+         cas: {wd:1.25, eve:1.375, sat:1.75, sun:2.25, ph:2.75} },
+  overtimeFirst2h:1.5,           // Mon–Sat OT
+  casualOT:1.75,                 // incl. loading (indicative — verify clause)
+  sleepoverAllowance:62.87,      // per night, plus worked hours
+  super:0.12, workcover:0.03,    // on-costs, configurable
+  weeklyOrdinary:38
+};
+
+function cost(sh, w, extraHrs){
+  var base=AWARD.base[w.level], emp=w.casual?'cas':'perm';
+  var lines=[], wage=0;
+  if(sh.kind==='sleepover'){
+    var act=sh.activeHrs||1;
+    var awake=base*AWARD.mult[emp].sat*act; // active hour on Sat night
+    lines.push(['Sleepover allowance',AWARD.sleepoverAllowance]);
+    lines.push(['Active hours ('+act+'h @ Sat '+(AWARD.mult[emp].sat*100)+'%)',awake]);
+    wage=AWARD.sleepoverAllowance+awake;
+  }else{
+    var wk=(w.hrs||0)+(extraHrs||0);
+    var otHrs=Math.max(0, wk+sh.hrs-AWARD.weeklyOrdinary - Math.max(0,wk-AWARD.weeklyOrdinary));
+    otHrs=Math.min(otHrs, sh.hrs);
+    var ordHrs=sh.hrs-otHrs;
+    if(ordHrs>0){var r=base*AWARD.mult[emp][sh.rate];
+      lines.push(['Wages '+ordHrs+'h @ $'+r.toFixed(2)+' ('+(AWARD.mult[emp][sh.rate]*100)+'%)',r*ordHrs]);wage+=r*ordHrs;}
+    if(otHrs>0){var ro=base*(w.casual?AWARD.casualOT:AWARD.overtimeFirst2h);
+      lines.push(['Overtime '+otHrs+'h @ $'+ro.toFixed(2)+' (>38h week)',ro*otHrs]);wage+=ro*otHrs;}
+    if(sh.travelPaidMin){var tr=base*AWARD.mult[emp].wd*(sh.travelPaidMin/60);
+      lines.push(['Travel time '+sh.travelPaidMin+' min paid',tr]);wage+=tr;}
+  }
+  var sup=wage*AWARD.super, wc=wage*AWARD.workcover;
+  lines.push(['Super 12%',sup],['Workers comp 3%',wc]);
+  return {lines:lines,total:wage+sup+wc,ot:sh.kind!=='sleepover'&&((w.hrs||0)+(extraHrs||0)+sh.hrs)>AWARD.weeklyOrdinary};
+}
+function revenue(sh){
+  var lines=[];
+  if(sh.kind==='sleepover'){
+    lines.push(['Sleepover 01_010_0107_1_1 ×1',NDIS.sleepover]);
+    if(sh.activeHrs) lines.push(['Active hours '+sh.activeHrs+'h @ Sat $'+NDIS.sat.toFixed(2),NDIS.sat*sh.activeHrs]);
+  }else{
+    lines.push([sh.hrs+'h @ '+sh.rateLabel+' $'+NDIS[sh.rate].toFixed(2),NDIS[sh.rate]*sh.hrs]);
+    if(sh.travelClaimMin) lines.push(['Provider travel '+sh.travelClaimMin+' min (MMM cap)',NDIS[sh.rate]*(sh.travelClaimMin/60)]);
+  }
+  if(sh.ratio&&sh.ratio>1) lines=lines.map(function(l){return [l[0]+' ÷ shared 1:'+sh.ratio+' ×'+sh.ratio,l[1]];});
+  return {lines:lines,total:lines.reduce(function(a,l){return a+l[1]},0)};
+}
+function margin(sh,w,extra){
+  var r=revenue(sh),c=cost(sh,w,extra);
+  return {r:r,c:c,amt:r.total-c.total,pct:r.total?100*(r.total-c.total)/r.total:0};
+}
+function band(p){return p>=20?'ok':p>=8?'warn':'danger'}
+function fm(n){return '$'+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',')}
+
+/* ===== data ===== */
+var workers=[
+ {id:'sl',nm:'Sam Liu',ini:'SL',level:'L3',casual:true, hrs:36, meta:'Casual · L3.1',flag:null},
+ {id:'am',nm:'Alex M.',ini:'AM',level:'L2',casual:true, hrs:22, meta:'Casual · L2.1',flag:null},
+ {id:'dk',nm:'Dana K.',ini:'DK',level:'L2',casual:false,hrs:30, meta:'Part-time · L2.1',flag:{t:'Screening 61d',c:'warn'}},
+ {id:'jp',nm:'Jordan P.',ini:'JP',level:'L2',casual:true,hrs:0, meta:'Casual · L2.1',flag:{t:'Screening expired',c:'danger'}}
+];
+var days=['Mon 17','Tue 18','Wed 19','Thu 20','Fri 21','Sat 22','Sun 23'];
+var shifts=[
+ {id:1,w:'am',d:0,p:'Maria T.',time:'10:00–14:00',hrs:4,rate:'wd',rateLabel:'weekday',item:'01_011_0107_1_1',travelPaidMin:30,travelClaimMin:18},
+ {id:2,w:'am',d:2,p:'James R.',time:'15:00–18:00',hrs:3,rate:'wd',rateLabel:'weekday',item:'01_011_0107_1_1'},
+ {id:3,w:'am',d:5,p:'Rose St SIL',time:'07:00–15:00',hrs:8,rate:'sat',rateLabel:'Saturday',item:'01_013_0107_1_1',ratio:2,kind:'day'},
+ {id:4,w:'sl',d:1,p:'Priya W.',time:'18:30–21:30',hrs:3,rate:'eve',rateLabel:'evening',item:'01_015_0107_1_1'},
+ {id:5,w:'sl',d:4,p:'Maria T.',time:'10:00–14:00',hrs:4,rate:'wd',rateLabel:'weekday',item:'01_011_0107_1_1'},
+ {id:6,w:'sl',d:6,p:'James R.',time:'09:00–13:00',hrs:4,rate:'sun',rateLabel:'Sunday',item:'01_014_0107_1_1'},
+ {id:7,w:'dk',d:0,p:'Rose St SIL',time:'07:00–15:00',hrs:8,rate:'wd',rateLabel:'weekday',item:'01_011_0107_1_1',ratio:3,kind:'day'},
+ {id:8,w:'dk',d:3,p:'Dan H.',time:'09:00–15:00',hrs:6,rate:'wd',rateLabel:'weekday',item:'01_011_0107_1_1'},
+ {id:9,w:null,d:5,p:'Rose St SIL',time:'22:00–06:00',kind:'sleepover',activeHrs:1,rateLabel:'sleepover',item:'01_010_0107_1_1'}
+];
+
+/* ===== render roster ===== */
+var hdr=document.getElementById('hdr');
+days.forEach(function(d){var th=document.createElement('th');
+ th.innerHTML='<span class="d">'+d+'</span>'+d.slice(0,3);th.firstChild.nextSibling&&0;
+ th.innerHTML='<span class="d">'+d.split(' ')[0]+'</span>'+d.split(' ')[1]+' Aug';hdr.appendChild(th);});
+var rows=document.getElementById('rows');
+workers.forEach(function(w){
+  var tr=document.createElement('tr');
+  var td=document.createElement('td');td.className='wcell';
+  td.innerHTML='<div class="wname"><span class="wava">'+w.ini+'</span>'+w.nm+'</div>'
+   +'<div class="wmeta">'+w.meta+'</div>'
+   +(w.flag?'<span class="wflag '+w.flag.c+'">'+w.flag.t+'</span>':'')
+   +'<div class="wkhrs num">'+w.hrs+' h rostered</div>';
+  tr.appendChild(td);
+  for(var d=0;d<7;d++){
+    var c=document.createElement('td');
+    shifts.filter(function(s){return s.w===w.id&&s.d===d}).forEach(function(s){c.appendChild(chip(s,w))});
+    tr.appendChild(c);
+  }
+  rows.appendChild(tr);
+});
+/* unassigned row */
+var tr=document.createElement('tr');
+var td=document.createElement('td');td.className='wcell';
+td.innerHTML='<div class="wname" style="color:var(--color-danger)">Unassigned</div><div class="wmeta">needs cover</div>';
+tr.appendChild(td);
+for(var d=0;d<7;d++){
+  var c=document.createElement('td');
+  shifts.filter(function(s){return s.w===null&&s.d===d}).forEach(function(s){c.appendChild(chip(s,null))});
+  tr.appendChild(c);
+}
+rows.appendChild(tr);
+
+function chip(s,w){
+  var b=document.createElement('button');
+  b.className='shift'+(w?'':' unfilled')+(s.kind==='sleepover'?' slp':'');
+  b.dataset.id=s.id;
+  var mhtml='';
+  if(w){var m=margin(s,wLess(w,s));
+    mhtml='<span class="m '+band(m.pct)+' num" data-mpct>'+m.pct.toFixed(0)+'%</span>';}
+  else mhtml='<span class="m danger">unfilled</span>';
+  b.innerHTML='<span class="p">'+s.p+'</span><span class="t">'+s.time+' · '+s.rateLabel+(s.ratio?' · 1:'+s.ratio:'')+'</span>'+mhtml;
+  b.addEventListener('click',function(){select(s,w)});
+  return b;
+}
+/* worker minus this shift's hours (shift already counted in w.hrs for rostered ones) */
+function wLess(w,s){var c=Object.assign({},w);c.hrs=Math.max(0,w.hrs-(s.hrs||0));return c;}
+
+/* ===== KPIs ===== */
+(function(){
+  var R=0,C=0;
+  shifts.forEach(function(s){
+    if(!s.w)return;
+    var w=workers.find(function(x){return x.id===s.w});
+    var m=margin(s,wLess(w,s));R+=m.r.total;C+=m.c.total;
+  });
+  document.getElementById('kRev').textContent=fm(R);
+  document.getElementById('kCost').textContent=fm(C);
+  var p=100*(R-C)/R;
+  document.getElementById('kMargin').textContent=p.toFixed(1)+'%';
+  document.getElementById('kMarginS').textContent=fm(R-C)+' gross';
+  document.getElementById('kMarginBox').className='kpi '+band(p);
+})();
+
+/* ===== detail panel ===== */
+function select(s,w){
+  document.querySelectorAll('.shift').forEach(function(x){x.classList.remove('sel')});
+  document.querySelector('.shift[data-id="'+s.id+'"]').classList.add('sel');
+  var pb=document.getElementById('panelBody');
+  document.getElementById('panelEmpty').style.display='none';pb.style.display='block';
+  if(!w){
+    pb.innerHTML='<h2>'+s.p+'</h2><div class="sub">'+s.time+' · '+s.rateLabel+' · <span class="mono">'+s.item+'</span></div>'
+     +'<div class="alert alert-danger">⚠&nbsp;<span><b>Unfilled.</b> Sleepover at Rose St with 1 planned active hour. Two residents; roster of care requires an overnight worker.</span></div>'
+     +'<button class="btn btn-primary" id="openAssign">Find a worker</button>';
+    document.getElementById('openAssign').addEventListener('click',openAssign);
+    return;
+  }
+  var m=margin(s,wLess(w,s));
+  var html='<h2>'+s.p+'</h2><div class="sub">'+days[s.d]+' Aug · '+s.time+' · '+w.nm+' · <span class="mono">'+s.item+'</span></div>';
+  html+='<div class="sect">Margin before you confirm</div>'
+   +'<div class="marginbig"><span class="pct '+band(m.pct)+'c num">'+m.pct.toFixed(1)+'%</span><span class="amt num">'+fm(m.amt)+' on '+fm(m.r.total)+'</span></div>';
+  html+='<div class="sect">Revenue — what you can claim</div>';
+  m.r.lines.forEach(function(l){html+='<div class="ln"><span class="lb">'+l[0]+'</span><span class="v num">'+fm(l[1])+'</span></div>'});
+  html+='<div class="ln tot"><span class="lb">Claimable</span><span class="v num">'+fm(m.r.total)+'</span></div>';
+  html+='<div class="sect">Cost — what this shift pays</div>';
+  m.c.lines.forEach(function(l){html+='<div class="ln"><span class="lb">'+l[0]+'</span><span class="v num">'+fm(l[1])+'</span></div>'});
+  html+='<div class="ln tot"><span class="lb">Fully loaded cost</span><span class="v num">'+fm(m.c.total)+'</span></div>';
+  if(s.travelPaidMin&&s.travelClaimMin&&s.travelPaidMin>s.travelClaimMin)
+    html+='<div class="alert alert-warn">⚠&nbsp;<span><b>'+(s.travelPaidMin-s.travelClaimMin)+' min of travel is paid but not claimable</b> — real travel exceeds the MMM-zone cap. This gap is invisible in every incumbent.</span></div>';
+  if(m.c.ot) html+='<div class="alert alert-warn">⚠&nbsp;<span><b>Pushes '+w.nm+' past 38 ordinary hours.</b> Overtime rates applied above.</span></div>';
+  if(w.flag&&w.flag.c==='warn') html+='<div class="alert alert-warn">⏳&nbsp;<span><b>'+w.nm+"'s screening expires in 61 days.</b> Renewals open now; at expiry rostering blocks automatically.</span></div>";
+  html+='<button class="btn btn-primary" data-act="confirm">Confirm shift</button><button class="btn btn-secondary" data-act="reassign">Reassign</button>';
+  pb.innerHTML=html;
+  pb.querySelectorAll('[data-act]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      if(btn.dataset.act==='confirm'){
+        toast('Confirmed. '+m.pct.toFixed(0)+'% margin locked to the shift record — the claim engine reads it from here.');
+      }else{
+        toast('Reassignment opens the candidate list, ranked by margin after compliance and award checks — demoed on the unfilled Saturday sleepover.');
+      }
+    });
+  });
+}
+
+/* ===== assignment sheet ===== */
+var sleep=shifts.find(function(s){return s.id===9});
+function openAssign(){
+  document.body.classList.add('assign-open');
+  var cl=document.getElementById('candList');cl.innerHTML='';
+  var cands=[
+    {w:workers[1],ok:true,note:'Available · 32 min from last shift'},
+    {w:workers[0],ok:true,note:'Available · would be 6th shift this week'},
+    {w:workers[3],ok:false,note:'Screening expired 2 Aug — cannot be rostered to a risk-assessed role'}
+  ];
+  cands.forEach(function(c){
+    var m=margin(sleep,c.w);
+    var div=document.createElement('div');div.className='cand'+(c.ok?'':' blocked');
+    div.innerHTML='<div class="top"><span class="wava">'+c.w.ini+'</span><div><div class="nm">'+c.w.nm+'</div>'
+     +'<div class="mt">'+c.w.meta+' · '+c.note+'</div></div></div>'
+     +'<div class="mrow">'+(c.ok
+        ?'<span class="m '+band(m.pct)+' num">'+m.pct.toFixed(0)+'% margin · '+fm(m.amt)+'</span>'
+        :'<span class="m danger">blocked — worker screening</span>')+'</div>'
+     +'<button class="btn '+(c.ok?'btn-primary':'btn-secondary')+'" '+(c.ok?'':'disabled')+'>'
+     +(c.ok?'Assign '+c.w.nm.split(' ')[0]:'Cannot assign')+'</button>';
+    if(c.ok) div.querySelector('.btn').addEventListener('click',function(){
+      document.body.classList.remove('assign-open');
+      toast(c.w.nm+' assigned. Margin '+m.pct.toFixed(0)+'% locked to the shift record.');
+    });
+    cl.appendChild(div);
+  });
+}
+document.getElementById('asClose').addEventListener('click',function(){document.body.classList.remove('assign-open')});
+document.getElementById('scrim').addEventListener('click',function(){document.body.classList.remove('assign-open')});
+function toast(msg){var t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3200);}
+
+/* nav + demo signposts */
+document.querySelectorAll('.topbar nav a').forEach(function(a){
+  a.addEventListener('click',function(e){e.preventDefault();
+    toast(a.textContent+' is its own surface in this system — built as a separate prototype in this set.');});
+});
+document.addEventListener('click',function(e){
+  var s=e.target.closest('[data-say]');if(s){e.preventDefault();toast(s.dataset.say);}
+});
+
+/* preselect the interesting one */
+select(shifts[0],workers[1]);
+</script>
+</body>
+</html>

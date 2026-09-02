@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compliance — incident clocks &amp; worker screening (prototype)</title>
+<style>
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-400:#8b929c;
+  --gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+  --radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;--color-text-on-action:#04211f;
+    --color-action:var(--teal-300);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.num{font-variant-numeric:tabular-nums}
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 22px;background:var(--color-surface);
+ border-bottom:1px solid var(--color-border);position:sticky;top:0;z-index:8}
+.logo{font-weight:750;font-size:15px;display:flex;align-items:center;gap:8px}
+.logo i{width:26px;height:26px;border-radius:8px;background:var(--color-action);display:inline-block}
+.topbar nav{display:flex;flex-wrap:wrap;gap:2px;margin-left:12px}
+.topbar nav a{padding:8px 12px;border-radius:8px;color:var(--color-text-muted);text-decoration:none;font-weight:600;font-size:13.5px}
+.topbar nav a[aria-current]{background:var(--color-action-sunk);color:var(--color-action)}
+.topbar .sp{flex:1}
+.now{font-size:12.5px;color:var(--color-text-muted)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:16px 22px 4px;max-width:1460px;margin:0 auto}
+.kpi{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px 14px}
+.kpi .l{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-subtle)}
+.kpi .v{font-size:21px;font-weight:700;margin-top:2px}
+.kpi .s{font-size:12px;color:var(--color-text-muted)}
+.kpi.warn .v{color:var(--color-warning)}.kpi.danger .v{color:var(--color-danger)}.kpi.ok .v{color:var(--color-success)}
+.main{display:flex;gap:16px;padding:14px 22px 40px;max-width:1460px;margin:0 auto;align-items:flex-start}
+.col{flex:1;min-width:0}
+.col-r{width:390px;min-width:340px}
+h2.h{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);font-weight:700;margin:6px 0 10px}
+.card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:14px;margin-bottom:12px}
+.inc{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--color-border);border-radius:var(--radius-md);
+ padding:12px;margin-bottom:10px;cursor:pointer;background:var(--color-surface);width:100%;text-align:left;font:inherit;color:inherit}
+.inc:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.inc.sel{box-shadow:0 0 0 1.5px var(--color-action);border-color:var(--color-action)}
+.clock{min-width:104px;text-align:center;border-radius:10px;padding:8px 6px}
+.clock .t{font-size:17px;font-weight:750;letter-spacing:-.01em}
+.clock .u{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+.clock.danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.clock.warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.clock.info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.clock.ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+@keyframes pulse{50%{opacity:.55}}
+.clock.danger .t{animation:pulse 1.2s infinite}
+.inc .grow{flex:1;min-width:0}
+.inc .t1{font-weight:700;font-size:14px}
+.inc .t2{font-size:12.5px;color:var(--color-text-muted);margin-top:1px}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:2.5px 9px;border-radius:99px;margin-top:6px;margin-right:5px}
+.pill-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.pill-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.pill-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.pill-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.pill-neutral{background:var(--color-surface-sunk);color:var(--color-text-muted)}
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+.t th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--color-text-subtle);font-weight:700;
+ text-align:left;padding:7px 8px;border-bottom:1px solid var(--color-border)}
+.t td{padding:8px;border-bottom:1px solid var(--color-border);vertical-align:middle}
+.t tr:last-child td{border-bottom:0}
+.bar{height:6px;border-radius:99px;background:var(--color-surface-sunk);overflow:hidden;margin-top:5px}
+.bar i{display:block;height:100%;background:var(--color-action)}
+.panel h2{font-size:16px;margin:0 0 2px}
+.panel .sub{font-size:12.5px;color:var(--color-text-muted);margin-bottom:10px}
+.chk{list-style:none;margin:0;padding:0}
+.chk li{display:flex;gap:9px;align-items:flex-start;padding:5px 0;font-size:13px}
+.chk .b{width:18px;height:18px;min-width:18px;border-radius:5px;display:grid;place-items:center;font-size:11px;font-weight:800;margin-top:1px}
+.chk .done .b,.chk li.done .b{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.chk li.miss .b{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.chk li.miss{color:var(--color-text)}
+.chk li.done{color:var(--color-text-muted)}
+.btn{min-height:42px;border-radius:var(--radius-md);border:1px solid transparent;font:inherit;font-weight:650;
+ font-size:13.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 14px;width:100%;margin-top:8px}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.alert{display:flex;gap:9px;padding:10px 12px;border-radius:var(--radius-md);font-size:12.5px;line-height:1.5;margin:10px 0;align-items:flex-start}
+.alert-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert b{font-weight:700}
+.toast{position:fixed;left:50%;transform:translateX(-50%) translateY(10px);bottom:24px;z-index:30;
+ background:var(--gray-900);color:#fff;border-radius:var(--radius-md);padding:11px 16px;
+ font-size:13.5px;font-weight:600;box-shadow:var(--elev-2);opacity:0;transition:all var(--dur-base);pointer-events:none}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.foot{max-width:1460px;margin:0 auto;padding:0 22px 30px;color:var(--color-text-subtle);font-size:12px;line-height:1.6}
+@media (max-width:1000px){.main{flex-direction:column}.col-r{width:100%;min-width:0}.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="logo"><i></i>Provider OS</span>
+  <nav><a href="#">Dashboard</a><a href="#">Roster</a><a href="#">Participants</a><a href="#">Claims</a><a href="#">Payroll</a><a href="#" aria-current="page">Compliance</a><a href="#">Settings</a></nav>
+  <span class="sp"></span>
+  <span class="now num" id="nowLbl">—</span>
+</div>
+
+<div class="kpis">
+  <div class="kpi danger"><div class="l">Reportable — clock running</div><div class="v">2</div><div class="s">1 due within hours</div></div>
+  <div class="kpi warn"><div class="l">Screening</div><div class="v">1 + 1</div><div class="s">1 expired (blocked) · 1 in renewal window</div></div>
+  <div class="kpi warn"><div class="l">RP monthly report</div><div class="v num" id="kRP">—</div><div class="s">August report · 3 practices, 2 houses</div></div>
+  <div class="kpi ok"><div class="l">Audit readiness</div><div class="v">91%</div><div class="s">mid-term audit window opens Mar 2027</div></div>
+</div>
+
+<div class="main">
+  <div class="col">
+    <h2 class="h">Incident clocks — statutory, ticking</h2>
+    <div id="incList"></div>
+
+    <h2 class="h" style="margin-top:18px">Worker screening</h2>
+    <div class="card" style="padding:0 0 4px">
+      <table class="t">
+        <tr><th>Worker</th><th>Check</th><th>Expiry</th><th>Status</th><th>Effect</th></tr>
+        <tr><td><b>Jordan P.</b></td><td class="mono">WSC-190882</td><td class="num">2 Aug 2026</td>
+          <td><span class="pill pill-danger" style="margin:0">Expired</span></td>
+          <td style="font-size:12.5px;color:var(--color-text-muted)">Removed from all risk-assessed rosters automatically · 0 shifts since expiry</td></tr>
+        <tr><td><b>Dana K.</b></td><td class="mono">WSC-204417</td><td class="num">15 Oct 2026</td>
+          <td><span class="pill pill-warn" style="margin:0">61 days</span></td>
+          <td style="font-size:12.5px;color:var(--color-text-muted)">Renewal window open (90 days) · reminder sent · employment verified in WS database ✓</td></tr>
+        <tr><td><b>Sam Liu</b></td><td class="mono">WSC-231056</td><td class="num">3 Jun 2027</td>
+          <td><span class="pill pill-ok" style="margin:0">Current</span></td>
+          <td style="font-size:12.5px;color:var(--color-text-muted)">—</td></tr>
+        <tr><td><b>Alex M.</b></td><td class="mono">WSC-268114</td><td class="num">22 Jan 2029</td>
+          <td><span class="pill pill-ok" style="margin:0">Current</span></td>
+          <td style="font-size:12.5px;color:var(--color-text-muted)">—</td></tr>
+      </table>
+    </div>
+    <div class="alert alert-warn">⏳&nbsp;<span><b>First 5-year renewal wave is live</b> — checks issued from Feb 2021 began expiring 1 Feb 2026. The 90-day pre-expiry alert, database employment verification and hard roster block at expiry are automatic; the record (check number, outcome, expiry, exceptions) is retained 7 years per the Worker Screening Rules s18(3)/s21.</span></div>
+
+    <h2 class="h" style="margin-top:18px">Audit evidence — assembled continuously, by clause</h2>
+    <div class="card" style="padding:0 0 4px">
+      <table class="t">
+        <tr><th>Practice Standard</th><th>Evidence held</th><th style="width:150px">Coverage</th></tr>
+        <tr><td><b>Core cl.12</b> Information management</td><td style="font-size:12.5px;color:var(--color-text-muted)">Versioned records · participant portal access logs · 7-yr retention policy</td><td><div class="bar"><i style="width:100%"></i></div></td></tr>
+        <tr><td><b>Core cl.13</b> Complaints</td><td style="font-size:12.5px;color:var(--color-text-muted)">Register (3 this year) · outcomes · participant follow-up</td><td><div class="bar"><i style="width:100%"></i></div></td></tr>
+        <tr><td><b>Core cl.14</b> Incidents</td><td style="font-size:12.5px;color:var(--color-text-muted)">Register · notification timestamps vs statutory clocks · investigations</td><td><div class="bar"><i style="width:96%"></i></div></td></tr>
+        <tr><td><b>Core cl.15</b> Human resources</td><td style="font-size:12.5px;color:var(--color-text-muted)">Screening + quals register · orientation module records · supervision log</td><td><div class="bar"><i style="width:88%"></i></div></td></tr>
+        <tr><td><b>Module 5A cl.2–5</b> SIL</td><td style="font-size:12.5px;color:var(--color-text-muted)">Decision records · house risk registers · tenancy/support separation docs</td><td><div class="bar"><i style="width:74%"></i></div></td></tr>
+      </table>
+    </div>
+    <button class="btn btn-secondary" style="max-width:280px" id="packBtn">Generate audit pack (PDF bundle)</button>
+  </div>
+
+  <aside class="col-r">
+    <h2 class="h">Selected incident</h2>
+    <div class="card panel" id="panel"></div>
+    <h2 class="h" style="margin-top:16px">Restrictive practices — August</h2>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;font-size:13px;padding:3px 0"><span style="color:var(--color-text-muted)">Uses recorded this month</span><b class="num">14</b></div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;padding:3px 0"><span style="color:var(--color-text-muted)">All within authorised BSPs</span><b>13 of 14</b></div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;padding:3px 0"><span style="color:var(--color-text-muted)">Monthly report due</span><b class="num" id="rpDue">—</b></div>
+      <div class="alert alert-info" style="margin-bottom:0">ⓘ&nbsp;<span>The day-of-month deadline is set by the Commissioner's approved form, not the Rules — it's configurable in Settings, currently the 5th.</span></div>
+      <button class="btn btn-primary" id="rpBtn">Review &amp; submit RP report</button>
+    </div>
+  </aside>
+</div>
+
+<p class="foot">Clocks per the NDIS (Incident Management and Reportable Incidents) Rules 2018: categories 1–5 notify within <b>24 hours</b> of key personnel awareness (s20, remaining detail within 5 business days), category 6 restrictive-practice incidents within <b>5 business days</b> written (s21), final report within <b>60 business days</b> where required (s24). Checklist fields mirror the s20 required content. Business-day arithmetic here is simplified (no public-holiday calendar). Prototype data is illustrative.</p>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* Seed incident times relative to load so the clocks genuinely tick. */
+var NOW=Date.now();
+var H=3600e3, BD=24*H; // business-day approx: calendar days ex weekends handled in calc
+function bdAdd(from,days){ // add N business days (skip Sat/Sun)
+  var d=new Date(from),n=0;
+  while(n<days){d.setDate(d.getDate()+1);var w=d.getDay();if(w!==0&&w!==6)n++;}
+  return d.getTime();
+}
+var incidents=[
+ {id:'INC-218',cat:'Category 4 — unlawful physical contact',who:'Participant: James R. · reported by Sam Liu',
+  t0:NOW-22*H, due:function(){return this.t0+24*H}, kind:'24 h notification',clockCls:'danger',
+  fields:[['Provider name & contact details',1],['Description of the incident',1],['Impact / harm assessment',1],
+   ['Immediate actions taken',1],['Notifier contact details',1],['Time, date and place',1],['Persons involved',0]],
+  note:'Ready to submit once persons-involved is complete. Remaining detail can follow within 5 business days (s20(3)).'},
+ {id:'INC-219',cat:'Category 3 — abuse or neglect (allegation)',who:'Participant: Priya W. · reported by family',
+  t0:NOW-5*H, due:function(){return this.t0+24*H}, kind:'24 h notification',clockCls:'warn',
+  fields:[['Provider name & contact details',1],['Description of the incident',1],['Impact / harm assessment',0],
+   ['Immediate actions taken',1],['Notifier contact details',1],['Time, date and place',0],['Persons involved',0]],
+  note:'Worker stood down pending investigation; participant safe and informed. 3 of 7 required fields outstanding.'},
+ {id:'INC-214',cat:'Category 6 — RP not in accordance with BSP',who:'Participant: Maria T. · Rose St',
+  t0:NOW-2*BD, due:function(){return bdAdd(this.t0,5)}, kind:'5 business days · written',clockCls:'info',
+  fields:[['Description of the use and impact',1],['Behaviour that led to the use',1],['Less restrictive options considered',1],
+   ['Time, date, place & persons involved',1],['Actions taken in response',0]],
+  note:'Kitchen-door lock engaged outside the BSP’s authorised hours. State authorisation alone doesn’t exempt it — departure from the BSP keeps it reportable.'},
+ {id:'INC-209',cat:'Final report required by Commissioner',who:'Participant: Dan H. · injury, 21 Jul',
+  t0:NOW-19*BD, due:function(){return bdAdd(this.t0,60)}, kind:'60 business days · final report',clockCls:'ok',
+  fields:[['Investigation details',1],['Findings',1],['Corrective actions taken',0],['Participant updated — confirmation',0]],
+  note:'Investigation complete; corrective actions in progress with the house lead.'}
+];
+
+function rem(ms){
+  if(ms<=0)return 'OVERDUE';
+  var h=Math.floor(ms/H), m=Math.floor(ms%H/60e3);
+  if(h>=48) return Math.floor(h/24)+'d '+(h%24)+'h';
+  return h+'h '+String(m).padStart(2,'0')+'m';
+}
+var sel=incidents[0];
+function renderList(){
+  var el=document.getElementById('incList');el.innerHTML='';
+  incidents.forEach(function(i){
+    var left=i.due()-Date.now();
+    var b=document.createElement('button');
+    b.className='inc'+(i===sel?' sel':'');
+    var done=i.fields.filter(function(f){return f[1]}).length;
+    b.innerHTML='<div class="clock '+i.clockCls+'"><div class="t num" data-clk="'+i.id+'">'+rem(left)+'</div><div class="u">'+i.kind+'</div></div>'
+     +'<div class="grow"><div class="t1">'+i.id+' · '+i.cat+'</div><div class="t2">'+i.who+'</div>'
+     +'<span class="pill pill-neutral">'+done+'/'+i.fields.length+' required fields</span>'
+     +(left<4*H&&left>0?'<span class="pill pill-danger">act now</span>':'')+'</div>';
+    b.addEventListener('click',function(){sel=i;renderList();renderPanel();});
+    el.appendChild(b);
+  });
+}
+function renderPanel(){
+  var i=sel,p=document.getElementById('panel');
+  var done=i.fields.filter(function(f){return f[1]}).length, ready=done===i.fields.length;
+  p.innerHTML='<h2>'+i.id+'</h2><div class="sub">'+i.cat+'<br>'+i.who+'</div>'
+   +'<div class="alert '+(i.clockCls==='danger'?'alert-warn':'alert-info')+'">⏱&nbsp;<span><b>'+i.kind+'</b> — due '
+   +new Date(i.due()).toLocaleString('en-AU',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
+   +'. The clock started when key personnel became aware, not when the record was opened.</span></div>'
+   +'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-subtle);margin:10px 0 6px">Required content'+(i.kind.indexOf('24')===0?' — s20':'')+'</div>'
+   +'<ul class="chk">'+i.fields.map(function(f){
+     return '<li class="'+(f[1]?'done':'miss')+'"><span class="b">'+(f[1]?'✓':'!')+'</span>'+f[0]+'</li>'}).join('')+'</ul>'
+   +'<p style="font-size:12.5px;color:var(--color-text-muted);margin:8px 0 0">'+i.note+'</p>'
+   +'<button class="btn btn-primary" id="notifyBtn" '+(ready?'':'disabled')+'>'+(ready?'Submit notification to the Commission':'Complete '+(i.fields.length-done)+' field'+(i.fields.length-done>1?'s':'')+' to submit')+'</button>'
+   +'<button class="btn btn-secondary" id="openRecBtn">Open full incident record</button>';
+  document.getElementById('openRecBtn').addEventListener('click',function(){
+    toast(i.id+' full record: s12 content, investigation thread, versions and the 7-year retention lock.');
+  });
+  var nb=document.getElementById('notifyBtn');
+  if(ready&&nb)nb.addEventListener('click',function(){toast(i.id+' notification submitted '+rem(i.due()-Date.now())+' before the deadline. Timestamp locked to the record.')});
+}
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3400);}
+document.getElementById('packBtn').addEventListener('click',function(){
+ toast('Audit pack queued — evidence bundled by clause with timestamps and version history.')});
+document.getElementById('rpBtn').addEventListener('click',function(){
+ toast('August RP report staged: 14 uses across 2 houses, 1 flagged as reportable (INC-214). Submits via the Commission portal form.')});
+document.querySelectorAll('.topbar nav a').forEach(function(a){
+ a.addEventListener('click',function(e){e.preventDefault();
+  toast(a.textContent+' is its own surface in this system — built as a separate prototype in this set.');});
+});
+
+/* RP report due date: 5th of next month (configurable) */
+(function(){
+ var d=new Date();var due=new Date(d.getFullYear(),d.getMonth()+1,5);
+ var days=Math.ceil((due-d)/864e5);
+ document.getElementById('kRP').textContent=days+' d';
+ document.getElementById('rpDue').textContent=due.toLocaleDateString('en-AU',{day:'numeric',month:'short'})+' ('+days+' days)';
+})();
+
+/* live tick */
+function tick(){
+ document.getElementById('nowLbl').textContent=new Date().toLocaleString('en-AU',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',second:'2-digit'});
+ incidents.forEach(function(i){
+   var el=document.querySelector('[data-clk="'+i.id+'"]');
+   if(el)el.textContent=rem(i.due()-Date.now());
+ });
+}
+renderList();renderPanel();tick();setInterval(tick,1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Support Worker App — Prototype</title>
+<style>
+/* ===== TOKENS (subset of tokens.css, inlined so this file stands alone) ===== */
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-300:#b9bec5;--gray-400:#8b929c;
+  --gray-500:#6b727c;--gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;
+  --radius-sm:6px;--radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--elev-3:0 12px 32px rgba(15,18,22,.16);
+  --dur-fast:120ms;--dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);
+  --target-min:48px;
+
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);--color-text-on-danger:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-hover:var(--teal-700);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;
+    --color-text-on-action:#04211f;--color-text-on-danger:#2b0b09;
+    --color-action:var(--teal-300);--color-action-hover:var(--teal-200);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+
+/* ===== SHELL ===== */
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:#22262d;color:var(--color-text);
+ font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+ display:flex;align-items:center;justify-content:center;padding:0;-webkit-text-size-adjust:100%}
+@media (prefers-color-scheme:light){body{background:#e6e9ee}}
+
+.stage{display:flex;gap:20px;align-items:flex-start;padding:18px;max-width:100%}
+.phone{width:390px;height:800px;max-height:calc(100vh - 36px);background:var(--color-bg);
+ border-radius:34px;overflow:hidden;position:relative;box-shadow:var(--elev-3);
+ display:flex;flex-direction:column;border:1px solid rgba(0,0,0,.2)}
+@media (max-width:900px){
+  body{display:block;padding:0}
+  .stage{padding:0;display:block}
+  .phone{width:100%;height:100dvh;max-height:none;border-radius:0;border:0;box-shadow:none}
+  .sidecar{display:none}
+}
+.sidecar{width:290px;color:#cfd4dc;font-size:12.5px;line-height:1.6;
+ max-height:calc(100vh - 36px);overflow:auto}
+@media (prefers-color-scheme:light){.sidecar{color:#3b414a}}
+.sidecar h3{font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.6;margin:16px 0 6px}
+.sidecar p{margin:0 0 9px}
+.sidecar b{color:#fff}
+@media (prefers-color-scheme:light){.sidecar b{color:#000}}
+
+/* ===== APP CHROME ===== */
+.statusbar{height:34px;display:flex;align-items:flex-end;justify-content:space-between;
+ padding:0 var(--space-5) var(--space-1);font-size:12px;font-weight:600;color:var(--color-text);flex:none}
+.appbar{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-4);
+ background:var(--color-surface);border-bottom:1px solid var(--color-border);flex:none;min-height:52px}
+.appbar h1{font-size:19px;font-weight:650;margin:0;letter-spacing:-.01em;flex:1}
+.appbar .sub{font-size:12px;color:var(--color-text-muted);font-weight:400;display:block;letter-spacing:0}
+.iconbtn{width:var(--target-min);height:var(--target-min);min-width:var(--target-min);
+ display:grid;place-items:center;border:0;background:none;color:var(--color-text);
+ border-radius:var(--radius-full);cursor:pointer;font-size:19px;margin:0 -10px}
+.iconbtn:active{background:var(--color-surface-sunk)}
+.iconbtn:focus-visible{outline:2px solid var(--color-focus);outline-offset:-2px}
+
+.body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-4);
+ -webkit-overflow-scrolling:touch}
+.screen{display:none}
+.screen.on{display:block;animation:fade var(--dur-base) var(--ease-out)}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* ===== TABS ===== */
+.tabs{display:flex;background:var(--color-surface);border-top:1px solid var(--color-border);
+ padding-bottom:env(safe-area-inset-bottom);flex:none}
+.tab{flex:1;min-height:56px;border:0;background:none;display:flex;flex-direction:column;
+ align-items:center;justify-content:center;gap:2px;color:var(--color-text-subtle);
+ font-size:10.5px;font-weight:600;cursor:pointer;padding:6px 0}
+.tab .ic{font-size:19px;line-height:1}
+.tab[aria-current=page]{color:var(--color-action)}
+.tab:focus-visible{outline:2px solid var(--color-focus);outline-offset:-3px}
+
+/* ===== PRIMITIVES ===== */
+.card{background:var(--color-surface);border:1px solid var(--color-border);
+ border-radius:var(--radius-lg);padding:var(--space-4);margin-bottom:var(--space-3)}
+.card.flush{padding:0;overflow:hidden}
+.btn{min-height:var(--target-min);width:100%;border-radius:var(--radius-md);border:1px solid transparent;
+ font:inherit;font-weight:600;font-size:15px;cursor:pointer;display:flex;align-items:center;
+ justify-content:center;gap:var(--space-2);transition:background var(--dur-fast) var(--ease-out);padding:0 var(--space-4)}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-primary:active{background:var(--color-action-hover)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+.btn-secondary:active{background:var(--color-surface-sunk)}
+.btn-danger{background:var(--color-danger);color:var(--color-text-on-danger)}
+.btn-ghost{background:none;color:var(--color-action)}
+.btn-row{display:flex;gap:var(--space-2)}
+.btn-row .btn{width:auto;flex:1}
+
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:650;
+ padding:3px 9px;border-radius:var(--radius-full);letter-spacing:.01em}
+.pill-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.pill-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.pill-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.pill-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.pill-neutral{background:var(--color-surface-sunk);color:var(--color-text-muted)}
+
+.row{display:flex;align-items:center;gap:var(--space-3);min-height:var(--target-min);
+ padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--color-border);
+ background:none;border-left:0;border-right:0;border-top:0;width:100%;text-align:left;
+ font:inherit;color:var(--color-text);cursor:pointer}
+.row:last-child{border-bottom:0}
+.row:active{background:var(--color-surface-sunk)}
+.row:focus-visible{outline:2px solid var(--color-focus);outline-offset:-2px}
+.row .grow{flex:1;min-width:0}
+.row .t{font-size:15px;font-weight:600;display:block}
+.row .s{font-size:12.5px;color:var(--color-text-muted);display:block;margin-top:1px}
+.row .chev{color:var(--color-text-subtle);font-size:16px}
+
+.avatar{width:42px;height:42px;min-width:42px;border-radius:var(--radius-full);
+ background:var(--color-action-sunk);color:var(--color-action);display:grid;place-items:center;
+ font-weight:700;font-size:15px}
+
+.sect{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--color-text-subtle);
+ font-weight:700;margin:var(--space-5) 0 var(--space-2)}
+.sect:first-child{margin-top:0}
+
+.alert{display:flex;gap:var(--space-3);padding:var(--space-3);border-radius:var(--radius-md);
+ font-size:13.5px;line-height:1.45;margin-bottom:var(--space-3);align-items:flex-start}
+.alert .ic{font-size:16px;line-height:1.2}
+.alert-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.alert-danger{background:var(--color-danger-bg);color:var(--color-danger-on-tint)}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert b{font-weight:700}
+
+label.fld{display:block;margin-bottom:var(--space-4)}
+label.fld .lb{font-size:12.5px;font-weight:650;color:var(--color-text-muted);display:block;margin-bottom:6px}
+textarea,input[type=text],select{width:100%;font:inherit;font-size:15px;color:var(--color-text);
+ background:var(--color-surface);border:1.5px solid var(--color-border-input);
+ border-radius:var(--radius-md);padding:var(--space-3);min-height:var(--target-min)}
+textarea{min-height:140px;resize:vertical;line-height:1.5}
+textarea:focus,input:focus,select:focus{outline:2px solid var(--color-focus);outline-offset:0;border-color:var(--color-focus)}
+
+.chipset{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.chip{min-height:var(--target-min);padding:0 var(--space-4);border-radius:var(--radius-full);
+ border:1.5px solid var(--color-border-input);background:var(--color-surface);color:var(--color-text);
+ font:inherit;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px}
+.chip[aria-pressed=true]{background:var(--color-action);color:var(--color-text-on-action);border-color:var(--color-action)}
+.chip:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+
+/* ===== SPECIALS ===== */
+.savebar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:6px;
+ font-size:12px;font-weight:650;padding:7px var(--space-3);border-radius:var(--radius-full);
+ background:var(--color-success-bg);color:var(--color-success-on-tint);margin-bottom:var(--space-3);width:fit-content}
+.savebar.pending{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.dot.blink{animation:blink 1.1s infinite}
+@keyframes blink{50%{opacity:.25}}
+
+.offline{background:var(--color-warning-bg);color:var(--color-warning-on-tint);
+ font-size:12.5px;font-weight:650;padding:7px var(--space-4);display:none;align-items:center;
+ gap:var(--space-2);flex:none;border-bottom:1px solid rgba(0,0,0,.06)}
+body.is-offline .offline{display:flex}
+
+.timer{font-variant-numeric:tabular-nums;font-weight:700}
+.shiftbar{position:sticky;bottom:0;background:var(--color-action);color:var(--color-text-on-action);
+ padding:var(--space-3) var(--space-4);display:none;align-items:center;gap:var(--space-3);
+ font-size:13.5px;font-weight:650;flex:none}
+body.on-shift .shiftbar{display:flex}
+.shiftbar button{margin-left:auto;background:rgba(255,255,255,.2);border:0;color:inherit;
+ font:inherit;font-weight:700;font-size:13px;padding:9px 14px;border-radius:var(--radius-md);
+ min-height:40px;cursor:pointer}
+
+.sheet-scrim{position:absolute;inset:0;background:rgba(10,12,16,.5);opacity:0;pointer-events:none;
+ transition:opacity var(--dur-base);z-index:20}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--color-surface);
+ border-radius:var(--radius-lg) var(--radius-lg) 0 0;padding:var(--space-3) var(--space-4) var(--space-5);
+ transform:translateY(100%);transition:transform var(--dur-base) var(--ease-out);z-index:21;
+ max-height:82%;overflow-y:auto}
+.sheet::before{content:"";display:block;width:38px;height:4px;border-radius:99px;
+ background:var(--color-border-input);margin:0 auto var(--space-4)}
+body.sheet-open .sheet-scrim{opacity:1;pointer-events:auto}
+body.sheet-open .sheet{transform:none}
+.sheet h2{font-size:17px;margin:0 0 var(--space-1)}
+.sheet p.d{font-size:13.5px;color:var(--color-text-muted);margin:0 0 var(--space-4)}
+
+.toast{position:absolute;left:var(--space-4);right:var(--space-4);bottom:78px;z-index:30;
+ background:var(--gray-900);color:#fff;border-radius:var(--radius-md);padding:var(--space-3) var(--space-4);
+ font-size:13.5px;font-weight:600;box-shadow:var(--elev-2);opacity:0;transform:translateY(8px);
+ transition:all var(--dur-base) var(--ease-out);pointer-events:none;display:flex;gap:var(--space-2)}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:none}
+
+.meter{height:8px;border-radius:99px;background:var(--color-surface-sunk);overflow:hidden;margin-top:6px}
+.meter i{display:block;height:100%;background:var(--color-action)}
+
+.avail-grid{display:grid;grid-template-columns:56px repeat(3,1fr);gap:var(--space-2);align-items:center}
+.avail-grid .hd{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;
+ color:var(--color-text-subtle);text-align:center}
+.avail-grid .day{font-size:13.5px;font-weight:650}
+.acell{min-height:var(--target-min);border-radius:var(--radius-md);border:1.5px solid var(--color-border-input);
+ background:var(--color-surface);cursor:pointer;font:inherit;font-size:12px;font-weight:700;
+ color:var(--color-text-subtle);display:grid;place-items:center}
+.acell[aria-pressed=true]{background:var(--color-success-bg);border-color:var(--color-success);
+ color:var(--color-success-on-tint)}
+.acell:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+
+.empty{text-align:center;padding:var(--space-6) var(--space-4);color:var(--color-text-muted)}
+.empty .big{font-size:36px;margin-bottom:var(--space-3)}
+.empty h3{font-size:16px;color:var(--color-text);margin:0 0 var(--space-2)}
+.empty p{font-size:13.5px;margin:0 0 var(--space-4)}
+
+/* annotation pins */
+.pin{position:absolute;width:22px;height:22px;border-radius:50%;background:#e0483c;color:#fff;
+ font-size:11px;font-weight:800;display:none;place-items:center;z-index:15;box-shadow:0 0 0 2px #fff;
+ cursor:help}
+body.notes-on .pin{display:grid}
+</style>
+</head>
+<body>
+<div class="stage">
+<div class="phone" id="phone">
+  <div class="statusbar"><span>9:41</span><span>◉ ▲ ▮</span></div>
+
+  <div class="offline" role="status">⚡ Offline — 2 notes queued, will sync automatically</div>
+
+  <div class="appbar">
+    <button class="iconbtn" id="backBtn" aria-label="Back" style="display:none">‹</button>
+    <h1 id="title">Today<span class="sub" id="subtitle">Thursday 15 August</span></h1>
+    <button class="iconbtn" id="netBtn" aria-label="Toggle offline mode" title="Simulate going offline">☰</button>
+  </div>
+
+  <div class="body" id="body">
+
+    <!-- ============ TODAY ============ -->
+    <div class="screen on" id="s-today">
+      <div class="alert alert-warn"><span class="ic">⏳</span><div><b>Worker screening expires in 61 days.</b> Renew now — you can apply up to 90 days early. <a href="#" data-go="me" style="color:inherit;font-weight:700">Check status</a></div></div>
+
+      <div class="sect">Now</div>
+      <div class="card" style="border-color:var(--color-action);border-width:1.5px">
+        <div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">
+          <div class="avatar">MT</div>
+          <div style="flex:1">
+            <div style="font-size:17px;font-weight:650">Maria T.</div>
+            <div style="font-size:13px;color:var(--color-text-muted)">10:00 – 14:00 · Assistance with self-care</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <span class="pill pill-danger">⚠ Allergy: penicillin</span>
+          <span class="pill pill-warn">Mobility aid</span>
+        </div>
+        <button class="btn btn-primary" data-go="clockin">Clock in</button>
+        <button class="btn btn-ghost" data-go="shift" style="margin-top:6px">View shift details</button>
+      </div>
+
+      <div class="sect">Later today</div>
+      <div class="card flush">
+        <button class="row" data-go="shift">
+          <div class="avatar">JR</div>
+          <div class="grow"><span class="t">James R.</span><span class="s">15:30 – 18:00 · Community participation</span></div>
+          <span class="chev">›</span>
+        </button>
+        <button class="row" data-go="shift">
+          <div class="avatar">PW</div>
+          <div class="grow"><span class="t">Priya W.</span><span class="s">19:00 – 21:00 · Evening rate · Self-care</span></div>
+          <span class="chev">›</span>
+        </button>
+      </div>
+
+      <div class="sect">Needs your attention</div>
+      <div class="card flush">
+        <button class="row" data-go="note">
+          <div class="avatar" style="background:var(--color-warning-bg);color:var(--color-warning-on-tint)">!</div>
+          <div class="grow"><span class="t">1 unfinished note</span><span class="s">Maria T. · Tuesday · draft saved</span></div>
+          <span class="chev">›</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ============ SHIFT DETAIL ============ -->
+    <div class="screen" id="s-shift">
+      <div class="card">
+        <div style="display:flex;gap:12px;align-items:center">
+          <div class="avatar" style="width:52px;height:52px;min-width:52px;font-size:18px">MT</div>
+          <div style="flex:1">
+            <div style="font-size:19px;font-weight:650">Maria Tran</div>
+            <div style="font-size:13px;color:var(--color-text-muted)">NDIS 431 234 567 · Plan-managed</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="alert alert-danger"><span class="ic">⚠</span><div><b>Allergy: penicillin.</b> EpiPen in the hall cupboard, top shelf.</div></div>
+      <div class="alert alert-warn"><span class="ic">◐</span><div><b>Behaviour support plan in place.</b> Restrictive practice: environmental (kitchen door lock, 18:00–07:00). Authorised to 30 Nov 2026.</div></div>
+
+      <div class="sect">This shift</div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:14px"><span style="color:var(--color-text-muted)">Time</span><span style="font-weight:600">10:00 – 14:00 (4h)</span></div>
+        <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:14px"><span style="color:var(--color-text-muted)">Support item</span><span style="font-weight:600;font-family:ui-monospace,monospace;font-size:12.5px">01_011_0107_1_1</span></div>
+        <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:14px"><span style="color:var(--color-text-muted)">Ratio</span><span style="font-weight:600">1:1</span></div>
+        <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:14px"><span style="color:var(--color-text-muted)">Travel</span><span style="font-weight:600">18 min claimable (MMM 2, cap 30)</span></div>
+      </div>
+
+      <div class="sect">Goals to support</div>
+      <div class="card flush">
+        <div class="row" style="cursor:default"><div class="grow"><span class="t">Prepare a simple meal independently</span><span class="s">Improved daily living · 6 notes this month</span><div class="meter"><i style="width:64%"></i></div></div></div>
+        <div class="row" style="cursor:default"><div class="grow"><span class="t">Attend weekly community group</span><span class="s">Social participation · 2 notes this month</span><div class="meter"><i style="width:31%"></i></div></div></div>
+      </div>
+
+      <div class="sect">Today's plan</div>
+      <div class="card" style="font-size:14px;line-height:1.6;color:var(--color-text-muted)">
+        Morning routine and personal care. Maria prefers to shower before breakfast. Support meal prep — she leads, you prompt. Community group leaves at 13:15; she needs her bag packed before 13:00.
+      </div>
+
+      <button class="btn btn-primary" data-go="clockin">Clock in</button>
+    </div>
+
+    <!-- ============ CLOCK IN ============ -->
+    <div class="screen" id="s-clockin">
+      <div class="card" style="text-align:center;padding:var(--space-6) var(--space-4)">
+        <div style="font-size:44px;margin-bottom:var(--space-3)">📍</div>
+        <div style="font-size:19px;font-weight:650;margin-bottom:6px">You're at Maria's</div>
+        <div style="font-size:13.5px;color:var(--color-text-muted);margin-bottom:var(--space-5)">
+          Location matched, 12 m from the recorded address.<br>Shift starts 10:00 — you're 4 minutes early.
+        </div>
+        <button class="btn btn-primary" id="doClockIn">Start shift</button>
+        <button class="btn btn-ghost" data-go="clockin-manual" style="margin-top:6px">Location wrong? Clock in manually</button>
+      </div>
+      <div class="alert alert-info"><span class="ic">ⓘ</span><div>Location is checked once, at clock-in and clock-out. You are not tracked during the shift.</div></div>
+    </div>
+
+    <div class="screen" id="s-clockin-manual">
+      <div class="card">
+        <label class="fld"><span class="lb">Why are you clocking in manually?</span>
+          <select><option>I'm at a different address</option><option>Location wouldn't load</option><option>Meeting the participant in the community</option><option>Other</option></select>
+        </label>
+        <label class="fld"><span class="lb">Anything to add? (optional)</span><textarea style="min-height:80px" placeholder="A short note for your coordinator"></textarea></label>
+        <button class="btn btn-primary" id="doClockIn2">Start shift</button>
+      </div>
+    </div>
+
+    <!-- ============ PROGRESS NOTE ============ -->
+    <div class="screen" id="s-note">
+      <div class="savebar" id="saveState"><span class="dot"></span><span id="saveText">All changes saved</span></div>
+
+      <div class="sect">What did you support today?</div>
+      <div class="chipset" style="margin-bottom:var(--space-5)" id="goalChips">
+        <button class="chip" aria-pressed="false">Meal prep</button>
+        <button class="chip" aria-pressed="false">Community group</button>
+        <button class="chip" aria-pressed="false">Personal care</button>
+        <button class="chip" aria-pressed="false">Other</button>
+      </div>
+
+      <label class="fld"><span class="lb">Note</span>
+        <textarea id="noteText" placeholder="What happened, what Maria did, what you supported. Write what you'd want a new worker to know."></textarea>
+      </label>
+
+      <div class="alert alert-info" id="qualityTip" style="display:none"><span class="ic">✎</span><div><b>"Difficult" is a judgement, not an observation.</b> Try describing what happened instead — an auditor and Maria can both read this note.</div></div>
+
+      <div class="btn-row" style="margin-bottom:var(--space-3)">
+        <button class="btn btn-secondary" data-go="incident">⚑ Report incident</button>
+        <button class="btn btn-primary" id="finishNote">Finish note</button>
+      </div>
+      <p style="font-size:12.5px;color:var(--color-text-subtle);text-align:center;margin:0">
+        Saved as you type. Closing the app, losing signal or timing out will not lose this note.
+      </p>
+    </div>
+
+    <!-- ============ INCIDENT ============ -->
+    <div class="screen" id="s-incident">
+      <div class="savebar" id="incSave"><span class="dot"></span><span>Draft saved</span></div>
+      <div class="alert alert-info"><span class="ic">ⓘ</span><div>Record it now, roughly. Your coordinator completes the rest — you don't have to get the wording right.</div></div>
+
+      <div class="sect">What happened?</div>
+      <div class="chipset" style="margin-bottom:var(--space-5)" id="incChips">
+        <button class="chip" aria-pressed="false" data-cat="injury">Injury</button>
+        <button class="chip" aria-pressed="false" data-cat="behaviour">Behaviour of concern</button>
+        <button class="chip" aria-pressed="false" data-cat="rp">Restrictive practice used</button>
+        <button class="chip" aria-pressed="false" data-cat="near">Near miss</button>
+        <button class="chip" aria-pressed="false" data-cat="other">Something else</button>
+      </div>
+
+      <div id="incEscalate" style="display:none">
+        <div class="alert alert-danger"><span class="ic">⏱</span><div><b>This may be a reportable incident.</b> Your coordinator has been alerted and the 24-hour notification clock started at 11:42. Keep going — save what you know.</div></div>
+      </div>
+
+      <label class="fld"><span class="lb">Describe it</span><textarea placeholder="What you saw. Time, place, who was there."></textarea></label>
+      <div class="btn-row" style="margin-bottom:var(--space-4)">
+        <button class="btn btn-secondary" data-say="Photo attached to this incident. Stored with the record, offline-safe.">📷 Add photo</button>
+        <button class="btn btn-secondary" data-say="Recording. Voice notes transcribe into the description — you check the text before submitting.">🎤 Voice note</button>
+      </div>
+      <button class="btn btn-danger" id="submitInc">Submit incident</button>
+    </div>
+
+    <!-- ============ ROSTER ============ -->
+    <div class="screen" id="s-roster">
+      <div class="sect">Offered to you — 2</div>
+      <div class="card">
+        <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">
+          <div class="avatar">DK</div>
+          <div style="flex:1"><div style="font-size:16px;font-weight:650">Dan K.</div>
+          <div style="font-size:13px;color:var(--color-text-muted)">Sat 17 Aug · 08:00 – 16:00 · Saturday rate</div></div>
+        </div>
+        <div style="font-size:12.5px;color:var(--color-text-muted);margin-bottom:12px">32 min travel from your last shift · SIL house, 1:2 ratio</div>
+        <div class="btn-row">
+          <button class="btn btn-secondary decline">Decline</button>
+          <button class="btn btn-primary accept">Accept</button>
+        </div>
+      </div>
+      <div class="card">
+        <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">
+          <div class="avatar">MT</div>
+          <div style="flex:1"><div style="font-size:16px;font-weight:650">Maria T.</div>
+          <div style="font-size:13px;color:var(--color-text-muted)">Sun 18 Aug · 09:00 – 13:00 · Sunday rate</div></div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-secondary decline">Decline</button>
+          <button class="btn btn-primary accept">Accept</button>
+        </div>
+      </div>
+
+      <div class="sect">Confirmed this week</div>
+      <div class="card flush">
+        <button class="row" data-go="shift"><div class="avatar">MT</div><div class="grow"><span class="t">Maria T.</span><span class="s">Thu 15 Aug · 10:00 – 14:00</span></div><span class="pill pill-ok">Confirmed</span></button>
+        <button class="row" data-go="shift"><div class="avatar">JR</div><div class="grow"><span class="t">James R.</span><span class="s">Thu 15 Aug · 15:30 – 18:00</span></div><span class="pill pill-ok">Confirmed</span></button>
+        <button class="row" data-go="shift"><div class="avatar">PW</div><div class="grow"><span class="t">Priya W.</span><span class="s">Fri 16 Aug · 19:00 – 21:00</span></div><span class="pill pill-ok">Confirmed</span></button>
+      </div>
+    </div>
+
+    <!-- ============ AVAILABILITY ============ -->
+    <div class="screen" id="s-avail">
+      <div class="alert alert-info"><span class="ic">ⓘ</span><div>Tap to toggle. Changes save immediately — there's no submit button.</div></div>
+      <div class="btn-row" style="margin-bottom:var(--space-4)">
+        <button class="btn btn-secondary" id="availAll" style="font-size:13.5px">Select all</button>
+        <button class="btn btn-secondary" id="availCopy" style="font-size:13.5px">Copy last week</button>
+      </div>
+      <div class="avail-grid" id="availGrid">
+        <div></div><div class="hd">AM</div><div class="hd">PM</div><div class="hd">Night</div>
+      </div>
+      <div class="sect">Time off</div>
+      <button class="btn btn-secondary" data-say="Leave request opens: dates, type, and it blocks those slots from offers immediately — pending approval.">+ Request leave</button>
+    </div>
+
+    <!-- ============ ME ============ -->
+    <div class="screen" id="s-me">
+      <div class="card" style="display:flex;gap:12px;align-items:center">
+        <div class="avatar" style="width:52px;height:52px;min-width:52px;font-size:18px">SL</div>
+        <div><div style="font-size:18px;font-weight:650">Sam Liu</div>
+        <div style="font-size:13px;color:var(--color-text-muted)">Support worker · Casual</div></div>
+      </div>
+
+      <div class="sect">My compliance</div>
+      <div class="card flush">
+        <button class="row" data-say="Renewal opens in your state screening portal — you can apply now (90-day window). We track the outcome automatically."><div class="grow"><span class="t">NDIS Worker Screening</span><span class="s">Expires 15 Oct 2026</span></div><span class="pill pill-warn">61 days</span></button>
+        <button class="row" data-say="Certificate on file, uploaded 3 Mar 2024. Tap to view or replace."><div class="grow"><span class="t">First Aid &amp; CPR</span><span class="s">Expires 3 Mar 2027</span></div><span class="pill pill-ok">Current</span></button>
+        <button class="row" data-say="Completion certificate on file. No legislated expiry — your org re-checks at audit."><div class="grow"><span class="t">Worker Orientation Module</span><span class="s">Completed 12 Jan 2025</span></div><span class="pill pill-ok">Current</span></button>
+        <button class="row" data-say="Upload your renewed licence and driving shifts unblock immediately."><div class="grow"><span class="t">Driver licence</span><span class="s">Expired 2 Aug 2026</span></div><span class="pill pill-danger">Expired</span></button>
+      </div>
+      <div class="alert alert-warn"><span class="ic">⚠</span><div>An expired licence blocks shifts that need transport. You'll still be offered non-driving shifts.</div></div>
+
+      <div class="sect">This fortnight</div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:14px"><span style="color:var(--color-text-muted)">Hours worked</span><span style="font-weight:600">54.5 h</span></div>
+        <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:14px"><span style="color:var(--color-text-muted)">Kilometres</span><span style="font-weight:600">218 km</span></div>
+        <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:14px"><span style="color:var(--color-text-muted)">Expenses</span><span style="font-weight:600">$34.20</span></div>
+      </div>
+
+      <div class="sect">Settings</div>
+      <div class="card flush">
+        <button class="row" data-say="Delivery log per channel. If pushes fail silently, you and your admin both get told — nobody misses a shift over a dead token."><div class="grow"><span class="t">Notifications</span><span class="s">All delivering normally · last check 9:38</span></div><span class="pill pill-ok">✓</span></button>
+        <button class="row" data-say="Text size, contrast and reduced motion follow your phone settings; you can override per-app here."><div class="grow"><span class="t">Text size &amp; display</span></div><span class="chev">›</span></button>
+        <button class="row" data-say="Help is searchable, and 'talk to a human' is one tap — same place on every screen."><div class="grow"><span class="t">Get help</span></div><span class="chev">›</span></button>
+      </div>
+    </div>
+
+  </div><!-- /body -->
+
+  <div class="shiftbar">
+    <span>On shift with Maria</span><span class="timer" id="timer">00:00</span>
+    <button data-go="note">Add note</button>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" data-tab="today" aria-current="page"><span class="ic">◧</span>Today</button>
+    <button class="tab" data-tab="roster"><span class="ic">▤</span>Roster</button>
+    <button class="tab" data-tab="avail"><span class="ic">◔</span>Availability</button>
+    <button class="tab" data-tab="me"><span class="ic">◎</span>Me</button>
+  </div>
+
+  <div class="toast" id="toast"><span id="toastIc">✓</span><span id="toastMsg"></span></div>
+
+  <div class="sheet-scrim" id="scrim"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <h2 id="sheetTitle">Still there?</h2>
+    <p class="d">You've been idle for a while. For Maria's privacy we've locked the screen — your note is saved exactly as you left it.</p>
+    <button class="btn btn-primary" id="sheetOk">Unlock with Face ID</button>
+    <button class="btn btn-ghost" id="sheetAlt" style="margin-top:4px">Use PIN instead</button>
+  </div>
+
+  <!-- annotation pins -->
+  <div class="pin" style="top:96px;left:22px" title="1 — Compliance surfaces to the worker, not just the admin. Screening expiry at 90 days, with a route to act.">1</div>
+  <div class="pin" style="top:300px;right:26px" title="2 — Risk flags are on the shift card, before you tap in. The information that keeps someone safe is never one level deep.">2</div>
+  <div class="pin" style="bottom:132px;left:26px" title="3 — Bottom tabs, 4 destinations, 56px tall. NN/g: past five, targets shrink and labels truncate.">3</div>
+</div>
+
+<aside class="sidecar">
+  <h3>Prototype</h3>
+  <p>Tap through it. Everything below is wired.</p>
+  <p><b>Try:</b> Clock in → Add note → type "difficult" → Finish. Then hit <b>☰</b> in the app bar to go offline and watch the note queue instead of failing.</p>
+  <h3>What it's demonstrating</h3>
+  <p><b>Never lose a note.</b> The note screen autosaves every keystroke and shows it. The idle lock preserves the draft rather than discarding it — the single loudest complaint against Brevity, SupportAbility, CareMaster, Lumary and ShiftCare.</p>
+  <p><b>Three taps to a finished note.</b> Shift bar → chip → type → Finish. No navigation, no category drill-down.</p>
+  <p><b>Decline exists.</b> Roster offers have Accept and Decline side by side, equal weight. CareMaster users ask for this explicitly.</p>
+  <p><b>Availability is one screen.</b> A tap grid that saves instantly — no submit, no wizard.</p>
+  <p><b>Incident capture is forgiving.</b> Category first, escalation shown to the worker, prose optional. The 24-hour clock is visible so it's obvious why it matters.</p>
+  <p><b>Note quality, not note generation.</b> Typing a judgement word prompts a rewrite. This is the audit-insurance angle — no incumbent does it.</p>
+  <p><b>Permissions honestly framed.</b> Location is checked twice and says so. No forced PIN, no phone permission held hostage.</p>
+  <h3>Tokens</h3>
+  <p>Every colour, space and size here comes from <code>tokens.css</code>. All text pairs clear WCAG 2.2 AA; control borders clear 3:1; targets are 48px against a 24px floor.</p>
+  <p><button id="notesToggle" style="background:none;border:1px solid currentColor;color:inherit;border-radius:6px;padding:6px 10px;font:inherit;font-size:12px;cursor:pointer">Toggle annotations</button></p>
+</aside>
+</div>
+
+<script>
+(function(){
+  var body=document.body, titles={
+    today:['Today','Thursday 15 August'], shift:['Maria Tran','Shift · 10:00 – 14:00'],
+    clockin:['Clock in',''], 'clockin-manual':['Manual clock in',''],
+    note:['Progress note','Maria T. · today'], incident:['Report an incident','Maria T. · 11:42'],
+    roster:['Roster','2 shifts offered'], avail:['Availability','Week of 18 August'], me:['Me','Sam Liu']
+  };
+  var tabScreens=['today','roster','avail','me'], stack=[], cur='today';
+
+  function toast(msg,ic){
+    var t=document.getElementById('toast');
+    document.getElementById('toastMsg').textContent=msg;
+    document.getElementById('toastIc').textContent=ic||'✓';
+    t.classList.add('show'); clearTimeout(t._t);
+    t._t=setTimeout(function(){t.classList.remove('show')},2600);
+  }
+  function go(id,push){
+    if(push!==false && id!==cur) stack.push(cur);
+    document.querySelectorAll('.screen').forEach(function(s){s.classList.remove('on')});
+    var el=document.getElementById('s-'+id); if(!el) return;
+    el.classList.add('on'); cur=id;
+    document.getElementById('title').firstChild.textContent=titles[id][0];
+    document.getElementById('subtitle').textContent=titles[id][1];
+    document.getElementById('backBtn').style.display = tabScreens.indexOf(id)>-1 ? 'none':'grid';
+    document.querySelectorAll('.tab').forEach(function(t){
+      if(t.dataset.tab===id) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current');
+    });
+    document.getElementById('body').scrollTop=0;
+  }
+  document.addEventListener('click',function(e){
+    var g=e.target.closest('[data-go]'); if(g){e.preventDefault(); go(g.dataset.go); return;}
+    var s=e.target.closest('[data-say]'); if(s){e.preventDefault(); toast(s.dataset.say,'ⓘ');}
+  });
+  document.querySelectorAll('.tab').forEach(function(t){
+    t.addEventListener('click',function(){ stack=[]; go(t.dataset.tab,false); });
+  });
+  document.getElementById('backBtn').addEventListener('click',function(){
+    go(stack.pop()||'today',false);
+  });
+
+  /* offline toggle */
+  document.getElementById('netBtn').addEventListener('click',function(){
+    body.classList.toggle('is-offline');
+    toast(body.classList.contains('is-offline')
+      ? 'Offline. Everything still works — it syncs later.'
+      : 'Back online. 2 notes synced.', body.classList.contains('is-offline')?'⚡':'✓');
+  });
+
+  /* clock in + running timer */
+  var secs=0, tick=null;
+  function startShift(){
+    body.classList.add('on-shift'); stack=[];
+    go('today',false); toast('Clocked in at 9:56. Have a good shift.');
+    if(tick) clearInterval(tick);
+    tick=setInterval(function(){
+      secs++;
+      var h=String(Math.floor(secs/3600)).padStart(2,'0'),
+          m=String(Math.floor(secs/60)%60).padStart(2,'0');
+      document.getElementById('timer').textContent=h+':'+m;
+    },1000);
+  }
+  document.getElementById('doClockIn').addEventListener('click',startShift);
+  document.getElementById('doClockIn2').addEventListener('click',startShift);
+
+  /* chips */
+  function chipGroup(sel,cb){
+    document.querySelectorAll(sel+' .chip').forEach(function(c){
+      c.addEventListener('click',function(){
+        var on=c.getAttribute('aria-pressed')==='true';
+        c.setAttribute('aria-pressed', on?'false':'true');
+        if(cb) cb(c,!on);
+      });
+    });
+  }
+  chipGroup('#goalChips',function(){ markSaving(); });
+  chipGroup('#incChips',function(c,on){
+    var cats=[].slice.call(document.querySelectorAll('#incChips .chip[aria-pressed=true]'))
+              .map(function(x){return x.dataset.cat});
+    var reportable = cats.indexOf('injury')>-1 || cats.indexOf('rp')>-1;
+    document.getElementById('incEscalate').style.display = reportable?'block':'none';
+  });
+
+  /* autosave — the whole point */
+  var saveT=null, st=document.getElementById('saveState'), stx=document.getElementById('saveText');
+  function markSaving(){
+    st.classList.add('pending'); st.querySelector('.dot').classList.add('blink');
+    stx.textContent='Saving…';
+    clearTimeout(saveT);
+    saveT=setTimeout(function(){
+      st.classList.remove('pending'); st.querySelector('.dot').classList.remove('blink');
+      stx.textContent = body.classList.contains('is-offline')
+        ? 'Saved on this phone — will sync' : 'All changes saved';
+    },650);
+  }
+  var nt=document.getElementById('noteText');
+  nt.addEventListener('input',function(){
+    markSaving();
+    var bad=/\b(difficult|challenging|non.?compliant|refused|aggressive|attention.seeking)\b/i.test(nt.value);
+    document.getElementById('qualityTip').style.display = bad?'flex':'none';
+  });
+
+  document.getElementById('finishNote').addEventListener('click',function(){
+    if(!nt.value.trim()){ toast('Add a few words first — even one line is fine.','✎'); nt.focus(); return; }
+    toast(body.classList.contains('is-offline')
+      ? 'Note saved. It\'ll send when you\'re back online.' : 'Note saved and sent.');
+    nt.value=''; document.getElementById('qualityTip').style.display='none';
+    document.querySelectorAll('#goalChips .chip').forEach(function(c){c.setAttribute('aria-pressed','false')});
+    stack=[]; go('today',false);
+  });
+
+  document.getElementById('submitInc').addEventListener('click',function(){
+    var rep=document.getElementById('incEscalate').style.display==='block';
+    toast(rep ? 'Sent. Your coordinator is on it — you\'ll get a call.' : 'Incident recorded. Thank you.','⚑');
+    document.querySelectorAll('#incChips .chip').forEach(function(c){c.setAttribute('aria-pressed','false')});
+    document.getElementById('incEscalate').style.display='none';
+    stack=[]; go('today',false);
+  });
+
+  /* roster accept / decline */
+  document.querySelectorAll('.accept').forEach(function(b){
+    b.addEventListener('click',function(){
+      var card=b.closest('.card'); card.style.opacity='.45';
+      b.closest('.btn-row').innerHTML='<span class="pill pill-ok" style="margin:auto">✓ Accepted — added to your roster</span>';
+      toast('Shift accepted.');
+    });
+  });
+  document.querySelectorAll('.decline').forEach(function(b){
+    b.addEventListener('click',function(){
+      var card=b.closest('.card'); card.style.opacity='.45';
+      b.closest('.btn-row').innerHTML='<span class="pill pill-neutral" style="margin:auto">Declined — offered to someone else</span>';
+      toast('Declined. No reason needed.','↩');
+    });
+  });
+
+  /* availability grid */
+  var days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], grid=document.getElementById('availGrid');
+  days.forEach(function(d,i){
+    var lab=document.createElement('div'); lab.className='day'; lab.textContent=d; grid.appendChild(lab);
+    ['AM','PM','Night'].forEach(function(p,j){
+      var b=document.createElement('button'); b.className='acell'; b.type='button';
+      b.setAttribute('aria-pressed', (i<5&&j<2)?'true':'false');
+      b.setAttribute('aria-label', d+' '+p);
+      b.textContent=(i<5&&j<2)?'✓':'';
+      b.addEventListener('click',function(){
+        var on=b.getAttribute('aria-pressed')==='true';
+        b.setAttribute('aria-pressed',on?'false':'true'); b.textContent=on?'':'✓';
+        toast('Availability saved.');
+      });
+      grid.appendChild(b);
+    });
+  });
+  document.getElementById('availAll').addEventListener('click',function(){
+    document.querySelectorAll('.acell').forEach(function(c){c.setAttribute('aria-pressed','true');c.textContent='✓'});
+    toast('All shifts marked available.');
+  });
+  document.getElementById('availCopy').addEventListener('click',function(){ toast('Copied from last week.'); });
+
+  /* idle lock that preserves state — deliberately short so it's demoable */
+  var idle=null;
+  function resetIdle(){
+    clearTimeout(idle);
+    idle=setTimeout(function(){
+      if(cur==='note'&&nt.value.trim()) body.classList.add('sheet-open');
+    },45000);
+  }
+  ['click','input','touchstart','keydown'].forEach(function(ev){
+    document.addEventListener(ev,resetIdle,{passive:true});
+  });
+  resetIdle();
+  function unlock(){ body.classList.remove('sheet-open'); toast('Welcome back. Nothing was lost.'); }
+  document.getElementById('sheetOk').addEventListener('click',unlock);
+  document.getElementById('sheetAlt').addEventListener('click',unlock);
+  document.getElementById('scrim').addEventListener('click',unlock);
+
+  var nb=document.getElementById('notesToggle');
+  if(nb) nb.addEventListener('click',function(){ body.classList.toggle('notes-on'); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Integrations — AI, accounting &amp; payroll (prototype)</title>
+<style>
+:root{
+  --teal-50:#eaf6f5;--teal-200:#96d4cf;--teal-300:#5fbcb5;--teal-500:#148781;--teal-600:#0e6d69;--teal-700:#0b5754;
+  --gray-0:#fff;--gray-50:#f4f5f6;--gray-100:#e9ebed;--gray-200:#d8dbdf;--gray-400:#8b929c;
+  --gray-600:#515861;--gray-800:#262b32;--gray-900:#171b21;--gray-950:#0f1216;
+  --green-100:#d6f2e4;--green-500:#12855c;--green-600:#0d6b4a;
+  --amber-100:#fdefd2;--amber-600:#8a5805;
+  --red-100:#fbe0de;--red-500:#b8322c;--red-600:#99251f;
+  --blue-100:#dde9fb;--blue-500:#2461c4;--blue-600:#1d4e9e;
+  --radius-md:10px;--radius-lg:14px;--radius-full:999px;
+  --elev-2:0 4px 12px rgba(15,18,22,.10);--dur-base:200ms;--ease-out:cubic-bezier(.2,.8,.3,1);
+  --color-bg:var(--gray-50);--color-surface:var(--gray-0);--color-surface-sunk:var(--gray-100);
+  --color-border:var(--gray-200);--color-border-input:var(--gray-400);
+  --color-text:var(--gray-900);--color-text-muted:var(--gray-600);--color-text-subtle:#626973;
+  --color-text-on-action:var(--gray-0);
+  --color-action:var(--teal-600);--color-action-sunk:var(--teal-50);
+  --color-success:var(--green-500);--color-success-bg:var(--green-100);--color-success-on-tint:var(--green-600);
+  --color-warning:var(--amber-600);--color-warning-bg:var(--amber-100);--color-warning-on-tint:#7a4d04;
+  --color-danger:var(--red-500);--color-danger-bg:var(--red-100);--color-danger-on-tint:var(--red-600);
+  --color-info:var(--blue-500);--color-info-bg:var(--blue-100);--color-info-on-tint:var(--blue-600);
+  --color-focus:var(--teal-500);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --color-bg:var(--gray-950);--color-surface:var(--gray-900);--color-surface-sunk:var(--gray-800);
+    --color-border:#2a303a;--color-border-input:#626a75;
+    --color-text:#eceef1;--color-text-muted:#a2a9b4;--color-text-subtle:#868d98;--color-text-on-action:#04211f;
+    --color-action:var(--teal-300);--color-action-sunk:#0a2c2b;
+    --color-success:#4fc48d;--color-success-bg:#0c3324;--color-success-on-tint:#4fc48d;
+    --color-warning:#e0a94a;--color-warning-bg:#3a2a08;--color-warning-on-tint:#e0a94a;
+    --color-danger:#ef7d76;--color-danger-bg:#3d1512;--color-danger-on-tint:#ef7d76;
+    --color-info:#7aa8f0;--color-info-bg:#12233f;--color-info-on-tint:#7aa8f0;
+    --color-focus:var(--teal-300);
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.num{font-variant-numeric:tabular-nums}
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 22px;background:var(--color-surface);
+ border-bottom:1px solid var(--color-border);position:sticky;top:0;z-index:8}
+.logo{font-weight:750;font-size:15px;display:flex;align-items:center;gap:8px}
+.logo i{width:26px;height:26px;border-radius:8px;background:var(--color-action);display:inline-block}
+.topbar nav{display:flex;flex-wrap:wrap;gap:2px;margin-left:12px}
+.topbar nav a{padding:8px 12px;border-radius:8px;color:var(--color-text-muted);text-decoration:none;font-weight:600;font-size:13.5px}
+.topbar nav a[aria-current]{background:var(--color-action-sunk);color:var(--color-action)}
+.topbar .sp{flex:1}
+.crumb{font-size:13px;color:var(--color-text-muted)}
+.crumb b{color:var(--color-text)}
+.main{display:flex;gap:16px;padding:16px 22px 40px;max-width:1460px;margin:0 auto;align-items:flex-start}
+.col{flex:1;min-width:0}
+.col-r{width:400px;min-width:350px}
+h2.h{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);font-weight:700;margin:6px 0 10px}
+.card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:16px;margin-bottom:12px}
+.paths{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
+.path{border:1.5px solid var(--color-border-input);border-radius:var(--radius-lg);padding:16px;cursor:pointer;
+ background:var(--color-surface);text-align:left;font:inherit;color:inherit}
+.path:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.path[aria-pressed=true]{border-color:var(--color-action);box-shadow:0 0 0 1.5px var(--color-action)}
+.path .ti{font-weight:750;font-size:15.5px;display:flex;align-items:center;gap:8px}
+.path .de{font-size:12.5px;color:var(--color-text-muted);margin-top:5px;line-height:1.5}
+.path .pr{font-size:12px;font-weight:700;margin-top:8px;color:var(--color-action)}
+.sect{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--color-text-subtle);font-weight:700;margin:14px 0 7px}
+.sect:first-child{margin-top:0}
+.conn{border:1px solid var(--color-border);border-radius:var(--radius-md);padding:13px;margin-bottom:10px}
+.conn .hd{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.conn .ti{font-weight:700;font-size:14px}
+.conn .de{font-size:12.5px;color:var(--color-text-muted);margin-top:4px;line-height:1.5}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:2.5px 9px;border-radius:99px}
+.pill-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.pill-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.pill-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.pill-neutral{background:var(--color-surface-sunk);color:var(--color-text-muted)}
+.endpoint{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap}
+.endpoint code{flex:1;min-width:220px;background:var(--color-surface-sunk);border-radius:8px;padding:9px 11px;
+ font-size:12px;font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.btn{min-height:40px;border-radius:var(--radius-md);border:1px solid transparent;font:inherit;font-weight:650;
+ font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 14px}
+.btn:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.btn-primary{background:var(--color-action);color:var(--color-text-on-action)}
+.btn-secondary{background:var(--color-surface);color:var(--color-text);border-color:var(--color-border-input)}
+.btn-block{width:100%;margin-top:8px}
+select,input[type=text],input[type=password]{font:inherit;font-size:13.5px;color:var(--color-text);
+ background:var(--color-surface);border:1.5px solid var(--color-border-input);border-radius:var(--radius-md);
+ padding:9px 11px;min-height:40px}
+select:focus,input:focus{outline:2px solid var(--color-focus);border-color:var(--color-focus)}
+.krow{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap}
+.krow input{flex:1;min-width:180px}
+.scope{display:flex;align-items:flex-start;gap:11px;padding:9px 0;border-bottom:1px solid var(--color-border)}
+.scope:last-child{border-bottom:0}
+.scope .grow{flex:1}
+.scope .t{font-weight:650;font-size:13.5px}
+.scope .s{font-size:12px;color:var(--color-text-muted);margin-top:1px;line-height:1.45}
+.switch{position:relative;width:48px;height:28px;min-width:48px;margin-top:2px}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.switch .tr{position:absolute;inset:0;background:var(--color-border-input);border-radius:99px;transition:background var(--dur-base);pointer-events:none}
+.switch .th{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:99px;background:#fff;
+ transition:left var(--dur-base);box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:none}
+.switch input:checked ~ .tr{background:var(--color-action)}
+.switch input:checked ~ .th{left:23px}
+.switch input:focus-visible ~ .tr{outline:2px solid var(--color-focus);outline-offset:2px}
+.alert{display:flex;gap:9px;padding:10px 12px;border-radius:var(--radius-md);font-size:12.5px;line-height:1.5;margin:10px 0;align-items:flex-start}
+.alert-warn{background:var(--color-warning-bg);color:var(--color-warning-on-tint)}
+.alert-info{background:var(--color-info-bg);color:var(--color-info-on-tint)}
+.alert-ok{background:var(--color-success-bg);color:var(--color-success-on-tint)}
+.alert b{font-weight:700}
+table.t{width:100%;border-collapse:collapse;font-size:12.5px}
+.t th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--color-text-subtle);font-weight:700;
+ text-align:left;padding:7px 8px;border-bottom:1px solid var(--color-border)}
+.t td{padding:8px;border-bottom:1px solid var(--color-border);vertical-align:top}
+.t tr:last-child td{border-bottom:0}
+.log{font-size:12px;color:var(--color-text-muted);line-height:1.7;max-height:150px;overflow:auto}
+.log b{color:var(--color-text)}
+.summary{background:var(--color-surface-sunk);border-radius:var(--radius-md);padding:11px 13px;font-size:12.8px;
+ color:var(--color-text-muted);line-height:1.6}
+.summary b{color:var(--color-text)}
+.toast{position:fixed;left:50%;transform:translateX(-50%) translateY(10px);bottom:24px;z-index:30;
+ background:var(--gray-900);color:#fff;border-radius:var(--radius-md);padding:11px 16px;
+ font-size:13.5px;font-weight:600;box-shadow:var(--elev-2);opacity:0;transition:all var(--dur-base);pointer-events:none;max-width:90vw}
+@media (prefers-color-scheme:dark){.toast{background:#e9ebed;color:#171b21}}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.foot{max-width:1460px;margin:0 auto;padding:0 22px 30px;color:var(--color-text-subtle);font-size:12px;line-height:1.6}
+@media (max-width:1000px){.main{flex-direction:column}.col-r{width:100%;min-width:0}.paths{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="logo"><i></i>Provider OS</span>
+  <nav><a href="#">Dashboard</a><a href="#">Roster</a><a href="#">Participants</a><a href="#">Claims</a><a href="#">Payroll</a><a href="#">Compliance</a><a href="#" aria-current="page">Settings</a></nav>
+  <span class="sp"></span>
+  <span class="crumb">Settings › <b>AI &amp; integrations</b></span>
+</div>
+
+<div class="main">
+  <div class="col">
+    <h2 class="h">How do you want AI in your workspace?</h2>
+    <div class="paths" role="group" aria-label="AI path">
+      <button class="path" id="pathByo" aria-pressed="true">
+        <span class="ti">🔌 Connect your own AI</span>
+        <span class="de">You already use Claude, ChatGPT, Copilot or your own models. Point them at your workspace over MCP or the API — your accounts, your costs, our permission model.</span>
+        <span class="pr">Included on every plan · $0</span>
+      </button>
+      <button class="path" id="pathSub" aria-pressed="false">
+        <span class="ti">✨ Subscribe to Assist</span>
+        <span class="de">No AI accounts to manage. Our built-in assistant runs on AU-hosted models: note-quality coaching, roster suggestions, claim anomaly flags, ask-your-data.</span>
+        <span class="pr">+$4 per active participant / month</span>
+      </button>
+    </div>
+
+    <!-- BYO -->
+    <div id="byoPanel">
+      <div class="card">
+        <div class="conn">
+          <div class="hd"><span class="ti">MCP server</span><span class="pill pill-info">works with Claude, ChatGPT &amp; any MCP client</span><span class="pill pill-neutral" id="mcpStatus">no connections</span></div>
+          <div class="de">Your workspace becomes a set of tools your AI can call — read the roster, draft notes, query budgets — governed by the scopes on the right. Connect from Claude Desktop, Cowork, or any MCP-capable client.</div>
+          <div class="endpoint">
+            <code id="mcpUrl">https://mcp.provideros.au/org/rose-st-care</code>
+            <button class="btn btn-secondary" id="mcpCopy">Copy</button>
+            <button class="btn btn-primary" id="mcpToken">Generate connection token</button>
+          </div>
+          <div class="alert alert-ok" id="mcpDone" style="display:none">✓&nbsp;<span><b>Token issued</b> — <code class="mono" id="mcpTok">—</code> · scoped to the toggles on the right, expires in 90 days, revocable below. Paste it into your MCP client's connector settings.</span></div>
+        </div>
+
+        <div class="conn">
+          <div class="hd"><span class="ti">Bring your own model key</span><span class="pill pill-neutral" id="keyStatus">not configured</span></div>
+          <div class="de">Built-in AI features (note coach, anomaly flags) run on <b>your</b> provider account instead of Assist. Keys are stored encrypted, never logged, and used only for your org's requests.</div>
+          <div class="krow">
+            <select id="keyVendor" aria-label="Model provider">
+              <option>Anthropic (Claude)</option><option>OpenAI</option><option>Google (Gemini)</option><option>Azure OpenAI</option>
+            </select>
+            <input type="password" id="keyInput" placeholder="Paste API key" aria-label="API key">
+            <button class="btn btn-primary" id="keyTest">Verify &amp; save</button>
+          </div>
+        </div>
+
+        <div class="conn">
+          <div class="hd"><span class="ti">REST API &amp; webhooks</span><span class="pill pill-neutral">for your systems, not just your AI</span></div>
+          <div class="de">Full read/write API for payroll, BI and data-warehouse integration, plus webhooks on shift, claim and incident events. Same scope model as MCP.</div>
+          <div class="endpoint">
+            <code>https://api.provideros.au/v1 · OpenAPI spec</code>
+            <button class="btn btn-secondary" id="apiKeyBtn">Create API key</button>
+            <button class="btn btn-secondary" id="docsBtn">API docs</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SUBSCRIBE -->
+    <div id="subPanel" style="display:none">
+      <div class="card">
+        <div class="conn">
+          <div class="hd"><span class="ti">Assist</span><span class="pill pill-neutral" id="subStatus">not subscribed</span></div>
+          <div class="de">Everything runs inside your workspace on AU-hosted models. Your data is never used to train anyone's models, and every Assist action lands in the same audit log as a human's.</div>
+          <table class="t" style="margin-top:8px">
+            <tr><th>Capability</th><th>What it does</th><th>Human in the loop</th></tr>
+            <tr><td><b>Note coach</b></td><td>Flags judgement language and missing goal links before a note is finalised</td><td>Worker accepts or ignores</td></tr>
+            <tr><td><b>Roster suggestions</b></td><td>Ranks fill candidates by margin, compliance and continuity</td><td>Coordinator assigns</td></tr>
+            <tr><td><b>Claim anomaly flags</b></td><td>Spots SNC patterns, duplicate risks and price drift before the NDIA does</td><td>Reviewer resolves</td></tr>
+            <tr><td><b>Ask your data</b></td><td>"Which participants are under-serviced this period?" in plain language</td><td>Read-only answers</td></tr>
+          </table>
+          <div class="summary" style="margin-top:10px">Your org: <b>30 active participants</b> → Assist adds <b class="num" id="subPrice">$120</b>/month. Cancel monthly, like everything else.</div>
+          <button class="btn btn-primary btn-block" id="subBtn">Subscribe to Assist</button>
+        </div>
+      </div>
+    </div>
+
+    <h2 class="h" style="margin-top:16px">Accounting &amp; payroll</h2>
+    <div class="card">
+      <div class="conn">
+        <div class="hd"><span class="ti">Xero</span><span class="pill pill-ok" id="xeroStatus">connected</span>
+          <span class="pill pill-neutral num" id="xeroSync">last sync 9:52 am</span></div>
+        <div class="de">Two-way: invoices and claim states push over; payments and credit notes come back. GST code <span class="mono">P2</span> maps to GST Free Income; houses post as tracking categories.</div>
+        <div class="endpoint">
+          <code id="xeroCounts">This week: 34 invoices pushed · 12 payments received · 0 failures</code>
+          <button class="btn btn-secondary" id="xeroMap">Field mapping</button>
+          <button class="btn btn-primary" id="xeroSyncBtn">Sync now</button>
+        </div>
+        <div class="alert alert-warn" id="xeroDrift">⚠&nbsp;<span><b>Drift detected: 2 records disagree.</b> INV-0834 was edited in Xero after push ($1,214.07 → $1,190.00), and a payment was applied in Xero that isn't matched here. Sync that "works" would silently keep both versions — this queues them instead.&nbsp;<button class="btn btn-secondary" id="driftBtn" style="min-height:32px;font-size:12px;margin-top:6px">Reconcile side-by-side</button></span></div>
+      </div>
+
+      <div class="conn">
+        <div class="hd"><span class="ti">Payroll destinations</span><span class="pill pill-neutral" id="ehStatus">not connected</span><span class="pill pill-info">optional</span></div>
+        <div class="de"><b>Award interpretation is native — the roster's SCHADS costing IS the pay run.</b> Connect Employment Hero, KeyPay or Xero Payroll only if you want payment and STP lodged there: they receive <b>finalised, interpreted lines</b> (classifications, penalties, sleepover allowances) — never raw timesheets for someone else's engine to re-derive. Or pay and lodge in-app.</div>
+        <div class="endpoint"><code>Pay items mapped: L2.1 casual · L3.1 casual · sleepover · broken shift · OT</code>
+          <button class="btn btn-primary" id="ehBtn">Connect Employment Hero</button></div>
+      </div>
+
+      <div class="conn">
+        <div class="hd"><span class="ti">MYOB</span><span class="pill pill-neutral" id="myobStatus">not connected</span></div>
+        <div class="de">Same two-way model as Xero.</div>
+        <div class="endpoint"><button class="btn btn-secondary" id="myobBtn">Connect MYOB</button>
+          <button class="btn btn-secondary" id="qboBtn">Connect QuickBooks</button>
+          <button class="btn btn-secondary" id="reckonBtn">Connect Reckon</button></div>
+      </div>
+
+      <div class="alert alert-info" style="margin-bottom:0">ⓘ&nbsp;<span><b>Export is not integration.</b> A CSV that leaves the building is where reconciliation problems start. These connections are stateful: every pushed record keeps a link, edits on either side surface as drift, and nothing is silently overwritten in either direction.</span></div>
+    </div>
+
+    <h2 class="h" style="margin-top:16px">Automated-decision-making register</h2>
+    <div class="card">
+      <div class="alert alert-warn">⚖️&nbsp;<span><b>From 10 December 2026</b> (Privacy Act, APP 1) your privacy policy must disclose automated decision-making that could affect a person's rights or interests. This register tracks every AI feature you enable and writes the disclosure for you.</span></div>
+      <table class="t">
+        <tr><th>Feature</th><th>Personal info used</th><th>Kind of decision</th><th>Status</th></tr>
+        <tr><td>Note coach</td><td>Progress note text (participant-identifying)</td><td>Suggestion only — no automated decision</td><td><span class="pill pill-ok">active</span></td></tr>
+        <tr><td>Roster suggestions</td><td>Worker availability, quals, participant needs</td><td>Ranking that a human acts on — disclose</td><td><span class="pill pill-ok">active</span></td></tr>
+        <tr><td>Claim anomaly flags</td><td>Claim + service records</td><td>Flag for review — disclose</td><td id="admAssist"><span class="pill pill-neutral">inactive</span></td></tr>
+        <tr><td>External MCP client</td><td>Per connection scopes</td><td>Depends on your client — disclose your use</td><td id="admMcp"><span class="pill pill-neutral">inactive</span></td></tr>
+      </table>
+      <button class="btn btn-secondary btn-block" id="admBtn">Copy privacy-policy disclosure text</button>
+    </div>
+  </div>
+
+  <aside class="col-r">
+    <h2 class="h">What connected AI can touch</h2>
+    <div class="card">
+      <div class="scope"><div class="grow"><div class="t">Roster &amp; shifts</div><div class="s">Read schedules, suggest fills. Cannot confirm a shift.</div></div>
+        <span class="switch"><input type="checkbox" checked data-scope="roster" aria-label="Roster scope"><span class="tr"></span><span class="th"></span></span></div>
+      <div class="scope"><div class="grow"><div class="t">Claims &amp; billing</div><div class="s">Read budgets and claim states, draft claim lines.</div></div>
+        <span class="switch"><input type="checkbox" checked data-scope="claims" aria-label="Claims scope"><span class="tr"></span><span class="th"></span></span></div>
+      <div class="scope"><div class="grow"><div class="t">Progress notes — de-identified</div><div class="s">Patterns and quality coaching with names and identifiers stripped.</div></div>
+        <span class="switch"><input type="checkbox" checked data-scope="notesDeid" aria-label="De-identified notes scope"><span class="tr"></span><span class="th"></span></span></div>
+      <div class="scope"><div class="grow"><div class="t">Progress notes — identified</div><div class="s">Full notes. Requires recorded participant consent; consent gaps block per participant, not per org.</div></div>
+        <span class="switch"><input type="checkbox" data-scope="notesId" aria-label="Identified notes scope"><span class="tr"></span><span class="th"></span></span></div>
+      <div class="scope"><div class="grow"><div class="t">Incidents</div><div class="s">Read-only, always. Notification to the Commission can never be automated.</div></div>
+        <span class="switch"><input type="checkbox" data-scope="incidents" aria-label="Incidents scope"><span class="tr"></span><span class="th"></span></span></div>
+      <div class="scope"><div class="grow"><div class="t">Worker records</div><div class="s">Screening and quals for roster ranking. Never exportable through a connection.</div></div>
+        <span class="switch"><input type="checkbox" data-scope="workers" aria-label="Worker records scope"><span class="tr"></span><span class="th"></span></span></div>
+    </div>
+
+    <div class="card">
+      <div class="sect">This connection can…</div>
+      <div class="summary" id="scopeSummary">—</div>
+      <div class="alert alert-info" style="margin-bottom:0">🤝&nbsp;<span><b>Hard rule, not a setting:</b> AI drafts, humans submit. Claims to the NDIA, incident notifications and RP reports always require a named human — on every plan, every connection, no override.</span></div>
+    </div>
+
+    <h2 class="h" style="margin-top:14px">AI activity log</h2>
+    <div class="card log" id="aiLog">
+      <div><b>10:22</b> Note coach suggested rewrite on draft note (worker accepted) · de-identified</div>
+      <div><b>09:58</b> Roster ranking computed for Sat sleepover · 3 candidates</div>
+      <div><b>09:41</b> Ask-your-data: "unbilled hours by house" · read-only</div>
+    </div>
+    <p style="font-size:12px;color:var(--color-text-subtle);line-height:1.6;margin:8px 2px">Every AI read and draft is logged like a human action — same audit trail the auditor portal reads, same 7-year retention where it touches a participant record.</p>
+  </aside>
+</div>
+
+<p class="foot">Design intents: the two paths are the same permission model — Assist is just a pre-connected client, so governance never depends on which path a provider chose. Scopes are deny-by-default for identified notes, incidents and worker records. The ADM register exists because the APP 1 transparency obligation commences 10 Dec 2026 and your customers inherit it the moment they switch anything on. Prototype: tokens and keys are simulated; nothing leaves the page.</p>
+
+<div class="toast" id="toast"></div>
+
+<script>
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+ clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3400);}
+function log(m){var el=document.getElementById('aiLog');
+ var t=new Date().toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'});
+ var d=document.createElement('div');d.innerHTML='<b>'+t+'</b> '+m;el.insertBefore(d,el.firstChild);}
+
+/* path switcher */
+var byo=document.getElementById('pathByo'),sub=document.getElementById('pathSub');
+function setPath(isByo){
+  byo.setAttribute('aria-pressed',isByo?'true':'false');
+  sub.setAttribute('aria-pressed',isByo?'false':'true');
+  document.getElementById('byoPanel').style.display=isByo?'block':'none';
+  document.getElementById('subPanel').style.display=isByo?'none':'block';
+}
+byo.addEventListener('click',function(){setPath(true)});
+sub.addEventListener('click',function(){setPath(false)});
+
+/* MCP */
+document.getElementById('mcpCopy').addEventListener('click',function(){
+  navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('mcpUrl').textContent);
+  toast('Endpoint copied.');});
+document.getElementById('mcpToken').addEventListener('click',function(){
+  var tok='pos_mcp_'+Math.random().toString(36).slice(2,10)+'…';
+  document.getElementById('mcpTok').textContent=tok;
+  document.getElementById('mcpDone').style.display='flex';
+  document.getElementById('mcpStatus').textContent='1 token issued';
+  document.getElementById('mcpStatus').className='pill pill-ok';
+  document.getElementById('admMcp').innerHTML='<span class="pill pill-ok">active</span>';
+  log('MCP connection token issued · scopes snapshot attached');
+  toast('Token issued with the current scopes. The ADM register updated itself.');});
+
+/* BYO key */
+document.getElementById('keyTest').addEventListener('click',function(){
+  var v=document.getElementById('keyInput').value.trim();
+  if(!v){toast('Paste a key first — it stays on this page in the prototype.');return;}
+  var vendor=document.getElementById('keyVendor').value;
+  document.getElementById('keyStatus').textContent=vendor.split(' ')[0]+' key verified';
+  document.getElementById('keyStatus').className='pill pill-ok';
+  document.getElementById('keyInput').value='';
+  log('BYO model key verified ('+vendor+') · built-in features now run on it');
+  toast('Verified. Note coach and anomaly flags now run on your '+vendor+' account.');});
+
+/* API */
+document.getElementById('apiKeyBtn').addEventListener('click',function(){
+  log('REST API key created · same scope model as MCP');
+  toast('API key created: pos_api_'+Math.random().toString(36).slice(2,8)+'… — shown once, scoped, revocable.');});
+document.getElementById('docsBtn').addEventListener('click',function(){
+  toast('OpenAPI spec + webhook event catalogue — versioned with the product, changelog included.');});
+
+/* subscribe */
+document.getElementById('subBtn').addEventListener('click',function(){
+  var st=document.getElementById('subStatus');
+  var on=st.textContent!=='active';
+  st.textContent=on?'active':'not subscribed';
+  st.className='pill '+(on?'pill-ok':'pill-neutral');
+  this.textContent=on?'Cancel Assist':'Subscribe to Assist';
+  document.getElementById('admAssist').innerHTML=on?'<span class="pill pill-ok">active</span>':'<span class="pill pill-neutral">inactive</span>';
+  log(on?'Assist subscribed · $120/mo at 30 active participants':'Assist cancelled — effective end of month');
+  toast(on?'Assist is on. $120/month at your current 30 active participants — moves with your participant count.':'Assist cancelled. Runs to the end of the month; nothing else changes.');});
+
+/* scopes */
+var SCOPE_TEXT={roster:'read the roster and suggest fills',claims:'read budgets and draft claim lines',
+ notesDeid:'coach note quality on de-identified text',notesId:'read identified notes (consent-gated per participant)',
+ incidents:'read incidents (never submit)',workers:'use screening/quals for ranking (never export)'};
+function scopeSummary(){
+  var on=[].slice.call(document.querySelectorAll('[data-scope]:checked')).map(function(c){return SCOPE_TEXT[c.dataset.scope]});
+  document.getElementById('scopeSummary').innerHTML=on.length
+    ?'<b>Can:</b> '+on.join('; ')+'.<br><b>Can never:</b> submit claims, notify the Commission, lodge RP reports, or export worker records.'
+    :'<b>Nothing.</b> Every scope is off — connections authenticate but see no data.';
+}
+document.querySelectorAll('[data-scope]').forEach(function(c){
+  c.addEventListener('change',function(){
+    scopeSummary();
+    if(c.dataset.scope==='notesId'&&c.checked)
+      toast('Identified notes: only participants with recorded consent are visible — 2 of 3 residents currently have it.');
+    else toast('Scopes updated. Existing tokens keep their issued scopes; new tokens take these.');
+    log('Scope change: '+c.dataset.scope+' → '+(c.checked?'on':'off'));
+  });
+});
+scopeSummary();
+
+/* accounting & payroll */
+document.getElementById('xeroSyncBtn').addEventListener('click',function(){
+  var t=new Date().toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'});
+  document.getElementById('xeroSync').textContent='last sync '+t;
+  document.getElementById('xeroCounts').textContent='This week: 35 invoices pushed · 12 payments received · 0 failures';
+  log('Xero sync run · 1 new invoice pushed, 0 failures, 2 drift items still queued');
+  toast('Synced. 1 new invoice pushed. The 2 drift items stay queued — sync never silently resolves a disagreement.');});
+document.getElementById('driftBtn').addEventListener('click',function(){
+  log('Drift reconciliation opened · INV-0834 + unmatched payment');
+  toast('Side-by-side: our record vs Xero’s, field by field. You pick the survivor; the other side updates and the choice is logged.');});
+document.getElementById('xeroMap').addEventListener('click',function(){
+  toast('Mapping: support income by category → account codes · P2 → GST Free Income · houses → tracking categories · plan managers → contacts.');});
+document.getElementById('ehBtn').addEventListener('click',function(){
+  var st=document.getElementById('ehStatus');st.textContent='connected';st.className='pill pill-ok';
+  log('Employment Hero connected as payroll destination · pay items verified');
+  toast('Connected. Finalised pay runs now push as interpreted lines — EH pays and lodges, our engine stays the source of truth.');});
+document.getElementById('myobBtn').addEventListener('click',function(){
+  var st=document.getElementById('myobStatus');st.textContent='connected';st.className='pill pill-ok';
+  log('MYOB connected · chart of accounts mapped');
+  toast('MYOB connected via OAuth. Chart of accounts pulled — review the mapping before the first sync.');});
+document.getElementById('qboBtn').addEventListener('click',function(){
+  toast('QuickBooks OAuth opens in a new window — same stateful sync model as Xero.');});
+document.getElementById('reckonBtn').addEventListener('click',function(){
+  toast('Reckon connects via API key — same drift detection, sync is one-way push until Reckon’s API supports payment webhooks.');});
+
+/* ADM disclosure */
+document.getElementById('admBtn').addEventListener('click',function(){
+  var txt='Automated decision-making: We use AI-assisted features in our practice management software (Provider OS). '
+   +'These include suggestion and ranking tools that use personal information — including rostering details and, '
+   +'where consented, support records — to produce recommendations that our staff act on. No decision affecting '
+   +'your rights or interests is made without a person. A register of these features and the information they use '
+   +'is available on request.';
+  navigator.clipboard&&navigator.clipboard.writeText(txt);
+  log('ADM disclosure text copied for privacy policy');
+  toast('Disclosure copied — drops into your privacy policy, and updates itself when this register changes.');
+});
+
+/* nav signposts */
+document.querySelectorAll('.topbar nav a').forEach(function(a){
+  a.addEventListener('click',function(e){e.preventDefault();
+    if(a.getAttribute('aria-current'))return;
+    toast(a.textContent+' is its own surface in this system — built as a separate prototype in this set.');});
+});
+</script>
+</body>
+</html>

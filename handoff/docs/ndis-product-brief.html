@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NDIS SaaS — Product &amp; Design Brief, August 2026</title>
+<style>
+:root{
+  --bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;
+  --ink:#e8eaed;--ink2:#a5adba;--ink3:#6f7885;
+  --acc:#7aa2ff;--ok:#4ec9a5;--warn:#e0b464;--crit:#e06c75;
+}
+@media (prefers-color-scheme:light){
+  :root{--bg:#f7f8fa;--panel:#fff;--panel2:#f0f2f6;--line:#e0e4ea;
+   --ink:#14181f;--ink2:#4d5765;--ink3:#8b95a3;--acc:#2f5fe0;--ok:#128a68;--crit:#c0392b;--warn:#9a6b12}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+ font:15px/1.58 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;-webkit-text-size-adjust:100%}
+.wrap{max-width:980px;margin:0 auto;padding:26px 16px 90px}
+header{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:8px}
+h1{font-size:23px;margin:0 0 6px;letter-spacing:-.02em}
+.sub{color:var(--ink2);font-size:13.5px;margin:0}
+.bar{position:sticky;top:0;z-index:9;background:var(--bg);border-bottom:1px solid var(--line);
+ padding:10px 0;margin-bottom:18px;display:flex;gap:11px;align-items:center;flex-wrap:wrap}
+.track{flex:1;min-width:120px;height:7px;background:var(--panel2);border-radius:99px;overflow:hidden}
+.fill{height:100%;width:0;background:var(--acc);transition:width .25s}
+.count{font-variant-numeric:tabular-nums;color:var(--ink2);font-size:13px;white-space:nowrap}
+button.reset{background:none;border:1px solid var(--line);color:var(--ink2);border-radius:7px;
+ padding:5px 10px;font-size:12px;cursor:pointer}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:15px}
+h2{font-size:16.5px;margin:0 0 5px;letter-spacing:-.01em}
+h2 .n{color:var(--ink3);font-weight:400;margin-right:8px}
+.note{color:var(--ink2);font-size:13.5px;margin:0 0 13px}
+h3{font-size:12.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink3);margin:20px 0 8px;font-weight:600}
+h3:first-of-type{margin-top:8px}
+ul.ck{list-style:none;margin:0;padding:0}
+ul.ck li{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-bottom:1px solid transparent}
+ul.ck li:hover{border-bottom-color:var(--line)}
+input[type=checkbox]{appearance:none;width:18px;height:18px;min-width:18px;margin:3px 0 0;
+ border:1.5px solid var(--ink3);border-radius:5px;cursor:pointer;position:relative;background:transparent}
+input[type=checkbox]:checked{background:var(--acc);border-color:var(--acc)}
+input[type=checkbox]:checked::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;
+ border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+input[type=checkbox]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+label{cursor:pointer;flex:1}
+li.done label{color:var(--ink3);text-decoration:line-through}
+.tag{font-size:10px;letter-spacing:.04em;text-transform:uppercase;padding:1.5px 6px;border-radius:5px;
+ margin-left:6px;white-space:nowrap;vertical-align:1px;font-weight:600}
+.t-law{background:rgba(224,108,117,.16);color:var(--crit)}
+.t-diff{background:rgba(78,201,165,.16);color:var(--ok)}
+.t-v{background:rgba(224,180,100,.18);color:var(--warn)}
+.t-a11y{background:rgba(122,162,255,.16);color:var(--acc)}
+.hint{display:block;color:var(--ink3);font-size:12.5px;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:12.8px;margin:8px 0 4px}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink3);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+code{background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px;
+ font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -4px;padding:0 4px}
+.cal{background:var(--panel2);border-left:3px solid var(--acc);padding:11px 13px;border-radius:0 8px 8px 0;
+ font-size:13.3px;color:var(--ink2);margin:12px 0}
+.cal.crit{border-left-color:var(--crit)}
+.cal.ok{border-left-color:var(--ok)}
+.cal b{color:var(--ink)}
+.q{border-left:3px solid var(--line);padding-left:11px;color:var(--ink2);font-style:italic;
+ font-size:13px;margin:7px 0}
+footer{color:var(--ink3);font-size:12.3px;border-top:1px solid var(--line);padding-top:15px;line-height:1.7}
+footer a{color:var(--ink2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>NDIS SaaS — Product &amp; Design Brief</h1>
+  <p class="sub">Research current to 15 August 2026 · unified web app + support-worker mobile + marketing site · sourced from legislation.gov.au, ndis.gov.au, the NDIS Commission Rules, and ~500 user reviews of the incumbents.</p>
+</header>
+
+<div class="bar">
+  <div class="track"><div class="fill" id="fill"></div></div>
+  <span class="count" id="count">0 / 0</span>
+  <button class="reset" id="reset">Reset</button>
+</div>
+
+<section>
+  <h2><span class="n">00</span>The read, in six lines</h2>
+  <p class="note">You're building in a market where the crowded part is worthless and the underserved part just became compulsory.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="r1"><label for="r1"><b>Rostering + notes + claiming for 5–50 staff is a bloodbath.</b> 15+ products, price collapsed to $6–27/user/mo, several free under 5 users. Do not compete here on features or price.</label></li>
+    <li><input type="checkbox" id="r2"><label for="r2"><b>SIL is the open beachhead.</b> Mandatory registration commenced 1 July 2026 (registration group 0138, new Practice Standards Module 5A), existing unregistered SIL providers must have <em>applied</em> by 1 October 2026. Roster-of-care, shared-ratio billing, sleepover/active-night, house-level notes and handover are served by almost nobody.</label></li>
+    <li><input type="checkbox" id="r3"><label for="r3"><b>The 10–30 staff band is structurally excluded.</b> Above the free tiers, below SupportAbility's 30-staff floor, below GoodHuman's 50-employee target, far below ShiftCare Enterprise's 250. Name this segment in your positioning.</label></li>
+    <li><input type="checkbox" id="r4"><label for="r4"><b>Support workers hate every incumbent's app.</b> Brevity 2.6★ (292 ratings), Careview 3.1★ (97), Lumary iOS 3.1★, SupportAbility Android 2.5★. Buyers rate these products 4.6–4.8 on Capterra. Buyers and users are evaluating different products.</label></li>
+    <li><input type="checkbox" id="r5"><label for="r5"><b>"I lost my progress note" is the loudest complaint in the market</b> — independently reported against Brevity, SupportAbility, CareMaster, Lumary <em>and</em> ShiftCare. Nobody has fixed it. It is unglamorous and winnable.</label></li>
+    <li><input type="checkbox" id="r6"><label for="r6"><b>You are also a provider.</b> That's your unfair advantage — build for your own operation first, and treat every workaround you currently run in a spreadsheet as a product requirement.</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">01</span>Regulatory constraints that dictate the data model</h2>
+  <p class="note">In this domain, compliance isn't a feature module bolted on later — it determines your entities, your retention policy, and your permission model. Everything below is law now unless marked pending.</p>
+
+  <div class="scroll"><table>
+    <tr><th>Obligation</th><th>Source</th><th>Product requirement</th></tr>
+    <tr><td><b>Reportable incident — categories 1–5</b><br>(death, serious injury, abuse/neglect, unlawful sexual or physical contact, sexual misconduct incl. grooming)</td><td>Incident Rules 2018 s16, s20 — notify <b>within 24 hours</b>, remaining detail within 5 business days</td><td>Countdown timer from time-of-incident, not time-of-entry. Partial submit, then complete. Escalation to key personnel.</td></tr>
+    <tr><td><b>Reportable incident — category 6</b><br>(unauthorised restrictive practice, or use not in accordance with the BSP)</td><td>s21 — <b>5 business days</b>, written</td><td>Separate SLA clock. A state-authorised practice that departs from the BSP is still reportable — the rule engine must catch that.</td></tr>
+    <tr><td><b>Final report</b></td><td>s24 — <b>60 business days</b> from notification where the Commissioner requires it</td><td>Investigation workflow: findings, corrective actions, and confirmation the participant was updated.</td></tr>
+    <tr><td><b>Regulated restrictive practices</b> — seclusion, chemical, mechanical, physical, environmental</td><td>RP&amp;BS Rules 2018 s14 — <b>monthly</b> reporting (fortnightly under a short-term state approval)</td><td>Per-use record: trigger behaviour, less-restrictive alternatives considered, preventative strategies attempted. Deadline day-of-month is <em>not</em> in the Rules — make it configurable.</td></tr>
+    <tr><td><b>Behaviour support plans</b></td><td>s19/s21 — interim BSP within <b>1 month</b> of engagement, comprehensive within <b>6 months</b>; lodge "as soon as practicable"</td><td>Engagement date drives both clocks. Don't invent a lodgement day count.</td></tr>
+    <tr><td><b>Worker screening</b></td><td>Worker Screening Rules s13, s18(3) — clearance valid up to <b>5 years</b>; first renewal wave began expiring <b>1 Feb 2026</b></td><td><b>Hard block on rostering at expiry.</b> 90-day pre-expiry alerts. States for: cleared, in-process-with-supervision, interim bar, suspended, excluded.</td></tr>
+    <tr><td><b>Record retention</b></td><td>7 years from the day made — incidents, complaints, RP records, worker screening records (four separate instruments, all 7 years)</td><td>Immutable append-only audit trail. Soft delete only. Version history on every clinical record.</td></tr>
+    <tr><td><b>Participant record access</b></td><td>Practice Standards Core Module cl.12 — information must be <b>"easily accessible to the participant"</b></td><td>A participant-facing portal is a Practice Standard, not a nice-to-have. Plus APP 12.</td></tr>
+    <tr><td><b>Code of Conduct</b></td><td>Code of Conduct Rules s6 — binds <b>registered and unregistered</b> providers and their workers</td><td>s6(2) prohibits unjustified price discrimination — if you support differential rates, capture the justification.</td></tr>
+    <tr><td><b>Privacy</b></td><td>APPs — the $3M small-business exemption does <b>not</b> apply; disability providers handling health information are health service providers</td><td>Every customer is an APP entity. Participant data is sensitive/health information. NDB assessment within 30 days.</td></tr>
+    <tr><td><b>Automated decision-making disclosure</b></td><td>APP 1, commencing <b>10 December 2026</b></td><td>If you ship AI rostering, matching or risk scoring, your customers must disclose it. Ship an ADM register and privacy-policy copy support.</td></tr>
+    <tr><td><b>Digital platform conditions</b></td><td>Registration Rules s13D, from <b>1 January 2027</b></td><td>Only if you operate a marketplace: verify worker screening, display credentials and banning-order status for everyone offering services through the platform. This changes your product category — decide deliberately.</td></tr>
+  </table></div>
+
+  <div class="cal crit"><b>Pending, not law.</b> The <em>Securing the NDIS for Future Generations Bill 2026</em> was introduced 14 May 2026 and had <b>not passed</b> as at 15 August 2026 (Senate committee recommended passage). If it passes it brings: statutory 7-year record retention with civil penalty (7 days after assent), community-participation budget cuts ~50% (1 Oct 2026), <b>claim window cut from 2 years to 90 days</b> (1 Dec 2026), no unspent-fund rollover (1 Feb 2027), new framework planning (1 Apr 2027), expanded mandatory registration + provider enrolment system (1 Jul 2027). Build these behind feature flags. Several competitors are already marketing the 90-day rule as settled — it isn't.</div>
+</section>
+
+<section>
+  <h2><span class="n">02</span>Pricing &amp; claiming — the engine that must be data-driven</h2>
+  <p class="note">The commercial half of the product. Get this wrong and you either block valid claims or let customers over-claim into debt.</p>
+
+  <div class="cal"><b>The 2026-27 rules gap.</b> The NDIA split its pricing instrument in two and published only half. The <b>NDIS Pricing Schedule 2026-27</b> (effective 1 July 2026, v1.2) has prices and item numbers. The narrative claiming rules — travel limits, non-face-to-face conditions, short-notice cancellation charging — were <em>not</em> reissued, so <b>PAPL 2025-26 v1.1</b> remains the operative rules reference. Your engine must read prices from one document and rules from another, with both independently versioned.</div>
+
+  <div class="cal crit"><b>Prices became "recommended maximums", not limits.</b> From 1 July 2026 the NDIA publishes recommended maximum prices rather than binding caps. Your validation must be a <b>warning</b>, not a hard reject — and must be able to flip back to hard enforcement if the Minister gains and uses pricing-determination powers under the pending Bill. Do not hardcode enforcement mode.</div>
+
+  <h3>Item number anatomy</h3>
+  <p class="note"><code>01_011_0107_1_1</code> = <code>[support category]_[sequence]_[registration group]_[outcome domain]_[support purpose]</code>. Purpose: <code>1</code> Core, <code>2</code> Capital, <code>3</code> Capacity Building. Max 60 chars in the claim file. Units, exactly six: Each · Hour · Daily · Week · Month · Annual.</p>
+
+  <h3>Bulk Payment Request file — the integration you'll actually ship first</h3>
+  <p class="note">CSV or XML · max 5,000 rows · max 10 MB · filename ≤20 chars · header row required · dates <code>YYYY-MM-DD</code>. Sixteen columns in fixed order; <code>Quantity</code> and <code>Hours</code> are mutually exclusive (<code>Hours</code> as <code>HHH:MM</code>, no decimals). <code>ABN of Support Provider</code> is mandatory for plan-managed claims. GST codes <code>P1</code>/<code>P2</code>/<code>P5</code>.</p>
+  <div class="scroll"><table>
+    <tr><th>Claim type</th><th>Meaning</th></tr>
+    <tr><td><em>(blank)</em></td><td>Direct service</td></tr>
+    <tr><td><code>CANC</code></td><td>Cancellation — requires a cancellation reason (<code>NSDH</code> health, <code>NSDF</code> family, <code>NSDT</code> transport, <code>NSDO</code> other)</td></tr>
+    <tr><td><code>TRAN</code> / <code>NF2F</code> / <code>THLT</code> / <code>REPW</code> / <code>IRSS</code></td><td>Travel · non-face-to-face · telehealth · NDIA required report · irregular SIL</td></tr>
+  </table></div>
+  <div class="cal crit"><b>Breaking change for allied health in 2026-27:</b> the modifier moved into the item-number suffix (<code>_CA</code>, <code>_NF</code>, <code>_PT</code>, <code>_RR</code>, <code>_TH</code>) and the <code>ClaimType</code> column must be left <b>blank</b>. Non-allied-health supports keep the old claim-type codes. Your claim builder needs a per-discipline branch.</div>
+
+  <h3>Rules to encode</h3>
+  <ul class="ck">
+    <li><input type="checkbox" id="p1"><label for="p1"><b>Funding periods, not annual budgets.</b> s33 funding periods are live — roughly quarterly by default, monthly for home &amp; living/SIL, up-front for AT and home mods. Providers <b>cannot see funding periods in the portal</b> and must ask the participant.<span class="hint">This is a genuine product opportunity: capture the funding period in the service agreement, then warn when a booking crosses a period boundary and needs split invoicing. Most incumbents still model an annual budget.</span></label></li>
+    <li><input type="checkbox" id="p2"><label for="p2"><b>Travel caps by MMM zone</b> — MMM 1–3: 30 min each way; MMM 4–5: 60 min; MMM 6–7: no time cap but +40%/+50% loading. Therapy providers claim travel at <b>50% of the price limit</b> (since 1 July 2025), realised as <code>_PT</code> items. DSWs still claim travel at full rate.</label></li>
+    <li><input type="checkbox" id="p3"><label for="p3"><b>Non-labour travel</b> — up to $0.99/km standard vehicle, $2.76/km modified vehicle or bus. No price limit; must be in the service agreement. <b>Gap fees are prohibited</b> for registered providers — no surcharges, ever.</label></li>
+    <li><input type="checkbox" id="p4"><label for="p4"><b>Short-notice cancellation</b> — under 7 clear days for DSW-delivered supports, under 2 clear business days for everything else. Up to 100% claimable, but only if the provider couldn't fill the time, must pay the worker, and the term is in the service agreement.<span class="hint">Store all three conditions as attestable fields. The NDIA monitors SNC claiming as a fraud signal, so give customers a pattern report before the NDIA gives them one.</span></label></li>
+    <li><input type="checkbox" id="p5"><label for="p5"><b>PACE removed single line-item claiming for agency-managed participants.</b> All claims for that cohort must go via bulk upload. Do not build a UI that assumes manual single-claim entry.</label></li>
+    <li><input type="checkbox" id="p6"><label for="p6"><b>Endorsement matrix</b> — plan-managed: only the plan manager needs endorsement. Agency-managed: <em>every</em> provider must be endorsed by the participant. Self-managed: none, except SDA and behaviour support. Only the participant/nominee/guardian can endorse — support coordinators cannot.</label></li>
+    <li><input type="checkbox" id="p7"><label for="p7"><b>Rejected claims cannot be edited</b> — they must be resubmitted as new requests. Design for idempotency and resubmission, not in-place repair. Always populate <code>ClaimReference</code> for reconciliation.</label></li>
+    <li><input type="checkbox" id="p8"><label for="p8"><b>Two transports, one canonical claim object.</b> Ship BPR CSV generation day one; add the NDIA Digital Partnership Program API later. API access is gated on cyber-security maturity (expect ISO 27001 / SOC 2 / IRAP) and is a 6–12 month project. Don't block launch on it; don't hardcode CSV into the domain model either.</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">03</span>Domain model spine</h2>
+  <p class="note">Get these entities and their relationships right before drawing a single screen. Almost every incumbent's UX problems trace back to a permission or budget model that was wrong at the foundation.</p>
+  <div class="scroll"><table>
+    <tr><th>Entity</th><th>Must carry</th></tr>
+    <tr><td><b>Participant</b></td><td>NDIS number (9 digits, starts 43), plan management type, plan dates, nominee/guardian, communication needs, consent records, cultural &amp; language needs</td></tr>
+    <tr><td><b>Plan → Budget → Funding period</b></td><td>Support category, funded amount, period start/end, committed, claimed, remaining. Three-level, not two.</td></tr>
+    <tr><td><b>Service agreement</b></td><td>Agreed rates per item, cancellation terms, travel apportionment, funding period alignment, participant signature/consent, version history</td></tr>
+    <tr><td><b>Shift</b></td><td>Participant(s), worker, times, support items, ratio (1:1, 1:2, 1:3), sleepover/active-night flag, travel legs, actual vs rostered, SCHADS classification</td></tr>
+    <tr><td><b>Service delivery record</b></td><td>The claim-bearing artefact: what was delivered, when, by whom, against which item — the thing the NDIA and the auditor both want</td></tr>
+    <tr><td><b>Progress note</b></td><td>Immutable once finalised, goal-linked, versioned, author-attributed, with draft autosave state</td></tr>
+    <tr><td><b>Incident</b></td><td>Reportable flag + category, SLA clocks, investigation, corrective actions, participant-informed confirmation, 7-year lock</td></tr>
+    <tr><td><b>Restrictive practice use</b></td><td>Type, authorisation reference, BSP reference, trigger, alternatives considered, monthly report inclusion state</td></tr>
+    <tr><td><b>Worker</b></td><td>Screening check number + outcome + expiry, qualifications with expiry, risk-assessed roles, supervision exception, banning-order status</td></tr>
+    <tr><td><b>Claim</b></td><td>Canonical object → renders to BPR row or API payload. Status, reference, rejection reason, resubmission lineage</td></tr>
+    <tr><td><b>House / SIL setting</b></td><td>Roster of care, occupancy, vacancies, shared-ratio allocation, handover log — the entity nobody else models properly</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2><span class="n">04</span>Screen map — support worker mobile app</h2>
+  <p class="note">This is where you win or lose. It's the highest-volume surface, the worst-served, and the one that determines whether a provider's staff revolt against your software. Design it first, not last.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="m1"><label for="m1">Today view — next shift, travel time, one-tap clock in<span class="hint">Cold start to "what am I doing now" in under two seconds. No login wall if a valid session exists.</span></label></li>
+    <li><input type="checkbox" id="m2"><label for="m2">Shift detail — participant profile, support plan summary, risks/alerts, medication notes, emergency contacts</label></li>
+    <li><input type="checkbox" id="m3"><label for="m3">Clock in/out with geo-verification and an offline queue</label></li>
+    <li><input type="checkbox" id="m4"><label for="m4"><b>Progress note capture — offline-first, autosaves continuously, never times out mid-note</b><span class="tag t-diff">differentiator</span><span class="hint">Draft persists to local storage on every keystroke, survives app kill and session expiry, syncs when connectivity returns. This single behaviour is the loudest unmet need in the market.</span></label></li>
+    <li><input type="checkbox" id="m5"><label for="m5">Goal-linked note structure — pick the goal, then write against it</label></li>
+    <li><input type="checkbox" id="m6"><label for="m6">Incident capture from the field — photo, time, location, severity triage, immediate escalation<span class="hint">Same offline-first guarantee. CareMaster users lose incident reports mid-write today.</span></label></li>
+    <li><input type="checkbox" id="m7"><label for="m7">Restrictive practice quick-log, pre-filled from the participant's BSP</label></li>
+    <li><input type="checkbox" id="m8"><label for="m8">Roster view: accept <b>and decline</b> shifts<span class="hint">CareMaster has no decline button. Casual workers explicitly ask for one.</span></label></li>
+    <li><input type="checkbox" id="m9"><label for="m9">Availability editing that isn't painful — the single most-complained-about screen across Brevity and CareMaster<span class="tag t-diff">differentiator</span></label></li>
+    <li><input type="checkbox" id="m10"><label for="m10">Expense and kilometre capture with receipt photo</label></li>
+    <li><input type="checkbox" id="m11"><label for="m11">Timesheet view — what I worked, what I'll be paid, what's disputed</label></li>
+    <li><input type="checkbox" id="m12"><label for="m12">My compliance — screening check expiry, qualifications, training, with renewal prompts</label></li>
+    <li><input type="checkbox" id="m13"><label for="m13">Notifications that actually work, with granular controls and a delivery audit<span class="hint">A Careview user paid staff late because notifications silently stopped. Treat notification delivery as a monitored system, not fire-and-forget.</span></label></li>
+    <li><input type="checkbox" id="m14"><label for="m14">Participant access granted automatically on rostering — no manual permission step<span class="hint">CareMaster's failure to do this blocks workers from notes and incident reporting on shift.</span></label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">05</span>Screen map — web app (admin / coordinator)</h2>
+  <ul class="ck">
+    <li><input type="checkbox" id="w1"><label for="w1">Auth set: sign up, log in, forgot/reset password, email verify, SSO callback, MFA enrolment<span class="tag t-law">6 screens</span></label></li>
+    <li><input type="checkbox" id="w2"><label for="w2">Org onboarding — ABN, registration groups, registration status, price-guide edition, MMM zone</label></li>
+    <li><input type="checkbox" id="w3"><label for="w3">Operations dashboard — unbilled sessions ageing against the claim window, expiring screening checks, incidents past SLA, budget burn vs funding period</label></li>
+    <li><input type="checkbox" id="w4"><label for="w4">Participant list + detail: plan, budgets by funding period, service agreement, goals, documents, risk profile, consent</label></li>
+    <li><input type="checkbox" id="w5"><label for="w5">Service agreement builder with rate card, cancellation terms and e-signature</label></li>
+    <li><input type="checkbox" id="w6"><label for="w6"><b>Roster with live margin</b> — SCHADS cost of this worker on this shift vs the NDIS line-item revenue, shown before the shift is confirmed<span class="tag t-diff">differentiator</span><span class="hint">No incumbent does this. With the July 2026 SCHADS increase and travel/NF2F now disaggregated into separate items, providers are flying blind on unit economics.</span></label></li>
+    <li><input type="checkbox" id="w7"><label for="w7">Roster conflict engine — screening expiry, qualification gaps, award breach, double-booking, travel infeasibility</label></li>
+    <li><input type="checkbox" id="w8"><label for="w8">Vacant shift fill workflow with broadcast and accept</label></li>
+    <li><input type="checkbox" id="w9"><label for="w9">Progress note review queue — supervisor sign-off, quality flags, goal-linkage check</label></li>
+    <li><input type="checkbox" id="w10"><label for="w10">Incident register: intake → triage → reportable determination → notification → investigation → final report → closure, with the 24h/5d/60d clocks visible throughout<span class="tag t-law">law</span></label></li>
+    <li><input type="checkbox" id="w11"><label for="w11">Restrictive practice register + monthly report generation<span class="tag t-law">law</span></label></li>
+    <li><input type="checkbox" id="w12"><label for="w12">Complaints register with 7-year retention<span class="tag t-law">law</span></label></li>
+    <li><input type="checkbox" id="w13"><label for="w13">Worker register: screening, qualifications, training, risk-assessed roles, supervision exceptions, expiry dashboard<span class="tag t-law">law</span></label></li>
+    <li><input type="checkbox" id="w14"><label for="w14">Claim builder → validation → BPR export → submission → reconciliation → rejection handling → resubmission</label></li>
+    <li><input type="checkbox" id="w15"><label for="w15">Invoicing for plan-managed and self-managed participants (different flows, different recipients)</label></li>
+    <li><input type="checkbox" id="w16"><label for="w16">Accounting sync — and make it reconcile. Xero/MYOB sync failure is the single most-repeated integration complaint across ShiftCare, Cliniko and Splose independently.<span class="tag t-diff">differentiator</span></label></li>
+    <li><input type="checkbox" id="w17"><label for="w17">SIL module: roster of care, house occupancy, shared-ratio billing, sleepover/active night, handover log, vacancy management<span class="tag t-diff">beachhead</span></label></li>
+    <li><input type="checkbox" id="w18"><label for="w18">Audit-evidence pack — assemble everything a certification auditor asks for, by Practice Standard clause</label></li>
+    <li><input type="checkbox" id="w19"><label for="w19">Reporting builder — universally cited as weak across every incumbent</label></li>
+    <li><input type="checkbox" id="w20"><label for="w20">Settings: org, billing, users &amp; roles, integrations, notification policy, data export</label></li>
+    <li><input type="checkbox" id="w21"><label for="w21"><b>Manager-on-mobile:</b> approve timesheets, fill a vacant shift, sign off a note, respond to an incident — from a phone<span class="tag t-diff">differentiator</span><span class="hint">Every vendor built a worker app and a desktop console and nothing in between. "Doing anything admin related on the phone was tricky" is the whole opportunity.</span></label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">06</span>Screen map — participant &amp; family portal</h2>
+  <p class="note">Not optional. Practice Standards Core Module cl.12 requires participant information to be "easily accessible to the participant". Treat this as a compliance surface with a consumer-grade bar.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="f1"><label for="f1">My supports — upcoming shifts, who's coming, when</label></li>
+    <li><input type="checkbox" id="f2"><label for="f2">My budget — spent, committed, remaining, <b>by funding period</b></label></li>
+    <li><input type="checkbox" id="f3"><label for="f3">My records — notes, reports, service agreement, with download<span class="tag t-law">cl.12</span></label></li>
+    <li><input type="checkbox" id="f4"><label for="f4">My goals and progress against them</label></li>
+    <li><input type="checkbox" id="f5"><label for="f5">Raise a complaint or give feedback — findable in one tap<span class="tag t-law">law</span></label></li>
+    <li><input type="checkbox" id="f6"><label for="f6">Consent management — what's shared, with whom, revocable</label></li>
+    <li><input type="checkbox" id="f7"><label for="f7">Nominee / guardian delegated access with a distinct permission set</label></li>
+    <li><input type="checkbox" id="f8"><label for="f8">Easy Read mode and adjustable text size throughout<span class="tag t-a11y">a11y</span></label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">07</span>Marketing site</h2>
+  <ul class="ck">
+    <li><input type="checkbox" id="s1"><label for="s1">Hero with one value proposition aimed at a named segment — "for SIL providers" or "for 10–30 staff providers", not "for NDIS providers"</label></li>
+    <li><input type="checkbox" id="s2"><label for="s2"><b>Publish your pricing.</b> Lumary, FlowLogic, MYP, SupportAbility and VisiCase all hide it. Transparency is a positioning weapon in this market.<span class="tag t-diff">differentiator</span></label></li>
+    <li><input type="checkbox" id="s3"><label for="s3">A compliance-deadline page kept genuinely current — 1 Oct 2026 SIL application deadline, 10 Dec 2026 ADM disclosure, the pending Bill's dates<span class="hint">This is your best organic acquisition asset and it doubles as proof you understand the domain. Date-stamp every claim and mark pending items as pending.</span></label></li>
+    <li><input type="checkbox" id="s4"><label for="s4">Migration page: free, self-serve, verified import from ShiftCare/Brevity/CareMaster exports<span class="tag t-diff">differentiator</span><span class="hint">Vertex360 charges $3 per file; CTARS charges $2,500 setup. Removing the switching cost is a growth lever in a market whose loudest complaint is "my current system loses my staff's work".</span></label></li>
+    <li><input type="checkbox" id="s5"><label for="s5">Security &amp; trust page — ISO 27001 status, AU hosting, sub-processors, APP 8 position<span class="hint">There is no legal AU data residency requirement, but s16C keeps your customer liable for an overseas recipient's breach. Say where data lives, plainly.</span></label></li>
+    <li><input type="checkbox" id="s6"><label for="s6">Support-worker-facing page — the app they'll be made to use, with real screenshots<span class="hint">Nobody markets to the end user in this category, and the end user is increasingly why providers switch.</span></label></li>
+    <li><input type="checkbox" id="s7"><label for="s7">Pricing, terms, privacy, and a plain-English DPA</label></li>
+    <li><input type="checkbox" id="s8"><label for="s8">Book-a-demo and self-serve trial as parallel paths, not one gating the other</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">08</span>UX rules derived from what users actually say</h2>
+  <p class="note">Each of these traces to a verbatim complaint about a shipped competitor. They're not general best practice — they're the specific ways this category fails.</p>
+  <p class="q">"Will completely ignore the fact that you are still actively using it. Incredibly frustrating to have it auto-logout while you're halfway through your progress notes." — Brevity, Google Play</p>
+  <p class="q">"Click hundreds times to get to what you want." — Lumary, ProductReview</p>
+  <p class="q">"Not automatically given access to clients when scheduled meaning access to progress notes/contact info, and incident reporting are all impacted." — CareMaster, Google Play</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="u1"><label for="u1"><b>No destructive session timeouts.</b> Idle timeout warns, preserves draft state, and re-authenticates in place. It never discards work.</label></li>
+    <li><input type="checkbox" id="u2"><label for="u2"><b>Autosave everything, everywhere, continuously</b> — with a visible saved-state indicator so the worker trusts it.</label></li>
+    <li><input type="checkbox" id="u3"><label for="u3"><b>Offline-first for every field surface.</b> Notes, incidents, clock in/out, expenses all work with no signal and sync later with conflict handling. No competitor advertises this.</label></li>
+    <li><input type="checkbox" id="u4"><label for="u4"><b>Three taps to a finished progress note.</b> Count them, and hold the line as features accumulate.</label></li>
+    <li><input type="checkbox" id="u5"><label for="u5"><b>Permissions follow the roster automatically.</b> Being scheduled grants the access needed to do the shift — no separate admin step.</label></li>
+    <li><input type="checkbox" id="u6"><label for="u6"><b>Never lock a worker out on a licence cap.</b> If your pricing can prevent a casual from clocking in, your pricing model is a product defect.</label></li>
+    <li><input type="checkbox" id="u7"><label for="u7"><b>No dark patterns on permissions.</b> Careview forces phone permission to log in and forces a PIN. Every OS permission is primed in-app with a reason and is genuinely optional where it can be.</label></li>
+    <li><input type="checkbox" id="u8"><label for="u8"><b>Availability editing is a first-class screen</b>, not a form buried three levels deep.</label></li>
+    <li><input type="checkbox" id="u9"><label for="u9"><b>Notification delivery is monitored</b> and failures surface to an admin. Silent failure here costs people their pay.</label></li>
+    <li><input type="checkbox" id="u10"><label for="u10"><b>Error copy names the cause and the next action.</b> "Error 20" is a real thing a competitor ships.</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">09</span>Accessibility — higher bar than usual</h2>
+  <p class="note">Your participant portal is used by people with disability by definition. WCAG 2.2 AA is the floor, not the target, and it's also a sales asset — providers are asked about it at audit.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="x1"><label for="x1">WCAG 2.2 AA across all three surfaces; target AAA on the participant portal where practicable</label></li>
+    <li><input type="checkbox" id="x2"><label for="x2">Touch targets ≥ 24×24 CSS px (WCAG floor) but designed to 44pt / 48dp — support workers tap one-handed, standing, in poor light</label></li>
+    <li><input type="checkbox" id="x3"><label for="x3">Accessible authentication — no cognitive-function tests, password managers must autofill<span class="tag t-a11y">3.3.8</span></label></li>
+    <li><input type="checkbox" id="x4"><label for="x4">Every drag interaction has a single-pointer alternative<span class="tag t-a11y">2.5.7</span><span class="hint">Roster drag-and-drop is the obvious one. Needs a tap-to-assign path.</span></label></li>
+    <li><input type="checkbox" id="x5"><label for="x5">No redundant entry within a flow<span class="tag t-a11y">3.3.7</span></label></li>
+    <li><input type="checkbox" id="x6"><label for="x6">Help in a consistent location on every screen<span class="tag t-a11y">3.2.6</span></label></li>
+    <li><input type="checkbox" id="x7"><label for="x7">Easy Read content variants for participant-facing text</label></li>
+    <li><input type="checkbox" id="x8"><label for="x8">Screen reader tested on VoiceOver and TalkBack, not just axe-core</label></li>
+    <li><input type="checkbox" id="x9"><label for="x9">Survives 200% zoom and OS-level font scaling on mobile</label></li>
+    <li><input type="checkbox" id="x10"><label for="x10">Full keyboard path through roster, notes, incidents and claiming</label></li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">10</span>Verify before you build</h2>
+  <p class="note">Honest limits of this research. Each of these is load-bearing and was either secondary-sourced or unreachable.</p>
+  <ul class="ck">
+    <li><input type="checkbox" id="v1"><label for="v1">Download the support catalogue XLSX from ndis.gov.au and read the literal column headers — the per-item flags (non-face-to-face, travel, cancellation, report) drive your validation and I could not parse them<span class="tag t-v">verify</span></label></li>
+    <li><input type="checkbox" id="v2"><label for="v2">Re-download the live Bulk Payment Request template. The column spec here is internally consistent but the source documents carried no publication date, and the allied-health suffix change shifted <code>ClaimType</code> semantics underneath it<span class="tag t-v">verify</span></label></li>
+    <li><input type="checkbox" id="v3"><label for="v3">Confirm whether the Securing the NDIS for Future Generations Bill 2026 has passed, and the commencement dates if so — especially the 90-day claim window<span class="tag t-v">verify</span></label></li>
+    <li><input type="checkbox" id="v4"><label for="v4">Confirm funding-period default lengths (quarterly / monthly for SIL / up-front for AT) — the statutory hook is s33 but I found no NDIA page enumerating the defaults<span class="tag t-v">verify</span></label></li>
+    <li><input type="checkbox" id="v5"><label for="v5">Confirm the monthly restrictive-practice reporting deadline via the Commission portal — it's set by the approved form, not the Rules<span class="tag t-v">verify</span></label></li>
+    <li><input type="checkbox" id="v6"><label for="v6">Check the reported −10% for unregistered community-participation providers from 1 Jan 2027 — secondary sources only, not found in the Pricing Schedule<span class="tag t-v">verify</span></label></li>
+    <li><input type="checkbox" id="v7"><label for="v7">Scope NDIA Digital Partnership Program API access early — certification lead time is 6–12 months<span class="tag t-v">verify</span></label></li>
+    <li><input type="checkbox" id="v8"><label for="v8">Seed prices from the primary Pricing Schedule PDF only. Secondary sources are widely circulating stale 2025-26 figures ($70.23 vs the correct $73.58 for weekday daytime DSW L1)<span class="tag t-v">verify</span></label></li>
+  </ul>
+</section>
+
+<footer>
+  <p><b>Primary sources:</b>
+  <a href="https://www.legislation.gov.au/F2018L00633/asmade/2018-05-18/text/original/pdf">Incident Management &amp; Reportable Incidents Rules 2018</a> ·
+  <a href="https://www.legislation.gov.au/F2018L00632/2020-12-01/2020-12-01/text/original/pdf">Restrictive Practices &amp; Behaviour Support Rules 2018</a> ·
+  <a href="https://www.legislation.gov.au/F2018L00631/2026-07-01/2026-07-01/text/original/pdf">Provider Registration &amp; Practice Standards Rules (compilation 1 Jul 2026)</a> ·
+  <a href="https://www.legislation.gov.au/F2018L00887/2021-07-31/2021-07-31/text/original/pdf">Practice Standards — Worker Screening Rules</a> ·
+  <a href="https://www.legislation.gov.au/F2018L00629/2023-12-19/2023-12-19/text/original/pdf">Code of Conduct Rules</a> ·
+  <a href="https://www.ndis.gov.au/providers/pricing-and-payments/pricing/pricing-arrangements">NDIS Pricing Schedule 2026-27</a> ·
+  <a href="https://www.ndis.gov.au/providers/pricing-and-payments/pricing/what-support-catalogue">Support catalogue</a> ·
+  <a href="https://www.ndis.gov.au/news/10827-travel-claiming-rules-gap-fees-and-other-costs">NDIA travel &amp; gap fees</a> ·
+  <a href="https://www.ndis.gov.au/providers/working-provider/connecting-ndia-systems">Connecting with NDIA systems</a> ·
+  <a href="https://www.ndiscommission.gov.au/about-us/ndis-commission-reform-hub/mandatory-registration">Commission — mandatory registration</a> ·
+  <a href="https://www.ndis.gov.au/ndis-laws/securing-ndis-future-generations">Securing the NDIS Bill 2026</a> ·
+  <a href="https://www.oaic.gov.au/privacy/privacy-guidance-for-organisations-and-government-agencies/handling-personal-information/sending-personal-information-overseas">OAIC — overseas disclosure</a> ·
+  <a href="https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/">W3C — WCAG 2.2</a></p>
+  <p><b>Review sources:</b>
+  <a href="https://www.productreview.com.au/listings/lumary">Lumary (ProductReview)</a> ·
+  <a href="https://play.google.com/store/apps/details?id=au.com.brevity.timeapp&hl=en_AU">Brevity (Google Play)</a> ·
+  <a href="https://play.google.com/store/apps/details?id=au.com.supportability.supportabilitymobile&hl=en_US">SupportAbility (Google Play)</a> ·
+  <a href="https://play.google.com/store/apps/details?id=au.com.caremaster.sostg.worker&hl=en_AU">CareMaster Worker (Google Play)</a> ·
+  <a href="https://play.google.com/store/apps/details?id=io.careview.advantage&hl=en_AU">Careview (Google Play)</a> ·
+  <a href="https://www.capterra.com/p/233684/ShiftCare/reviews/">ShiftCare (Capterra)</a> ·
+  <a href="https://www.capterra.com/p/274996/Astalty/">Astalty (Capterra)</a> ·
+  <a href="https://shiftcare.com/pricing">ShiftCare pricing</a> ·
+  <a href="https://www.brevity.com.au/pricing/">Brevity pricing</a> ·
+  <a href="https://astalty.com.au/pricing">Astalty pricing</a> ·
+  <a href="https://www.careviewapp.com/pricing/">Careview pricing</a> ·
+  <a href="https://ctars.com.au/pricing/">CTARS pricing</a></p>
+  <p>Progress is held in memory for this session only. Research current to 15 August 2026 — re-check §10 before committing to a build.</p>
+</footer>
+</div>
+<script>
+(function(){
+  var boxes=[].slice.call(document.querySelectorAll('input[type=checkbox]'));
+  var fill=document.getElementById('fill'),count=document.getElementById('count');
+  function sync(){
+    var d=boxes.filter(function(b){return b.checked}).length;
+    fill.style.width=(boxes.length?(d/boxes.length*100):0)+'%';
+    count.textContent=d+' / '+boxes.length;
+  }
+  boxes.forEach(function(b){b.addEventListener('change',function(){
+    b.closest('li').classList.toggle('done',b.checked);sync();});});
+  document.getElementById('reset').addEventListener('click',function(){
+    boxes.forEach(function(b){b.checked=false;b.closest('li').classList.remove('done');});sync();});
+  sync();
+})();
+</script>
+</body>
+</html>
