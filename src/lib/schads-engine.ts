@@ -339,27 +339,124 @@ export function calculateSchadsPay(
   };
 }
 
-/**
- * Full SCHADS pay calculation from shift data (fetches rate from DB)
- */
-export async function calculateShiftSchadsPay(
+// ─── Employee award resolution (shared with payroll) ─────────────────────────
+// The payroll run resolves a worker's award coordinates from their CONFIRMED
+// schads_worker_mapping, falling back to the employee record. Any other surface
+// that prices a shift (completion costing, profitability) must resolve the SAME
+// way, or the numbers diverge — which is exactly how shift_pay ended up costing
+// every shift at a hardcoded Level 2 while payroll priced the real level, and
+// verify_payroll_schads then compared the two as if they were comparable.
+
+export interface EmployeeAwardProfile {
+  schadsLevel: number;
+  payPoint: number;
+  stream: string | null;
+  employmentType: string;
+  isCasual: boolean;
+  /** Where the coordinates came from. "none" means both lookups came up empty. */
+  source: "mapping" | "employee_record" | "none";
+}
+
+export async function resolveEmployeeAwardProfile(
   tenantId: string,
-  schadsLevel: number,
-  payPoint: number,
-  workedHours: number,
-  shiftDate: string,
-  startTime: string,
-  endTime: string,
-  publicHolidays: string[] = [],
-  isSleepover: boolean = false,
-  isBrokenShift: boolean = false,
-  isCasual: boolean = false
-): Promise<SchadsPayResult | null> {
-  const rate = await getSchadsRate(tenantId, schadsLevel, payPoint);
+  employeeId: string,
+): Promise<EmployeeAwardProfile> {
+  const { data: map } = await dbUntyped
+    .from("schads_worker_mapping")
+    .select("stream, classification_level, pay_point, employment_type")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", employeeId)
+    .eq("status", "confirmed")
+    .maybeSingle();
+  if (map) {
+    const m = map as { stream: string | null; classification_level: number | null; pay_point: number | null; employment_type: string | null };
+    const employmentType = m.employment_type ?? "full_time_part_time";
+    return {
+      schadsLevel: m.classification_level ?? 0,
+      payPoint: m.pay_point ?? 1,
+      stream: m.stream ?? null,
+      employmentType,
+      isCasual: employmentType === "casual",
+      source: "mapping",
+    };
+  }
+
+  const { data: emp } = await dbUntyped
+    .from("employees")
+    .select("schads_level, schads_pay_point, schads_employment_type")
+    .eq("tenant_id", tenantId)
+    .eq("id", employeeId)
+    .maybeSingle();
+  if (emp) {
+    const e = emp as { schads_level: number | null; schads_pay_point: number | null; schads_employment_type: string | null };
+    const employmentType =
+      String(e.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time";
+    return {
+      schadsLevel: e.schads_level ?? 0,
+      payPoint: e.schads_pay_point ?? 1,
+      stream: null,
+      employmentType,
+      isCasual: employmentType === "casual",
+      source: "employee_record",
+    };
+  }
+  return { schadsLevel: 0, payPoint: 1, stream: null, employmentType: "full_time_part_time", isCasual: false, source: "none" };
+}
+
+/**
+ * Full SCHADS pay calculation for a shift, resolving the worker's award
+ * coordinates and the tenant's public holidays the same way the payroll run
+ * does. This is the ONLY correct entry point for pricing a single shift's
+ * labour cost outside a pay run.
+ */
+export async function calculateShiftSchadsPayForEmployee(args: {
+  tenantId: string;
+  employeeId: string | null;
+  workedHours: number;
+  shiftDate: string;
+  startTime: string;
+  endTime: string;
+  isSleepover?: boolean;
+  isBrokenShift?: boolean;
+  /** Used only when the worker resolves to no level anywhere (legacy assumption: L2/pp1). */
+  fallbackLevel?: number | null;
+}): Promise<(SchadsPayResult & { dayType: DayType; profile: EmployeeAwardProfile }) | null> {
+  const { tenantId, employeeId, workedHours, shiftDate, startTime, endTime } = args;
+
+  const profile = employeeId
+    ? await resolveEmployeeAwardProfile(tenantId, employeeId)
+    : ({ schadsLevel: 0, payPoint: 1, stream: null, employmentType: "full_time_part_time", isCasual: false, source: "none" } as EmployeeAwardProfile);
+  const level = profile.schadsLevel > 0 ? profile.schadsLevel : (args.fallbackLevel || 2);
+  const payPoint = profile.schadsLevel > 0 ? profile.payPoint : 1;
+
+  // Public holidays via the tenant's jurisdiction — same derivation as payroll.
+  // Imported lazily to keep this module load-order safe for tests.
+  const { fetchHolidayDates, jurisdictionFromTimezone } = await import("@/lib/holidays");
+  const { data: tenantRow } = await dbUntyped.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+  const holidays = await fetchHolidayDates(
+    jurisdictionFromTimezone((tenantRow as { timezone?: string } | null)?.timezone),
+    shiftDate,
+    shiftDate,
+  );
+
+  // Qualified lookup first (stream + employment_type). If it misses — e.g. a
+  // pre-cutover tenant whose legacy rows are all full_time_part_time and the
+  // worker is casual — retry unqualified, which resolves the single active
+  // legacy row exactly as before. calculateSchadsPay then applies the casual
+  // loading additively, and suppresses it when the row itself is a casual cell.
+  let rate = await getSchadsRate(tenantId, level, payPoint, {
+    stream: profile.stream,
+    employmentType: profile.source === "none" ? null : profile.employmentType,
+  });
+  if (!rate) rate = await getSchadsRate(tenantId, level, payPoint);
   if (!rate) return null;
 
-  const dayType = getDayType(shiftDate, publicHolidays);
-  return calculateSchadsPay(rate, workedHours, dayType, startTime, endTime, 7.6, isSleepover, isBrokenShift, isCasual);
+  const dayType = getDayType(shiftDate, holidays);
+  const result = calculateSchadsPay(
+    rate, workedHours, dayType, startTime, endTime, 7.6,
+    !!args.isSleepover, !!args.isBrokenShift, profile.isCasual,
+  );
+  return { ...result, dayType, profile };
 }
 
 /**

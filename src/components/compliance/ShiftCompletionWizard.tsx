@@ -20,7 +20,7 @@ import {
   Sparkles, Loader2, MapPin, Pen, ClipboardList, LogOut, Eye,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
-import { calculateShiftSchadsPay, getDayType } from "@/lib/schads-engine";
+import { calculateShiftSchadsPayForEmployee, getDayType } from "@/lib/schads-engine";
 import { recordKmReimbursement, getKmRateForDate } from "@/lib/km-reimbursement";
 import { enqueueWrite, hasShiftPendingCompletion } from "@/lib/offline/sync-queue";
 import { onClientShiftCompleted } from "@/lib/automations/clientmgmt-finance";
@@ -898,13 +898,23 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         // "needs pricing"), never a $50 placeholder that would produce
         // incorrect NDIS/aged-care claims.
         const billableRate = Number(shift.unit_price) || 0;
-        const schadsLevel = shift.schads_level || 2;
-        const payPoint = 1;
         const shiftDate = shift.shift_date || new Date().toISOString().split("T")[0];
         const startTime = shift.start_time || "09:00";
         const endTime = shift.end_time || "17:00";
 
-        calculateShiftSchadsPay(tenantId, schadsLevel, payPoint, workedHours, shiftDate, startTime, endTime).then(schadsResult => {
+        // Resolve the worker's real award coordinates (mapping → employee record)
+        // plus public holidays and the shift's sleepover/broken flags — the same
+        // inputs the payroll run prices from. shift_pay and payroll_entries must
+        // be computed from identical inputs or verify_payroll_schads compares
+        // two different interpretations of the same shift.
+        calculateShiftSchadsPayForEmployee({
+          tenantId,
+          employeeId: shift.employee_id ?? null,
+          workedHours, shiftDate, startTime, endTime,
+          isSleepover: !!shift.is_sleepover,
+          isBrokenShift: !!shift.is_broken_shift,
+          fallbackLevel: shift.schads_level ?? null,
+        }).then(schadsResult => {
           let payAmount: number, hourlyRate: number;
           if (schadsResult) { payAmount = schadsResult.totalPay; hourlyRate = schadsResult.effectiveRate; }
           else { hourlyRate = Number(shift.unit_price) || 30; payAmount = workedHours * hourlyRate; }

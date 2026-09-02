@@ -39,7 +39,6 @@ const shift = (over: Partial<ProfitShiftInput> = {}): ProfitShiftInput => ({
   client_id: "c1",
   unit_price: 70,
   schads_level: 2,
-  day_type: null,
   is_sleepover: false,
   is_broken_shift: false,
   service_type: "personal_care",
@@ -76,9 +75,34 @@ describe("pickRate", () => {
     expect(r?.base_hourly_rate).toBe(50);
   });
 
-  it("falls back to the lowest active level when there is no exact match", () => {
+  // Costing a KNOWN level at the cheapest row in the table understates cost and
+  // overstates margin — an honest "no rate" beats a plausible wrong number.
+  it("returns null for a known level with no matching row, never the cheapest level", () => {
     const r = pickRate([rate({ classification_level: 4, base_hourly_rate: 60 }), rate({ classification_level: 2, base_hourly_rate: 40 })], 9);
+    expect(r).toBeNull();
+  });
+
+  it("falls back to the lowest active level only when the level is unknown", () => {
+    const r = pickRate([rate({ classification_level: 4, base_hourly_rate: 60 }), rate({ classification_level: 2, base_hourly_rate: 40 })], null);
     expect(r?.base_hourly_rate).toBe(40);
+  });
+
+  it("narrows by employment type and stream when the worker's dims are resolved", () => {
+    const rows = [
+      rate({ classification_level: 2, employment_type: "full_time_part_time", stream: "sacs", base_hourly_rate: 36.22 }),
+      rate({ classification_level: 2, employment_type: "casual", stream: "sacs", base_hourly_rate: 45.28 }),
+      rate({ classification_level: 2, employment_type: "full_time_part_time", stream: "home_care_disability", base_hourly_rate: 34.45 }),
+    ];
+    const r = pickRate(rows, 2, { employmentType: "casual", stream: "sacs" });
+    expect(r?.base_hourly_rate).toBe(45.28);
+  });
+
+  // A pre-cutover tenant's legacy rows carry no meaningful dims — a filter that
+  // empties the candidate set must relax rather than produce no_rate everywhere.
+  it("relaxes a dim filter that would leave zero candidates", () => {
+    const rows = [rate({ classification_level: 2, employment_type: "full_time_part_time", base_hourly_rate: 30.58 })];
+    const r = pickRate(rows, 2, { employmentType: "casual" });
+    expect(r?.base_hourly_rate).toBe(30.58);
   });
 
   it("ignores inactive rates and returns null when none are active", () => {
@@ -112,9 +136,26 @@ describe("computeShiftProfit", () => {
     expect(sunday.margin).toBeLessThan(weekday.margin);
   });
 
-  it("honours an explicitly stored day_type over the derived one", () => {
-    const r = computeShiftProfit(shift({ day_type: "public_holiday" }), [rate()]);
+  // client_shifts.day_type is written by no code path, so its 'weekday' default
+  // must never be trusted — trusting it understated every weekend/PH cost by up
+  // to 150% of base. Day type comes from the date and the holiday calendar only.
+  it("derives day type from the date, never a stored column", () => {
+    const r = computeShiftProfit(shift({ shift_date: "2026-08-16" }), [rate()]); // a Sunday
+    expect(r.dayType).toBe("sunday");
+  });
+
+  it("applies the public-holiday penalty from the holiday calendar", () => {
+    const r = computeShiftProfit(shift({ shift_date: "2026-08-12" }), [rate()], ["2026-08-12"]);
     expect(r.dayType).toBe("public_holiday");
+    expect(r.cost).toBeGreaterThan(computeShiftProfit(shift(), [rate()]).cost);
+  });
+
+  // Casual loading is additive on ordinary hours (SCHADS): a casual weekday
+  // shift must cost 25% more than the same shift for a permanent worker.
+  it("applies casual loading when the worker is casual", () => {
+    const perm = computeShiftProfit(shift(), [rate()]);
+    const casual = computeShiftProfit(shift({ is_casual: true }), [rate()]);
+    expect(casual.cost).toBeGreaterThan(perm.cost);
   });
 
   it("marks a shift with no unit price as unbillable and yields zero revenue", () => {

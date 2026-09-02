@@ -43,7 +43,6 @@ export interface ProfitShiftInput {
   client_id: string | null;
   unit_price: number | null;
   schads_level: number | null;
-  day_type: string | null;
   is_sleepover: boolean | null;
   is_broken_shift: boolean | null;
   service_type: string | null;
@@ -52,6 +51,12 @@ export interface ProfitShiftInput {
   worked_hours?: number | null;
   /** Non-labour cost already attributed to this shift (e.g. km reimbursement). */
   extra_cost?: number | null;
+  /** Award coordinates resolved from the worker's confirmed mapping / employee
+   *  record — the same resolution payroll uses. Absent → level-only matching. */
+  pay_point?: number | null;
+  stream?: string | null;
+  employment_type?: string | null;
+  is_casual?: boolean | null;
 }
 
 export interface ProfitRow {
@@ -98,18 +103,37 @@ export function shiftSpanHours(startTime: string | null, endTime: string | null)
   return Math.round((span / 60) * 100) / 100;
 }
 
-/** Pick the rate row for a shift: matching classification level, else the lowest active level. */
+/**
+ * Pick the rate row for a shift.
+ *
+ * Narrows by employment type, stream and pay point when the caller resolved
+ * them (each filter applies only if it leaves candidates — a pre-cutover
+ * tenant's legacy rows carry no meaningful dims and must keep matching).
+ * A KNOWN level with no matching row returns null — costing a Level 6 worker
+ * at the cheapest level in the table understates cost and overstates margin,
+ * which is worse than an honest "no_rate". The lowest-level fallback survives
+ * only for shifts whose worker has no resolvable level at all.
+ */
 export function pickRate(
-  rates: (SchadsRate & { classification_level?: number | null; is_active?: boolean | null; source?: string | null; verified_at?: string | null })[],
+  rates: (SchadsRate & { classification_level?: number | null; pay_point?: number | null; is_active?: boolean | null; source?: string | null; verified_at?: string | null })[],
   schadsLevel: number | null,
+  dims?: { payPoint?: number | null; stream?: string | null; employmentType?: string | null },
 ): (SchadsRate & { source?: string | null; verified_at?: string | null }) | null {
-  const active = rates.filter((r) => r.is_active !== false);
-  if (active.length === 0) return null;
+  let candidates = rates.filter((r) => r.is_active !== false);
+  if (candidates.length === 0) return null;
+
+  const narrow = (pred: (r: (typeof candidates)[number]) => boolean) => {
+    const n = candidates.filter(pred);
+    if (n.length > 0) candidates = n;
+  };
+  if (dims?.employmentType) narrow((r) => r.employment_type === dims.employmentType);
+  if (dims?.stream) narrow((r) => r.stream === dims.stream);
+  if (dims?.payPoint != null) narrow((r) => Number(r.pay_point ?? 1) === Number(dims.payPoint));
+
   if (schadsLevel != null) {
-    const exact = active.find((r) => Number(r.classification_level) === Number(schadsLevel));
-    if (exact) return exact;
+    return candidates.find((r) => Number(r.classification_level) === Number(schadsLevel)) ?? null;
   }
-  return active
+  return candidates
     .slice()
     .sort((a, b) => Number(a.classification_level ?? 99) - Number(b.classification_level ?? 99))[0];
 }
@@ -134,12 +158,16 @@ export function computeShiftProfit(
   if (unitPrice <= 0) flags.push("no_unit_price");
   const revenue = Math.round(hours * Math.max(unitPrice, 0) * 100) / 100;
 
-  const dayType: DayType =
-    (shift.day_type as DayType | null) && ["weekday", "saturday", "sunday", "public_holiday"].includes(shift.day_type as string)
-      ? (shift.day_type as DayType)
-      : getDayType(shift.shift_date, publicHolidays);
+  // ALWAYS derived from the date + holiday calendar. client_shifts.day_type is
+  // never written by any code path, so its 'weekday' default poisoned every
+  // weekend/PH margin (cost understated by up to 150% of base) when trusted.
+  const dayType: DayType = getDayType(shift.shift_date, publicHolidays);
 
-  const rate = pickRate(rates, shift.schads_level ?? null);
+  const rate = pickRate(rates, shift.schads_level ?? null, {
+    payPoint: shift.pay_point ?? null,
+    stream: shift.stream ?? null,
+    employmentType: shift.employment_type ?? null,
+  });
   let cost = 0;
   if (!rate) {
     flags.push("no_rate");
@@ -154,6 +182,7 @@ export function computeShiftProfit(
       STANDARD_DAY_HOURS,
       !!shift.is_sleepover,
       !!shift.is_broken_shift,
+      !!shift.is_casual,
     );
     cost = pay.totalPay;
   }

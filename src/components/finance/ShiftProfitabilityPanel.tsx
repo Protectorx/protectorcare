@@ -41,27 +41,52 @@ export function ShiftProfitabilityPanel() {
     queryKey: ["shift-profitability", tenant?.id, from, to],
     enabled: !!tenant?.id,
     queryFn: async () => {
-      const [shiftsRes, ratesRes, holidaysRes, staffRes, clientsRes] = await Promise.all([
+      const [shiftsRes, ratesRes, holidaysRes, staffRes, clientsRes, mappingRes] = await Promise.all([
         dbUntyped.from("client_shifts")
-          .select("id, shift_date, start_time, end_time, employee_id, client_id, unit_price, schads_level, day_type, is_sleepover, is_broken_shift, service_type, segment, status")
+          .select("id, shift_date, start_time, end_time, employee_id, client_id, unit_price, schads_level, is_sleepover, is_broken_shift, service_type, segment, status")
           .eq("tenant_id", tenant!.id)
           .gte("shift_date", from).lte("shift_date", to)
           .order("shift_date", { ascending: false })
           .limit(2000),
         dbUntyped.from("schads_pay_rates")
-          .select("classification_level, pay_point, base_hourly_rate, saturday_multiplier, sunday_multiplier, public_holiday_multiplier, evening_loading, night_loading, overtime_first_2h_multiplier, overtime_after_2h_multiplier, sleepover_allowance, broken_shift_allowance, is_active, source, verified_at")
+          .select("classification_level, pay_point, stream, employment_type, base_hourly_rate, saturday_multiplier, sunday_multiplier, public_holiday_multiplier, evening_loading, night_loading, overtime_first_2h_multiplier, overtime_after_2h_multiplier, sleepover_allowance, broken_shift_allowance, is_active, source, verified_at")
           .eq("tenant_id", tenant!.id),
         dbUntyped.from("public_holidays").select("holiday_date").gte("holiday_date", from).lte("holiday_date", to),
-        dbUntyped.from("employees").select("id, full_name").eq("tenant_id", tenant!.id),
+        dbUntyped.from("employees").select("id, full_name, schads_level, schads_pay_point, schads_employment_type").eq("tenant_id", tenant!.id),
         dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id),
+        dbUntyped.from("schads_worker_mapping")
+          .select("employee_id, stream, classification_level, pay_point, employment_type")
+          .eq("tenant_id", tenant!.id).eq("status", "confirmed"),
       ]);
       if (shiftsRes.error) throw new Error(shiftsRes.error.message);
 
       const holidays = (holidaysRes.data ?? []).map((h: any) => String(h.holiday_date).slice(0, 10));
       const rates = (ratesRes.data ?? []) as any[];
-      const rows: ProfitRow[] = (shiftsRes.data ?? []).map((s: any) =>
-        computeShiftProfit(s as ProfitShiftInput, rates, holidays),
-      );
+
+      // Resolve each worker's award coordinates the way payroll does: confirmed
+      // mapping first, employee record second. Without this, every shift costed
+      // at whatever level happened to be cheapest — margins were fiction.
+      const profiles = new Map<string, { level: number | null; payPoint: number | null; stream: string | null; employmentType: string; isCasual: boolean }>();
+      for (const e of (staffRes.data ?? []) as any[]) {
+        const et = String(e.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time";
+        profiles.set(e.id, { level: e.schads_level ?? null, payPoint: e.schads_pay_point ?? null, stream: null, employmentType: et, isCasual: et === "casual" });
+      }
+      for (const m of (mappingRes.data ?? []) as any[]) {
+        const et = m.employment_type ?? "full_time_part_time";
+        profiles.set(m.employee_id, { level: m.classification_level ?? null, payPoint: m.pay_point ?? null, stream: m.stream ?? null, employmentType: et, isCasual: et === "casual" });
+      }
+
+      const rows: ProfitRow[] = (shiftsRes.data ?? []).map((s: any) => {
+        const p = s.employee_id ? profiles.get(s.employee_id) : undefined;
+        return computeShiftProfit({
+          ...(s as ProfitShiftInput),
+          schads_level: p?.level ?? s.schads_level ?? null,
+          pay_point: p?.payPoint ?? null,
+          stream: p?.stream ?? null,
+          employment_type: p?.employmentType ?? null,
+          is_casual: p?.isCasual ?? false,
+        }, rates, holidays);
+      });
       const names = new Map<string, string>();
       for (const e of staffRes.data ?? []) names.set(e.id, e.full_name ?? e.id);
       for (const c of clientsRes.data ?? []) names.set(c.id, c.name ?? c.id);
