@@ -115,7 +115,34 @@ export async function onClientShiftCompleted(
     return;
   }
   const effectiveRate = unitPrice;
-  const total = shift.workedHours * effectiveRate;
+
+  // Unit of measure — hours x price is only right for HOURLY items. A
+  // per-occurrence item (sleepover $311.79 Each) must bill ONE occurrence per
+  // completed shift, never hours x price. ndis_item_unit() is the same seam
+  // bill_completed_shift uses (global catalogue), with the tenant price guide
+  // as fallback, so the browser and server doors agree about the same shift.
+  let itemUnit: string | null = null;
+  let gstCode: string | null = null;
+  if (shiftRecord?.ndis_support_item_number) {
+    try {
+      const { data: u } = await dbRpc("ndis_item_unit", {
+        _item: shiftRecord.ndis_support_item_number, _on: shift.shiftDate,
+      });
+      itemUnit = (u as string | null) ?? null;
+    } catch { /* fall through to the price guide */ }
+    const { data: pgRow } = await dbUntyped.from("ndis_price_guide")
+      .select("unit, gst_treatment")
+      .eq("tenant_id", tenantId)
+      .eq("support_item_number", shiftRecord.ndis_support_item_number)
+      .order("effective_from", { ascending: false })
+      .limit(1).maybeSingle();
+    if (!itemUnit) itemUnit = (pgRow as { unit?: string | null } | null)?.unit ?? null;
+    const gst = (pgRow as { gst_treatment?: string | null } | null)?.gst_treatment;
+    gstCode = gst === "taxable" ? "P1" : gst === "out_of_scope" ? "P5" : null;
+  }
+  const isHourlyItem = !itemUnit || itemUnit === "H" || itemUnit === "Hour";
+  const billedQuantity = isHourlyItem ? shift.workedHours : 1;
+  const total = billedQuantity * effectiveRate;
 
   if (total <= 0) return;
 
@@ -183,7 +210,7 @@ export async function onClientShiftCompleted(
     description: shiftRecord?.ndis_support_item_number
       ? `NDIS ${shiftRecord.ndis_support_item_number}: ${shift.clientName} — ${shift.shiftDate} (${shift.workedHours}h)`
       : `Care shift: ${shift.clientName} — ${shift.shiftDate} (${shift.workedHours}h)`,
-    quantity: shift.workedHours,
+    quantity: billedQuantity,
     unit_price: effectiveRate,
     total: total,
   });
@@ -195,7 +222,7 @@ export async function onClientShiftCompleted(
     description: shiftRecord?.ndis_support_item_number
       ? `NDIS ${shiftRecord.ndis_support_item_number}: ${shift.clientName} (${shift.workedHours}h)`
       : `Care shift: ${shift.clientName} (${shift.workedHours}h)`,
-    quantity: shift.workedHours,
+    quantity: billedQuantity,
     unit_price: effectiveRate,
     tax_rate: 0,
     service_date: shift.shiftDate,
@@ -213,14 +240,21 @@ export async function onClientShiftCompleted(
       .maybeSingle();
 
     if (!existingClaim) {
+      // Complete claim rows at INSERT: without supports_delivered_from the
+      // claim-window gate never fired on this path, and without hours the BPR
+      // Hours column exported blank on every hourly line.
       const { error: claimErr } = await dbUntyped.from("ndis_claims").insert({
         tenant_id: tenantId,
         client_id: shift.clientId,
         support_item_number: shiftRecord.ndis_support_item_number,
-        quantity: shift.workedHours,
+        quantity: billedQuantity,
         unit_price: effectiveRate,
         total: total,
         claim_date: shift.shiftDate,
+        supports_delivered_from: shift.shiftDate,
+        supports_delivered_to: shift.shiftDate,
+        hours: isHourlyItem ? shift.workedHours : null,
+        gst_code: gstCode ?? "P2",
         status: "draft",
         invoice_id: invoice.id,
         shift_id: shift.id,

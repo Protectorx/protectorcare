@@ -138,6 +138,17 @@ describe("generateBulkCsv", () => {
     expect(lines[2].split(",")[5]).toBe("CLM-B");
   });
 
+  // BPR format law: Hours is HHH:MM, never a decimal — 7.5 h exports as 7:30.
+  it("exports Hours as HHH:MM, not a decimal", () => {
+    const csv = generateBulkCsv([baseRow({ hours: 7.5 })]);
+    expect(csv.split("\r\n")[1].split(",")[7]).toBe("7:30"); // Hours is column 8
+  });
+
+  it("leaves Hours blank for per-occurrence lines with no hours", () => {
+    const csv = generateBulkCsv([baseRow({ hours: null })]);
+    expect(csv.split("\r\n")[1].split(",")[7]).toBe("");
+  });
+
   it("escapes fields containing commas/quotes", () => {
     const csv = generateBulkCsv([baseRow({ cancellationReason: 'Sick, on "advice"' })]);
     expect(csv).toContain('"Sick, on ""advice"""');

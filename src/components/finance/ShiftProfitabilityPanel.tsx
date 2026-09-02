@@ -41,9 +41,9 @@ export function ShiftProfitabilityPanel() {
     queryKey: ["shift-profitability", tenant?.id, from, to],
     enabled: !!tenant?.id,
     queryFn: async () => {
-      const [shiftsRes, ratesRes, holidaysRes, staffRes, clientsRes, mappingRes] = await Promise.all([
+      const [shiftsRes, ratesRes, holidaysRes, staffRes, clientsRes, mappingRes, unitsRes] = await Promise.all([
         dbUntyped.from("client_shifts")
-          .select("id, shift_date, start_time, end_time, employee_id, client_id, unit_price, schads_level, is_sleepover, is_broken_shift, service_type, segment, status")
+          .select("id, shift_date, start_time, end_time, employee_id, client_id, unit_price, schads_level, is_sleepover, is_broken_shift, service_type, segment, status, ndis_support_item_number")
           .eq("tenant_id", tenant!.id)
           .gte("shift_date", from).lte("shift_date", to)
           .order("shift_date", { ascending: false })
@@ -57,6 +57,9 @@ export function ShiftProfitabilityPanel() {
         dbUntyped.from("schads_worker_mapping")
           .select("employee_id, stream, classification_level, pay_point, employment_type")
           .eq("tenant_id", tenant!.id).eq("status", "confirmed"),
+        dbUntyped.from("ndis_price_guide")
+          .select("support_item_number, unit")
+          .eq("tenant_id", tenant!.id),
       ]);
       if (shiftsRes.error) throw new Error(shiftsRes.error.message);
 
@@ -76,6 +79,13 @@ export function ShiftProfitabilityPanel() {
         profiles.set(m.employee_id, { level: m.classification_level ?? null, payPoint: m.pay_point ?? null, stream: m.stream ?? null, employmentType: et, isCasual: et === "casual" });
       }
 
+      // Catalogue units so per-occurrence items (sleepover Each) report their
+      // price once as revenue, matching the billing fix — not hours x price.
+      const unitByItem = new Map<string, string>();
+      for (const u of (unitsRes.data ?? []) as any[]) {
+        if (u.support_item_number && u.unit) unitByItem.set(u.support_item_number, u.unit);
+      }
+
       const rows: ProfitRow[] = (shiftsRes.data ?? []).map((s: any) => {
         const p = s.employee_id ? profiles.get(s.employee_id) : undefined;
         return computeShiftProfit({
@@ -85,6 +95,7 @@ export function ShiftProfitabilityPanel() {
           stream: p?.stream ?? null,
           employment_type: p?.employmentType ?? null,
           is_casual: p?.isCasual ?? false,
+          billing_unit: s.ndis_support_item_number ? unitByItem.get(s.ndis_support_item_number) ?? null : null,
         }, rates, holidays);
       });
       const names = new Map<string, string>();

@@ -57,6 +57,9 @@ export interface ProfitShiftInput {
   stream?: string | null;
   employment_type?: string | null;
   is_casual?: boolean | null;
+  /** Catalogue unit for the shift's support item ('H', 'E', 'D', …). Absent →
+   *  hourly. Per-occurrence items earn unit_price ONCE, not hours x price. */
+  billing_unit?: string | null;
 }
 
 export interface ProfitRow {
@@ -156,7 +159,12 @@ export function computeShiftProfit(
 
   const unitPrice = Number(shift.unit_price ?? 0);
   if (unitPrice <= 0) flags.push("no_unit_price");
-  const revenue = Math.round(hours * Math.max(unitPrice, 0) * 100) / 100;
+  // Mirrors bill_completed_shift's unit handling: hourly items earn
+  // hours x price; per-occurrence items (Each/Day/Week) earn the price once.
+  const hourlyBilling = !shift.billing_unit || ["H", "Hour"].includes(shift.billing_unit);
+  const revenue = hourlyBilling
+    ? Math.round(hours * Math.max(unitPrice, 0) * 100) / 100
+    : Math.round(Math.max(unitPrice, 0) * 100) / 100;
 
   // ALWAYS derived from the date + holiday calendar. client_shifts.day_type is
   // never written by any code path, so its 'weekday' default poisoned every

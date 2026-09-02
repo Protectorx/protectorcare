@@ -331,7 +331,8 @@ export default function NDISClaimsManager() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `ndis-bulk-payment-${new Date().toISOString().split("T")[0]}.csv`;
+      // NDIA rejects filenames over 20 characters — "bpr-YYYYMMDD.csv" is 16.
+      a.download = `bpr-${new Date().toISOString().split("T")[0].replace(/-/g, "")}.csv`;
       a.click();
       URL.revokeObjectURL(url);
 

@@ -5,6 +5,8 @@
 //
 // Source: NDIS Bulk Payment Request template + Pricing Arrangements, ndis.gov.au.
 
+import { decimalToHHMM } from "@/lib/rates-engine";
+
 // ── NDIA template columns, in exact left-to-right order ──────────────────────
 export const NDIA_BULK_COLUMNS = [
   "RegistrationNumber",
@@ -213,7 +215,8 @@ export function generateBulkCsv(rows: NdisClaimRow[]): string {
     r.supportNumber,
     r.claimReference,
     r.quantity ?? "",
-    r.hours ?? "",
+    // NDIA wants HHH:MM, not a decimal — 7.5 exports as "7:30".
+    r.hours != null && Number(r.hours) > 0 ? decimalToHHMM(Number(r.hours)) : "",
     r.unitPrice,
     r.gstCode,
     r.authorisedBy ?? "",

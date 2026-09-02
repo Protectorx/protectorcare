@@ -91,12 +91,32 @@ begin
   update public.claim_gate_config set price_cap_mode = 'enforce' where tenant_id = v_tenant;
 
   -- ---- P5: the claim window --------------------------------------------
+  -- P5a: an organisational NARROWING (30 days) refuses a 45-day-old service.
+  update public.claim_gate_config set claim_window_days = 30 where tenant_id = v_tenant;
   begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price,
                                     total, claim_date, status, supports_delivered_from)
     values (v_tenant, v_client, v_item, 1, v_cap, v_cap, current_date, 'draft', current_date - 45);
-    fails := fails || '[P5 a 45-day-old service was claimable inside a 30-day window] ';
+    fails := fails || '[P5a a 45-day-old service was claimable inside a 30-day narrowing] ';
   exception when others then null; end;
+
+  -- P5b: with no narrowing (0), the STATUTORY window governs — a 45-day-old
+  -- pre-Dec-2026 service is lawfully claimable (730 days) and must be accepted.
+  update public.claim_gate_config set claim_window_days = 0 where tenant_id = v_tenant;
+  begin
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price,
+                                    total, claim_date, status, supports_delivered_from)
+    values (v_tenant, v_client, v_item, 1, v_cap, v_cap, current_date, 'draft', current_date - 45);
+  exception when others then
+    fails := fails || '[P5b the statutory 730-day window refused a lawful claim] '; end;
+
+  -- P5c: the statutory arithmetic itself (Act No. 66 of 2026). The 90-day
+  -- branch cannot fire on live dates until Dec 2026, so assert the pure
+  -- function the trigger calls.
+  if public.statutory_claim_window_days(date '2026-11-30') <> 730
+     or public.statutory_claim_window_days(date '2026-12-01') <> 90 then
+    fails := fails || '[P5c statutory window arithmetic is wrong] ';
+  end if;
 
   -- ---- P6: turning the cap off means off ---------------------------------
   update public.claim_gate_config set price_cap_mode = 'off' where tenant_id = v_tenant;
