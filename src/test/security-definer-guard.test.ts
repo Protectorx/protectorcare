@@ -51,6 +51,13 @@ const ANON_ALLOWLIST = new Set<string>([
   "has_role",
   "get_user_tenant_id",
   "is_childcare_manager",
+  // Policy-context helpers (phase A4 review): tenant_tz is called inside
+  // RLS/trigger expressions; upload_read_allowed is the storage quarantine
+  // read gate evaluated under whatever role reads storage.objects. Both are
+  // read-only and leak nothing tenant-identifiable beyond what the calling
+  // policy already scopes.
+  "tenant_tz",
+  "upload_read_allowed",
 ]);
 
 d("SECURITY DEFINER anon-exposure gate", () => {

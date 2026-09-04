@@ -112,3 +112,43 @@ Return `trigger`/`event_trigger`; never RPC-callable. The 10 currently anon-exec
 9. ⬜ **MED 7** — enable leaked-password protection: Supabase Auth dashboard toggle (not a migration).
 10. ⬜ **FOLLOW-UP** — `add_employee_qualification`/`delete_employee_qualification` need an internal manager/admin role check (currently any authenticated tenant member can mutate quals).
 11. ⬜ Apply the batch on staging → re-run `get_advisors(security)` → zero WARN on definer classes → apply to prod.
+
+---
+
+## Phase A4 re-review (3 Sep 2026) — prod-drift sweep
+
+Prod had drifted past the July remediation because Postgres grants EXECUTE to
+PUBLIC by default on new functions. Migration
+`20260903130000_phaseA4_definer_surface_hardening.sql` (applied to prod):
+
+- **TRIGGER-LOCK resweep:** 13 post-July trigger functions were anon/authenticated-
+  executable (tg_breach_clocks, tg_enforce_claim_gates, tg_storage_object_quarantine,
+  tg_remove_infected_public_object, …). All trigger functions revoked from client
+  roles, and the sweep is now assertion-backed in the migration.
+- **ROOT CAUSE closed:** `alter default privileges in schema public revoke execute
+  on functions from public` — every new RPC must now carry an explicit
+  GRANT EXECUTE (house style already; failure mode is a loud permission error).
+- **IDOR fixes (in-body tenant guards, browser callers are legitimate):**
+  `adjust_stock` (trusted caller-supplied _tenant_id — cross-tenant stock
+  mutation), `migration_find_duplicate` (decrypts NDIS numbers under a
+  caller-supplied tenant — cross-tenant PII existence oracle),
+  `migration_resolve_client`, `claim_gates_for`. Guard pattern: allow when
+  auth.uid() IS NULL (service/cron), platform_admin, or caller tenant matches.
+  NOTE: the July triage misfiled `adjust_stock` as service-internal —
+  Inventory.tsx calls it from the browser.
+- **Service-role-only revokes (no client callers exist):**
+  `worker_mobile_lookup_by_email` (email→employee oracle; only
+  worker-mobile-pin-verify calls it), `mark_overdue_regulatory_notifications`
+  (cron), `recompute_entity_onboarding` (SQL-internal), `lodge_privacy_complaint`
+  (public path is submit-form → form_submissions → bridge trigger),
+  `unattributed_upload_scans` (authenticated grant had crept back).
+- **ANON_ALLOWLIST additions (kept-by-design):** `tenant_tz`,
+  `upload_read_allowed` — policy-context helpers, read-only.
+
+**Flagged follow-ups (UUID-keyed, low sensitivity — not fixed this pass):**
+`ensure_pm_invoice_review` and `evaluate_change_request_gates` accept a bare
+row UUID with no tenant check (any authenticated user knowing a foreign UUID
+could queue a PM review / read gate booleans). Add the same tenant guard when
+those surfaces are next touched. `recompute_entity_onboarding` revocation
+assumes no invoker-context SQL path calls it — if an entity-portal flow breaks
+with permission denied, re-grant with an affiliation guard instead.
