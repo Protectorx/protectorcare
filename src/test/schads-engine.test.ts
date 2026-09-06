@@ -246,6 +246,53 @@ describe("calculateSchadsPay — casual loading not double-counted", () => {
 });
 
 // ─── payroll guard: never run pay on provisional (invented) legacy rates ───────
+describe("calculateSchadsPay — minimum engagement (SCHADS disability 2h)", () => {
+  // The handoff's worked example (INTEGRATION-ARCHITECTURE §3.1): a 1:45 escort
+  // shift still pays 2:00 — 2h × casual L2.1 = $90.55 wage. Raw-multiplier
+  // path: FT base 36.22 × (1.0 + 0.25 casual) = 45.275/h.
+  const FT_L21_AWARD: SchadsRate = {
+    ...LEVEL_2_1_RATE,
+    base_hourly_rate: 36.22,
+    employment_type: "full_time_part_time",
+  };
+
+  it("pays the 2h floor for a 1:45 casual weekday engagement ($90.55)", () => {
+    const r = calculateSchadsPay(FT_L21_AWARD, 1.75, "weekday", "10:00", "11:45", 7.6, false, false, true);
+    expect(r.paidHours).toBe(2);
+    expect(r.minEngagementTopUpHours).toBe(0.25);
+    expect(r.totalPay).toBeCloseTo(90.55, 2); // 2 × 45.275
+  });
+
+  it("prices the top-up at the day-type ordinary rate (Saturday example)", () => {
+    const r = calculateSchadsPay(FT_L21_AWARD, 1, "saturday", "10:00", "11:00", 7.6, false, false, true);
+    // casual Saturday = base × (1.5 + 0.25) = 63.385/h; floor 2h
+    expect(r.totalPay).toBeCloseTo(2 * 36.22 * 1.75, 2);
+  });
+
+  it("does not apply at or above the floor", () => {
+    const r = calculateSchadsPay(LEVEL_2_1_RATE, 2, "weekday", "10:00", "12:00");
+    expect(r.minEngagementTopUpHours).toBe(0);
+    expect(r.paidHours).toBe(2);
+  });
+
+  it("does not apply to sleepovers (allowance-based engagement)", () => {
+    const r = calculateSchadsPay(LEVEL_2_1_RATE, 1, "weekday", "22:00", "23:00", 7.6, true);
+    expect(r.minEngagementTopUpHours).toBe(0);
+  });
+
+  it("does not invent pay for a zero-hour record", () => {
+    const r = calculateSchadsPay(LEVEL_2_1_RATE, 0, "weekday", "10:00", "10:00");
+    expect(r.minEngagementTopUpHours).toBe(0);
+    expect(r.totalPay).toBe(0);
+  });
+
+  it("can be disabled explicitly with a 0 floor", () => {
+    const r = calculateSchadsPay(LEVEL_2_1_RATE, 1, "weekday", "10:00", "11:00", 7.6, false, false, false, 0.25, 0);
+    expect(r.minEngagementTopUpHours).toBe(0);
+    expect(r.totalPay).toBeCloseTo(30.58, 2);
+  });
+});
+
 describe("computeRateReadiness — payroll cutover guard", () => {
   it("blocks while any legacy rate is still active", () => {
     const r = computeRateReadiness([

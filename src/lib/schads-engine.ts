@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { RATES } from "@/lib/rates-engine";
 
 /**
  * SCHADS Award Pay Calculation Engine
@@ -50,6 +51,11 @@ export interface SchadsPayResult {
   totalPay: number;
   schadsLevel: number;
   breakdown: string;
+  /** Hours actually PAID — max(workedHours, minimum engagement) for a qualifying shift. */
+  paidHours: number;
+  /** SCHADS minimum-engagement top-up: unworked hours paid to reach the floor. */
+  minEngagementTopUpHours: number;
+  minEngagementTopUpAmount: number;
 }
 
 /**
@@ -238,7 +244,12 @@ export function calculateSchadsPay(
   isSleepover: boolean = false,
   isBrokenShift: boolean = false,
   isCasual: boolean = false,
-  casualLoading: number = 0.25
+  casualLoading: number = 0.25,
+  // SCHADS disability minimum engagement: a shorter attendance still PAYS this
+  // many hours (handoff hard rule — "a 1:45 escort shift still pays 2:00; the
+  // margin preview must price the paid hours, not the rostered hours").
+  // Sourced from the canonical rates engine; pass 0 to disable.
+  minEngagementHours: number = RATES.schads.minEngagementHoursDisability
 ): SchadsPayResult {
   const baseRate = rate.base_hourly_rate;
 
@@ -318,7 +329,21 @@ export function calculateSchadsPay(
   if (isSleepover) allowanceAmount += rate.sleepover_allowance;
   if (isBrokenShift) allowanceAmount += rate.broken_shift_allowance;
 
-  const totalPay = basePay + loadingAmount + overtimeAmount + allowanceAmount;
+  // Minimum engagement (SCHADS): a worked period shorter than the floor still
+  // pays the floor. The top-up hours are unworked, so they price at the
+  // engagement's ORDINARY effective rate for the day type (penalty + casual
+  // loading) with no time-of-day loading — a documented simplification, like
+  // the OT note above ("verify clause detail"). Not applied to sleepovers
+  // (allowance-based engagement) or to zero-hour records (nothing was worked).
+  let minEngagementTopUpHours = 0;
+  let minEngagementTopUpAmount = 0;
+  if (!isSleepover && minEngagementHours > 0 && workedHours > 0 && workedHours < minEngagementHours) {
+    minEngagementTopUpHours = minEngagementHours - workedHours;
+    minEngagementTopUpAmount = minEngagementTopUpHours * effectiveRate;
+  }
+  const paidHours = workedHours + minEngagementTopUpHours;
+
+  const totalPay = basePay + loadingAmount + overtimeAmount + allowanceAmount + minEngagementTopUpAmount;
 
   // Build breakdown string
   const parts: string[] = [];
@@ -329,6 +354,9 @@ export function calculateSchadsPay(
   if (loadingAmount > 0) parts.push(`${timeband} loading +$${loadingAmount.toFixed(2)}`);
   if (overtimeHours > 0) parts.push(`OT ${overtimeHours.toFixed(1)}h +$${overtimeAmount.toFixed(2)}`);
   if (allowanceAmount > 0) parts.push(`Allowances +$${allowanceAmount.toFixed(2)}`);
+  if (minEngagementTopUpHours > 0) {
+    parts.push(`min engagement ${minEngagementHours}h (+${minEngagementTopUpHours.toFixed(2)}h $${minEngagementTopUpAmount.toFixed(2)})`);
+  }
 
   return {
     baseRate,
@@ -344,6 +372,9 @@ export function calculateSchadsPay(
     totalPay: Math.round(totalPay * 100) / 100,
     schadsLevel: rate.classification_level,
     breakdown: parts.join(" · "),
+    paidHours: Math.round(paidHours * 100) / 100,
+    minEngagementTopUpHours: Math.round(minEngagementTopUpHours * 100) / 100,
+    minEngagementTopUpAmount: Math.round(minEngagementTopUpAmount * 100) / 100,
   };
 }
 

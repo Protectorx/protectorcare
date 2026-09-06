@@ -213,9 +213,10 @@ export async function autoAssignShift(
   shiftId: string,
   userId: string
 ): Promise<{ assigned: boolean; employeeId?: string; fullName?: string }> {
-  const { data: shift } = await supabase
+  // dbUntyped: is_sleepover/is_broken_shift postdate the generated client types.
+  const { data: shift } = await dbUntyped
     .from("client_shifts")
-    .select("client_id, shift_date, start_time, end_time, schads_level, unit_price, segment, ndis_support_item_number, notes")
+    .select("client_id, shift_date, start_time, end_time, schads_level, unit_price, segment, ndis_support_item_number, notes, is_sleepover, is_broken_shift")
     .eq("id", shiftId)
     .single();
 
@@ -302,6 +303,21 @@ export async function autoAssignShift(
     .from("client_shifts")
     .update({ employee_id: best.employeeId, status: "scheduled", updated_at: new Date().toISOString() })
     .eq("id", shiftId);
+
+  // Persist the roster-time margin: what this assignment is expected to cost
+  // and earn, under which award interpretation. Best-effort by contract.
+  const { estimateAndStoreShiftCost } = await import("@/lib/shift-cost-estimate");
+  void estimateAndStoreShiftCost({
+    tenantId, shiftId, userId,
+    employeeId: best.employeeId,
+    shiftDate: shift.shift_date,
+    startTime: shift.start_time || "09:00",
+    endTime: shift.end_time || "17:00",
+    unitPrice: (shift as { unit_price?: number | null }).unit_price ?? null,
+    supportItemNumber: (shift as { ndis_support_item_number?: string | null }).ndis_support_item_number,
+    isSleepover: !!(shift as { is_sleepover?: boolean }).is_sleepover,
+    isBrokenShift: !!(shift as { is_broken_shift?: boolean }).is_broken_shift,
+  });
 
   // Reserve the shift's cost against the funding bucket (converts to a debit at invoice).
   if (gate.bucketId) await commitShiftFunding(gate.bucketId, gate.cost, tenantId, userId, shiftId);

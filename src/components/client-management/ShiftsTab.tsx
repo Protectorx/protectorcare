@@ -20,6 +20,7 @@ import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
 import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { gateShiftFunding, commitShiftFunding } from "@/lib/budget-consumption";
+import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 
 function calcHours(start: string, end: string): number {
   const [sh, sm] = start.split(":").map(Number);
@@ -153,6 +154,16 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
       }, { tenantId: tenantId!, userId: user?.id });
       // Reserve the committed cost against the resolved bucket (only when a bucket was matched).
       if (gate.bucketId) await commitShiftFunding(gate.bucketId, gate.cost, tenantId!, user?.id ?? "", shiftId);
+      // Persist the roster-time margin snapshot (award interpretation + est
+      // cost/revenue). Fire-and-forget — an estimate never blocks rostering.
+      void estimateAndStoreShiftCost({
+        tenantId: tenantId!, shiftId, userId: user?.id,
+        employeeId: form.employee_id || null,
+        shiftDate: form.shift_date,
+        startTime: form.start_time, endTime: form.end_time,
+        unitPrice, supportItemNumber: form.ndis_support_item_number || null,
+        isSleepover: form.is_sleepover, isBrokenShift: form.is_broken_shift,
+      });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
