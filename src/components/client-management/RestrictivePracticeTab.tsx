@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { startApproval } from "@/lib/approval-engine";
 import { getClientPii } from "@/lib/client-pii";
 import { printRpAuthorisationForm, printRpUseRecord, practiceLabel } from "@/lib/sil-forms";
+import RpComplianceSection from "@/components/client-management/RpComplianceSection";
 
 const PRACTICE_TYPES = ["seclusion", "chemical", "mechanical", "physical", "environmental", "psychosocial"];
 const statusColor: Record<string, string> = { draft: "bg-muted text-muted-foreground", pending: "bg-amber-500/10 text-amber-600", authorised: "bg-emerald-500/10 text-emerald-600", rejected: "bg-destructive/10 text-destructive", expired: "bg-muted text-muted-foreground" };
@@ -153,6 +154,10 @@ export default function RestrictivePracticeTab() {
             </div>
           </CardContent></Card>
         ))}</div>}
+
+      {/* Statutory cycles: the use log, the monthly report to the Commissioner
+          (nil months included), and BSP interim/comprehensive clocks. */}
+      <RpComplianceSection practiceTypes={PRACTICE_TYPES} />
     </div>
   );
 }
