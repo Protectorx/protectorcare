@@ -40,6 +40,39 @@ export async function estimateAndStoreShiftCost(input: ShiftCostEstimateInput): 
     const hours = shiftSpanHours(input.startTime, input.endTime);
     if (hours <= 0) return;
 
+    // Auto-detect a second engagement: another non-sleepover shift for this
+    // worker on the same day, separated by a >60-min gap (a shorter gap is a
+    // meal break), makes the day a broken shift. Tier-1 preview here; the pay
+    // run computes the exact day-level tier from actual attendance.
+    let isBrokenShift = !!input.isBrokenShift;
+    if (!isBrokenShift && input.employeeId) {
+      try {
+        const { data: others } = await dbUntyped
+          .from("client_shifts")
+          .select("id, start_time, end_time, is_sleepover, status")
+          .eq("tenant_id", input.tenantId)
+          .eq("employee_id", input.employeeId)
+          .eq("shift_date", input.shiftDate)
+          .neq("id", input.shiftId)
+          .limit(10);
+        const toMin = (t?: string | null) => {
+          const m = /^(\d{1,2}):(\d{2})/.exec(t ?? "");
+          return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+        };
+        const s = toMin(input.startTime);
+        const e = toMin(input.endTime);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        isBrokenShift = (others ?? []).some((o: any) => {
+          if (o.is_sleepover || o.status === "cancelled") return false;
+          const os = toMin(o.start_time);
+          const oe = toMin(o.end_time);
+          if (s == null || e == null || os == null || oe == null) return false;
+          const gap = os >= e ? os - e : s >= oe ? s - oe : 0; // overlap → one engagement
+          return gap > 60;
+        });
+      } catch { /* best-effort */ }
+    }
+
     const pay = await calculateShiftSchadsPayForEmployee({
       tenantId: input.tenantId,
       employeeId: input.employeeId,
@@ -48,7 +81,7 @@ export async function estimateAndStoreShiftCost(input: ShiftCostEstimateInput): 
       startTime: input.startTime,
       endTime: input.endTime,
       isSleepover: !!input.isSleepover,
-      isBrokenShift: !!input.isBrokenShift,
+      isBrokenShift,
       // A sleepover estimate prices the logged active periods (none at roster
       // time → the allowance alone, the honest baseline).
       shiftId: input.shiftId,

@@ -6,7 +6,8 @@ import { emitEvent } from "@/lib/event-bus";
 import {
   getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness,
   calculateSleepoverPay, computeSleepoverActiveBands, EMPTY_SLEEPOVER_BANDS,
-  type SchadsPayResult, type SleepoverActiveBands,
+  computeBrokenShiftTier, brokenShiftAllowanceFor,
+  type SchadsPayResult, type SchadsRate, type SleepoverActiveBands,
 } from "@/lib/schads-engine";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { calculatePAYGTax } from "@/lib/payg-tax";
@@ -262,6 +263,15 @@ export async function generateSchadsPayrollRun(
     let shiftCount = 0;
     const shiftBreakdowns: Record<string, unknown>[] = [];
 
+    // Broken shifts are a DAY property: one allowance per worker-day, tiered
+    // by unpaid >60-min breaks between engagements (two flagged rows must
+    // never pay it twice). Collected here, priced after the record loop.
+    const brokenDayInfo = new Map<string, {
+      engagements: Array<{ startMs: number; endMs: number }>;
+      flagged: boolean;
+      rate: SchadsRate | null;
+    }>();
+
     // Per-employee weekly aggregation for the SCHADS 38h-span OT check.
     // Daily 7.6h OT alone over-pays a worker doing four 10-hour shifts
     // (40h total → daily logic gives 9.6h OT; correct weekly answer is
@@ -293,13 +303,26 @@ export async function generateSchadsPayrollRun(
       const checkInTime = att.check_in.includes("T") ? att.check_in.split("T")[1].slice(0, 5) : "09:00";
       const checkOutTime = att.check_out?.includes("T") ? att.check_out.split("T")[1].slice(0, 5) : "17:00";
 
+      const dayInfo = brokenDayInfo.get(checkInDate) ?? { engagements: [], flagged: false, rate: null };
+      if (!isSleepoverAtt) {
+        const sMs = Date.parse(att.check_in);
+        const eMs = Date.parse(att.check_out ?? att.check_in);
+        if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs) {
+          dayInfo.engagements.push({ startMs: sMs, endMs: eMs });
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if ((att as any)._broken) dayInfo.flagged = true;
+      }
+      brokenDayInfo.set(checkInDate, dayInfo);
+
       if (emp.schadsLevel > 0) {
         const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint, { stream: emp.stream, employmentType: emp.employmentType });
         if (rate) {
+          if (!dayInfo.rate) dayInfo.rate = rate;
           const dayType = getDayType(checkInDate, holidays);
           const result = sleepoverBands
             ? calculateSleepoverPay(rate, sleepoverBands, dayType, emp.isCasual)
-            : calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, false, !!(att as any)._broken, emp.isCasual);
+            : calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, false, false, emp.isCasual);
           totalGross += result.totalPay;
           totalNormal += result.normalHours;
           totalOT += result.overtimeHours;
@@ -332,6 +355,26 @@ export async function generateSchadsPayrollRun(
         total: pay,
         method: "flat_rate",
       });
+    }
+
+    // ── Broken-shift allowances (day-level) ──────────────────────────
+    // One allowance per worker-day: tier from unpaid >60-min gaps between
+    // the day's engagements. An operator-flagged shift guarantees at least
+    // tier 1 — its second engagement may not be in this period's records.
+    for (const [bsDate, info] of brokenDayInfo) {
+      let tier = computeBrokenShiftTier(info.engagements);
+      if (tier === 0 && info.flagged) tier = 1;
+      if (tier > 0 && info.rate) {
+        const allowance = Math.round(brokenShiftAllowanceFor(info.rate, tier) * 100) / 100;
+        totalGross += allowance;
+        shiftBreakdowns.push({
+          date: bsDate,
+          hours: 0,
+          brokenShiftTier: tier,
+          total: allowance,
+          breakdown: `broken shift (${tier} break${tier > 1 ? "s" : ""}) +$${allowance.toFixed(2)}`,
+        });
+      }
     }
 
     // ── Weekly OT correction (SCHADS 38h span) ──────────────────────

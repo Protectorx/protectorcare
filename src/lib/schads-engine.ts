@@ -35,6 +35,8 @@ export interface SchadsRate {
   overtime_after_2h_multiplier: number;
   sleepover_allowance: number;
   broken_shift_allowance: number;
+  /** Two-break tier (three engagements in a day). Null → rates-engine fallback. */
+  broken_shift_allowance_2br?: number | null;
 }
 
 export interface SchadsPayResult {
@@ -376,6 +378,35 @@ export function calculateSchadsPay(
     minEngagementTopUpHours: Math.round(minEngagementTopUpHours * 100) / 100,
     minEngagementTopUpAmount: Math.round(minEngagementTopUpAmount * 100) / 100,
   };
+}
+
+// ─── Broken shifts (day-level, SCHADS) ───────────────────────────────────────
+// A broken shift is a DAY property, not a shift-row property: one allowance
+// per worker-day, tiered by unpaid breaks between engagements ($21.81 for one
+// break, $28.87 for two — FWO pay guide 1 Sep 2026). A gap of up to 60
+// minutes is a meal break, not a broken shift.
+
+export function computeBrokenShiftTier(
+  engagements: Array<{ startMs: number; endMs: number }>,
+  mealBreakMaxMinutes: number = 60,
+): 0 | 1 | 2 {
+  if (engagements.length < 2) return 0;
+  const sorted = [...engagements].sort((a, b) => a.startMs - b.startMs);
+  let breaks = 0;
+  let curEnd = sorted[0].endMs;
+  for (let i = 1; i < sorted.length; i++) {
+    const gapMin = (sorted[i].startMs - curEnd) / 60000;
+    if (gapMin > mealBreakMaxMinutes) breaks++;
+    curEnd = Math.max(curEnd, sorted[i].endMs);
+  }
+  return breaks >= 2 ? 2 : breaks === 1 ? 1 : 0;
+}
+
+/** Allowance for a day's tier — rate-row cells first, canonical constants as fallback. */
+export function brokenShiftAllowanceFor(rate: SchadsRate, tier: 0 | 1 | 2): number {
+  if (tier === 0) return 0;
+  if (tier === 1) return rate.broken_shift_allowance ?? RATES.schads.brokenShift.one;
+  return rate.broken_shift_allowance_2br ?? RATES.schads.brokenShift.two;
 }
 
 // ─── Sleepover active periods (device-logged, never reconstructed) ───────────

@@ -12,6 +12,8 @@ import {
   calculateSchadsPay,
   calculateSleepoverPay,
   computeSleepoverActiveBands,
+  computeBrokenShiftTier,
+  brokenShiftAllowanceFor,
   computeRateReadiness,
   type SchadsRate,
 } from "@/lib/schads-engine";
@@ -333,6 +335,39 @@ describe("sleepover active periods — device-logged, never reconstructed", () =
     const bands = computeSleepoverActiveBands([P("2026-09-05T02:00:00", "2026-09-05T03:00:00")]);
     const r = calculateSleepoverPay(casualRow, bands, "weekday", true);
     expect(r.effectiveRate).toBeCloseTo(38.23, 2); // embedded — no extra 25%
+  });
+});
+
+describe("broken shifts — day-level tier (one allowance per worker-day)", () => {
+  const eng = (start: string, end: string) => ({
+    startMs: Date.parse(`2026-09-07T${start}:00`),
+    endMs: Date.parse(`2026-09-07T${end}:00`),
+  });
+
+  it("a single engagement is not a broken shift", () => {
+    expect(computeBrokenShiftTier([eng("09:00", "17:00")])).toBe(0);
+  });
+
+  it("a gap of up to 60 minutes is a meal break, not a broken shift", () => {
+    expect(computeBrokenShiftTier([eng("09:00", "12:00"), eng("12:45", "17:00")])).toBe(0);
+  });
+
+  it("one >60-min break = tier 1; two = tier 2", () => {
+    expect(computeBrokenShiftTier([eng("07:00", "09:00"), eng("12:00", "14:00")])).toBe(1);
+    expect(computeBrokenShiftTier([
+      eng("07:00", "09:00"), eng("12:00", "14:00"), eng("17:00", "19:00"),
+    ])).toBe(2);
+  });
+
+  it("overlapping records merge into one engagement", () => {
+    expect(computeBrokenShiftTier([eng("09:00", "13:00"), eng("12:00", "17:00")])).toBe(0);
+  });
+
+  it("allowance comes from the rate row, tier 2 falls back to the canonical $28.87", () => {
+    expect(brokenShiftAllowanceFor(LEVEL_2_1_RATE, 1)).toBeCloseTo(18.68, 2); // legacy fixture cell
+    expect(brokenShiftAllowanceFor(LEVEL_2_1_RATE, 2)).toBeCloseTo(28.87, 2); // no 2br cell → engine
+    expect(brokenShiftAllowanceFor({ ...LEVEL_2_1_RATE, broken_shift_allowance_2br: 30 }, 2)).toBe(30);
+    expect(brokenShiftAllowanceFor(LEVEL_2_1_RATE, 0)).toBe(0);
   });
 });
 
