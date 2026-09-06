@@ -10,6 +10,8 @@ import {
   getDayType,
   getTimeband,
   calculateSchadsPay,
+  calculateSleepoverPay,
+  computeSleepoverActiveBands,
   computeRateReadiness,
   type SchadsRate,
 } from "@/lib/schads-engine";
@@ -290,6 +292,47 @@ describe("calculateSchadsPay — minimum engagement (SCHADS disability 2h)", () 
     const r = calculateSchadsPay(LEVEL_2_1_RATE, 1, "weekday", "10:00", "11:00", 7.6, false, false, false, 0.25, 0);
     expect(r.minEngagementTopUpHours).toBe(0);
     expect(r.totalPay).toBeCloseTo(30.58, 2);
+  });
+});
+
+describe("sleepover active periods — device-logged, never reconstructed", () => {
+  // Timestamps WITHOUT a zone suffix parse as local time, keeping band maths
+  // deterministic across test machines.
+  const P = (start: string, end: string | null) => ({ start_ts: start, end_ts: end });
+
+  it("splits logged periods into loading bands, crossing midnight", () => {
+    const bands = computeSleepoverActiveBands([
+      P("2026-09-04T23:30:00", "2026-09-05T00:30:00"), // 30m evening + 30m night
+      P("2026-09-05T02:00:00", "2026-09-05T03:15:00"), // 75m night
+    ]);
+    expect(bands.eveningHours).toBeCloseTo(0.5, 2);
+    expect(bands.nightHours).toBeCloseTo(1.75, 2);
+    expect(bands.totalHours).toBeCloseTo(2.25, 2);
+  });
+
+  it("ignores open periods — only a closed start/stop pair is payable evidence", () => {
+    const bands = computeSleepoverActiveBands([P("2026-09-05T02:00:00", null)]);
+    expect(bands.totalHours).toBe(0);
+  });
+
+  it("an undisturbed night pays the allowance alone", () => {
+    const r = calculateSleepoverPay(LEVEL_2_1_RATE, computeSleepoverActiveBands([]), "weekday");
+    expect(r.totalPay).toBeCloseTo(LEVEL_2_1_RATE.sleepover_allowance, 2);
+    expect(r.paidHours).toBe(0);
+  });
+
+  it("prices active hours at the day rate plus the band loading", () => {
+    // 1h of night activity: base 30.58 + night loading 30% of base + allowance
+    const bands = computeSleepoverActiveBands([P("2026-09-05T02:00:00", "2026-09-05T03:00:00")]);
+    const r = calculateSleepoverPay(LEVEL_2_1_RATE, bands, "weekday");
+    expect(r.totalPay).toBeCloseTo(30.58 + 30.58 * 0.30 + 58.71, 2);
+  });
+
+  it("does not re-apply casual loading on a casual award row", () => {
+    const casualRow: SchadsRate = { ...LEVEL_2_1_RATE, employment_type: "casual", base_hourly_rate: 38.23 };
+    const bands = computeSleepoverActiveBands([P("2026-09-05T02:00:00", "2026-09-05T03:00:00")]);
+    const r = calculateSleepoverPay(casualRow, bands, "weekday", true);
+    expect(r.effectiveRate).toBeCloseTo(38.23, 2); // embedded — no extra 25%
   });
 });
 

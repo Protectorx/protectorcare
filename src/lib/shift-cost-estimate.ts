@@ -49,6 +49,9 @@ export async function estimateAndStoreShiftCost(input: ShiftCostEstimateInput): 
       endTime: input.endTime,
       isSleepover: !!input.isSleepover,
       isBrokenShift: !!input.isBrokenShift,
+      // A sleepover estimate prices the logged active periods (none at roster
+      // time → the allowance alone, the honest baseline).
+      shiftId: input.shiftId,
     });
 
     const unit = await billingUnitFor(input.supportItemNumber, input.shiftDate);

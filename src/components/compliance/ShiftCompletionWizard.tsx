@@ -914,6 +914,8 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
           isSleepover: !!shift.is_sleepover,
           isBrokenShift: !!shift.is_broken_shift,
           fallbackLevel: shift.schads_level ?? null,
+          // Sleepovers price the device-logged active periods, not the span.
+          shiftId,
         }).then(schadsResult => {
           let payAmount: number, hourlyRate: number;
           if (schadsResult) { payAmount = schadsResult.totalPay; hourlyRate = schadsResult.effectiveRate; }

@@ -3,7 +3,11 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { emitEvent } from "@/lib/event-bus";
-import { getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness, type SchadsPayResult } from "@/lib/schads-engine";
+import {
+  getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness,
+  calculateSleepoverPay, computeSleepoverActiveBands, EMPTY_SLEEPOVER_BANDS,
+  type SchadsPayResult, type SleepoverActiveBands,
+} from "@/lib/schads-engine";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { calculatePAYGTax } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -129,6 +133,30 @@ export async function generateSchadsPayrollRun(
   const attendances = [...hrDeduped, ...careRows];
   if (attendances.length === 0) throw new Error("No attendance records found for this period");
 
+  // Sleepover shifts pay the allowance + the DEVICE-LOGGED active periods —
+  // never the attendance span at night rates (a 22:00–06:00 sleepover is not
+  // 8h of night work; an undisturbed night is the allowance alone). Prefetch
+  // the closed periods for every sleepover shift in this run.
+  const sleepoverShiftIds = [
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ...new Set(attendances.filter((a: any) => a._sleepover && a.shift_id).map((a: any) => String(a.shift_id))),
+  ];
+  const sleepoverBandsByShift = new Map<string, SleepoverActiveBands>();
+  if (sleepoverShiftIds.length > 0) {
+    const { data: spRows } = await dbUntyped
+      .from("sleepover_periods")
+      .select("shift_id, start_ts, end_ts")
+      .in("shift_id", sleepoverShiftIds)
+      .not("end_ts", "is", null);
+    const byShift = new Map<string, Array<{ start_ts: string; end_ts: string | null }>>();
+    for (const r of (spRows ?? []) as Array<{ shift_id: string; start_ts: string; end_ts: string | null }>) {
+      const arr = byShift.get(r.shift_id) ?? [];
+      arr.push(r);
+      byShift.set(r.shift_id, arr);
+    }
+    for (const [sid, rows] of byShift) sleepoverBandsByShift.set(sid, computeSleepoverActiveBands(rows));
+  }
+
   // Public holidays for the period → SCHADS public-holiday penalty (getDayType). Jurisdiction is
   // derived from the tenant timezone; unknown falls back to nationally-observed holidays only.
   const { data: tenantRow } = await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
@@ -248,11 +276,20 @@ export async function generateSchadsPayrollRun(
       if (hours <= 0) continue;
       shiftCount++;
 
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const isSleepoverAtt = !!(att as any)._sleepover;
+      const sleepoverBands = isSleepoverAtt
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ? (sleepoverBandsByShift.get(String((att as any).shift_id ?? "")) ?? EMPTY_SLEEPOVER_BANDS)
+        : null;
+
       const checkInDate = att.check_in.split("T")[0];
       // ISO week key (YYYY-Www) for the weekly-OT roll-up. Cheap inline
       // computation — avoids pulling date-fns into a pure node file.
+      // A sleepover contributes only its ACTIVE hours to the 38h span —
+      // sleeping is not ordinary hours.
       const weekKey = isoWeekKey(checkInDate);
-      hoursByWeek[weekKey] = (hoursByWeek[weekKey] ?? 0) + hours;
+      hoursByWeek[weekKey] = (hoursByWeek[weekKey] ?? 0) + (sleepoverBands ? sleepoverBands.totalHours : hours);
       const checkInTime = att.check_in.includes("T") ? att.check_in.split("T")[1].slice(0, 5) : "09:00";
       const checkOutTime = att.check_out?.includes("T") ? att.check_out.split("T")[1].slice(0, 5) : "17:00";
 
@@ -260,13 +297,15 @@ export async function generateSchadsPayrollRun(
         const rate = await getSchadsRate(tenantId, emp.schadsLevel, emp.schadsPayPoint, { stream: emp.stream, employmentType: emp.employmentType });
         if (rate) {
           const dayType = getDayType(checkInDate, holidays);
-          const result = calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, !!(att as any)._sleepover, !!(att as any)._broken, emp.isCasual);
+          const result = sleepoverBands
+            ? calculateSleepoverPay(rate, sleepoverBands, dayType, emp.isCasual)
+            : calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, false, !!(att as any)._broken, emp.isCasual);
           totalGross += result.totalPay;
           totalNormal += result.normalHours;
           totalOT += result.overtimeHours;
           shiftBreakdowns.push({
             date: checkInDate,
-            hours,
+            hours: sleepoverBands ? sleepoverBands.totalHours : hours,
             dayType,
             level: emp.schadsLevel,
             baseRate: result.baseRate,

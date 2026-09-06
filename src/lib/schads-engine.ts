@@ -378,6 +378,122 @@ export function calculateSchadsPay(
   };
 }
 
+// ─── Sleepover active periods (device-logged, never reconstructed) ───────────
+// Handoff hard rule 8: sleepover pay = the allowance + the ACTIVE time the
+// worker logged live (start/stop), priced per loading band. An undisturbed
+// night pays the allowance alone — never roster-span hours at night rates.
+
+export interface SleepoverActiveBands {
+  nightHours: number;
+  eveningHours: number;
+  normalHours: number;
+  totalHours: number;
+}
+
+export const EMPTY_SLEEPOVER_BANDS: SleepoverActiveBands = Object.freeze({
+  nightHours: 0, eveningHours: 0, normalHours: 0, totalHours: 0,
+});
+
+/**
+ * Split closed active periods into SCHADS loading bands using their real
+ * timestamps. Local clock time is used for band boundaries (the logging
+ * device and the tenant share a timezone in practice — revisit if a tenant
+ * ever spans zones). Open periods are excluded — only a closed start/stop
+ * pair is payable evidence.
+ */
+export function computeSleepoverActiveBands(
+  periods: Array<{ start_ts: string; end_ts: string | null }>,
+): SleepoverActiveBands {
+  let night = 0, evening = 0, normal = 0;
+  const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  for (const p of periods) {
+    if (!p.end_ts) continue;
+    const s = new Date(p.start_ts);
+    const e = new Date(p.end_ts);
+    if (!(e.getTime() > s.getTime())) continue;
+    const sT = hhmm(s), eT = hhmm(e);
+    // Same clock minute = a sub-minute blip; computeLoadingMinutes would read
+    // it as a 24h overnight span, so skip it instead.
+    if (sT === eT) continue;
+    const b = computeLoadingMinutes(sT, eT);
+    night += b.nightMinutes; evening += b.eveningMinutes; normal += b.normalMinutes;
+  }
+  const r = (m: number) => Math.round((m / 60) * 100) / 100;
+  return {
+    nightHours: r(night), eveningHours: r(evening), normalHours: r(normal),
+    totalHours: r(night + evening + normal),
+  };
+}
+
+/**
+ * Sleepover shift pay: allowance + logged active hours at the day-type
+ * ordinary rate, plus night/evening loadings on the bands the activity
+ * actually fell in. No overtime ladder and no minimum-engagement floor —
+ * the allowance is the engagement.
+ */
+export function calculateSleepoverPay(
+  rate: SchadsRate,
+  bands: SleepoverActiveBands,
+  dayType: DayType,
+  isCasual: boolean = false,
+  casualLoading: number = 0.25,
+): SchadsPayResult {
+  const baseRate = rate.base_hourly_rate;
+  let penaltyMultiplier = 1.0;
+  switch (dayType) {
+    case "saturday": penaltyMultiplier = rate.saturday_multiplier; break;
+    case "sunday": penaltyMultiplier = rate.sunday_multiplier; break;
+    case "public_holiday": penaltyMultiplier = rate.public_holiday_multiplier; break;
+  }
+  const casualEmbedded = rate.employment_type === "casual";
+  const casualComponent = (isCasual && !casualEmbedded) ? casualLoading : 0;
+  const effectiveRate = baseRate * (penaltyMultiplier + casualComponent);
+
+  const basePay = bands.totalHours * effectiveRate;
+  const loadingAmount =
+    bands.nightHours * baseRate * rate.night_loading +
+    bands.eveningHours * baseRate * rate.evening_loading;
+  const allowanceAmount = rate.sleepover_allowance;
+  const totalPay = basePay + loadingAmount + allowanceAmount;
+
+  const parts: string[] = [`sleepover allowance $${allowanceAmount.toFixed(2)}`];
+  if (bands.totalHours > 0) {
+    parts.push(`active ${bands.totalHours.toFixed(2)}h × $${effectiveRate.toFixed(2)}`);
+    if (loadingAmount > 0) parts.push(`band loading +$${loadingAmount.toFixed(2)}`);
+  } else {
+    parts.push("no active periods logged");
+  }
+
+  return {
+    baseRate,
+    effectiveRate,
+    penaltyMultiplier,
+    penaltyType: dayType,
+    normalHours: bands.totalHours,
+    overtimeHours: 0,
+    loadingAmount: Math.round(loadingAmount * 100) / 100,
+    overtimeAmount: 0,
+    allowanceAmount,
+    basePay: Math.round(basePay * 100) / 100,
+    totalPay: Math.round(totalPay * 100) / 100,
+    schadsLevel: rate.classification_level,
+    breakdown: parts.join(" · "),
+    paidHours: bands.totalHours,
+    minEngagementTopUpHours: 0,
+    minEngagementTopUpAmount: 0,
+  };
+}
+
+/** Closed active periods for a shift, as loading bands. */
+export async function fetchSleepoverBands(shiftId: string): Promise<SleepoverActiveBands> {
+  const { data } = await dbUntyped
+    .from("sleepover_periods")
+    .select("start_ts, end_ts")
+    .eq("shift_id", shiftId)
+    .not("end_ts", "is", null);
+  return computeSleepoverActiveBands((data ?? []) as Array<{ start_ts: string; end_ts: string | null }>);
+}
+
 // ─── Employee award resolution (shared with payroll) ─────────────────────────
 // The payroll run resolves a worker's award coordinates from their CONFIRMED
 // schads_worker_mapping, falling back to the employee record. Any other surface
@@ -459,6 +575,9 @@ export async function calculateShiftSchadsPayForEmployee(args: {
   isBrokenShift?: boolean;
   /** Used only when the worker resolves to no level anywhere (legacy assumption: L2/pp1). */
   fallbackLevel?: number | null;
+  /** When set for a sleepover shift, pay prices the DEVICE-LOGGED active
+   *  periods (fetched from sleepover_periods) instead of roster-span hours. */
+  shiftId?: string | null;
 }): Promise<(SchadsPayResult & { dayType: DayType; profile: EmployeeAwardProfile }) | null> {
   const { tenantId, employeeId, workedHours, shiftDate, startTime, endTime } = args;
 
@@ -491,6 +610,16 @@ export async function calculateShiftSchadsPayForEmployee(args: {
   if (!rate) return null;
 
   const dayType = getDayType(shiftDate, holidays);
+
+  // A sleepover pays the allowance + the LOGGED active periods, never the
+  // roster span at night rates (handoff hard rule 8). An undisturbed night
+  // is the allowance alone.
+  if (args.isSleepover && args.shiftId) {
+    const bands = await fetchSleepoverBands(args.shiftId);
+    const result = calculateSleepoverPay(rate, bands, dayType, profile.isCasual);
+    return { ...result, dayType, profile };
+  }
+
   const result = calculateSchadsPay(
     rate, workedHours, dayType, startTime, endTime, 7.6,
     !!args.isSleepover, !!args.isBrokenShift, profile.isCasual,

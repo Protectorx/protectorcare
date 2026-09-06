@@ -26,6 +26,7 @@ import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { cacheWorkerShifts, readWorkerShifts, cacheWorkerAttendance, readWorkerAttendance, getWorkerCacheStamp, clearWorkerCache } from "@/lib/offline/worker-cache";
 import { RequiresOnline } from "@/components/worker/RequiresOnline";
+import { SleepoverActiveLog } from "@/components/worker/SleepoverActiveLog";
 import WorkerHelpTab from "@/components/worker/WorkerHelpTab";
 import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
@@ -1179,6 +1180,14 @@ export default function WorkerPortal() {
                         )}
                       </div>
                     </div>
+                    {s.is_sleepover && (
+                      <SleepoverActiveLog
+                        tenantId={tenantId!}
+                        shiftId={s.id}
+                        employeeId={currentEmployee?.id ?? null}
+                        userId={user?.id}
+                      />
+                    )}
                   </CardContent>
                 </Card>
               ))}
