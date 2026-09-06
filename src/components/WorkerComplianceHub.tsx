@@ -16,6 +16,7 @@ import {
 } from "@/lib/compliance-docs";
 import BulkInviteWorkers from "@/components/BulkInviteWorkers";
 import RoleComplianceTemplates from "@/components/RoleComplianceTemplates";
+import ScreeningRecordsPanel from "@/components/ScreeningRecordsPanel";
 
 interface EmployeeRow {
   id: string;
@@ -199,6 +200,10 @@ export default function WorkerComplianceHub() {
           })}
         </CardContent>
       </Card>
+
+      {/* The screening STATE MACHINE — registry-derived states that block
+          rostering immediately (no manual override to cleared). */}
+      <ScreeningRecordsPanel />
     </div>
   );
 }
