@@ -131,6 +131,24 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
     .lte("start_date", shiftDate).gte("end_date", shiftDate);
   for (const l of (approvedLeave as any[]) || []) conflictedSet.add(l.employee_id);
 
+  // 4c. Screening/compliance HARD FILTER — ahead of availability (addendum §3:
+  // "smart matching must treat screening state as a hard filter, ahead of
+  // availability"). Same predicate as the DB gate (worker_compliance_gap /
+  // trg_shift_screening_gate), evaluated against the SHIFT date: a
+  // non-compliant worker is never a candidate, so ranking can no longer pick
+  // one and leave the shift unassigned, and rebidding never offers one.
+  const screeningBlockedSet = new Set<string>();
+  const { data: blockingDocs } = await dbUntyped
+    .from("document_compliance")
+    .select("employee_id, status, expiry_date")
+    .eq("tenant_id", tenantId)
+    .eq("blocks_shifts", true);
+  for (const d of (blockingDocs as any[]) || []) {
+    const badStatus = !d.status || !["valid", "verified", "approved"].includes(String(d.status));
+    const expired = !!d.expiry_date && String(d.expiry_date) < shiftDate;
+    if (badStatus || expired) screeningBlockedSet.add(d.employee_id);
+  }
+
   // 5. Fetch skills for all employees if required
   const skillMap = new Map<string, Set<string>>();
   if (requiredSkills.length > 0) {
@@ -150,6 +168,7 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
   const candidates: AllocationCandidate[] = [];
 
   for (const emp of employees) {
+    if (screeningBlockedSet.has(emp.id)) continue; // screening gate — never a candidate
     const isExcluded = excludedSet.has(emp.id);
 
     // Check time conflicts
