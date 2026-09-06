@@ -67,6 +67,10 @@ export default function IncidentsTab() {
     reported_to: "",
     follow_up_required: false,
     follow_up_notes: "",
+    // THE statutory clock anchor (NDIS Rules: 24h runs from key-personnel
+    // awareness, not record creation). Defaults to now; correct it when the
+    // record is being made after the fact.
+    became_aware_at: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16),
   });
 
   const { data: clients } = useQuery({
@@ -112,9 +116,11 @@ export default function IncidentsTab() {
 
   const createMut = useMutation({
     mutationFn: async () => {
+      const { became_aware_at, ...rest } = form;
       const inserted = await insertMutation<any>("incidents", {
         tenant_id: tenantId!,
-        ...form,
+        ...rest,
+        became_aware_at: became_aware_at ? new Date(became_aware_at).toISOString() : new Date().toISOString(),
       }, { tenantId: tenantId!, userId: user?.id, single: true });
       // Fire the app-level incident escalation chain directly. The mutation
       // pipeline only emits `client_management.created`, which never matched the
@@ -139,7 +145,7 @@ export default function IncidentsTab() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["incidents"] });
       setOpen(false);
-      setForm({ client_id: "", program: "", incident_type: "other", severity: "low", description: "", immediate_action_taken: "", reported_to: "", follow_up_required: false, follow_up_notes: "" });
+      setForm({ client_id: "", program: "", incident_type: "other", severity: "low", description: "", immediate_action_taken: "", reported_to: "", follow_up_required: false, follow_up_notes: "", became_aware_at: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) });
       toast.success("Incident reported");
     },
     onError: (e: any) => toast.error(e.message),
@@ -284,6 +290,18 @@ export default function IncidentsTab() {
                       <SelectContent>{SEVERITIES.map(s => <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>)}</SelectContent>
                     </Select>
                   </div>
+                </div>
+                <div>
+                  <Label>When did key personnel become aware? *</Label>
+                  <Input
+                    type="datetime-local"
+                    value={form.became_aware_at}
+                    onChange={e => setForm(p => ({ ...p, became_aware_at: e.target.value }))}
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    The statutory notification clock runs from this moment — not from when this
+                    record is saved. Correct it if you're recording after the fact.
+                  </p>
                 </div>
                 <div>
                   <Label>Description *</Label>

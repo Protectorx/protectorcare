@@ -25,6 +25,7 @@ type RegNotif = {
   program: "childcare" | "ndis" | "aged_care";
   priority: 1 | 2;
   status: "pending" | "submitted" | "acknowledged" | "overdue" | "withdrawn";
+  kind?: "notify" | "final" | null;
   due_at: string;
   submitted_at: string | null;
   reference_number: string | null;
@@ -39,6 +40,18 @@ const REGULATOR_LABEL: Record<RegNotif["regulator"], string> = {
   sirs: "SIRS (Aged Care)",
   acqsc: "ACQSC (Aged Care)",
 };
+
+// NDIS Rules s20(3): the seven content fields a notification must carry.
+// Drafts save freely; only the SUBMIT transition is gated (also DB-enforced).
+const S20_FIELDS: Array<{ key: string; label: string }> = [
+  { key: "provider_details", label: "Provider details" },
+  { key: "description", label: "Description of the incident" },
+  { key: "impact_harm", label: "Impact / harm to the person affected" },
+  { key: "immediate_actions", label: "Immediate actions taken" },
+  { key: "notifier_contact", label: "Notifier name and contact" },
+  { key: "when_where", label: "Time, date and place" },
+  { key: "persons_involved", label: "Persons involved" },
+];
 
 function statusVariant(status: RegNotif["status"]): "default" | "secondary" | "destructive" | "outline" {
   switch (status) {
@@ -56,6 +69,16 @@ export default function RegulatoryNotifications() {
   const [active, setActive] = useState<RegNotif | null>(null);
   const [refNum, setRefNum] = useState("");
   const [notes, setNotes] = useState("");
+  const [s20, setS20] = useState<Record<string, string>>({});
+
+  const needsS20 = (r: RegNotif | null) =>
+    !!r && r.regulator === "ndis_commission" && (r.kind ?? "notify") === "notify";
+
+  function openDialog(r: RegNotif) {
+    setActive(r);
+    const draft = (r.payload as { s20?: Record<string, string> } | null)?.s20 ?? {};
+    setS20({ ...draft });
+  }
 
   async function load() {
     setLoading(true);
@@ -79,11 +102,30 @@ export default function RegulatoryNotifications() {
     submitted: rows.filter(r => r.status === "submitted" || r.status === "acknowledged").length,
   }), [rows]);
 
+  async function saveS20Draft() {
+    if (!active) return;
+    const { error } = await supabase
+      .from("regulatory_notifications")
+      .update({ payload: { ...((active.payload as object) ?? {}), s20 } })
+      .eq("id", active.id);
+    if (error) toast.error("Couldn't save the draft", { description: error.message });
+    else { toast.success("s20 draft saved — you can finish it later"); load(); }
+  }
+
   async function markSubmitted() {
     if (!active) return;
     if (!refNum.trim()) {
       toast.error("Reference number is required");
       return;
+    }
+    if (needsS20(active)) {
+      const missing = S20_FIELDS.filter((f) => !(s20[f.key] ?? "").trim());
+      if (missing.length > 0) {
+        toast.error("The s20 notification is incomplete", {
+          description: `Still needed: ${missing.map((m) => m.label).join(", ")}. Save a draft and finish later, or complete it now.`,
+        });
+        return;
+      }
     }
     const { error } = await supabase
       .from("regulatory_notifications")
@@ -92,6 +134,7 @@ export default function RegulatoryNotifications() {
         submitted_at: new Date().toISOString(),
         reference_number: refNum.trim(),
         notes: notes.trim() || null,
+        ...(needsS20(active) ? { payload: { ...((active.payload as object) ?? {}), s20 } } : {}),
       })
       .eq("id", active.id);
     if (error) {
@@ -103,6 +146,12 @@ export default function RegulatoryNotifications() {
     setRefNum("");
     setNotes("");
     load();
+  }
+
+  async function requireFinalReport(r: RegNotif) {
+    const { error } = await supabase.rpc("require_final_report" as never, { _notification_id: r.id } as never);
+    if (error) toast.error("Couldn't record the final-report requirement", { description: error.message });
+    else { toast.success("Final report clock started — due in 60 business days"); load(); }
   }
 
   return (
@@ -176,7 +225,12 @@ export default function RegulatoryNotifications() {
               <TableBody>
                 {rows.map(r => (
                   <TableRow key={r.id}>
-                    <TableCell className="font-medium">{REGULATOR_LABEL[r.regulator]}</TableCell>
+                    <TableCell className="font-medium">
+                      {REGULATOR_LABEL[r.regulator]}
+                      {(r.kind ?? "notify") === "final" && (
+                        <Badge variant="outline" className="ml-2">final report</Badge>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Badge variant={r.priority === 1 ? "destructive" : "secondary"}>
                         P{r.priority}
@@ -196,13 +250,35 @@ export default function RegulatoryNotifications() {
                       {r.status === "pending" || r.status === "overdue" ? (
                         <Dialog open={active?.id === r.id} onOpenChange={(o) => !o && setActive(null)}>
                           <DialogTrigger asChild>
-                            <Button size="sm" onClick={() => setActive(r)}>Mark submitted</Button>
+                            <Button size="sm" onClick={() => openDialog(r)}>
+                              {needsS20(r) ? "s20 notification" : "Mark submitted"}
+                            </Button>
                           </DialogTrigger>
-                          <DialogContent>
+                          <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
                             <DialogHeader>
                               <DialogTitle>Record submission to {REGULATOR_LABEL[r.regulator]}</DialogTitle>
                             </DialogHeader>
                             <div className="space-y-3">
+                              {needsS20(r) && (
+                                <>
+                                  <p className="text-xs text-muted-foreground">
+                                    The s20 notification requires all seven fields before it can be
+                                    marked submitted. Partial drafts save freely — finish any time
+                                    before the deadline.
+                                  </p>
+                                  {S20_FIELDS.map((f) => (
+                                    <div key={f.key}>
+                                      <Label htmlFor={`s20-${f.key}`}>{f.label} *</Label>
+                                      <Textarea
+                                        id={`s20-${f.key}`}
+                                        rows={2}
+                                        value={s20[f.key] ?? ""}
+                                        onChange={(e) => setS20((p) => ({ ...p, [f.key]: e.target.value }))}
+                                      />
+                                    </div>
+                                  ))}
+                                </>
+                              )}
                               <div>
                                 <Label htmlFor="ref">Reference number *</Label>
                                 <Input
@@ -224,13 +300,23 @@ export default function RegulatoryNotifications() {
                             </div>
                             <DialogFooter>
                               <Button variant="outline" onClick={() => setActive(null)}>Cancel</Button>
+                              {needsS20(r) && (
+                                <Button variant="secondary" onClick={saveS20Draft}>Save draft</Button>
+                              )}
                               <Button onClick={markSubmitted}>Submit</Button>
                             </DialogFooter>
                           </DialogContent>
                         </Dialog>
                       ) : (
-                        <span className="text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                           {r.reference_number ?? "—"}
+                          {r.status === "submitted" && r.regulator === "ndis_commission"
+                            && (r.kind ?? "notify") === "notify"
+                            && !rows.some((x) => x.incident_id === r.incident_id && (x.kind ?? "notify") === "final") && (
+                            <Button size="sm" variant="outline" onClick={() => requireFinalReport(r)}>
+                              Final report required
+                            </Button>
+                          )}
                         </span>
                       )}
                     </TableCell>
