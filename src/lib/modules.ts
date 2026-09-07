@@ -83,6 +83,8 @@ export const MODULE_REGISTRY: ERPModule[] = [
   // AI form generation. Writes into the existing surveys table; publishing is review-gated in the DB.
   { id: "ai-forms", name: "AI Form Generation", description: "Describe a form in plain language; review the draft and publish it", icon: Sparkles, route: "/forms", category: "ai", status: "installed", version: "1.0.0", permissions: ["view_settings"], isPaid: true },
   { id: "funding-periods", name: "NDIS Funding Periods", description: "Track spend against each funding tranche, not just the plan total", icon: CalendarDays, route: "/funding-periods", category: "finance", status: "installed", version: "1.0.0", permissions: ["view_clients"], isPaid: true, dependencies: ["client-management"] },
+  // SIL: the RoC version effective on the service date governs claiming (0138 series).
+  { id: "sil-homes", name: "SIL Homes & Roster of Care", description: "Houses, residencies and the versioned roster of care that governs SIL claiming", icon: Home, route: "/sil", category: "care", status: "installed", version: "1.0.0", permissions: ["view_clients"], isPaid: true, dependencies: ["client-management"] },
   // "Every AI feature" is now literally true — all 11 AI edge functions resolve the tenant connection.
   // If any future AI feature skips it, this line stops being true and must change with it.
   { id: "mcp", name: "MCP / AI Connection", description: "Connect your own Claude, ChatGPT or MCP endpoint and every AI feature runs on your account", icon: Plug, route: "/settings/ai-connection", category: "ai", status: "installed", version: "1.0.0", permissions: ["view_settings"] },

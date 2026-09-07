@@ -15,7 +15,7 @@ const corsHeaders = {
 // below are duplicated by hand; keep them in sync when module-tiers.ts changes.
 const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", "install"];
 const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
-// Pricing v3 tiers (14 / 23 / 35 / 52 non-platform modules), each a strict superset of the one
+// Pricing v3 tiers (14 / 24 / 36 / 53 non-platform modules), each a strict superset of the one
 // below. Mirrors src/lib/module-tiers.ts and plan_default_modules() in the DB — keep all three in
 // sync.
 // Starter (14) — A$299/mo: deliver care, stay compliant, get paid.
@@ -24,19 +24,19 @@ const STARTER_MODULES = [
   "compliance-docs", "planning", "timesheets", "attendances", "time-off",
   "finance", "documents", "discuss", "mcp", "ai-forms",
 ];
-// Growth (23) — A$549/mo: + workforce & operations + U-Sign e-signature.
+// Growth (24) — A$549/mo: + workforce & operations + U-Sign + SIL homes/RoC.
 const PROFESSIONAL_MODULES = [
   ...STARTER_MODULES,
   "hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications",
-  "funding-periods", "usign",
+  "funding-periods", "usign", "sil-homes",
 ];
-// Business (35) — A$899/mo: + commercial, service desk, learning, automation.
+// Business (36) — A$899/mo: + commercial, service desk, learning, automation.
 const BUSINESS_MODULES = [
   ...PROFESSIONAL_MODULES,
   "crm", "contacts", "sales", "projects", "helpdesk", "appointments", "knowledge",
   "elearning", "live-chat", "workflows", "locations", "franchise",
 ];
-// Enterprise-only add-ons (17). Business (35) + these = 52.
+// Enterprise-only add-ons (17). Business (36) + these = 53.
 const PREMIUM_ADDON_IDS = [
   "payroll", "auditor-portal", "field-service",
   "ai", "agents", "sales-agent",
@@ -56,7 +56,7 @@ const PLAN_DEFAULTS: Record<string, { modules: string[]; maxModules: number }> =
   },
   professional: {
     modules: [...PLATFORM_MODULES, ...PROFESSIONAL_MODULES],
-    maxModules: 23,
+    maxModules: 24, // +1: SIL Homes & Roster of Care (Sep 2026 handoff program)
   },
   business: {
     modules: [...PLATFORM_MODULES, ...BUSINESS_MODULES],

@@ -4,7 +4,7 @@
 // business. The billing-code → entitlement-tier bridge lives in
 // supabase/functions/payments-webhook (paid) and supabase/functions/atomic-onboard (signup).
 //
-// Billable (non-platform) module counts: free 4, Starter 14, Growth 23, Business 35, Enterprise 52.
+// Billable (non-platform) module counts: free 4, Starter 14, Growth 24, Business 36, Enterprise 53.
 export type PlanTier = "free" | "starter" | "professional" | "business" | "enterprise";
 
 export interface TierConfig {
@@ -49,6 +49,8 @@ export const PROFESSIONAL_MODULES = [
   "hr", "recruitment", "onboarding-approvals", "fleet", "expenses", "reporting", "communications",
   // NDIS funding tranches — Growth+ per the pricing proposal.
   "funding-periods",
+  // SIL homes + roster of care — Growth+ (registration group 0138 operators).
+  "sil-homes",
   // U-Sign (e-signature). Growth+ per the operator ruling — it used to be entitled via `documents`,
   // which is in the FREE set, so every tier including Free had sealed e-signature.
   "usign",
@@ -136,7 +138,8 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
     price: "A$549",
     period: "month",
     description: "For growing providers hiring, reporting and scaling their roster",
-    maxModules: 23,
+    // 24 since the SIL Homes & Roster of Care module joined Growth+ (handoff program, Sep 2026).
+    maxModules: 24,
     highlighted: true,
     features: [
       "Everything in Starter",

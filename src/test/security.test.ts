@@ -41,15 +41,16 @@ describe("Module tier system", () => {
     expect(FREE_MODULES.length).toBeLessThanOrEqual(4);
   });
 
-  // Pricing v3: Growth is CAPPED at its own set (shrank from 29 when Business was introduced, then
-  // +1 when U-Sign was registered as a Growth+ module).
-  it("growth tier is capped at its 23-module set", async () => {
+  // Pricing v3: Growth is CAPPED at its own set (shrank from 29 when Business was introduced,
+  // +1 when U-Sign was registered as a Growth+ module, +1 again for SIL Homes & Roster of Care —
+  // the 0138 registration-group module from the Sep 2026 handoff program).
+  it("growth tier is capped at its 24-module set", async () => {
     const { TIER_CONFIGS, PROFESSIONAL_MODULES } = await import("@/lib/module-tiers");
-    expect(TIER_CONFIGS.professional.maxModules).toBe(23);
-    expect(PROFESSIONAL_MODULES.length).toBe(23);
+    expect(TIER_CONFIGS.professional.maxModules).toBe(24);
+    expect(PROFESSIONAL_MODULES.length).toBe(24);
   });
 
-  // The published counts must reconcile: 14 -> 23 -> 35 -> 52, each a strict superset.
+  // The published counts must reconcile: 14 -> 24 -> 36 -> 53, each a strict superset.
   it("tier module counts match the published pricing ladder", async () => {
     const { getDefaultModulesForPlan, PLATFORM_MODULES } = await import("@/lib/module-tiers");
     const billable = (p: "free" | "starter" | "professional" | "business" | "enterprise") =>
@@ -57,9 +58,9 @@ describe("Module tier system", () => {
 
     expect(billable("free").length).toBe(4);
     expect(billable("starter").length).toBe(14);
-    expect(billable("professional").length).toBe(23);
-    expect(billable("business").length).toBe(35);
-    expect(billable("enterprise").length).toBe(52);
+    expect(billable("professional").length).toBe(24);
+    expect(billable("business").length).toBe(36);
+    expect(billable("enterprise").length).toBe(53);
 
     // Strict nesting, so every "Everything in <lower tier>" claim is literally true.
     const ladder = ["free", "starter", "professional", "business", "enterprise"] as const;
@@ -155,7 +156,7 @@ describe("Module tier system", () => {
     const { getMaxModulesForPlan } = await import("@/lib/module-tiers");
     expect(getMaxModulesForPlan("free")).toBe(4);
     expect(getMaxModulesForPlan("starter")).toBe(14);
-    expect(getMaxModulesForPlan("professional")).toBe(23);
+    expect(getMaxModulesForPlan("professional")).toBe(24); // +1: SIL Homes & RoC (Sep 2026)
     expect(getMaxModulesForPlan("business")).toBe(-1);
     expect(getMaxModulesForPlan("enterprise")).toBe(-1);
   });

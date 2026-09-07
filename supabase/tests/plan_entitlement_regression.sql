@@ -156,20 +156,20 @@ begin
     v_fail := v_fail || format(' [E2 starter cap should be 14, got %s]', public.plan_max_modules('starter'));
   end if;
 
-  -- Pricing v3 ladder: the published module counts must reconcile exactly, 14 -> 23 -> 35 -> 52
+  -- Pricing v3 ladder: the published module counts must reconcile exactly, 14 -> 24 -> 36 -> 53
   -- (non-platform). Growth SHRANK from 29 when Business was introduced, then gained U-Sign; if
   -- someone widens it further, Business stops being a distinct tier and the sheet becomes false.
   if cardinality(public.plan_default_modules('starter'))      - 5 <> 14 then
     v_fail := v_fail || format(' [E6 starter should grant 14 billable modules, got %s]',
                                cardinality(public.plan_default_modules('starter')) - 5); end if;
-  if cardinality(public.plan_default_modules('professional')) - 5 <> 23 then
-    v_fail := v_fail || format(' [E7 growth should grant 23 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('professional')) - 5 <> 24 then
+    v_fail := v_fail || format(' [E7 growth should grant 24 billable modules, got %s]',
                                cardinality(public.plan_default_modules('professional')) - 5); end if;
-  if cardinality(public.plan_default_modules('business'))     - 5 <> 35 then
-    v_fail := v_fail || format(' [E8 business should grant 35 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('business'))     - 5 <> 36 then
+    v_fail := v_fail || format(' [E8 business should grant 36 billable modules, got %s]',
                                cardinality(public.plan_default_modules('business')) - 5); end if;
-  if cardinality(public.plan_default_modules('enterprise'))   - 5 <> 52 then
-    v_fail := v_fail || format(' [E9 enterprise should grant 52 billable modules, got %s]',
+  if cardinality(public.plan_default_modules('enterprise'))   - 5 <> 53 then
+    v_fail := v_fail || format(' [E9 enterprise should grant 53 billable modules, got %s]',
                                cardinality(public.plan_default_modules('enterprise')) - 5); end if;
 
   -- Strict nesting all the way up, so every "Everything in <lower tier>" claim is literally true.
