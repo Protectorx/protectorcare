@@ -21,6 +21,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Home, Plus, Users, CalendarDays, CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import SilReconcilePanel from "@/components/sil/SilReconcilePanel";
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const COVERAGE_TYPES = ["active_day", "evening", "sleepover", "active_night"] as const;
@@ -349,6 +350,15 @@ export default function SilHousesPage() {
                 )}
               </CardContent>
             </Card>
+
+            <SilReconcilePanel
+              tenantId={tenant!.id}
+              houseId={house.id}
+              houseName={house.name}
+              userId={user?.id}
+              residents={currentResidents.map((r) => ({ client_id: r.client_id, name: r.clients?.name ?? "—" }))}
+              clientName={clientName}
+            />
           </div>
         ) : (
           <Card><CardContent className="py-12 text-center text-muted-foreground text-sm">Create a house to begin.</CardContent></Card>

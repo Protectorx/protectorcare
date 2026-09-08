@@ -153,6 +153,34 @@ begin
     exception when others then null; end;
   end if;
 
+  -- ---- D8 (phase D3): claimed reconciliations freeze their lines ---------
+  declare
+    v_recon uuid; v_line uuid;
+  begin
+    insert into public.sil_reconciliations (tenant_id, house_id, period_start, period_end, status)
+    values (v_t, v_house, current_date - 7, current_date - 1, 'review') returning id into v_recon;
+    insert into public.sil_reconciliation_lines (tenant_id, reconciliation_id, service_date, client_id, kind, unit, minutes, quantity, unit_price, amount)
+    values (v_t, v_recon, current_date - 7, v_c1, 'delivered', 'H', 480, 8, 73.58, 588.64) returning id into v_line;
+
+    -- Editable while under review…
+    update public.sil_reconciliation_lines set note = 'reviewed' where id = v_line;
+
+    -- …frozen once claimed (except the claim_id back-fill).
+    update public.sil_reconciliations set status = 'claimed', claimed_at = now() where id = v_recon;
+    begin
+      update public.sil_reconciliation_lines set amount = 1.00 where id = v_line;
+      fails := fails || '[D8 a claimed reconciliation line accepted an amount edit] ';
+    exception when others then null; end;
+    begin
+      delete from public.sil_reconciliation_lines where id = v_line;
+      fails := fails || '[D8b a claimed reconciliation line was deleted] ';
+    exception when others then null; end;
+    begin
+      update public.sil_reconciliation_lines set note = 'x' where id = v_line;
+      fails := fails || '[D8c a claimed line accepted a note edit] ';
+    exception when others then null; end;
+  end;
+
   if fails <> '' then
     raise exception 'SIL DOMAIN REGRESSION FAILED: %', fails;
   end if;
