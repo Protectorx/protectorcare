@@ -465,6 +465,25 @@ export default function NDISClaimsManager() {
           toStatus: o.paymentStatus, eventType: "payment_outcome",
           detail: { amount: o.paymentAmount, rejectCode: o.rejectCode, rejectReason: o.rejectReason, cause: cause?.key },
         });
+        // Real-time ops-inbox card (the hourly sweep is the safety net). Same
+        // group key ⇒ the rejections land as one cause card with one fix.
+        if (cause) {
+          const { data: claimRow } = await dbUntyped.from("ndis_claims")
+            .select("total").eq("id", (found as any).id).single();
+          await dbRpc("emit_ops_exception", {
+            _tenant: tenant.id, _type: "claim_rejection", _severity: "money",
+            _cause: o.rejectReason ? `Claim rejected: ${o.rejectReason}` : `Claim rejected (${cause.label})`,
+            _source_table: "ndis_claims", _source_id: (found as any).id,
+            _entities: [{ kind: "claim", id: (found as any).id, item: (found as any).support_item_number }],
+            _impact: { revenue: -Number(claimRow?.total ?? 0), net: -Number(claimRow?.total ?? 0) },
+            _group_key: cause.groupKey,
+            _actions: [
+              { key: "resubmit", label: "Fix the cause and resubmit the group", suggested: true },
+              { key: "write_off", label: "Write the group off", suggested: false },
+            ],
+            _rule_id: "IMPORT-CR", _rule_version: 1,
+          }).catch(() => { /* the sweep will emit it */ });
+        }
         updated++;
       }
       qc.invalidateQueries({ queryKey: ["ndis-claims"] });
