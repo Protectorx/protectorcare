@@ -19,12 +19,16 @@ import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } f
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { getClientPiiMap } from "@/lib/client-pii";
 import {
-  validateBatch, generateBulkCsv, parsePaymentOutcomes, NDIA_BULK_COLUMNS,
+  validateBatch, generateBulkCsv, parsePaymentOutcomes, NDIA_BULK_COLUMNS, CLAIM_TYPES,
   type NdisClaimRow, type RowValidationResult,
 } from "@/lib/ndis-bulk-claim";
 import {
   loadCurrentPriceGuide, loadProviderProfile, logClaimEvent, deriveClaimReference,
 } from "@/lib/ndis-claim-repo";
+import { RATES } from "@/lib/rates-engine";
+import { autoSplitClaimRange } from "@/lib/funding-periods";
+import { deriveGstCode, groupRejections, mapRejection } from "@/lib/claim-rejection-map";
+import ClaimGateSettings from "@/components/client-management/ClaimGateSettings";
 
 // Format an ISO date (YYYY-MM-DD or timestamp) to NDIA DD/MM/YYYY.
 function toDdMmYyyy(iso: string | null | undefined): string {
@@ -53,6 +57,7 @@ export default function NDISClaimsManager() {
   const [bulkRows, setBulkRows] = useState<Array<NdisClaimRow & { _claimId: string }>>([]);
   const [bulkResults, setBulkResults] = useState<RowValidationResult[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const today = new Date().toISOString().slice(0, 10);
   const [form, setForm] = useState({
     client_id: "",
     service_booking_id: "",
@@ -60,6 +65,10 @@ export default function NDISClaimsManager() {
     quantity: "",
     unit_price: "",
     notes: "",
+    service_from: today,
+    service_to: today,
+    claim_type: "",
+    cancellation_reason: "",
   });
 
   const { data: clients = [] } = useQuery({
@@ -76,9 +85,27 @@ export default function NDISClaimsManager() {
 
   const { data: priceItems = [] } = useQuery({
     queryKey: ["ndis-price-guide"],
-    queryFn: async () => { const { data, error } = await dbUntyped.from("ndis_price_guide").select("support_item_number, support_item_name, price_national"); if (error) throw error; return data || []; },
+    queryFn: async () => { const { data, error } = await dbUntyped.from("ndis_price_guide").select("support_item_number, support_item_name, price_national, unit, gst_treatment"); if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
+
+  // SIL context (phase E): a current SIL resident's core supports should claim
+  // through the house reconciliation on the 0138 series, not hand-picked 0107
+  // hourly items. Warn — never block; irregular one-off supports are legitimate.
+  const { data: silResidentIds = [] } = useQuery({
+    queryKey: ["sil-resident-ids", tenant?.id],
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("sil_residencies")
+        .select("client_id").eq("tenant_id", tenant!.id).is("move_out_date", null);
+      return [...new Set((data ?? []).map((r: { client_id: string }) => r.client_id))] as string[];
+    },
+    enabled: !!tenant,
+  });
+  const silContextWarning =
+    form.client_id && silResidentIds.includes(form.client_id)
+    && /^01_0/.test(form.support_item_number)
+      ? "This participant is a current SIL resident. Daily-living support normally claims through the house reconciliation on the 0138 series (SIL Homes page) — a hand-picked core item here is only right for genuinely separate supports."
+      : null;
 
   const { data: claims = [] } = useQuery({
     queryKey: ["ndis-claims"],
@@ -96,23 +123,49 @@ export default function NDISClaimsManager() {
   const createMut = useMutation({
     mutationFn: async () => {
       if (!tenant) throw new Error("No tenant");
+      if (form.claim_type === "CANC" && !form.cancellation_reason) {
+        throw new Error("A cancellation claim needs its reason code (NSDH/NSDF/NSDT/NSDO)");
+      }
       const total = Number(form.quantity) * Number(form.unit_price);
-      await insertMutation("ndis_claims", {
-        tenant_id: tenant.id,
-        client_id: form.client_id,
-        service_booking_id: form.service_booking_id || null,
-        support_item_number: form.support_item_number,
+      const priceRow = priceItems.find((p: any) => p.support_item_number === form.support_item_number);
+      const isHourly = (priceRow?.unit ?? "H") === "H";
+      const from = form.service_from || today;
+      const to = form.service_to || from;
+      // The E1 gate refuses a claim spanning a funding-period boundary — split
+      // FIRST, apportioning by days, so each tranche is charged its own days.
+      const parts = await autoSplitClaimRange(form.client_id, from, to, {
         quantity: Number(form.quantity),
-        unit_price: Number(form.unit_price),
+        hours: isHourly ? Number(form.quantity) : null,
         total,
-        notes: form.notes || null,
       });
+      for (const part of parts) {
+        await insertMutation("ndis_claims", {
+          tenant_id: tenant.id,
+          client_id: form.client_id,
+          service_booking_id: form.service_booking_id || null,
+          support_item_number: form.support_item_number,
+          quantity: part.quantity,
+          unit_price: Number(form.unit_price),
+          total: part.total,
+          claim_date: part.from,
+          supports_delivered_from: part.from,
+          supports_delivered_to: part.to,
+          hours: part.hours,
+          gst_code: deriveGstCode(priceRow?.gst_treatment),
+          claim_type: form.claim_type || null,
+          cancellation_reason: form.claim_type === "CANC" ? form.cancellation_reason : null,
+          notes: form.notes || null,
+        });
+      }
+      return parts.length;
     },
-    onSuccess: () => {
+    onSuccess: (partCount) => {
       qc.invalidateQueries({ queryKey: ["ndis-claims"] });
-      toast.success("Claim created");
+      toast.success(partCount > 1
+        ? `Claim split into ${partCount} lines at the funding-period boundary`
+        : "Claim created");
       setOpen(false);
-      setForm({ client_id: "", service_booking_id: "", support_item_number: "", quantity: "", unit_price: "", notes: "" });
+      setForm({ client_id: "", service_booking_id: "", support_item_number: "", quantity: "", unit_price: "", notes: "", service_from: today, service_to: today, claim_type: "", cancellation_reason: "" });
     },
     onError: (e: any) => toast.error(e.message),
   });
@@ -381,28 +434,50 @@ export default function NDISClaimsManager() {
       });
       const outcomes = parsePaymentOutcomes(raw);
       let updated = 0, notFound = 0;
+      const rejections: Array<{ cause: ReturnType<typeof mapRejection> }> = [];
       for (const o of outcomes) {
         const { data: found } = await dbUntyped.from("ndis_claims")
-          .select("id, status")
+          .select("id, status, support_item_number, client_id")
           .eq("tenant_id", tenant.id).eq("claim_reference", o.claimReference).maybeSingle();
         if (!(found as any)?.id) { notFound++; continue; }
+        // Classify each rejection into a CAUSE (phase E): admins fix causes,
+        // not lines — same group key means one card, one fix, in the ops inbox.
+        const cause = o.paymentStatus === "rejected"
+          ? mapRejection({
+              rejectCode: o.rejectCode, rejectReason: o.rejectReason,
+              supportItemNumber: (found as any).support_item_number,
+              clientId: (found as any).client_id,
+            })
+          : null;
+        if (cause) rejections.push({ cause });
         await dbUntyped.from("ndis_claims").update({
           payment_status: o.paymentStatus,
           payment_amount: o.paymentAmount ?? null,
           reject_code: o.rejectCode ?? null,
           reject_reason: o.rejectReason ?? null,
+          reject_cause: cause?.key ?? null,
+          reject_group_key: cause?.groupKey ?? null,
           reconciled_at: new Date().toISOString(),
           status: o.paymentStatus === "rejected" ? "rejected" : o.paymentStatus === "paid" ? "paid" : (found as any).status,
         }).eq("id", (found as any).id);
         await logClaimEvent(tenant.id, user?.id ?? null, {
           claimId: (found as any).id, claimReference: o.claimReference,
           toStatus: o.paymentStatus, eventType: "payment_outcome",
-          detail: { amount: o.paymentAmount, rejectCode: o.rejectCode, rejectReason: o.rejectReason },
+          detail: { amount: o.paymentAmount, rejectCode: o.rejectCode, rejectReason: o.rejectReason, cause: cause?.key },
         });
         updated++;
       }
       qc.invalidateQueries({ queryKey: ["ndis-claims"] });
-      toast.success(`Reconciled ${updated} outcome(s)${notFound ? `; ${notFound} reference(s) not found` : ""}`);
+      if (rejections.length > 0) {
+        const groups = groupRejections(rejections);
+        const top = [...groups.values()].sort((a, b) => b.items.length - a.items.length)[0];
+        toast.warning(
+          `Reconciled ${updated} outcome(s): ${rejections.length} rejected across ${groups.size} cause(s)`,
+          { description: `Largest: ${top.cause.label} (${top.items.length} line(s)). ${top.cause.suggestedAction}` },
+        );
+      } else {
+        toast.success(`Reconciled ${updated} outcome(s)${notFound ? `; ${notFound} reference(s) not found` : ""}`);
+      }
     } catch (e: any) {
       toast.error(e.message || "Outcome import failed");
     } finally {
@@ -473,6 +548,7 @@ export default function NDISClaimsManager() {
             <Send className="h-4 w-4 mr-1" />
             {submitProdaMut.isPending ? "Submitting…" : "Submit to PRODA"}
           </Button>
+          <ClaimGateSettings />
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-1" /> New Claim</Button></DialogTrigger>
@@ -505,9 +581,49 @@ export default function NDISClaimsManager() {
                   <SelectContent>{priceItems.map((p: any) => <SelectItem key={p.support_item_number} value={p.support_item_number}>{p.support_item_number} — {p.support_item_name}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
+              {silContextWarning && (
+                <div className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-2.5">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
+                  <p className="text-xs">{silContextWarning}</p>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <div><Label>Service from *</Label><Input type="date" value={form.service_from} onChange={e => setForm(f => ({ ...f, service_from: e.target.value, service_to: f.service_to < e.target.value ? e.target.value : f.service_to }))} /></div>
+                <div><Label>Service to *</Label><Input type="date" value={form.service_to} onChange={e => setForm(f => ({ ...f, service_to: e.target.value }))} /></div>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div><Label>Quantity (hours/units) *</Label><Input type="number" value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))} /></div>
                 <div><Label>Unit Price ($) *</Label><Input type="number" value={form.unit_price} onChange={e => setForm(f => ({ ...f, unit_price: e.target.value }))} /></div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Claim type</Label>
+                  <Select value={form.claim_type || "standard"} onValueChange={v => setForm(f => ({ ...f, claim_type: v === "standard" ? "" : v, cancellation_reason: v === "CANC" ? f.cancellation_reason : "" }))}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {CLAIM_TYPES.map((t) => (
+                        <SelectItem key={t || "standard"} value={t || "standard"}>
+                          {t === "" ? "Standard (blank)" : t === "CANC" ? "CANC — cancellation" : t === "TRAN" ? "TRAN — provider travel" : t === "NF2F" ? "NF2F — non face-to-face" : t === "THLT" ? "THLT — telehealth" : t === "REPW" ? "REPW — report writing" : t === "IRSS" ? "IRSS — irregular SIL" : t}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {form.claim_type === "CANC" && (
+                  <div>
+                    <Label>Cancellation reason *</Label>
+                    <Select value={form.cancellation_reason} onValueChange={v => setForm(f => ({ ...f, cancellation_reason: v }))}>
+                      <SelectTrigger><SelectValue placeholder="NSD…" /></SelectTrigger>
+                      <SelectContent>
+                        {RATES.ndis.cancellationReasons.map((r) => (
+                          <SelectItem key={r} value={r}>
+                            {r === "NSDH" ? "NSDH — no show, health" : r === "NSDF" ? "NSDF — no show, family" : r === "NSDT" ? "NSDT — no show, transport" : "NSDO — no show, other"}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
               </div>
               {form.quantity && form.unit_price && (
                 <div className="flex items-center gap-2 p-2 bg-muted rounded">

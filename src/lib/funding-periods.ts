@@ -1,0 +1,123 @@
+// Funding-period awareness for claim writers.
+//
+// The DB gate (tg_enforce_claim_gates v3) REFUSES a claim whose delivery range
+// spans a funding-period boundary — money must land in the tranche that
+// released it. This module is the writer's side of that contract: split a
+// delivery range at the boundaries first, apportioning quantity/hours/total by
+// days with a largest-remainder distribution so the parts reassemble the
+// original to the cent.
+import { dbUntyped } from "@/integrations/supabase/db";
+
+export interface PeriodLike {
+  id: string;
+  period_start: string; // YYYY-MM-DD
+  period_end: string;
+}
+
+export interface RangeSegment {
+  from: string;
+  to: string;
+  periodId: string | null; // null = no period covers these days
+  days: number;
+}
+
+const dayCount = (from: string, to: string): number =>
+  Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
+
+const plusDays = (date: string, n: number): string => {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+};
+
+/** Cut [from, to] at every period boundary. Days outside all periods form
+ *  their own segments (periodId null) — the gate warns on those, it doesn't
+ *  refuse, so they still claim as their own row. */
+export function splitRangeByPeriods(
+  from: string,
+  to: string,
+  periods: PeriodLike[],
+): RangeSegment[] {
+  if (to < from) [from, to] = [to, from];
+  const sorted = [...periods].sort((a, b) => a.period_start.localeCompare(b.period_start));
+  const segments: RangeSegment[] = [];
+  let cursor = from;
+  while (cursor <= to) {
+    const covering = sorted.find((p) => p.period_start <= cursor && p.period_end >= cursor);
+    if (covering) {
+      const end = covering.period_end < to ? covering.period_end : to;
+      segments.push({ from: cursor, to: end, periodId: covering.id, days: dayCount(cursor, end) });
+      cursor = plusDays(end, 1);
+    } else {
+      const next = sorted.find((p) => p.period_start > cursor);
+      const end = next && next.period_start <= to ? plusDays(next.period_start, -1) : to;
+      segments.push({ from: cursor, to: end, periodId: null, days: dayCount(cursor, end) });
+      cursor = plusDays(end, 1);
+    }
+  }
+  return segments;
+}
+
+export interface ClaimPart {
+  from: string;
+  to: string;
+  periodId: string | null;
+  quantity: number;
+  hours: number | null;
+  total: number;
+}
+
+/** Apportion a claim's quantity/hours/total across segments by days covered.
+ *  Totals use largest-remainder on cents; quantity/hours largest-remainder on
+ *  2dp — every column reassembles the original exactly. */
+export function apportionClaim(
+  segments: RangeSegment[],
+  amounts: { quantity: number; hours: number | null; total: number },
+): ClaimPart[] {
+  const totalDays = segments.reduce((a, s) => a + s.days, 0);
+  if (totalDays === 0 || segments.length === 0) return [];
+  const split = (value: number, dp: number): number[] => {
+    const scale = 10 ** dp;
+    const units = Math.round(value * scale);
+    const parts = segments.map((s) => Math.floor((units * s.days) / totalDays));
+    let left = units - parts.reduce((a, b) => a + b, 0);
+    const rema = segments.map((s, i) => ({ i, rem: (units * s.days) % totalDays }));
+    rema.sort((a, b) => b.rem - a.rem);
+    for (const r of rema) { if (left <= 0) break; parts[r.i] += 1; left -= 1; }
+    return parts.map((p) => p / scale);
+  };
+  const q = split(amounts.quantity, 2);
+  const h = amounts.hours == null ? null : split(amounts.hours, 2);
+  const t = split(amounts.total, 2);
+  return segments.map((s, i) => ({
+    from: s.from, to: s.to, periodId: s.periodId,
+    quantity: q[i], hours: h ? h[i] : null, total: t[i],
+  }));
+}
+
+/** The client's funding periods (all plans), for the split. */
+export async function fetchClientFundingPeriods(clientId: string): Promise<PeriodLike[]> {
+  const { data, error } = await dbUntyped
+    .from("funding_periods")
+    .select("id, period_start, period_end, care_plans!inner(client_id)")
+    .eq("care_plans.client_id", clientId);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((p: PeriodLike) => ({
+    id: p.id, period_start: p.period_start, period_end: p.period_end,
+  }));
+}
+
+/** One call for claim writers: fetch periods, split, apportion. A single-
+ *  period (or no-period) range comes back as one part unchanged. */
+export async function autoSplitClaimRange(
+  clientId: string,
+  from: string,
+  to: string,
+  amounts: { quantity: number; hours: number | null; total: number },
+): Promise<ClaimPart[]> {
+  const periods = await fetchClientFundingPeriods(clientId);
+  const segments = splitRangeByPeriods(from, to, periods);
+  if (segments.length <= 1) {
+    return [{ from, to, periodId: segments[0]?.periodId ?? null, ...amounts }];
+  }
+  return apportionClaim(segments, amounts);
+}

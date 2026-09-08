@@ -1,10 +1,14 @@
+import { useState } from "react";
 import { Helmet } from "react-helmet-async";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, AlertTriangle, TrendingUp, Info } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Loader2, AlertTriangle, TrendingUp, Info, CalendarPlus, ArrowRightCircle } from "lucide-react";
+import { toast } from "sonner";
 
 type Status = {
   has_period: boolean; reason?: string; care_plan_id?: string; client_id?: string | null;
@@ -33,23 +37,67 @@ const FLAG_COPY: Record<string, { label: string; tone: "bad" | "warn" | "ok" }> 
  */
 export default function FundingPeriods() {
   const { tenant } = useAuth();
+  const qc = useQueryClient();
+  const [genPlan, setGenPlan] = useState("");
+  const [genCadence, setGenCadence] = useState("auto");
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["funding-periods-at-risk", tenant?.id],
     enabled: !!tenant?.id,
     queryFn: async () => {
-      const [riskRes, plansRes, clientsRes] = await Promise.all([
+      const [riskRes, plansRes, clientsRes, carePlansRes] = await Promise.all([
         dbRpc<Status[]>("funding_periods_at_risk", { _on: null }),
         dbUntyped.from("funding_periods")
-          .select("id, care_plan_id, client_id, sequence, period_start, period_end, released_amount, carryover_in")
+          .select("id, care_plan_id, client_id, sequence, period_start, period_end, released_amount, carryover_in, rolled_over_at")
           .eq("tenant_id", tenant!.id).order("period_start", { ascending: false }).limit(200),
         dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id),
+        dbUntyped.from("care_plans")
+          .select("id, client_id, plan_start_date, plan_end_date")
+          .eq("tenant_id", tenant!.id)
+          .not("plan_start_date", "is", null).not("plan_end_date", "is", null),
       ]);
       if (riskRes.error) throw new Error(riskRes.error.message);
       const names = new Map<string, string>();
       for (const c of clientsRes.data ?? []) names.set(c.id, c.name ?? c.id);
-      return { risk: (riskRes.data ?? []) as Status[], periods: plansRes.data ?? [], names };
+      const withPeriods = new Set((plansRes.data ?? []).map((p: any) => p.care_plan_id));
+      const plansWithoutPeriods = (carePlansRes.data ?? []).filter((p: any) => !withPeriods.has(p.id));
+      return { risk: (riskRes.data ?? []) as Status[], periods: plansRes.data ?? [], names, plansWithoutPeriods };
     },
+  });
+
+  const generate = useMutation({
+    mutationFn: async () => {
+      if (!genPlan) throw new Error("Choose a plan");
+      const { data: res, error: e } = await dbRpc<{ created: number; cadence: string; reason?: string }>(
+        "generate_funding_periods",
+        { _care_plan: genPlan, _cadence: genCadence === "auto" ? null : genCadence },
+      );
+      if (e) throw new Error(e.message);
+      return res!;
+    },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["funding-periods-at-risk"] });
+      setGenPlan("");
+      if (res.created === 0) toast.info(res.reason === "periods_already_exist" ? "This plan already has periods." : "Nothing generated.");
+      else toast.success(`${res.created} ${res.cadence} period(s) generated`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const rollover = useMutation({
+    mutationFn: async (periodId: string) => {
+      const { data: res, error: e } = await dbRpc<{ rolled: number; into_sequence?: number; reason?: string }>(
+        "rollover_funding_period", { _period: periodId },
+      );
+      if (e) throw new Error(e.message);
+      return res!;
+    },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["funding-periods-at-risk"] });
+      if (res.reason === "nothing_remaining") toast.info("Nothing remained to roll over.");
+      else toast.success(`$${Number(res.rolled).toFixed(2)} rolled into period #${res.into_sequence}`);
+    },
+    onError: (e: Error) => toast.error(e.message),
   });
 
   if (isLoading) {
@@ -136,6 +184,47 @@ export default function FundingPeriods() {
         </CardContent>
       </Card>
 
+      {data.plansWithoutPeriods.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <CalendarPlus className="h-4 w-4" /> Generate periods
+              <Badge variant="outline">{data.plansWithoutPeriods.length} plan(s) without tranches</Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <p className="text-xs text-muted-foreground">
+              Quarterly by default; monthly where the plan carries SIL, SDA or plan-management money.
+              Released amounts split by days covered, cents-exact. From 1 Feb 2027 unspent tranche
+              funds no longer roll forward (Act No. 66 of 2026).
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={genPlan} onValueChange={setGenPlan}>
+                <SelectTrigger className="w-72"><SelectValue placeholder="Choose a plan…" /></SelectTrigger>
+                <SelectContent>
+                  {data.plansWithoutPeriods.map((p: any) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {label(p.client_id)} · {p.plan_start_date} → {p.plan_end_date}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={genCadence} onValueChange={setGenCadence}>
+                <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Detect cadence</SelectItem>
+                  <SelectItem value="quarterly">Quarterly</SelectItem>
+                  <SelectItem value="monthly">Monthly</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button size="sm" onClick={() => generate.mutate()} disabled={generate.isPending || !genPlan}>
+                Generate
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -157,18 +246,34 @@ export default function FundingPeriods() {
                     <th className="text-left py-1.5">Client</th><th className="text-right">#</th>
                     <th className="text-left">From</th><th className="text-left">To</th>
                     <th className="text-right">Released</th><th className="text-right">Carried in</th>
+                    <th className="text-right">Rollover</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.periods.map((p: any) => (
-                    <tr key={p.id} className="border-b last:border-0">
-                      <td className="py-1.5">{label(p.client_id)}</td>
-                      <td className="text-right font-mono tabular-nums">{p.sequence}</td>
-                      <td>{p.period_start}</td><td>{p.period_end}</td>
-                      <td className="text-right font-mono tabular-nums">{money(Number(p.released_amount))}</td>
-                      <td className="text-right font-mono tabular-nums">{money(Number(p.carryover_in))}</td>
-                    </tr>
-                  ))}
+                  {data.periods.map((p: any) => {
+                    const ended = p.period_end < new Date().toISOString().slice(0, 10);
+                    return (
+                      <tr key={p.id} className="border-b last:border-0">
+                        <td className="py-1.5">{label(p.client_id)}</td>
+                        <td className="text-right font-mono tabular-nums">{p.sequence}</td>
+                        <td>{p.period_start}</td><td>{p.period_end}</td>
+                        <td className="text-right font-mono tabular-nums">{money(Number(p.released_amount))}</td>
+                        <td className="text-right font-mono tabular-nums">{money(Number(p.carryover_in))}</td>
+                        <td className="text-right">
+                          {p.rolled_over_at ? (
+                            <Badge variant="secondary">rolled</Badge>
+                          ) : ended ? (
+                            <Button size="sm" variant="ghost" className="h-6 text-xs"
+                              onClick={() => rollover.mutate(p.id)} disabled={rollover.isPending}>
+                              <ArrowRightCircle className="h-3 w-3 mr-1" /> Roll over
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">current</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -9,6 +9,10 @@ import { checkFunding, spendFunding } from "@/lib/funding-engine";
 import { normalizeCategory } from "@/lib/budget-consumption";
 import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
 import { nextInvoiceNumber } from "@/lib/invoice-number";
+import { RATES, type RateWindow } from "@/lib/rates-engine";
+import { computeSleepoverActiveBands, getDayType } from "@/lib/schads-engine";
+import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
+import { deriveGstCode } from "@/lib/claim-rejection-map";
 
 // Helper: lock shift + notify on invoice creation
 async function lockShiftAndNotify(tenantId: string, userId: string, shiftId: string, invoiceId: string, clientName: string) {
@@ -65,7 +69,7 @@ export async function onClientShiftCompleted(
 ) {
   // Look up the shift to get NDIS support item, unit_price and authorization state
   const { data: shiftRecord } = await dbUntyped.from("client_shifts")
-    .select("ndis_support_item_number, unit_price, segment, employee_id, authorization_status, notes, service_type")
+    .select("ndis_support_item_number, unit_price, segment, employee_id, authorization_status, notes, service_type, is_sleepover")
     .eq("id", shift.id)
     .single();
 
@@ -137,14 +141,65 @@ export async function onClientShiftCompleted(
       .order("effective_from", { ascending: false })
       .limit(1).maybeSingle();
     if (!itemUnit) itemUnit = (pgRow as { unit?: string | null } | null)?.unit ?? null;
-    const gst = (pgRow as { gst_treatment?: string | null } | null)?.gst_treatment;
-    gstCode = gst === "taxable" ? "P1" : gst === "out_of_scope" ? "P5" : null;
+    // Phase E: gst_treatment drives the BPR P-code wherever the guide carries
+    // one; the shared mapper keeps this door and the Claims Manager agreeing.
+    gstCode = deriveGstCode((pgRow as { gst_treatment?: string | null } | null)?.gst_treatment);
   }
   const isHourlyItem = !itemUnit || itemUnit === "H" || itemUnit === "Hour";
   const billedQuantity = isHourlyItem ? shift.workedHours : 1;
   const total = billedQuantity * effectiveRate;
 
   if (total <= 0) return;
+
+  // Phase E7: a completed SLEEPOVER shift bills its per-occurrence item above;
+  // its device-logged ACTIVE time bills separately at the hourly item for the
+  // band the activity fell in — the same treatment the SIL reconciliation
+  // applies. No logged periods → allowance-only night → no extra lines.
+  type ActiveLine = { item: string; window: RateWindow; hours: number; unitPrice: number; total: number };
+  const activeLines: ActiveLine[] = [];
+  if ((shiftRecord as { is_sleepover?: boolean } | null)?.is_sleepover) {
+    try {
+      const { data: periods } = await dbUntyped.from("sleepover_periods")
+        .select("start_ts, end_ts").eq("shift_id", shift.id);
+      const bands = computeSleepoverActiveBands(periods ?? []);
+      if (bands.totalHours > 0) {
+        const { data: tRow } = await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+        const holidays = await fetchHolidayDates(
+          jurisdictionFromTimezone((tRow as { timezone?: string } | null)?.timezone),
+          shift.shiftDate, shift.shiftDate,
+        );
+        const dayType = getDayType(shift.shiftDate, holidays);
+        const bandMap: Array<{ window: RateWindow; hours: number }> =
+          dayType === "saturday" ? [{ window: "sat", hours: bands.totalHours }]
+          : dayType === "sunday" ? [{ window: "sun", hours: bands.totalHours }]
+          : dayType === "public_holiday" ? [{ window: "ph", hours: bands.totalHours }]
+          : [
+              { window: "night" as RateWindow, hours: bands.nightHours },
+              { window: "eve" as RateWindow, hours: bands.eveningHours },
+              { window: "wd" as RateWindow, hours: bands.normalHours },
+            ].filter((b) => b.hours > 0);
+        for (const b of bandMap) {
+          const item = RATES.ndis.items[b.window];
+          let bandPrice = RATES.ndis.hourly[b.window];
+          const { data: pg } = await dbUntyped.from("ndis_price_guide")
+            .select("price_national").eq("tenant_id", tenantId)
+            .eq("support_item_number", item)
+            .order("effective_from", { ascending: false }).limit(1).maybeSingle();
+          const pgPrice = Number((pg as { price_national?: number } | null)?.price_national);
+          if (pgPrice > 0) bandPrice = pgPrice;
+          const hours = Math.round(b.hours * 100) / 100;
+          activeLines.push({
+            item, window: b.window, hours, unitPrice: bandPrice,
+            total: Math.round(hours * bandPrice * 100) / 100,
+          });
+        }
+      }
+    } catch (e) {
+      console.warn("[clientmgmt-finance] sleepover active-hours lookup failed — billing the occurrence only:", e);
+    }
+  }
+  const activeTotal = Math.round(activeLines.reduce((a, l) => a + l.total, 0) * 100) / 100;
+  const grandTotal = Math.round((total + activeTotal) * 100) / 100;
 
   // Check for existing invoice from this shift
   const { data: existing } = await supabase
@@ -172,16 +227,17 @@ export async function onClientShiftCompleted(
     .insert({
       tenant_id: tenantId,
       invoice_number: invoiceNumber,
-      subtotal: total,
+      subtotal: grandTotal,
       tax_amount: 0, // NDIS is GST-free
-      total,
+      total: grandTotal,
       due_date: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
       created_by: userId,
       source_type: "client_shift",
       source_id: shift.id,
       partner_id: billingPartnerId,
       reference: shift.clientName,
-      notes: `NDIS Care shift${supportItemLabel}: ${shift.clientName} on ${shift.shiftDate}. ${shift.workedHours}h × $${effectiveRate.toFixed(2)}/h = $${total.toFixed(2)}.`,
+      notes: `NDIS Care shift${supportItemLabel}: ${shift.clientName} on ${shift.shiftDate}. ${shift.workedHours}h × $${effectiveRate.toFixed(2)}/h = $${total.toFixed(2)}.`
+        + (activeLines.length > 0 ? ` Sleepover active time: ${activeLines.map((l) => `${l.hours}h @ $${l.unitPrice.toFixed(2)} [${l.item}]`).join(", ")} = $${activeTotal.toFixed(2)}.` : ""),
     })
     .select("id")
     .single();
@@ -228,6 +284,27 @@ export async function onClientShiftCompleted(
     service_date: shift.shiftDate,
     sort_order: 1,
   });
+
+  // Sleepover active time: one line per band, on the band's own hourly item.
+  for (const [i, line] of activeLines.entries()) {
+    await insertMutation("invoice_line_items", {
+      tenant_id: tenantId,
+      invoice_id: invoice.id,
+      description: `NDIS ${line.item}: sleepover active time (${line.hours}h, ${line.window})`,
+      quantity: line.hours,
+      unit_price: line.unitPrice,
+      tax_rate: 0,
+      service_date: shift.shiftDate,
+      sort_order: 2 + i,
+    });
+    await insertMutation("invoice_items", {
+      invoice_id: invoice.id,
+      description: `NDIS ${line.item}: sleepover active time — ${line.hours}h`,
+      quantity: line.hours,
+      unit_price: line.unitPrice,
+      total: line.total,
+    });
+  }
 
   // Auto-create NDIS claim for completed shift if it has a support item.
   // Tracked so the audit log records what ACTUALLY happened, not what was attempted.
@@ -277,6 +354,31 @@ export async function onClientShiftCompleted(
         console.error("[clientmgmt-finance] ndis_claims insert failed", claimErr);
       } else {
         ndisClaimCreated = true;
+        // Sleepover active time claims on the band's hourly items (E7). Only
+        // attempted when the occurrence claim landed — same gates apply.
+        for (const line of activeLines) {
+          const { error: alErr } = await dbUntyped.from("ndis_claims").insert({
+            tenant_id: tenantId,
+            client_id: shift.clientId,
+            support_item_number: line.item,
+            quantity: line.hours,
+            unit_price: line.unitPrice,
+            total: line.total,
+            claim_date: shift.shiftDate,
+            supports_delivered_from: shift.shiftDate,
+            supports_delivered_to: shift.shiftDate,
+            hours: line.hours,
+            gst_code: "P2",
+            status: "draft",
+            invoice_id: invoice.id,
+            shift_id: shift.id,
+            notes: `Sleepover active time (${line.window}) on ${shift.shiftDate}`,
+          });
+          if (alErr) {
+            toast.error(`Sleepover active-time claim (${line.hours}h) couldn't be drafted: ${alErr.message}`);
+            console.error("[clientmgmt-finance] active-time claim insert failed", alErr);
+          }
+        }
       }
     } else {
       ndisClaimCreated = true; // already drafted by an earlier run
@@ -299,7 +401,8 @@ export async function onClientShiftCompleted(
     const fc = await checkFunding(shift.clientId, shiftRecord?.segment || "ndis", code, 0);
     // Idempotency-keyed on the INVOICE: whatever path bills this shift (completion here, or later via
     // the Claims Manager), the same invoice debits the budget exactly once — no double-debit.
-    if (fc.bucketId) await spendFunding(fc.bucketId, total, tenantId, userId, { type: "invoice", id: invoice.id });
+    // grandTotal so sleepover active-time revenue debits the plan too.
+    if (fc.bucketId) await spendFunding(fc.bucketId, grandTotal, tenantId, userId, { type: "invoice", id: invoice.id });
   } catch (e) {
     // Audit M9: a silent debit failure means the participant's budget quietly over-runs.
     console.warn("Budget debit failed (non-fatal):", e);
@@ -338,8 +441,9 @@ export async function onClientShiftCompleted(
       isComplex,
     });
     const feePct = Math.round(feeFraction * 10000) / 100; // e.g. 17 or 22
-    const feeAmount = Math.round(total * feeFraction * 100) / 100;
-    const remitAmount = Math.round((total - feeAmount) * 100) / 100;
+    // The umbrella fee applies to everything billed for the shift, active time included.
+    const feeAmount = Math.round(grandTotal * feeFraction * 100) / 100;
+    const remitAmount = Math.round((grandTotal - feeAmount) * 100) / 100;
     // Two-strike (#2): if the contractor is on hold (>=2 unresolved faults in 90d), the
     // remittance is created 'held' — released on remediation, never forfeited.
     let remitStatus = "pending";
@@ -355,7 +459,7 @@ export async function onClientShiftCompleted(
         client_id: shift.clientId,
         shift_id: shift.id,
         invoice_id: invoice.id,
-        gross_amount: total,
+        gross_amount: grandTotal,
         platform_fee_pct: feePct,
         platform_fee_amount: feeAmount,
         remittance_amount: remitAmount,
@@ -364,7 +468,7 @@ export async function onClientShiftCompleted(
         created_by: userId,
       });
       logAuditAction(tenantId, userId, "provider_remittance_created", "provider_remittances", invoice.id, null, {
-        provider_id: shiftProviderId, gross: total, fee_pct: feePct, fee: feeAmount, remittance: remitAmount, fee_tier: tier,
+        provider_id: shiftProviderId, gross: grandTotal, fee_pct: feePct, fee: feeAmount, remittance: remitAmount, fee_tier: tier,
       });
     } catch (e) {
       // Audit H4: the invoice/claim/debit stand but the subcontractor was never queued for
