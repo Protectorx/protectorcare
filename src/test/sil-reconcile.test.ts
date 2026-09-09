@@ -285,6 +285,27 @@ describe("reconcileSil — sleepovers", () => {
     expect(active.reduce((a, l) => a + l.minutes, 0)).toBe(60);
   });
 
+  it("after-midnight activity takes the NEXT day's rate type (Sunday anchor → weekday night)", () => {
+    // A Sunday-anchored sleepover whose activity happens 02:00 MONDAY must
+    // price as weekday-night, never at Sunday rates (verification-pass fix:
+    // the anchor day's type used to apply to the whole night).
+    const SUN = "2026-09-13";
+    const { lines } = reconcileSil(baseArgs({
+      periodStart: SUN, periodEnd: SUN,
+      blocksForDate: () => [{ day_of_week: 0, start_time: "22:00", end_time: "06:00", coverage_type: "sleepover", shares: { [A]: 1 } }],
+      coverage: [{ id: "slp-sun", shift_date: SUN, start_time: "22:00", end_time: "06:00", coverage_type: "sleepover", status: "completed" }],
+      sleepoverPeriods: [{
+        coverage_shift_id: "slp-sun",
+        start_ts: "2026-09-14T02:00:00", end_ts: "2026-09-14T03:00:00", // Monday 2-3am
+      }],
+    }));
+    const active = lines.filter((l) => l.kind === "sleepover_active");
+    expect(active).toHaveLength(1);
+    expect(active[0].rate_window).toBe("night");           // weekday night, NOT sun
+    expect(active[0].unit_price).toBe(RATES.ndis.hourly.night);
+    expect(active[0].service_date).toBe("2026-09-14");     // dated to the actual day
+  });
+
   it("missed sleepover is a gap incident carrying the foregone occurrence price", () => {
     const { lines, summary } = reconcileSil(baseArgs({
       blocksForDate: () => [slpBlock], coverage: [],

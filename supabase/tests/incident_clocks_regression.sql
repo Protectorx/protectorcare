@@ -25,6 +25,13 @@ begin
     values (v_t, 'NDIS only', 'ndis') returning id into v_c;
   insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, plan_start_date, plan_end_date, total_budget)
     values (v_t, v_c, 'ndis', 'ndis', 'active', current_date-60, current_date+300, 1000) returning id into v_p;
+  -- Routing needs the ENGAGEMENT CLASSIFICATION (verification-pass finding:
+  -- this fixture claimed to mirror incident_routing_regression but omitted
+  -- the one row the router actually keys on — the whole suite failed at A1c
+  -- with "no notification row" and every later assert cascaded from it).
+  insert into public.engagement_classifications
+      (tenant_id, care_plan_id, client_id, version, config_key, program, management_type, status, effective_from)
+    values (v_t, v_p, v_c, 1, 'ndis.ndia_managed', 'ndis', 'ndia_managed', 'active', current_date-60);
 
   v_admin := gen_random_uuid();
   insert into auth.users (id, email, encrypted_password, email_confirmed_at,

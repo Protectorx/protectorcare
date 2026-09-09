@@ -43,9 +43,21 @@ interface ApiCtx {
 }
 
 const encodeCursor = (v: Record<string, string>) => btoa(JSON.stringify(v));
+// Cursor values are interpolated into PostgREST .or() filters — validate their
+// SHAPE strictly so a crafted cursor can neither break the filter nor smuggle
+// extra clauses (tenant_id is a separate top-level .eq either way).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TS_RE = /^\d{4}-\d{2}-\d{2}[T ][0-9:.+]+Z?$/;
 const decodeCursor = (c: string | null): Record<string, string> | null => {
   if (!c) return null;
-  try { return JSON.parse(atob(c)); } catch { return null; }
+  try {
+    const v = JSON.parse(atob(c)) as Record<string, string>;
+    if (v.id && !UUID_RE.test(v.id)) return null;
+    if (v.d && !DATE_RE.test(v.d)) return null;
+    if (v.c && !TS_RE.test(v.c)) return null;
+    return v;
+  } catch { return null; }
 };
 
 const RATE_LIMIT_PER_MIN = 60;
@@ -97,7 +109,10 @@ serveWithSentry("public-api", async (req) => {
     .select("id", { count: "exact", head: true })
     .eq("api_client_id", ctx.api_client_id).gte("created_at", since);
   if ((count ?? 0) >= RATE_LIMIT_PER_MIN) {
-    return problem(429, "rate_limited", "60 requests per minute per client", undefined);
+    // RFC-compliant 429: Retry-After is part of the contract, not garnish.
+    const resp = problem(429, "rate_limited", "60 requests per minute per client");
+    resp.headers.set("Retry-After", "60");
+    return resp;
   }
   const log = (status: number) =>
     db.from("api_request_log").insert({
@@ -256,11 +271,31 @@ serveWithSentry("public-api", async (req) => {
       status = 201;
       responseBody = { id: appt.id, state: appt.state, sandbox: false };
     }
-    await db.from("api_idempotency_keys").insert({
+    const { error: idemErr } = await db.from("api_idempotency_keys").insert({
       api_client_id: ctx.api_client_id, tenant_id: ctx.tenant_id,
       idem_key: idemKey, endpoint: "/v1/bookings",
       response_status: status, response_body: responseBody,
     });
+    if (idemErr) {
+      // Two identical concurrent POSTs raced past the replay read: the other
+      // request owns this key. Honour ITS stored response — and remove the
+      // duplicate appointment this request just created (it is a draft; the
+      // caller was always going to see exactly one booking for this key).
+      if (!ctx.sandbox && typeof responseBody.id === "string") {
+        await db.from("clinical_appointments").delete()
+          .eq("id", responseBody.id).eq("state", "draft");
+      }
+      const { data: winner } = await db.from("api_idempotency_keys")
+        .select("response_status, response_body")
+        .eq("api_client_id", ctx.api_client_id).eq("endpoint", "/v1/bookings").eq("idem_key", idemKey)
+        .maybeSingle();
+      if (winner) {
+        await log(winner.response_status);
+        return ok(winner.response_status, winner.response_body, { "Idempotent-Replay": "true" });
+      }
+      await log(500);
+      return problem(500, "server_error", "idempotency store conflict could not be resolved");
+    }
     await log(status);
     return ok(status, responseBody);
   }

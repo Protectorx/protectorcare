@@ -133,11 +133,16 @@ export default function NDISClaimsManager() {
       const to = form.service_to || from;
       // The E1 gate refuses a claim spanning a funding-period boundary — split
       // FIRST, apportioning by days, so each tranche is charged its own days.
-      const parts = await autoSplitClaimRange(form.client_id, from, to, {
-        quantity: Number(form.quantity),
-        hours: isHourly ? Number(form.quantity) : null,
-        total,
-      });
+      // Per-occurrence (E) items never split: 0.43 of an occurrence is not a
+      // thing the NDIA accepts — a spanning E-unit claim keeps its range and
+      // the gate's refusal tells the operator to date it inside one period.
+      const parts = isHourly
+        ? await autoSplitClaimRange(form.client_id, from, to, {
+            quantity: Number(form.quantity),
+            hours: Number(form.quantity),
+            total,
+          })
+        : [{ from, to, periodId: null, quantity: Number(form.quantity), hours: null, total }];
       for (const part of parts) {
         await insertMutation("ndis_claims", {
           tenant_id: tenant.id,

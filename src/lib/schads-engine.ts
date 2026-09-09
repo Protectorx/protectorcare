@@ -457,6 +457,50 @@ export function computeSleepoverActiveBands(
 }
 
 /**
+ * Active bands per calendar DATE. A sleepover spans midnight, and the piece
+ * after midnight belongs to the NEXT day's rate type (a Sunday-anchored
+ * sleepover's 02:00 Monday activity is weekday-night, not Sunday) — so each
+ * logged period is split at local midnight and banded per date. Callers apply
+ * each date's OWN day type. Open periods are excluded, same as the aggregate.
+ */
+export function computeSleepoverActiveBandsByDate(
+  periods: Array<{ start_ts: string; end_ts: string | null }>,
+): Map<string, SleepoverActiveBands> {
+  const acc = new Map<string, { night: number; evening: number; normal: number }>();
+  const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const dateOf = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  for (const p of periods) {
+    if (!p.end_ts) continue;
+    let s = new Date(p.start_ts);
+    const e = new Date(p.end_ts);
+    if (!(e.getTime() > s.getTime())) continue;
+    while (s.getTime() < e.getTime()) {
+      const midnight = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 1);
+      const pieceEnd = midnight.getTime() < e.getTime() ? midnight : e;
+      const sT = hhmm(s);
+      const eT = pieceEnd.getTime() === midnight.getTime() ? "24:00" : hhmm(pieceEnd);
+      if (sT !== eT) {
+        const b = computeLoadingMinutes(sT, eT === "24:00" ? "00:00" : eT);
+        const cur = acc.get(dateOf(s)) ?? { night: 0, evening: 0, normal: 0 };
+        cur.night += b.nightMinutes; cur.evening += b.eveningMinutes; cur.normal += b.normalMinutes;
+        acc.set(dateOf(s), cur);
+      }
+      s = new Date(pieceEnd.getTime());
+    }
+  }
+  const r = (m: number) => Math.round((m / 60) * 100) / 100;
+  const out = new Map<string, SleepoverActiveBands>();
+  for (const [date, b] of acc) {
+    out.set(date, {
+      nightHours: r(b.night), eveningHours: r(b.evening), normalHours: r(b.normal),
+      totalHours: r(b.night + b.evening + b.normal),
+    });
+  }
+  return out;
+}
+
+/**
  * Sleepover shift pay: allowance + logged active hours at the day-type
  * ordinary rate, plus night/evening loadings on the bands the activity
  * actually fell in. No overtime ladder and no minimum-engagement floor —

@@ -82,6 +82,26 @@ begin
     fails := fails || '[G1c a second shift disturbed a settled pay item] ';
   end if;
 
+  -- ---- G1c2: OVERNIGHT windows supersede too (verification-pass finding:
+  -- raw time-column comparison could never match a 22:00→06:00 freed window,
+  -- so every cancelled sleepover was double-paid) -------------------------
+  declare v_night_shift uuid; v_night_item uuid; v_night_fill uuid;
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (v_t, v_c, v_emp, current_date + 3, '22:00', '06:00', 'scheduled') returning id into v_night_shift;
+    insert into public.cancellation_pay_items
+      (tenant_id, employee_id, shift_id, shift_date, window_start, window_end, hours, amount_estimate)
+    values (v_t, v_emp, v_night_shift, current_date + 3, '22:00', '06:00', 8, 100.00)
+    returning id into v_night_item;
+    update public.client_shifts set status = 'cancelled' where id = v_night_shift;
+    -- An evening fill inside the freed overnight window:
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (v_t, v_c, v_emp, current_date + 3, '23:00', '03:00', 'scheduled') returning id into v_night_fill;
+    if (select status from public.cancellation_pay_items where id = v_night_item) <> 'superseded' then
+      fails := fails || '[G1c2 an overnight freed window was NOT superseded by an overnight fill — double-pay] ';
+    end if;
+  end;
+
   -- ---- G1d: CANC-01 defaults ---------------------------------------------
   if (public.ops_policy_rule_for(v_t, 'CANC-01')).params->>'worker_pay_window_hours' <> '48' then
     fails := fails || '[G1d CANC-01 default window is not 48h] ';

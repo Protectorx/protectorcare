@@ -15,7 +15,7 @@
 // Sunday / public holidays are whole-day windows. Overnight blocks anchor to
 // their START date and the after-midnight portion takes the NEXT day's type.
 import { RATES, splitMinutes, type RateWindow } from "@/lib/rates-engine";
-import { getDayType, computeSleepoverActiveBands, type DayType } from "@/lib/schads-engine";
+import { getDayType, computeSleepoverActiveBandsByDate, type DayType } from "@/lib/schads-engine";
 
 export interface RocBlockInput {
   day_of_week: number;
@@ -330,18 +330,24 @@ export function reconcileSil(args: ReconcileArgs): ReconResult {
           else if (claimable) summary.irss_amount = round2(summary.irss_amount + amt);
           else summary.writeoff_amount = round2(summary.writeoff_amount + amt);
         }
-        // Device-logged active periods → hourly lines per band.
+        // Device-logged active periods → hourly lines per band, split at
+        // midnight so each piece takes ITS OWN date's rate type (a
+        // Sunday-anchored sleepover's 02:00 Monday activity is weekday-night,
+        // not Sunday — the module's own overnight rule, applied here too).
         const periods = args.sleepoverPeriods.filter((p) => p.coverage_shift_id === sleepCover.id);
-        const bands = computeSleepoverActiveBands(periods);
-        const bandMinutes: Array<{ window: RateWindow; minutes: number }> = [];
-        if (dayType === "saturday" || dayType === "sunday" || dayType === "public_holiday") {
-          const w: RateWindow = dayType === "saturday" ? "sat" : dayType === "sunday" ? "sun" : "ph";
-          const total = Math.round(bands.totalHours * 60);
-          if (total > 0) bandMinutes.push({ window: w, minutes: total });
-        } else {
-          if (bands.nightHours > 0) bandMinutes.push({ window: "night", minutes: Math.round(bands.nightHours * 60) });
-          if (bands.eveningHours > 0) bandMinutes.push({ window: "eve", minutes: Math.round(bands.eveningHours * 60) });
-          if (bands.normalHours > 0) bandMinutes.push({ window: "wd", minutes: Math.round(bands.normalHours * 60) });
+        const bandsByDate = computeSleepoverActiveBandsByDate(periods);
+        const bandMinutes: Array<{ window: RateWindow; minutes: number; onDate: string }> = [];
+        for (const [bandDate, bands] of bandsByDate) {
+          const dt = getDayType(bandDate, publicHolidays);
+          if (dt === "saturday" || dt === "sunday" || dt === "public_holiday") {
+            const w: RateWindow = dt === "saturday" ? "sat" : dt === "sunday" ? "sun" : "ph";
+            const total = Math.round(bands.totalHours * 60);
+            if (total > 0) bandMinutes.push({ window: w, minutes: total, onDate: bandDate });
+          } else {
+            if (bands.nightHours > 0) bandMinutes.push({ window: "night", minutes: Math.round(bands.nightHours * 60), onDate: bandDate });
+            if (bands.eveningHours > 0) bandMinutes.push({ window: "eve", minutes: Math.round(bands.eveningHours * 60), onDate: bandDate });
+            if (bands.normalHours > 0) bandMinutes.push({ window: "wd", minutes: Math.round(bands.normalHours * 60), onDate: bandDate });
+          }
         }
         for (const bm of bandMinutes) {
           const item = items[bm.window];
@@ -351,11 +357,11 @@ export function reconcileSil(args: ReconcileArgs): ReconResult {
           const perResidentA = weightedSplitAmount(total, block.shares);
           for (const [client, mins] of Object.entries(perResidentM)) {
             if (mins <= 0) continue;
-            const ab = absentOn(client, date);
+            const ab = absentOn(client, bm.onDate);
             const claimable = !ab || (ab.treatment === "irss" && ab.agreement_permits_irss);
             const amt = perResidentA[client] ?? 0;
             lines.push({
-              service_date: date, client_id: client,
+              service_date: bm.onDate, client_id: client,
               kind: ab ? (claimable ? "absence_irss" : "absence_writeoff") : "sleepover_active",
               rate_window: bm.window, support_item_number: item, unit: "H",
               minutes: mins, quantity: Math.round((mins / 60) * 100) / 100,

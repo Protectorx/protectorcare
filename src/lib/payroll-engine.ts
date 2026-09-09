@@ -555,6 +555,9 @@ export async function generateSchadsPayrollRun(
     } as any)
     .select("id, run_number")
     .single();
+  if (runErr || !run) {
+    throw new Error(`Payroll run could not be created: ${runErr?.message ?? "no row returned"}`);
+  }
   // 5. Persist entries
   const entryRows = entries.map((e) => ({
     tenant_id: tenantId,
@@ -576,16 +579,29 @@ export async function generateSchadsPayrollRun(
     .from("payroll_entries")
     .insert(entryRows as any)
     .select("id, employee_id");
+  if (entryErr) {
+    // Entries failing means NOBODY was paid — the pay items below must stay
+    // 'pending' or the cancelled-shift obligations silently vanish. Fail loud.
+    throw new Error(`Payroll entries could not be persisted (run ${run.run_number}): ${entryErr.message}`);
+  }
 
-  // 5a-bis. Cancellation pay items included in this run are now PAID — linked
-  // to the run so they can never pay twice (and the fill-supersession trigger
-  // no longer touches them once they leave 'pending').
-  const paidItemIds = [...cancelByEmp.values()].flatMap((c) => c.ids);
+  // 5a-bis. Cancellation pay items whose amounts were ACTUALLY FOLDED into a
+  // persisted entry are now PAID — linked to the run so they can never pay
+  // twice. Two guards: only employees present in this run's entries (an item
+  // whose employee lookup failed was never folded and must stay pending), and
+  // only items still 'pending' (a fill shift may have superseded one between
+  // the prefetch and here — superseding wins; the fold's few dollars of drift
+  // on that race is visible in the run audit, the double-pay is not possible).
+  const foldedEmployeeIds = new Set(entries.map((e) => e.employeeId));
+  const paidItemIds = [...cancelByEmp.entries()]
+    .filter(([empId]) => foldedEmployeeIds.has(empId))
+    .flatMap(([, c]) => c.ids);
   if (paidItemIds.length) {
     await dbUntyped
       .from("cancellation_pay_items")
       .update({ status: "paid", payroll_run_id: run.id, updated_at: new Date().toISOString() })
-      .in("id", paidItemIds);
+      .in("id", paidItemIds)
+      .eq("status", "pending");
   }
 
   // 5b. Fold in worker KM/travel reimbursements. These are ATO cents-per-km

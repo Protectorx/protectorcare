@@ -28,6 +28,7 @@ interface ShiftRow {
   end_time: string;
   unit_price: number | null;
   ndis_support_item_number: string | null;
+  is_sleepover: boolean | null;
 }
 
 interface Props {
@@ -43,7 +44,10 @@ const hoursBetween = (start: string, end: string): number => {
   const [sh, sm] = start.split(":").map(Number);
   const [eh, em] = end.split(":").map(Number);
   let h = (eh * 60 + em - sh * 60 - sm) / 60;
-  if (h <= 0) h += 24;
+  // start == end is a zero-length shift, NOT a 24-hour one — it must never
+  // become a 24h revenue basis or pay floor.
+  if (h === 0) return 0;
+  if (h < 0) h += 24;
   return Math.round(h * 100) / 100;
 };
 
@@ -61,13 +65,34 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
     queryKey: ["cancel-shift", shiftId],
     queryFn: async (): Promise<ShiftRow> => {
       const { data, error } = await dbUntyped.from("client_shifts")
-        .select("id, client_id, employee_id, shift_date, start_time, end_time, unit_price, ndis_support_item_number")
+        .select("id, client_id, employee_id, shift_date, start_time, end_time, unit_price, ndis_support_item_number, is_sleepover")
         .eq("id", shiftId).single();
       if (error) throw new Error(error.message);
       return data as ShiftRow;
     },
     enabled: open,
   });
+
+  // Unit of measure — hours × price is only right for HOURLY items. A cancelled
+  // sleepover ($311.79 EACH) must claim ONE occurrence, never 8 × 311.79.
+  // Same resolution seam as the billing door (ndis_item_unit + guide fallback).
+  const { data: itemUnit = null } = useQuery({
+    queryKey: ["cancel-shift-unit", shift?.ndis_support_item_number, shift?.shift_date],
+    queryFn: async (): Promise<string | null> => {
+      const item = shift!.ndis_support_item_number!;
+      try {
+        const { data: u } = await dbRpc<string>("ndis_item_unit", { _item: item, _on: shift!.shift_date });
+        if (u) return u;
+      } catch { /* fall through */ }
+      const { data: pg } = await dbUntyped.from("ndis_price_guide")
+        .select("unit").eq("tenant_id", tenant!.id).eq("support_item_number", item)
+        .lte("effective_from", shift!.shift_date)
+        .order("effective_from", { ascending: false }).limit(1).maybeSingle();
+      return (pg as { unit?: string | null } | null)?.unit ?? null;
+    },
+    enabled: open && !!shift?.ndis_support_item_number && !!tenant,
+  });
+  const isHourlyItem = !itemUnit || itemUnit === "H" || itemUnit === "Hour";
 
   const { data: rule } = useQuery({
     queryKey: ["canc-rule", tenant?.id],
@@ -113,6 +138,14 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
     });
   }, [shift, conditions, windowHours, rosteredHours, deliveredByDsw]);
 
+  // The CLAIM basis honours the item's unit: hourly items claim the rostered
+  // hours; per-occurrence items claim ONE occurrence at the unit price.
+  const claimQuantity = isHourlyItem ? rosteredHours : 1;
+  const claimHours = isHourlyItem ? rosteredHours : null;
+  const claimBasis = isHourlyItem
+    ? (evaln?.revenueBasis ?? 0)
+    : Math.round(Number(shift?.unit_price ?? 0) * 100) / 100;
+
   useEffect(() => {
     if (evaln && shift?.employee_id) {
       setConditions((c) => ({ ...c, workerHadToBePaid: evaln.workerPay.payable }));
@@ -137,7 +170,7 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
         could_not_refill: conditions.couldNotRefill,
         worker_had_to_be_paid: conditions.workerHadToBePaid,
         term_in_service_agreement: conditions.termInServiceAgreement,
-        forgone_revenue: evaln.outcome === "gap_absorbed" ? evaln.revenueBasis : null,
+        forgone_revenue: evaln.outcome === "gap_absorbed" ? claimBasis : null,
         created_by: user?.id ?? null,
       }).select("id").single();
       if (cancErr) throw new Error(cancErr.message);
@@ -148,11 +181,13 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
         let amount: number | null = null;
         let snapshot: Record<string, unknown> = {};
         try {
+          // isSleepover matters: a cancelled sleepover snapshots the sleepover
+          // interpretation (allowance-based), not 8h of active night rates.
           const pay = await calculateShiftSchadsPayForEmployee({
             tenantId: tenant.id, employeeId: shift.employee_id,
             workedHours: evaln.payItemHours, shiftDate: shift.shift_date,
             startTime: shift.start_time, endTime: shift.end_time,
-            isSleepover: false, isBrokenShift: false, shiftId: shift.id,
+            isSleepover: Boolean(shift.is_sleepover), isBrokenShift: false, shiftId: shift.id,
           });
           if (pay) {
             amount = Math.round(pay.totalPay * 100) / 100;
@@ -190,11 +225,11 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
         const { data: claim, error: claimErr } = await dbUntyped.from("ndis_claims").insert({
           tenant_id: tenant.id, client_id: shift.client_id,
           support_item_number: shift.ndis_support_item_number,
-          quantity: rosteredHours, unit_price: Number(shift.unit_price),
-          total: evaln.revenueBasis,
+          quantity: claimQuantity, unit_price: Number(shift.unit_price),
+          total: claimBasis,
           claim_date: shift.shift_date,
           supports_delivered_from: shift.shift_date, supports_delivered_to: shift.shift_date,
-          hours: rosteredHours, gst_code: "P2", status: "draft",
+          hours: claimHours, gst_code: "P2", status: "draft",
           claim_type: "CANC", cancellation_reason: nsdCode,
           shift_id: shift.id,
           notes: `Short-notice cancellation (${evaln.claim.rule}, ${evaln.noticeHours}h notice); conditions attested`,
@@ -215,10 +250,16 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
     onSuccess: (outcome) => {
       qc.invalidateQueries({ queryKey: ["shifts"] });
       qc.invalidateQueries({ queryKey: ["ops-exceptions"] });
+      const hasWorker = Boolean(shift?.employee_id);
       toast.success(
-        outcome === "payable_and_claimable" ? "Cancelled — worker pay item queued and CANC claim drafted."
-        : outcome === "payable_not_claimable" ? "Cancelled — worker pay item queued; not claimable."
+        outcome === "payable_and_claimable"
+          ? (hasWorker ? "Cancelled — worker pay item queued and CANC claim drafted."
+                       : "Cancelled — CANC claim drafted (no worker was assigned, so nothing to pay).")
+        : outcome === "payable_not_claimable"
+          ? (hasWorker ? "Cancelled — worker pay item queued; not claimable."
+                       : "Cancelled — not claimable; no worker was assigned, nothing to pay.")
         : outcome === "gap_absorbed" ? "Cancelled — the claimable slot was absorbed (see the recorded forgone revenue)."
+        : outcome === "claimable_not_payable" ? "Cancelled — CANC claim drafted; the worker is not payable under the notice policy."
         : "Cancelled — outside both windows; nothing payable, nothing claimable.",
       );
       onOpenChange(false);
@@ -227,9 +268,9 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const attest = (key: keyof CancellationConditions, label: string) => (
-    <label className="flex items-center gap-2 text-sm">
-      <input type="checkbox" checked={conditions[key]}
+  const attest = (key: keyof CancellationConditions, label: string, disabled = false) => (
+    <label className={`flex items-center gap-2 text-sm ${disabled ? "opacity-50" : ""}`}>
+      <input type="checkbox" checked={conditions[key]} disabled={disabled}
         onChange={(e) => setConditions((c) => ({ ...c, [key]: e.target.checked }))} />
       {label}
     </label>
@@ -282,10 +323,17 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
                 <>
                   <p className="text-sm">Short notice. Claimable up to 100% ONLY if all three hold:</p>
                   {attest("couldNotRefill", "The time could not be refilled with other billable work")}
-                  {attest("workerHadToBePaid", "The worker had to be paid for the cancelled time")}
+                  {/* No worker in the system = nothing the system paid; the
+                      attestation cannot be ticked over a payment that has no
+                      record anywhere. */}
+                  {attest("workerHadToBePaid",
+                    shift.employee_id
+                      ? "The worker had to be paid for the cancelled time"
+                      : "The worker had to be paid — unavailable: no worker is assigned to this shift",
+                    !shift.employee_id)}
                   {attest("termInServiceAgreement", "Short-notice cancellation is a term of the service agreement")}
                   {evaln.claim.claimable ? (
-                    <p className="text-sm"><Badge>claimable</Badge> a CANC claim for ${evaln.revenueBasis.toFixed(2)} will be drafted.</p>
+                    <p className="text-sm"><Badge>claimable</Badge> a CANC claim for ${claimBasis.toFixed(2)}{!isHourlyItem ? " (one occurrence)" : ""} will be drafted.</p>
                   ) : (
                     <p className="text-sm"><Badge variant="secondary">not claimable</Badge> missing: {evaln.claim.missingConditions.join(", ")}</p>
                   )}
@@ -318,7 +366,7 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
                 <p className="text-xs">
                   <strong>The gap:</strong> this slot IS inside the claiming window, but the claim fails
                   because the worker isn't being paid. Paying the worker would make a
-                  ${evaln.revenueBasis.toFixed(2)} claim stand — cancelling like this absorbs it as
+                  ${claimBasis.toFixed(2)} claim stand — cancelling like this absorbs it as
                   pure loss, and the forgone revenue will be recorded.
                 </p>
               </div>

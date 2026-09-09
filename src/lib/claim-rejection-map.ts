@@ -159,7 +159,10 @@ export function groupRejections<T extends { cause: RejectionCause }>(
 export function deriveGstCode(gstTreatment: string | null | undefined): "P1" | "P2" | "P5" {
   const t = (gstTreatment ?? "").toLowerCase().trim();
   if (!t) return "P2";
-  if (/(^|[^a-z])taxable|gst\s*payable|p1\b/.test(t)) return "P1";
-  if (/out\s*of\s*scope|no\s*gst|p5\b/.test(t)) return "P5";
+  // Negated forms ("non-taxable", "not taxable") are GST-FREE, and must never
+  // fall through to the taxable branch via the hyphen/space before "taxable".
+  if (/(non[\s-]?|not\s+)taxable/.test(t)) return "P2";
+  if (/(^|[^a-z])taxable|gst\s*payable|(^|[^a-z])p1($|[^0-9])/.test(t)) return "P1";
+  if (/out\s*of\s*scope|no\s*gst|(^|[^a-z])p5($|[^0-9])/.test(t)) return "P5";
   return "P2";
 }

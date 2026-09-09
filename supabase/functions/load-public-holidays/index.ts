@@ -70,8 +70,12 @@ serveWithSentry("load-public-holidays", async (req) => {
       }
     }
     if (rows.length === 0) continue;
+    // Dedupe within the batch: two source rows on the same (jurisdiction,
+    // date) would make the whole upsert fail with "cannot affect row a
+    // second time". Last name wins — the dates are what payroll consumes.
+    const unique = [...new Map(rows.map((r) => [`${r.jurisdiction}|${r.holiday_date}`, r])).values()];
     const { error, count } = await db.from("public_holidays")
-      .upsert(rows, { onConflict: "jurisdiction,holiday_date", count: "exact" });
+      .upsert(unique, { onConflict: "jurisdiction,holiday_date", count: "exact" });
     if (error) {
       yearErrors[year] = error.message;
       log.error("year_upsert_failed", { year, error: error.message });

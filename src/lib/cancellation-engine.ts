@@ -57,7 +57,8 @@ export interface CancellationEvaluation {
   /** Short-notice claimable-but-for-worker-pay: the provider absorbs a
    *  claimable slot as pure loss. Paying the worker would make the claim stand. */
   gap: boolean;
-  outcome: "payable_and_claimable" | "payable_not_claimable" | "gap_absorbed" | "not_claimable";
+  outcome: "payable_and_claimable" | "payable_not_claimable" | "gap_absorbed"
+    | "claimable_not_payable" | "not_claimable";
   revenueBasis: number;        // hours × price — what a 100% CANC claim is worth
   /** SCHADS min-engagement floor applied to what the worker would be paid. */
   payItemHours: number;
@@ -93,11 +94,14 @@ export function clearBusinessDaysBetween(cancelledAt: string, shiftDate: string)
 
 export function evaluateCancellation(input: CancellationInput): CancellationEvaluation {
   const startMs = shiftStartMs(input.shiftDate, input.startTime);
-  const noticeHours = Math.max(0, Math.round(((startMs - Date.parse(input.cancelledAt)) / 3_600_000) * 10) / 10);
+  // Compare UNROUNDED notice against the policy window — 47.97h of notice must
+  // not become "48.0h, not payable" through display rounding.
+  const exactNoticeHours = Math.max(0, (startMs - Date.parse(input.cancelledAt)) / 3_600_000);
+  const noticeHours = Math.round(exactNoticeHours * 10) / 10;
   const clearDays = clearDaysBetween(input.cancelledAt, input.shiftDate);
   const clearBusinessDays = clearBusinessDaysBetween(input.cancelledAt, input.shiftDate);
 
-  const payable = noticeHours < input.workerPayWindowHours;
+  const payable = exactNoticeHours < input.workerPayWindowHours;
 
   const rule = input.deliveredByDsw ? "7_clear_days" as const : "2_clear_business_days" as const;
   const shortNotice = input.deliveredByDsw
@@ -123,6 +127,10 @@ export function evaluateCancellation(input: CancellationInput): CancellationEval
     claimable && payable ? "payable_and_claimable"
     : payable && !claimable ? "payable_not_claimable"
     : gap ? "gap_absorbed"
+    // Claimable but not payable under policy (the operator attested the worker
+    // was paid anyway, outside the window): the claim stands — never label it
+    // "not claimable" when a CANC claim is being drafted.
+    : claimable ? "claimable_not_payable"
     : "not_claimable";
 
   return {

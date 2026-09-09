@@ -107,6 +107,27 @@ describe("evaluateCancellation — the four outcomes", () => {
     expect(evaluateCancellation(base({ rosteredHours: 4 })).payItemHours).toBe(4);
   });
 
+  it("claimable but not payable (worker paid outside policy) is labelled honestly", () => {
+    // The operator attests the worker WAS paid even though policy said not
+    // payable — the claim stands, and the outcome must never read
+    // "not_claimable" while a CANC claim is being drafted.
+    const r = evaluateCancellation(base({
+      cancelledAt: "2026-09-14T09:00:00", shiftDate: "2026-09-18", startTime: "09:00",
+      conditions: { couldNotRefill: true, workerHadToBePaid: true, termInServiceAgreement: true },
+    }));
+    expect(r.workerPay.payable).toBe(false);
+    expect(r.claim.claimable).toBe(true);
+    expect(r.outcome).toBe("claimable_not_payable");
+  });
+
+  it("notice is compared unrounded — 47.97h is inside a 48h window", () => {
+    const r = evaluateCancellation(base({
+      cancelledAt: "2026-09-16T09:02:00", shiftDate: "2026-09-18", startTime: "09:00",
+    }));
+    expect(r.workerPay.payable).toBe(true); // 47.97h < 48, despite displaying 48.0
+    expect(r.noticeHours).toBe(48);
+  });
+
   it("a wider worker-pay policy (7-day) closes the gap window entirely", () => {
     const r = evaluateCancellation(base({
       workerPayWindowHours: 7 * 24,

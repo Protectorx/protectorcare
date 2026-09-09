@@ -61,13 +61,33 @@ begin
   if not coalesce(v_verified,false) then
     fails := fails || '[P1 a claim at the cap was not recorded as cap-verified] '; end if;
 
-  -- ---- P2: one cent over the cap is refused ------------------------------
+  -- ---- P2: over-cap behaviour follows the MODE ---------------------------
+  -- Default (A2 posture) is 'warn': 2026-27 prices are a recommended maximum,
+  -- so one cent over is ACCEPTED but loudly unverified. Under 'enforce' the
+  -- same claim is refused. (Verification-pass fix: this block predated A2's
+  -- warn default and asserted the old always-refuse behaviour.)
+  begin
+    insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price,
+                                    total, claim_date, status, supports_delivered_from)
+    values (v_tenant, v_client, v_item, 1, v_cap + 0.01, v_cap + 0.01, current_date, 'draft', current_date - 3)
+    returning id into v_id;
+    select price_cap_verified into v_verified from public.ndis_claims where id = v_id;
+    if coalesce(v_verified, true) then
+      fails := fails || '[P2 warn mode accepted an over-cap claim WITHOUT flagging it unverified] ';
+    end if;
+  exception when others then
+    fails := fails || format('[P2 warn (default) mode refused an over-cap claim — it must record, not block: %s] ', sqlerrm);
+  end;
+
+  insert into public.claim_gate_config (tenant_id, price_cap_mode) values (v_tenant, 'enforce')
+  on conflict (tenant_id) do update set price_cap_mode = 'enforce';
   begin
     insert into public.ndis_claims (tenant_id, client_id, support_item_number, quantity, unit_price,
                                     total, claim_date, status, supports_delivered_from)
     values (v_tenant, v_client, v_item, 1, v_cap + 0.01, v_cap + 0.01, current_date, 'draft', current_date - 3);
-    fails := fails || '[P2 a claim ABOVE the published cap was accepted] ';
+    fails := fails || '[P2b enforce mode accepted a claim ABOVE the published cap] ';
   exception when others then null; end;
+  delete from public.claim_gate_config where tenant_id = v_tenant;
 
   -- ---- P3: an item with no cap is allowed, but NOT called verified --------
   -- Quoted and stated supports genuinely have no published cap. Blocking them would stop lawful

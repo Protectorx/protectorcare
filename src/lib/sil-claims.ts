@@ -71,7 +71,11 @@ export async function loadReconInputs(
     dbUntyped.from("ndis_price_guide")
       .select("support_item_number, price_national")
       .eq("tenant_id", tenantId)
-      .in("support_item_number", SIL_ITEM_NUMBERS),
+      .in("support_item_number", SIL_ITEM_NUMBERS)
+      // Only guide rows effective ON OR BEFORE the period — a future-dated
+      // price version must not price today's reconciliation.
+      .lte("effective_from", periodEnd)
+      .order("effective_from", { ascending: true }),
   ]);
   if (houseRes.error) throw new Error(houseRes.error.message);
   if (versionsRes.error) throw new Error(versionsRes.error.message);
@@ -281,9 +285,15 @@ export async function generateSilClaims(
     }
     result.created += 1;
     result.totalClaimed = Math.round((result.totalClaimed + amount) * 100) / 100;
-    await dbUntyped.from("sil_reconciliation_lines")
+    const { error: backfillErr } = await dbUntyped.from("sil_reconciliation_lines")
       .update({ claim_id: claim.id })
       .in("id", group.map((l) => l.id));
+    if (backfillErr) {
+      // An unmarked line would be re-claimed on the next run — that is a
+      // duplicate government claim, so it must fail the run loudly.
+      result.failed += 1;
+      result.errors.push(`${serviceDate} ${item}: claim ${claim.id} created but its lines could not be marked — do NOT retry before fixing: ${backfillErr.message}`);
+    }
   }
 
   if (result.failed === 0 && result.created > 0) {

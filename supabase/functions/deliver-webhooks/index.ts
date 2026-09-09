@@ -11,7 +11,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
-const MAX_ATTEMPTS = 8;
+// 12 attempts at 2^n-minute backoff reaches the 24h cap (2^11 > 1440) — the
+// advertised "backoff to 24h" is actually reachable before a delivery dies.
+const MAX_ATTEMPTS = 12;
 const BREAKER_THRESHOLD = 10;
 const BATCH = 25;
 
@@ -106,23 +108,29 @@ serveWithSentry("deliver-webhooks", async (req) => {
       last_error: errText,
     }).eq("id", d.id);
 
-    const failures = ep.consecutive_failures + 1;
+    // ATOMIC increment: the stale value read at batch start must not cap the
+    // counter at +1 per batch (25 failures in one run used to move it by 1,
+    // stretching the 10-failure breaker to ~10 cron cycles). The RPC-free way:
+    // read-back after a relative update via the failure row we just wrote.
+    const { data: bumped } = await db.rpc("bump_webhook_failures", { _endpoint: ep.id });
+    const failures = Number(bumped ?? ep.consecutive_failures + 1);
     if (failures >= BREAKER_THRESHOLD) {
       await db.from("webhook_endpoints").update({
-        is_active: false, consecutive_failures: failures,
+        is_active: false,
         disabled_reason: `circuit breaker: ${failures} consecutive delivery failures (last: ${errText ?? statusCode})`,
       }).eq("id", ep.id);
       breakered++;
       try {
-        await db.rpc("notify_tenant_managers", {
+        // The auth-context-free variant — notify_tenant_managers derives the
+        // tenant from auth.uid() and can NEVER fire under cron.
+        await db.rpc("_notify_tenant_managers", {
+          _tenant: d.tenant_id,
           _title: "Webhook endpoint disabled",
-          _message: `Deliveries to ${ep.url} failed ${failures} times in a row; the endpoint has been disabled. Fix the receiver, then redeliver from the API console to re-arm it.`,
+          _msg: `Deliveries to ${ep.url} failed ${failures} times in a row; the endpoint has been disabled. Fix the receiver, then redeliver from the API console to re-arm it.`,
           _type: "error",
           _link: "/api-integrations",
         });
       } catch { /* best-effort */ }
-    } else {
-      await db.from("webhook_endpoints").update({ consecutive_failures: failures }).eq("id", ep.id);
     }
     if (isDead) dead++; else failed++;
   }

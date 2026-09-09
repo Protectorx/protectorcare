@@ -62,4 +62,9 @@ describe("deriveGstCode", () => {
     expect(deriveGstCode("GST payable")).toBe("P1");
     expect(deriveGstCode("Out of scope")).toBe("P5");
   });
+  it("NEGATED taxable forms are GST-free, never P1", () => {
+    expect(deriveGstCode("non-taxable")).toBe("P2");
+    expect(deriveGstCode("Non taxable")).toBe("P2");
+    expect(deriveGstCode("not taxable")).toBe("P2");
+  });
 });

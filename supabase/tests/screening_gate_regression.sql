@@ -26,11 +26,12 @@ begin
   values (v_tenant, 'Expired Worker', true) returning id into v_bad_emp;
 
   -- The expired NDIS worker-screening document that must hard-block.
-  insert into public.document_compliance (tenant_id, employee_id, document_type, status, expiry_date, blocks_shifts)
-  values (v_tenant, v_bad_emp, 'worker_screening', 'valid', current_date - 1, true);
+  -- (document_name is NOT NULL in prod — verification-pass fixture fix.)
+  insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
+  values (v_tenant, v_bad_emp, 'worker_screening', 'NDIS Worker Screening', 'valid', current_date - 1, true);
   -- A clear (future-dated) one for the other worker.
-  insert into public.document_compliance (tenant_id, employee_id, document_type, status, expiry_date, blocks_shifts)
-  values (v_tenant, v_ok_emp, 'worker_screening', 'valid', current_date + 365, true);
+  insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
+  values (v_tenant, v_ok_emp, 'worker_screening', 'NDIS Worker Screening', 'valid', current_date + 365, true);
 
   -- ---- P1: INSERT with an expired-screening worker is refused ------------
   begin
@@ -100,8 +101,8 @@ begin
   values (v_t, 'No Record Worker', true) returning id into v_emp2;
 
   -- The worker's generic documents are all VALID — only the STATE blocks.
-  insert into public.document_compliance (tenant_id, employee_id, document_type, status, expiry_date, blocks_shifts)
-  values (v_t, v_emp, 'worker_screening', 'valid', current_date + 365, true);
+  insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
+  values (v_t, v_emp, 'worker_screening', 'NDIS Worker Screening', 'valid', current_date + 365, true);
 
   v_staff := gen_random_uuid();
   insert into auth.users (id, email, encrypted_password, email_confirmed_at,

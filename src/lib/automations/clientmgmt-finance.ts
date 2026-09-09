@@ -10,7 +10,7 @@ import { normalizeCategory } from "@/lib/budget-consumption";
 import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
 import { nextInvoiceNumber } from "@/lib/invoice-number";
 import { RATES, type RateWindow } from "@/lib/rates-engine";
-import { computeSleepoverActiveBands, getDayType } from "@/lib/schads-engine";
+import { computeSleepoverActiveBandsByDate, getDayType } from "@/lib/schads-engine";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { deriveGstCode } from "@/lib/claim-rejection-map";
 
@@ -145,53 +145,65 @@ export async function onClientShiftCompleted(
     // one; the shared mapper keeps this door and the Claims Manager agreeing.
     gstCode = deriveGstCode((pgRow as { gst_treatment?: string | null } | null)?.gst_treatment);
   }
-  const isHourlyItem = !itemUnit || itemUnit === "H" || itemUnit === "Hour";
+  // A sleepover whose unit could not be resolved bills ONE occurrence, never
+  // workedHours × price (sleepovers commonly log 0 worked hours — the old
+  // hourly default silently billed $0 and dropped the whole shift).
+  const isSleepoverShift = Boolean((shiftRecord as { is_sleepover?: boolean } | null)?.is_sleepover);
+  const isHourlyItem = isSleepoverShift && !itemUnit
+    ? false
+    : (!itemUnit || itemUnit === "H" || itemUnit === "Hour");
   const billedQuantity = isHourlyItem ? shift.workedHours : 1;
   const total = billedQuantity * effectiveRate;
 
-  if (total <= 0) return;
-
   // Phase E7: a completed SLEEPOVER shift bills its per-occurrence item above;
   // its device-logged ACTIVE time bills separately at the hourly item for the
-  // band the activity fell in — the same treatment the SIL reconciliation
-  // applies. No logged periods → allowance-only night → no extra lines.
-  type ActiveLine = { item: string; window: RateWindow; hours: number; unitPrice: number; total: number };
+  // band the activity fell in — split at midnight so each piece takes ITS OWN
+  // date's rate type, the same treatment the SIL reconciliation applies.
+  // Only when the shift's own item is PER-OCCURRENCE: an hourly-itemised
+  // sleepover already bills its span hourly, and adding active lines on top
+  // would bill the same hours twice.
+  type ActiveLine = { item: string; window: RateWindow; hours: number; unitPrice: number; total: number; onDate: string };
   const activeLines: ActiveLine[] = [];
-  if ((shiftRecord as { is_sleepover?: boolean } | null)?.is_sleepover) {
+  if (isSleepoverShift && !isHourlyItem) {
     try {
       const { data: periods } = await dbUntyped.from("sleepover_periods")
         .select("start_ts, end_ts").eq("shift_id", shift.id);
-      const bands = computeSleepoverActiveBands(periods ?? []);
-      if (bands.totalHours > 0) {
+      const bandsByDate = computeSleepoverActiveBandsByDate(periods ?? []);
+      if (bandsByDate.size > 0) {
         const { data: tRow } = await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+        const dates = [...bandsByDate.keys()].sort();
         const holidays = await fetchHolidayDates(
           jurisdictionFromTimezone((tRow as { timezone?: string } | null)?.timezone),
-          shift.shiftDate, shift.shiftDate,
+          dates[0], dates[dates.length - 1],
         );
-        const dayType = getDayType(shift.shiftDate, holidays);
-        const bandMap: Array<{ window: RateWindow; hours: number }> =
-          dayType === "saturday" ? [{ window: "sat", hours: bands.totalHours }]
-          : dayType === "sunday" ? [{ window: "sun", hours: bands.totalHours }]
-          : dayType === "public_holiday" ? [{ window: "ph", hours: bands.totalHours }]
-          : [
-              { window: "night" as RateWindow, hours: bands.nightHours },
-              { window: "eve" as RateWindow, hours: bands.eveningHours },
-              { window: "wd" as RateWindow, hours: bands.normalHours },
-            ].filter((b) => b.hours > 0);
-        for (const b of bandMap) {
-          const item = RATES.ndis.items[b.window];
-          let bandPrice = RATES.ndis.hourly[b.window];
-          const { data: pg } = await dbUntyped.from("ndis_price_guide")
-            .select("price_national").eq("tenant_id", tenantId)
-            .eq("support_item_number", item)
-            .order("effective_from", { ascending: false }).limit(1).maybeSingle();
-          const pgPrice = Number((pg as { price_national?: number } | null)?.price_national);
-          if (pgPrice > 0) bandPrice = pgPrice;
-          const hours = Math.round(b.hours * 100) / 100;
-          activeLines.push({
-            item, window: b.window, hours, unitPrice: bandPrice,
-            total: Math.round(hours * bandPrice * 100) / 100,
-          });
+        for (const [bandDate, bands] of bandsByDate) {
+          const dayType = getDayType(bandDate, holidays);
+          const bandMap: Array<{ window: RateWindow; hours: number }> =
+            dayType === "saturday" ? [{ window: "sat", hours: bands.totalHours }]
+            : dayType === "sunday" ? [{ window: "sun", hours: bands.totalHours }]
+            : dayType === "public_holiday" ? [{ window: "ph", hours: bands.totalHours }]
+            : [
+                { window: "night" as RateWindow, hours: bands.nightHours },
+                { window: "eve" as RateWindow, hours: bands.eveningHours },
+                { window: "wd" as RateWindow, hours: bands.normalHours },
+              ].filter((b) => b.hours > 0);
+          for (const b of bandMap) {
+            const item = RATES.ndis.items[b.window];
+            let bandPrice = RATES.ndis.hourly[b.window];
+            const { data: pg } = await dbUntyped.from("ndis_price_guide")
+              .select("price_national").eq("tenant_id", tenantId)
+              .eq("support_item_number", item)
+              .lte("effective_from", bandDate)
+              .order("effective_from", { ascending: false }).limit(1).maybeSingle();
+            const pgPrice = Number((pg as { price_national?: number } | null)?.price_national);
+            if (pgPrice > 0) bandPrice = pgPrice;
+            const hours = Math.round(b.hours * 100) / 100;
+            if (hours <= 0) continue;
+            activeLines.push({
+              item, window: b.window, hours, unitPrice: bandPrice,
+              total: Math.round(hours * bandPrice * 100) / 100, onDate: bandDate,
+            });
+          }
         }
       }
     } catch (e) {
@@ -200,6 +212,10 @@ export async function onClientShiftCompleted(
   }
   const activeTotal = Math.round(activeLines.reduce((a, l) => a + l.total, 0) * 100) / 100;
   const grandTotal = Math.round((total + activeTotal) * 100) / 100;
+
+  // Gate on the GRAND total: a shift whose occurrence priced at zero but whose
+  // active time is billable must not silently drop everything.
+  if (grandTotal <= 0) return;
 
   // Check for existing invoice from this shift
   const { data: existing } = await supabase
@@ -260,32 +276,35 @@ export async function onClientShiftCompleted(
   // who self-manages or agency-manages simply has no PM engaged, and this is a no-op.
   try { await dbRpc("ensure_pm_invoice_review", { _invoice_id: invoice.id }); } catch { /* non-blocking */ }
 
-  // Create invoice line item (legacy)
-  await insertMutation("invoice_items", {
-    invoice_id: invoice.id,
-    description: shiftRecord?.ndis_support_item_number
-      ? `NDIS ${shiftRecord.ndis_support_item_number}: ${shift.clientName} — ${shift.shiftDate} (${shift.workedHours}h)`
-      : `Care shift: ${shift.clientName} — ${shift.shiftDate} (${shift.workedHours}h)`,
-    quantity: billedQuantity,
-    unit_price: effectiveRate,
-    total: total,
-  });
+  // Create invoice line items for the shift's own charge (skipped entirely
+  // when the occurrence priced to zero — the active lines then carry the bill).
+  if (total > 0) {
+    await insertMutation("invoice_items", {
+      invoice_id: invoice.id,
+      description: shiftRecord?.ndis_support_item_number
+        ? `NDIS ${shiftRecord.ndis_support_item_number}: ${shift.clientName} — ${shift.shiftDate} (${shift.workedHours}h)`
+        : `Care shift: ${shift.clientName} — ${shift.shiftDate} (${shift.workedHours}h)`,
+      quantity: billedQuantity,
+      unit_price: effectiveRate,
+      total: total,
+    });
 
-  // Create structured invoice line item with service_date
-  await insertMutation("invoice_line_items", {
-    tenant_id: tenantId,
-    invoice_id: invoice.id,
-    description: shiftRecord?.ndis_support_item_number
-      ? `NDIS ${shiftRecord.ndis_support_item_number}: ${shift.clientName} (${shift.workedHours}h)`
-      : `Care shift: ${shift.clientName} (${shift.workedHours}h)`,
-    quantity: billedQuantity,
-    unit_price: effectiveRate,
-    tax_rate: 0,
-    service_date: shift.shiftDate,
-    sort_order: 1,
-  });
+    await insertMutation("invoice_line_items", {
+      tenant_id: tenantId,
+      invoice_id: invoice.id,
+      description: shiftRecord?.ndis_support_item_number
+        ? `NDIS ${shiftRecord.ndis_support_item_number}: ${shift.clientName} (${shift.workedHours}h)`
+        : `Care shift: ${shift.clientName} (${shift.workedHours}h)`,
+      quantity: billedQuantity,
+      unit_price: effectiveRate,
+      tax_rate: 0,
+      service_date: shift.shiftDate,
+      sort_order: 1,
+    });
+  }
 
-  // Sleepover active time: one line per band, on the band's own hourly item.
+  // Sleepover active time: one line per band, on the band's own hourly item,
+  // dated to the day the activity ACTUALLY fell on.
   for (const [i, line] of activeLines.entries()) {
     await insertMutation("invoice_line_items", {
       tenant_id: tenantId,
@@ -294,7 +313,7 @@ export async function onClientShiftCompleted(
       quantity: line.hours,
       unit_price: line.unitPrice,
       tax_rate: 0,
-      service_date: shift.shiftDate,
+      service_date: line.onDate,
       sort_order: 2 + i,
     });
     await insertMutation("invoice_items", {
@@ -314,29 +333,35 @@ export async function onClientShiftCompleted(
       .select("id")
       .eq("tenant_id", tenantId)
       .eq("shift_id", shift.id)
+      .limit(1)              // a shift can now carry several claims (active lines)
       .maybeSingle();
 
     if (!existingClaim) {
       // Complete claim rows at INSERT: without supports_delivered_from the
       // claim-window gate never fired on this path, and without hours the BPR
-      // Hours column exported blank on every hourly line.
-      const { error: claimErr } = await dbUntyped.from("ndis_claims").insert({
-        tenant_id: tenantId,
-        client_id: shift.clientId,
-        support_item_number: shiftRecord.ndis_support_item_number,
-        quantity: billedQuantity,
-        unit_price: effectiveRate,
-        total: total,
-        claim_date: shift.shiftDate,
-        supports_delivered_from: shift.shiftDate,
-        supports_delivered_to: shift.shiftDate,
-        hours: isHourlyItem ? shift.workedHours : null,
-        gst_code: gstCode ?? "P2",
-        status: "draft",
-        invoice_id: invoice.id,
-        shift_id: shift.id,
-        notes: `Auto-generated from completed shift on ${shift.shiftDate}`,
-      });
+      // Hours column exported blank on every hourly line. A zero-total main
+      // charge (occurrence priced to zero, active time carrying the bill)
+      // skips the main claim without blocking the active-time claims.
+      let claimErr: { message?: string } | null = null;
+      if (total > 0) {
+        ({ error: claimErr } = await dbUntyped.from("ndis_claims").insert({
+          tenant_id: tenantId,
+          client_id: shift.clientId,
+          support_item_number: shiftRecord.ndis_support_item_number,
+          quantity: billedQuantity,
+          unit_price: effectiveRate,
+          total: total,
+          claim_date: shift.shiftDate,
+          supports_delivered_from: shift.shiftDate,
+          supports_delivered_to: shift.shiftDate,
+          hours: isHourlyItem ? shift.workedHours : null,
+          gst_code: gstCode ?? "P2",
+          status: "draft",
+          invoice_id: invoice.id,
+          shift_id: shift.id,
+          notes: `Auto-generated from completed shift on ${shift.shiftDate}`,
+        }));
+      }
       // This insert was previously unchecked, which hid a real refusal. A BEFORE INSERT trigger
       // (enforce_claim_registration) rejects the claim unless the tenant is a VERIFIED registered
       // provider for NDIS — so an unregistered tenant got an invoice and silently no claim, with
@@ -353,9 +378,9 @@ export async function onClientShiftCompleted(
         );
         console.error("[clientmgmt-finance] ndis_claims insert failed", claimErr);
       } else {
-        ndisClaimCreated = true;
-        // Sleepover active time claims on the band's hourly items (E7). Only
-        // attempted when the occurrence claim landed — same gates apply.
+        if (total > 0) ndisClaimCreated = true;
+        // Sleepover active time claims on the band's hourly items (E7), each
+        // dated to the day the activity actually fell on — same gates apply.
         for (const line of activeLines) {
           const { error: alErr } = await dbUntyped.from("ndis_claims").insert({
             tenant_id: tenantId,
@@ -364,15 +389,15 @@ export async function onClientShiftCompleted(
             quantity: line.hours,
             unit_price: line.unitPrice,
             total: line.total,
-            claim_date: shift.shiftDate,
-            supports_delivered_from: shift.shiftDate,
-            supports_delivered_to: shift.shiftDate,
+            claim_date: line.onDate,
+            supports_delivered_from: line.onDate,
+            supports_delivered_to: line.onDate,
             hours: line.hours,
             gst_code: "P2",
             status: "draft",
             invoice_id: invoice.id,
             shift_id: shift.id,
-            notes: `Sleepover active time (${line.window}) on ${shift.shiftDate}`,
+            notes: `Sleepover active time (${line.window}) on ${line.onDate}`,
           });
           if (alErr) {
             toast.error(`Sleepover active-time claim (${line.hours}h) couldn't be drafted: ${alErr.message}`);

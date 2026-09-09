@@ -94,12 +94,21 @@ export function apportionClaim(
   }));
 }
 
-/** The client's funding periods (all plans), for the split. */
-export async function fetchClientFundingPeriods(clientId: string): Promise<PeriodLike[]> {
-  const { data, error } = await dbUntyped
+/** The client's funding periods, scoped to plans whose window intersects the
+ *  claim range — an OLD plan's overlapping tranches must not choose the split
+ *  boundaries for the current plan (the DB overlap exclusion is per-plan). */
+export async function fetchClientFundingPeriods(
+  clientId: string,
+  from?: string,
+  to?: string,
+): Promise<PeriodLike[]> {
+  let q = dbUntyped
     .from("funding_periods")
-    .select("id, period_start, period_end, care_plans!inner(client_id)")
+    .select("id, period_start, period_end, care_plans!inner(client_id, plan_start_date, plan_end_date)")
     .eq("care_plans.client_id", clientId);
+  if (from) q = q.or(`plan_end_date.gte.${from},plan_end_date.is.null`, { foreignTable: "care_plans" });
+  if (to) q = q.or(`plan_start_date.lte.${to},plan_start_date.is.null`, { foreignTable: "care_plans" });
+  const { data, error } = await q;
   if (error) throw new Error(error.message);
   return (data ?? []).map((p: PeriodLike) => ({
     id: p.id, period_start: p.period_start, period_end: p.period_end,
@@ -114,7 +123,7 @@ export async function autoSplitClaimRange(
   to: string,
   amounts: { quantity: number; hours: number | null; total: number },
 ): Promise<ClaimPart[]> {
-  const periods = await fetchClientFundingPeriods(clientId);
+  const periods = await fetchClientFundingPeriods(clientId, from, to);
   const segments = splitRangeByPeriods(from, to, periods);
   if (segments.length <= 1) {
     return [{ from, to, periodId: segments[0]?.periodId ?? null, ...amounts }];
