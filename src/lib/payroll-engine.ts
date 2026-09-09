@@ -233,6 +233,27 @@ export async function generateSchadsPayrollRun(
     if (t.includes("annual")) cur.annualHours += hrs; else cur.otherPaidHours += hrs;
     leaveByEmp.set(lv.employee_id, cur);
   }
+  // Cancellation pay items (phase G1): short-notice cancellations whose freed
+  // window was never filled. The SCHADS interpretation was snapshotted at
+  // cancellation time; the obligation survives to the payslip here. Items a
+  // fill shift superseded are already status='superseded' and never pay.
+  const { data: cancelRows } = await dbUntyped
+    .from("cancellation_pay_items")
+    .select("id, employee_id, hours, amount_estimate, shift_date")
+    .eq("tenant_id", tenantId)
+    .eq("status", "pending")
+    .gte("shift_date", periodStart)
+    .lte("shift_date", periodEnd);
+  const cancelByEmp = new Map<string, { hours: number; amount: number; ids: string[] }>();
+  for (const cp of (cancelRows ?? []) as { id: string; employee_id: string; hours: number; amount_estimate: number | null }[]) {
+    if (!(Number(cp.amount_estimate) > 0)) continue; // no snapshot = nothing payable mechanically; leave for review
+    const cur = cancelByEmp.get(cp.employee_id) ?? { hours: 0, amount: 0, ids: [] };
+    cur.hours += Number(cp.hours);
+    cur.amount += Number(cp.amount_estimate);
+    cur.ids.push(cp.id);
+    cancelByEmp.set(cp.employee_id, cur);
+  }
+
   // Include employees who are ONLY on leave this period (no attendance) so their leave still pays.
   const leaveOnlyIds = [...leaveByEmp.keys()].filter((id) => !byEmployee.has(id));
   if (leaveOnlyIds.length) {
@@ -249,6 +270,28 @@ export async function generateSchadsPayrollRun(
         schadsLevel: map?.classification_level ?? emp.schads_level ?? 0,
         schadsPayPoint: map?.pay_point ?? emp.schads_pay_point ?? 1,
         stream: map?.stream ?? null, employmentType, isCasual: false, records: [],
+      });
+    }
+  }
+
+  // Include employees whose ONLY payable event this period is a cancelled
+  // shift (the common case: the week's one shift was the one cancelled).
+  // Unlike leave, cancelled-shift pay applies to casuals too — SCHADS client
+  // cancellation obligations don't care about employment type.
+  const cancelOnlyIds = [...cancelByEmp.keys()].filter((id) => !byEmployee.has(id));
+  if (cancelOnlyIds.length) {
+    const { data: cancelEmps } = await supabase
+      .from("employees")
+      .select("id, full_name, schads_level, schads_pay_point, schads_employment_type")
+      .in("id", cancelOnlyIds);
+    for (const emp of (cancelEmps ?? []) as any[]) {
+      const map = mappingByEmp.get(emp.id);
+      const employmentType = map?.employment_type ?? (String(emp?.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time");
+      byEmployee.set(emp.id, {
+        employeeId: emp.id, name: emp.full_name || "Unknown",
+        schadsLevel: map?.classification_level ?? emp.schads_level ?? 0,
+        schadsPayPoint: map?.pay_point ?? emp.schads_pay_point ?? 1,
+        stream: map?.stream ?? null, employmentType, isCasual: employmentType === "casual", records: [],
       });
     }
   }
@@ -425,6 +468,21 @@ export async function generateSchadsPayrollRun(
       }
     }
 
+    // Cancelled-shift pay: paid non-worked hours at the cancellation-time
+    // SCHADS interpretation. Ordinary time — taxed and supered like any pay.
+    const cp = cancelByEmp.get(emp.employeeId);
+    if (cp && cp.amount > 0) {
+      totalGross += cp.amount;
+      totalNormal += cp.hours;
+      shiftBreakdowns.push({
+        cancelled_shift_pay: true,
+        hours: cp.hours,
+        amount: Math.round(cp.amount * 100) / 100,
+        pay_item_ids: cp.ids,
+        breakdown: `cancelled-shift pay (${cp.hours}h at the cancellation-time SCHADS interpretation)`,
+      });
+    }
+
     totalGross = Math.round(totalGross * 100) / 100;
     const tax = calculatePAYGTax(totalGross, periodsPerYear);
     const superAmt = Math.round(totalGross * superRate * 100) / 100;
@@ -518,6 +576,17 @@ export async function generateSchadsPayrollRun(
     .from("payroll_entries")
     .insert(entryRows as any)
     .select("id, employee_id");
+
+  // 5a-bis. Cancellation pay items included in this run are now PAID — linked
+  // to the run so they can never pay twice (and the fill-supersession trigger
+  // no longer touches them once they leave 'pending').
+  const paidItemIds = [...cancelByEmp.values()].flatMap((c) => c.ids);
+  if (paidItemIds.length) {
+    await dbUntyped
+      .from("cancellation_pay_items")
+      .update({ status: "paid", payroll_run_id: run.id, updated_at: new Date().toISOString() })
+      .in("id", paidItemIds);
+  }
 
   // 5b. Fold in worker KM/travel reimbursements. These are ATO cents-per-km
   //     reimbursements — NOT taxed and NOT supered — so they add to NET pay only,

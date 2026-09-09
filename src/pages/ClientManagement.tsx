@@ -7,7 +7,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, Stethoscope, GitPullRequestArrow } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, Stethoscope, GitPullRequestArrow } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -20,6 +20,7 @@ import CarePlansTab from "@/components/client-management/CarePlansTab";
 import ClientContactsTab from "@/components/client-management/ClientContactsTab";
 import ConsentTab from "@/components/client-management/ConsentTab";
 import ClinicalTab from "@/components/client-management/ClinicalTab";
+import ClinicalBookingsTab from "@/components/client-management/ClinicalBookingsTab";
 import ChangeRequestsTab from "@/components/client-management/ChangeRequestsTab";
 import NDISPriceGuide from "@/components/client-management/NDISPriceGuide";
 import NDISServiceBookings from "@/components/client-management/NDISServiceBookings";
@@ -91,6 +92,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "clients", label: "Clients", icon: Users },
       { id: "clinical", label: "Clinical Record", icon: Stethoscope },
+      { id: "clinical_bookings", label: "Clinic Bookings", icon: CalendarClock },
       { id: "change_requests", label: "Change Requests", icon: GitPullRequestArrow },
       { id: "care_plans", label: "Care Plans", icon: Heart },
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
@@ -231,6 +233,7 @@ export default function ClientManagement() {
       case "contacts": return <ClientContactsTab />;
       case "consent": return <ConsentTab />;
       case "clinical": return <ClinicalTab />;
+      case "clinical_bookings": return <ClinicalBookingsTab />;
       case "change_requests": return <ChangeRequestsTab />;
       case "incidents": return <IncidentsTab />;
       case "restrictive_practices": return <RestrictivePracticeTab />;

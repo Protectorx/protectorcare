@@ -15,6 +15,7 @@ import { Plus, Check, X, Shield, Lock, DollarSign, Printer, AlertTriangle } from
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
 import ShiftCompletionWizard from "@/components/compliance/ShiftCompletionWizard";
+import CancellationDialog from "@/components/client-management/CancellationDialog";
 import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
 import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
@@ -37,6 +38,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
   const [open, setOpen] = useState(false);
   const [filterClient, setFilterClient] = useState("");
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
+  const [cancellingShiftId, setCancellingShiftId] = useState<string | null>(null);
   const [form, setForm] = useState({
     client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "",
     ndis_support_item_number: "", is_sleepover: false, is_broken_shift: false,
@@ -428,7 +430,9 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                           <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: s.id, status: "approved" })}>
                             <Check className="h-4 w-4 text-primary" />
                           </Button>
-                          <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: s.id, status: "cancelled" })}>
+                          {/* Cancellation goes through the two-rule-set dialog —
+                              never a bare status flip (addendum §5). */}
+                          <Button variant="ghost" size="icon" onClick={() => setCancellingShiftId(s.id)}>
                             <X className="h-4 w-4 text-destructive" />
                           </Button>
                         </>
@@ -447,6 +451,15 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
           shiftId={completionShiftId}
           open={!!completionShiftId}
           onOpenChange={(o) => { if (!o) setCompletionShiftId(null); }}
+        />
+      )}
+
+      {cancellingShiftId && (
+        <CancellationDialog
+          shiftId={cancellingShiftId}
+          open={!!cancellingShiftId}
+          onOpenChange={(o) => { if (!o) setCancellingShiftId(null); }}
+          onCancelled={() => qc.invalidateQueries({ queryKey: ["shifts"] })}
         />
       )}
     </div>

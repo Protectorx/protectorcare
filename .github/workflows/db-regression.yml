@@ -90,6 +90,8 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/funding_periods_regression.sql
           echo "Running ops inbox regression…"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/ops_inbox_regression.sql
+          echo "Running cancellation regression…"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/cancellation_regression.sql
 
       - name: Stop local Supabase
         if: always()
