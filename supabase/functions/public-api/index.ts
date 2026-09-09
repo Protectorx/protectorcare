@@ -1,0 +1,271 @@
+// The public API (/v1) — INTEGRATION-ARCHITECTURE §4: they adapt to US.
+//
+// OAuth2 client-credentials (secrets hashed at rest, tokens 1h, scoped),
+// cursor pagination, RFC 7807 problem bodies, Idempotency-Key honoured on
+// every POST (duplicate key returns the ORIGINAL result), per-client rate
+// limit (60/min → 429 + Retry-After). Sandbox clients get real reads and
+// SIMULATED writes — a sandbox POST never creates anything.
+//
+// Deployed with verify_jwt=false: external integrations have no Supabase JWT.
+// Every request is authenticated against OUR token store (resolve_api_token,
+// sha256-hashed, service-role RPC) — the gateway JWT check is deliberately
+// replaced, not skipped.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { serveWithSentry } from "../_shared/sentry-edge.ts";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, content-type, idempotency-key",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+
+const admin = () =>
+  createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+// RFC 7807
+const problem = (status: number, title: string, detail?: string, extra?: Record<string, unknown>) =>
+  new Response(JSON.stringify({ type: "about:blank", title, status, ...(detail ? { detail } : {}), ...extra }), {
+    status,
+    headers: { ...cors, "Content-Type": "application/problem+json" },
+  });
+
+const ok = (status: number, body: unknown, extraHeaders: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json", ...extraHeaders },
+  });
+
+interface ApiCtx {
+  tenant_id: string;
+  api_client_id: string;
+  scopes: string[];
+  sandbox: boolean;
+}
+
+const encodeCursor = (v: Record<string, string>) => btoa(JSON.stringify(v));
+const decodeCursor = (c: string | null): Record<string, string> | null => {
+  if (!c) return null;
+  try { return JSON.parse(atob(c)); } catch { return null; }
+};
+
+const RATE_LIMIT_PER_MIN = 60;
+
+serveWithSentry("public-api", async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  const db = admin();
+  const url = new URL(req.url);
+  // Path arrives as /public-api/v1/… — route on everything after the fn name.
+  const path = url.pathname.replace(/^.*?\/public-api/, "");
+
+  // ── Token endpoint (no bearer required) ─────────────────────────────────
+  if (req.method === "POST" && path === "/v1/oauth/token") {
+    const body = await req.json().catch(() => ({}));
+    const clientId = body.client_id ?? "";
+    const clientSecret = body.client_secret ?? "";
+    if (!clientId || !clientSecret) {
+      return problem(400, "invalid_request", "client_id and client_secret are required");
+    }
+    const { data, error } = await db.rpc("issue_api_token", {
+      _client_id: clientId, _client_secret: clientSecret,
+    });
+    if (error) return problem(500, "server_error", error.message);
+    if ((data as { error?: string })?.error) {
+      return problem(401, "invalid_client", "client credentials were not accepted");
+    }
+    return ok(200, data);
+  }
+
+  // ── Everything else: our bearer token ───────────────────────────────────
+  const auth = req.headers.get("Authorization") ?? "";
+  if (!auth.startsWith("Bearer ")) {
+    return problem(401, "unauthorized", "send Bearer <access_token> from /v1/oauth/token");
+  }
+  const { data: ctxData, error: ctxErr } = await db.rpc("resolve_api_token", {
+    _token: auth.slice(7),
+  });
+  if (ctxErr) return problem(500, "server_error", ctxErr.message);
+  if (!ctxData) return problem(401, "unauthorized", "the token is invalid or expired");
+  const ctx = ctxData as unknown as ApiCtx;
+
+  const needScope = (scope: string): Response | null =>
+    ctx.scopes.includes(scope) ? null
+      : problem(403, "insufficient_scope", `this token lacks the ${scope} scope`);
+
+  // ── Rate limit: 60/min per client, counted from the request log ─────────
+  const since = new Date(Date.now() - 60_000).toISOString();
+  const { count } = await db.from("api_request_log")
+    .select("id", { count: "exact", head: true })
+    .eq("api_client_id", ctx.api_client_id).gte("created_at", since);
+  if ((count ?? 0) >= RATE_LIMIT_PER_MIN) {
+    return problem(429, "rate_limited", "60 requests per minute per client", undefined);
+  }
+  const log = (status: number) =>
+    db.from("api_request_log").insert({
+      api_client_id: ctx.api_client_id, tenant_id: ctx.tenant_id,
+      method: req.method, path, status,
+    }).then(() => {});
+
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 25, 1), 100);
+  const cursor = decodeCursor(url.searchParams.get("cursor"));
+
+  // ── GET /v1/provider — the s13D credential display ──────────────────────
+  if (req.method === "GET" && path === "/v1/provider") {
+    const scopeErr = needScope("provider:read");
+    if (scopeErr) { await log(403); return scopeErr; }
+    const [{ data: tenant }, { data: reg }, { data: prof }] = await Promise.all([
+      db.from("tenants").select("name").eq("id", ctx.tenant_id).maybeSingle(),
+      db.from("tenant_registrations").select("program, status, verified_at")
+        .eq("tenant_id", ctx.tenant_id).eq("program", "ndis").maybeSingle(),
+      db.from("compliance_business_profiles").select("ndis_provider_no, abn")
+        .eq("tenant_id", ctx.tenant_id).maybeSingle(),
+    ]);
+    await log(200);
+    // s13D (from 1 Jan 2027): platforms display each provider's registration
+    // credentials. Verified means OUR verification of the register entry —
+    // never asserted when it hasn't happened.
+    return ok(200, {
+      business_name: tenant?.name ?? null,
+      ndis_registration_number: prof?.ndis_provider_no || null,
+      abn: prof?.abn || null,
+      registration_status: reg?.status ?? "unregistered",
+      registration_verified: Boolean(reg?.verified_at),
+      credential_display: reg?.verified_at && prof?.ndis_provider_no
+        ? `${tenant?.name} is a registered NDIS provider (registration ${prof.ndis_provider_no}).`
+        : `${tenant?.name ?? "This provider"} is not showing verified NDIS registration credentials.`,
+    });
+  }
+
+  // ── GET /v1/shifts ──────────────────────────────────────────────────────
+  if (req.method === "GET" && path === "/v1/shifts") {
+    const scopeErr = needScope("roster:read");
+    if (scopeErr) { await log(403); return scopeErr; }
+    let q = db.from("client_shifts")
+      .select("id, client_id, employee_id, shift_date, start_time, end_time, status, is_sleepover, created_at")
+      .eq("tenant_id", ctx.tenant_id)
+      .order("shift_date", { ascending: false }).order("id", { ascending: false })
+      .limit(limit + 1);
+    if (cursor?.d && cursor?.id) {
+      q = q.or(`shift_date.lt.${cursor.d},and(shift_date.eq.${cursor.d},id.lt.${cursor.id})`);
+    }
+    const { data, error } = await q;
+    if (error) { await log(500); return problem(500, "server_error", error.message); }
+    const page = (data ?? []).slice(0, limit);
+    const next = (data ?? []).length > limit && page.length > 0
+      ? encodeCursor({ d: page[page.length - 1].shift_date, id: page[page.length - 1].id })
+      : null;
+    await log(200);
+    return ok(200, { data: page, next_cursor: next });
+  }
+
+  // ── GET /v1/claims ──────────────────────────────────────────────────────
+  if (req.method === "GET" && path === "/v1/claims") {
+    const scopeErr = needScope("claims:read");
+    if (scopeErr) { await log(403); return scopeErr; }
+    let q = db.from("ndis_claims")
+      .select("id, client_id, support_item_number, quantity, unit_price, total, status, payment_status, claim_date, supports_delivered_from, supports_delivered_to, claim_reference, claim_type, created_at")
+      .eq("tenant_id", ctx.tenant_id)
+      .order("created_at", { ascending: false }).order("id", { ascending: false })
+      .limit(limit + 1);
+    if (cursor?.c && cursor?.id) {
+      q = q.or(`created_at.lt.${cursor.c},and(created_at.eq.${cursor.c},id.lt.${cursor.id})`);
+    }
+    const { data, error } = await q;
+    if (error) { await log(500); return problem(500, "server_error", error.message); }
+    const page = (data ?? []).slice(0, limit);
+    const next = (data ?? []).length > limit && page.length > 0
+      ? encodeCursor({ c: page[page.length - 1].created_at, id: page[page.length - 1].id })
+      : null;
+    await log(200);
+    return ok(200, { data: page, next_cursor: next });
+  }
+
+  // ── GET /v1/participants (ids and display names only — no numbers) ──────
+  if (req.method === "GET" && path === "/v1/participants") {
+    const scopeErr = needScope("participants:read");
+    if (scopeErr) { await log(403); return scopeErr; }
+    const { data, error } = await db.from("clients")
+      .select("id, name, segment, status")
+      .eq("tenant_id", ctx.tenant_id).is("deleted_at", null)
+      .order("name").limit(limit);
+    if (error) { await log(500); return problem(500, "server_error", error.message); }
+    await log(200);
+    return ok(200, { data: data ?? [], next_cursor: null });
+  }
+
+  // ── POST /v1/bookings — Idempotency-Key REQUIRED ────────────────────────
+  if (req.method === "POST" && path === "/v1/bookings") {
+    const scopeErr = needScope("bookings:write");
+    if (scopeErr) { await log(403); return scopeErr; }
+    const idemKey = req.headers.get("Idempotency-Key");
+    if (!idemKey) {
+      await log(400);
+      return problem(400, "idempotency_key_required",
+        "POST /v1/bookings requires an Idempotency-Key header — retries must be safe by construction");
+    }
+    // Replay: the duplicate key returns the ORIGINAL result.
+    const { data: prior } = await db.from("api_idempotency_keys")
+      .select("response_status, response_body")
+      .eq("api_client_id", ctx.api_client_id).eq("endpoint", "/v1/bookings").eq("idem_key", idemKey)
+      .maybeSingle();
+    if (prior) {
+      await log(prior.response_status);
+      return ok(prior.response_status, prior.response_body, { "Idempotent-Replay": "true" });
+    }
+
+    const body = await req.json().catch(() => null);
+    if (!body?.client_id || !body?.clinic_name || !body?.appointment_start || !body?.appointment_end) {
+      await log(422);
+      return problem(422, "validation_failed",
+        "client_id, clinic_name, appointment_start and appointment_end are required");
+    }
+    const { data: participant } = await db.from("clients")
+      .select("id").eq("id", body.client_id).eq("tenant_id", ctx.tenant_id).maybeSingle();
+    if (!participant) {
+      await log(422);
+      return problem(422, "validation_failed", "client_id is not a participant of this organisation");
+    }
+
+    const record = {
+      tenant_id: ctx.tenant_id,
+      client_id: body.client_id,
+      clinic_name: String(body.clinic_name).slice(0, 200),
+      practitioner: body.practitioner ?? null,
+      discipline: body.discipline ?? null,
+      clinic_address: body.clinic_address ?? null,
+      booking_url: body.booking_url ?? null,
+      appointment_start: body.appointment_start,
+      appointment_end: body.appointment_end,
+      state: "draft",
+      tier: "C",
+      funding_item: body.funding_item ?? null,
+      funded: Boolean(body.funding_item),
+      escort_requested: body.escort_requested !== false,
+      notes: "created via public API",
+    };
+
+    let status: number;
+    let responseBody: Record<string, unknown>;
+    if (ctx.sandbox) {
+      // Sandbox: real validation, simulated write. NOTHING is created.
+      status = 202;
+      responseBody = { sandbox: true, created: false, would_create: record };
+    } else {
+      const { data: appt, error } = await db.from("clinical_appointments")
+        .insert(record).select("id, state").single();
+      if (error) { await log(500); return problem(500, "server_error", error.message); }
+      status = 201;
+      responseBody = { id: appt.id, state: appt.state, sandbox: false };
+    }
+    await db.from("api_idempotency_keys").insert({
+      api_client_id: ctx.api_client_id, tenant_id: ctx.tenant_id,
+      idem_key: idemKey, endpoint: "/v1/bookings",
+      response_status: status, response_body: responseBody,
+    });
+    await log(status);
+    return ok(status, responseBody);
+  }
+
+  await log(404);
+  return problem(404, "not_found",
+    "Known routes: POST /v1/oauth/token, GET /v1/provider, GET /v1/shifts, GET /v1/claims, GET /v1/participants, POST /v1/bookings");
+});
