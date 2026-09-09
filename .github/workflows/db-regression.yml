@@ -94,6 +94,8 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/cancellation_regression.sql
           echo "Running API/webhooks regression…"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/api_webhooks_regression.sql
+          echo "Running NFR gates regression…"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/nfr_gates_regression.sql
 
       - name: Stop local Supabase
         if: always()
