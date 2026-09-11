@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 
 /**
  * Focused verification of the override mutation contract:
@@ -13,14 +13,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
  */
 
 interface MockTable {
-  insert: ReturnType<typeof vi.fn>;
+  insert: Mock<(row: any) => Promise<{ error: null }>>;
 }
 
 function makeMockSupabase() {
   const tables: Record<string, MockTable> = {};
   const from = vi.fn((name: string) => {
     if (!tables[name]) {
-      tables[name] = { insert: vi.fn().mockResolvedValue({ error: null }) };
+      tables[name] = {
+        insert: vi.fn<(row: any) => Promise<{ error: null }>>().mockResolvedValue({ error: null }),
+      };
     }
     return tables[name];
   });
@@ -81,11 +83,11 @@ async function runOverride(opts: {
 
 describe("rostering override mutation", () => {
   let mock: ReturnType<typeof makeMockSupabase>;
-  let insertShift: ReturnType<typeof vi.fn>;
+  let insertShift: Mock<(row: any) => Promise<void>>;
 
   beforeEach(() => {
     mock = makeMockSupabase();
-    insertShift = vi.fn().mockResolvedValue(undefined);
+    insertShift = vi.fn<(row: any) => Promise<void>>().mockResolvedValue(undefined);
   });
 
   it("rejects justification shorter than 20 chars before any DB call", async () => {
