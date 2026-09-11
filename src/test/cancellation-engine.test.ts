@@ -137,3 +137,27 @@ describe("evaluateCancellation — the four outcomes", () => {
     expect(r.outcome).toBe("payable_and_claimable");
   });
 });
+
+describe("database-shaped HH:MM:SS times", () => {
+  // Regression: ISSUE-001 — client_shifts.start_time comes back from postgres
+  // as "09:00:00"; the engine appended ":00" and built an invalid timestamp,
+  // so noticeHours was NaN and EVERY cancellation evaluated "not payable"
+  // (NaN < window is false) — workers silently lost cancellation pay.
+  // Found by /qa on 2026-09-11.
+  // Report: .gstack/qa-reports/qa-report-localhost-2026-09-11.md
+  it("a 25h-notice cancellation with HH:MM:SS start_time is payable, not NaN", () => {
+    const r = evaluateCancellation(base({
+      cancelledAt: "2026-09-17T08:00:00", shiftDate: "2026-09-18", startTime: "09:00:00",
+    }));
+    expect(Number.isNaN(r.noticeHours)).toBe(false);
+    expect(r.noticeHours).toBeCloseTo(25, 1);
+    expect(r.workerPay.payable).toBe(true);
+  });
+
+  it("HH:MM:SS and HH:MM inputs evaluate identically", () => {
+    const a = evaluateCancellation(base({ startTime: "09:00" }));
+    const b = evaluateCancellation(base({ startTime: "09:00:00" }));
+    expect(b.noticeHours).toBe(a.noticeHours);
+    expect(b.outcome).toBe(a.outcome);
+  });
+});
