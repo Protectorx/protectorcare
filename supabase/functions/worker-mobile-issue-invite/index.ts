@@ -9,7 +9,10 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-const SETUP_URL_BASE = 'https://prtcas.com.au/m/setup'
+// APP_URL is the deployed app origin (set in function secrets at go-live);
+// this was the last hardcoded link generator — every other function already
+// reads APP_URL / PUBLIC_SITE_ORIGIN with the same fallback.
+const SETUP_URL_BASE = (Deno.env.get('APP_URL') ?? 'https://prtcas.com.au') + '/m/setup'
 
 function generateToken(): string {
   const bytes = new Uint8Array(32)

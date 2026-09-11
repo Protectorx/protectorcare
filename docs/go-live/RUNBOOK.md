@@ -1,0 +1,149 @@
+# Go-Live Runbook — first paying customer
+
+**Purpose:** every step between today's state and "a stranger can sign up, pay, and onboard."
+Ordered for a single working session. Each step is tagged:
+
+- **[OZZIE]** — needs your accounts, credentials, or a product decision. Nobody else can do it.
+- **[CLAUDE]** — done in-session by Claude once the step before it lands.
+- **[JOINT]** — you provide/decide, Claude wires and verifies in the same breath.
+
+Steps within a phase are sequential. Phases 2–6 can interleave, but Phase 1 gates everything.
+
+**Current state (verified 11 Sep 2026):** app fully built and Modernist-themed; NO live
+deployment (`app.prtcas.com.au` = Vercel DEPLOYMENT_NOT_FOUND; apex serves the legacy
+marketing site); email never configured (2 lifetime sends); Stripe in TEST mode with the
+Business plan missing price IDs; registration verification inert (register-source URLs
+empty); zero e-sign keys; DR drill never performed.
+
+---
+
+## Phase 0 — Decisions (before touching anything)
+
+These are product calls the build was forbidden from making silently (handoff §7).
+Say each answer out loud in the session; Claude records them.
+
+- **0.1 [OZZIE] Domain:** app goes live at `app.prtcas.com.au` (recommended — zero risk to
+  the legacy site) — the apex cutover stays a separate future decision. Confirm or override.
+- **0.2 [OZZIE] Pricing model:** confirm flat tiers (pricing v3: Starter $299 / Growth $549 /
+  Business $899 / Enterprise $1,499, annual = 10×monthly) **is final**, closing the open
+  per-worker vs per-active-participant question. If not final, stop here — pricing gates Stripe setup.
+- **0.3 [OZZIE] Casual-cell rounding:** published-cell vs computed-multiplier SCHADS casual
+  rates. Payroll signoff — a paying customer inherits this on day one.
+- **0.4 [OZZIE] Trial policy:** card-up-front (current build's behaviour) vs free trial.
+  Card-up-front needs no code change.
+
+## Phase 1 — Deployment (gates everything else)
+
+- **1.1 [OZZIE]** In the Claude session, type: `! npx vercel login` and complete the browser
+  auth. Use the Vercel account that owns the project `app.prtcas.com.au` points at.
+- **1.2 [CLAUDE]** `vercel projects ls` → identify the project bound to app.prtcas.com.au;
+  `vercel link` this repo to it (or create fresh and re-point the domain — whichever the
+  account state dictates).
+- **1.3 [CLAUDE]** Push build env vars to Vercel (values already in local `.env`, plus the
+  domain decision):
+  | Var | Value |
+  |---|---|
+  | `VITE_SUPABASE_URL` | (from .env) |
+  | `VITE_SUPABASE_PUBLISHABLE_KEY` | (from .env) |
+  | `VITE_SUPABASE_PROJECT_ID` | (from .env) |
+  | `VITE_SENTRY_DSN` / `VITE_SENTRY_ENABLE` | (from .env) |
+  | `VITE_STRIPE_PUBLISHABLE_KEY` | **live** pk (Phase 5 — set to test pk until then) |
+  | `VITE_APP_URL` | `https://app.prtcas.com.au` |
+- **1.4 [CLAUDE]** `vercel --prod` → deploy; confirm DEPLOYMENT_NOT_FOUND is gone and
+  `/login` renders at the domain.
+- **1.5 [CLAUDE]** `vercel git connect` → every push to `main` auto-deploys from now on.
+- **1.6 [CLAUDE]** Set the app-origin secrets in **Supabase function secrets** so every
+  generated link (worker invites, e-sign, portal invites, password resets) points at the
+  live domain: `APP_URL`, `PUBLIC_SITE_ORIGIN`, `ALLOWED_ORIGINS` = `https://app.prtcas.com.au`.
+  (All link generators already read these — verified; the last hardcoded one,
+  worker-mobile-issue-invite, was fixed and redeployed 11 Sep.)
+- **1.7 [CLAUDE]** Browser smoke on the LIVE domain: marketing page, /login, sign-in,
+  dashboard, console clean.
+
+## Phase 2 — Email (SES)
+
+Sender domain in code: `notify.prtcas.com.au`.
+
+- **2.1 [OZZIE]** AWS: create (or reuse) an account; SES in `ap-southeast-2`; verify the
+  domain identity `notify.prtcas.com.au` → SES gives 3 DKIM CNAMEs (+ MX/TXT for the
+  custom MAIL FROM if offered).
+- **2.2 [OZZIE]** Add those DNS records where prtcas.com.au DNS is hosted. (If Claude can
+  be given DNS access, this becomes [JOINT].)
+- **2.3 [OZZIE]** SES: request production access (out of sandbox) — the form takes minutes,
+  approval usually < 24 h. Sandbox is fine for the dress rehearsal if recipients are verified.
+- **2.4 [OZZIE]** Create an IAM user with `ses:SendEmail`/`SendRawEmail` only → access key pair.
+- **2.5 [CLAUDE]** Set function secrets: `SES_AWS_ACCESS_KEY_ID`, `SES_AWS_SECRET_ACCESS_KEY`,
+  `SES_AWS_REGION=ap-southeast-2` (optional `SES_CONFIGURATION_SET`).
+- **2.6 [CLAUDE]** End-to-end proof: queue a test email → cron drains → delivered; check
+  `email_send_log`; verify suppression handling untouched.
+
+## Phase 3 — Registration verification (the money-route gate)
+
+- **3.1 [OZZIE]** Confirm the authoritative source URL(s) for the NDIS provider register
+  (the NDIS Commission's published register download). Claude will present the current
+  candidates and dry-run their format first — your call is which is authoritative.
+- **3.2 [CLAUDE]** `set_provider_register_source` with the URL(s) → run
+  `refresh-provider-register` → confirm rows land → run
+  `auto_validate_provider_registrations` → verify a known-registered ABN validates.
+- **3.3 [JOINT]** Enter PRTCAS's own registration; watch it verify; confirm the claims
+  gate now passes for a verified tenant (it correctly refused unverified ones in QA).
+
+## Phase 4 — E-sign key
+
+- **4.1 [OZZIE]** Authorize the signing-key creation (legal-identity artifact — one line:
+  "provision it"). Optionally decide the signing display name.
+- **4.2 [CLAUDE]** Run `usign-provision-key`; verify `usign_signing_authority` has the key;
+  send + sign + seal + verify a throwaway document end-to-end.
+
+## Phase 5 — Stripe live
+
+- **5.1 [OZZIE]** Stripe dashboard: activate the live account (business details, bank payout).
+- **5.2 [OZZIE]** Provide the **live** secret key + create the webhook endpoint:
+  `https://vdvjthiuabourrnhmgjr.supabase.co/functions/v1/payments-webhook`
+  (events: checkout/session completed, subscription created/updated/deleted, invoice
+  paid/payment_failed) → provide the signing secret. If you prefer, hand Claude a
+  restricted key and the products get created by script.
+- **5.3 [CLAUDE]** Create live Products/Prices for all five plans — monthly AND annual —
+  including the currently-missing Business (both) and Enterprise annual. Update
+  `subscription_plans.stripe_price_monthly_id/annual_id` for every row.
+- **5.4 [CLAUDE]** Set secrets: `STRIPE_SECRET_KEY` (live), `STRIPE_WEBHOOK_SECRET`;
+  flip `VITE_STRIPE_PUBLISHABLE_KEY` in Vercel to the live pk; redeploy.
+- **5.5 [JOINT]** $1-style live test: real checkout on the cheapest plan with a real card →
+  webhook fires → subscription row + module entitlement land → **refund in dashboard**.
+
+## Phase 6 — Trust hygiene (before charging strangers)
+
+- **6.1 [OZZIE]** Supabase Dashboard → Auth → enable **leaked-password protection** (one toggle).
+- **6.2 [JOINT] DR drill** (never done; we do not take money against an unproven backup):
+  restore the latest backup/PITR to a THROWAWAY Supabase project → Claude verifies row
+  counts + a spot-check tenant → record the drill in `dr_drills` (un-mutes NFR gate 5) →
+  delete the throwaway project.
+- **6.3 [OZZIE] AV provider decision:** recommended self-hosted ClamAV (free, in-region,
+  no PII sub-processor — bundled wrapper in `/clamav`); alternatives Cloudmersive/Scanii
+  (keys, no-retention setting). Provide the choice + credentials.
+- **6.4 [CLAUDE]** Set `AV_PROVIDER` (+ `AV_CLAMAV_URL`/`AV_CLAMAV_TOKEN` or vendor keys);
+  rescan the 8 parked uploads; verify verdicts land.
+- **6.5 [CLAUDE]** Confirm CI green, red-alarm quiet, dependabot at zero on the go-live commit.
+
+## Phase 7 — Dress rehearsal, then open the door
+
+- **7.1 [JOINT]** Run `docs/go-live/DRESS-REHEARSAL.md` top to bottom on the LIVE domain.
+  Every step has an expected outcome; any red = stop, fix, re-run from the failed step.
+- **7.2 [OZZIE]** Go/no-go call. On GO: share the signup link with the first real customer.
+
+---
+
+## Quick reference — full secret/env inventory
+
+**Vercel (build-time):** `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`,
+`VITE_SUPABASE_PROJECT_ID`, `VITE_SENTRY_DSN`, `VITE_SENTRY_ENABLE`,
+`VITE_STRIPE_PUBLISHABLE_KEY`, `VITE_APP_URL`.
+
+**Supabase function secrets:** `APP_URL`, `PUBLIC_SITE_ORIGIN`, `ALLOWED_ORIGINS`,
+`SES_AWS_ACCESS_KEY_ID`, `SES_AWS_SECRET_ACCESS_KEY`, `SES_AWS_REGION`,
+`SES_CONFIGURATION_SET` (opt), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
+`AV_PROVIDER` + provider vars, `SENTRY_DSN_EDGE` (opt).
+
+**Explicitly out of scope for this day** (tracked separately, not blockers to charging):
+PRODA certification, NDIA aggregator, ATO STP SSP, HotDoc/Cliniko partner keys, the apex
+domain cutover, and the §7 Senate-amendments review.
