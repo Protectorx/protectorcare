@@ -22,7 +22,7 @@ export type AuditNote = {
 const toneClass: Record<string, string> = {
   good: "bg-success/10 text-success border-success/20",
   bad: "bg-destructive/10 text-destructive border-destructive/20",
-  warn: "bg-warning/10 text-warning border-warning/20",
+  warn: "bg-warning/10 text-warning-emphasis border-warning/20",
 };
 
 export function useAuditNotes(assignmentId: string | undefined) {

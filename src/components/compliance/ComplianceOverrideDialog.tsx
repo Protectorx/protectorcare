@@ -80,7 +80,7 @@ export default function ComplianceOverrideDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 text-warning" />
+            <AlertTriangle className="h-5 w-5 text-warning-emphasis" />
             Compliance Override
           </DialogTitle>
           <DialogDescription>
@@ -121,7 +121,7 @@ export default function ComplianceOverrideDialog({
           </div>
 
           <div className="p-3 rounded-md bg-warning/10 border border-warning/20 text-sm">
-            <p className="font-medium text-warning">⚠️ Audit Warning</p>
+            <p className="font-medium text-warning-emphasis">⚠️ Audit Warning</p>
             <p className="text-muted-foreground text-xs mt-1">
               This override will be flagged in compliance reports. External auditors will see this record 
               including your identity, timestamp, and reason.

@@ -125,7 +125,7 @@ export default function FundingPeriods() {
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-warning" /> Needs attention
+            <AlertTriangle className="h-4 w-4 text-warning-emphasis" /> Needs attention
             <Badge variant={data.risk.length ? "destructive" : "secondary"}>{data.risk.length}</Badge>
           </CardTitle>
         </CardHeader>

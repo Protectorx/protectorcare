@@ -413,12 +413,12 @@ export default function Purchase() {
         <Card className="border-warning/30 bg-warning/5">
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 mb-2">
-              <ShieldAlert className="h-4 w-4 text-warning" />
-              <span className="text-sm font-semibold text-warning">{lowStockProducts.length} product(s) below reorder threshold</span>
+              <ShieldAlert className="h-4 w-4 text-warning-emphasis" />
+              <span className="text-sm font-semibold text-warning-emphasis">{lowStockProducts.length} product(s) below reorder threshold</span>
             </div>
             <div className="flex flex-wrap gap-2">
               {lowStockProducts.map((p: any) => (
-                <Badge key={p.id} variant="outline" className="bg-warning/10 text-warning">
+                <Badge key={p.id} variant="outline" className="bg-warning/10 text-warning-emphasis">
                   {p.name} (Stock: {p.stock_qty})
                 </Badge>
               ))}

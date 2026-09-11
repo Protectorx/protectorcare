@@ -62,7 +62,7 @@ function SlaCountdown({ shiftDate, endTime }: { shiftDate: string; endTime: stri
   if (minsLeft <= 0) return <Badge variant="destructive" className="text-xs">⏰ OVERDUE</Badge>;
   const hrs = Math.floor(minsLeft / 60);
   const mins = minsLeft % 60;
-  const color = minsLeft > 60 ? "text-primary" : minsLeft > 30 ? "text-destructive" : "text-destructive";
+  const color = minsLeft > 60 ? "text-primary" : minsLeft > 30 ? "text-warning-emphasis" : "text-destructive";
   return (
     <span className={`text-xs font-medium flex items-center gap-1 ${color}`}>
       <Timer className="h-3 w-3" />
@@ -365,12 +365,12 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
     <div className="space-y-4">
       {/* Incomplete Profile Warning */}
       {missingFields.length > 0 && (
-        <Card className="border-destructive bg-destructive/15 dark:bg-destructive/15">
+        <Card className="border-warning bg-warning/15">
           <CardContent className="py-3 flex items-start gap-2">
-            <AlertTriangle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+            <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-medium text-destructive dark:text-destructive">Incomplete Profile</p>
-              <p className="text-xs text-destructive dark:text-destructive">
+              <p className="text-sm font-medium text-warning-emphasis">Incomplete Profile</p>
+              <p className="text-xs text-warning-emphasis">
                 Missing: {missingFields.join(", ")}. Edit your contact details directly; bank &amp; super changes go to an admin for approval.
               </p>
             </div>
@@ -959,7 +959,7 @@ export default function WorkerPortal() {
   return (
     <div className="space-y-6">
       {isAdminPreview && (
-        <div className="rounded-md border border-destructive/15 bg-destructive/15 px-4 py-2 text-sm text-destructive dark:text-destructive flex items-center justify-between">
+        <div className="rounded-md border border-warning/15 bg-warning/15 px-4 py-2 text-sm text-warning-emphasis flex items-center justify-between">
           <span>👀 Admin preview — read-only worker view.</span>
           <a href="/dashboard" className="underline font-medium">← Back to admin</a>
         </div>
@@ -994,7 +994,7 @@ export default function WorkerPortal() {
 
       {/* Offline staleness — honest about serving a cached copy */}
       {!isOnline && (
-        <div className="rounded-md border border-destructive/15 bg-destructive/15 px-4 py-2 text-sm text-destructive dark:text-destructive flex items-center gap-2">
+        <div className="rounded-md border border-warning/15 bg-warning/15 px-4 py-2 text-sm text-warning-emphasis flex items-center gap-2">
           <CalendarOff className="h-4 w-4 shrink-0" />
           <span>
             You're offline — showing your saved schedule{cacheStamp ? ` from ${formatCacheAge(cacheStamp)}` : ""}. Clock-ons are saved and sync automatically when you're back online.
@@ -1045,9 +1045,9 @@ export default function WorkerPortal() {
         </Card>
       )}
       {currentEmployee?.onboarding_status === "submitted" && (
-        <Card className="border-destructive/15 bg-destructive/15">
+        <Card className="border-warning/15 bg-warning/15">
           <CardContent className="py-3 flex items-center gap-3">
-            <Timer className="h-4 w-4 text-destructive" />
+            <Timer className="h-4 w-4 text-warning-emphasis" />
             <p className="text-sm">Your onboarding is awaiting manager approval.</p>
           </CardContent>
         </Card>

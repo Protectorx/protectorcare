@@ -116,7 +116,7 @@ export default function SahBudgets() {
       </div>
 
       {budgets.length === 0 && (
-        <div className="rounded-md border border-destructive/15 bg-destructive/15 p-3 text-sm text-destructive dark:text-destructive">
+        <div className="rounded-md border border-warning/15 bg-warning/15 p-3 text-sm text-warning-emphasis">
           No classification budgets loaded — provisioning is blocked until you load them. Enter the current amounts from the Dept of Health "Support at Home classifications and budgets" publication (health.gov.au).
         </div>
       )}

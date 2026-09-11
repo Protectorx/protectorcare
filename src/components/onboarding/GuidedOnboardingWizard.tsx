@@ -488,7 +488,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
                 </div>
               </div>
               {(!createdClientId || !createdWorkerId) && (
-                <p className="text-xs text-warning">You skipped adding a client or worker — this step will be skipped automatically.</p>
+                <p className="text-xs text-warning-emphasis">You skipped adding a client or worker — this step will be skipped automatically.</p>
               )}
               <NavigationButtons step={step} setStep={setStep} onNext={handleAssignShift} loading={loading} canSkip={canSkip} onSkip={handleSkip} />
             </div>

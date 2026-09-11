@@ -191,7 +191,7 @@ export default function BankReconciliation() {
 
   const confBadge = (c: number) => {
     if (c >= 90) return <Badge className="bg-success/15 text-success text-xs">High ({c}%)</Badge>;
-    if (c >= 60) return <Badge className="bg-warning/15 text-warning text-xs">Medium ({c}%)</Badge>;
+    if (c >= 60) return <Badge className="bg-warning/15 text-warning-emphasis text-xs">Medium ({c}%)</Badge>;
     return <Badge variant="outline" className="text-xs">Low ({c}%)</Badge>;
   };
 
@@ -210,7 +210,7 @@ export default function BankReconciliation() {
       {/* Summary KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Card><CardContent className="pt-4 pb-3 text-center">
-          <p className="text-2xl font-bold text-warning">{counts.unmatched}</p>
+          <p className="text-2xl font-bold text-warning-emphasis">{counts.unmatched}</p>
           <p className="text-xs text-muted-foreground">Unmatched</p>
         </CardContent></Card>
         <Card><CardContent className="pt-4 pb-3 text-center">

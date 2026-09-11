@@ -28,7 +28,7 @@ type PositionForm = z.infer<typeof positionSchema>;
 const applicantSchema = z.object({ name: z.string().min(2), email: z.string().email().optional().or(z.literal("")), phone: z.string().optional(), job_position_id: z.string().optional(), source: z.string().optional(), notes: z.string().optional() });
 type ApplicantForm = z.infer<typeof applicantSchema>;
 
-const stageColors: Record<string, string> = { new: "bg-info/10 text-info", screening: "bg-warning/10 text-warning", interview: "bg-primary/10 text-primary", offer: "bg-success/10 text-success", hired: "bg-success/10 text-success", rejected: "bg-destructive/10 text-destructive" };
+const stageColors: Record<string, string> = { new: "bg-info/10 text-info", screening: "bg-warning/10 text-warning-emphasis", interview: "bg-primary/10 text-primary", offer: "bg-success/10 text-success", hired: "bg-success/10 text-success", rejected: "bg-destructive/10 text-destructive" };
 
 export default function Recruitment() {
   const [posOpen, setPosOpen] = useState(false);

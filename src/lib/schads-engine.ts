@@ -739,10 +739,14 @@ export async function calculateShiftSchadsPayForEmployee(args: {
   // Imported lazily to keep this module load-order safe for tests.
   const { fetchHolidayDates, jurisdictionFromTimezone } = await import("@/lib/holidays");
   const { data: tenantRow } = await dbUntyped.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+  // One day past the shift date: a sleepover's post-midnight activity is
+  // priced on the NEXT date's day type, so its holiday status matters here.
+  const dayAfter = (() => { const d = new Date(shiftDate + "T00:00:00"); d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
   const holidays = await fetchHolidayDates(
     jurisdictionFromTimezone((tenantRow as { timezone?: string } | null)?.timezone),
     shiftDate,
-    shiftDate,
+    dayAfter,
   );
 
   // Qualified lookup first (stream + employment_type). If it misses — e.g. a
@@ -761,10 +765,19 @@ export async function calculateShiftSchadsPayForEmployee(args: {
 
   // A sleepover pays the allowance + the LOGGED active periods, never the
   // roster span at night rates (handoff hard rule 8). An undisturbed night
-  // is the allowance alone.
+  // is the allowance alone. PER-DATE banding, identical to the payroll run —
+  // this entry point's contract is "resolve like payroll or the numbers
+  // diverge", and payroll prices each date's piece at that date's day type.
   if (args.isSleepover && args.shiftId) {
-    const bands = await fetchSleepoverBands(args.shiftId);
-    const result = calculateSleepoverPay(rate, bands, dayType, profile.isCasual);
+    const { data: periods } = await dbUntyped
+      .from("sleepover_periods")
+      .select("start_ts, end_ts")
+      .eq("shift_id", args.shiftId)
+      .not("end_ts", "is", null);
+    const bandsByDate = computeSleepoverActiveBandsByDate(
+      (periods ?? []) as Array<{ start_ts: string; end_ts: string | null }>,
+    );
+    const result = calculateSleepoverPayByDate(rate, bandsByDate, (d) => getDayType(d, holidays), profile.isCasual);
     return { ...result, dayType, profile };
   }
 

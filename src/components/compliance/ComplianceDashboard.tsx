@@ -109,7 +109,7 @@ export default function ComplianceDashboard() {
       label: "Pending Completion",
       value: stats?.pendingShifts ?? 0,
       icon: Clock,
-      color: "text-destructive",
+      color: "text-warning-emphasis",
       desc: "Shifts awaiting documentation",
     },
     {
@@ -167,7 +167,7 @@ export default function ComplianceDashboard() {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-destructive" />
+              <AlertTriangle className="h-4 w-4 text-warning-emphasis" />
               Incident Breakdown
             </CardTitle>
           </CardHeader>
@@ -232,7 +232,7 @@ export default function ComplianceDashboard() {
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-destructive" />
+            <AlertTriangle className="h-4 w-4 text-warning-emphasis" />
             Recent Escalations
           </CardTitle>
         </CardHeader>

@@ -130,7 +130,7 @@ export default function DisclosureRegisterPanel() {
             <CardTitle className="text-base flex items-center gap-2">
               <FileSignature className="h-4 w-4" /> Disclosure register
               {unacknowledged > 0 && (
-                <Badge variant="outline" className="border-destructive bg-destructive/15 text-destructive">
+                <Badge variant="outline" className="border-warning bg-warning/15 text-warning-emphasis">
                   {unacknowledged} not acknowledged
                 </Badge>
               )}
@@ -205,7 +205,7 @@ export default function DisclosureRegisterPanel() {
                           {r.provider_affiliated && (
                             <Badge
                               variant="outline"
-                              className="ml-1 text-[10px] border-destructive bg-destructive/15 text-destructive"
+                              className="ml-1 text-[10px] border-warning bg-warning/15 text-warning-emphasis"
                             >
                               related
                             </Badge>
@@ -220,7 +220,7 @@ export default function DisclosureRegisterPanel() {
                               </span>
                             </>
                           ) : (
-                            <Badge variant="outline" className="text-[10px] border-destructive bg-destructive/15 text-destructive">
+                            <Badge variant="outline" className="text-[10px] border-warning bg-warning/15 text-warning-emphasis">
                               shown, not acknowledged
                             </Badge>
                           )}

@@ -97,7 +97,7 @@ export default function WorkerShiftOffersTab({ employeeId }: { employeeId?: stri
                   </div>
                 </div>
                 {clash && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-destructive dark:text-destructive">
+                  <div className="flex items-center gap-1.5 text-[11px] text-warning-emphasis">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> This clashes with your stated unavailability — you can still accept if you're able to work it.
                   </div>
                 )}

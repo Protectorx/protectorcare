@@ -365,7 +365,7 @@ type LeadFormData = z.infer<typeof leadSchema>;
 const leadStatusColors: Record<string, string> = {
   new: "bg-info/10 text-info",
   contacted: "bg-primary/10 text-primary",
-  qualified: "bg-warning/10 text-warning",
+  qualified: "bg-warning/10 text-warning-emphasis",
   converted: "bg-success/10 text-success",
   lost: "bg-destructive/10 text-destructive",
 };

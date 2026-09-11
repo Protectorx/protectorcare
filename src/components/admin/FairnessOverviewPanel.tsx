@@ -70,7 +70,7 @@ const METRIC_LABEL: Record<string, string> = {
 
 const SEVERITY_STYLE: Record<string, string> = {
   critical: "bg-destructive/15 text-destructive border-destructive/15",
-  high: "bg-destructive/15 text-destructive border-destructive/15",
+  high: "bg-warning/15 text-warning-emphasis border-warning/15",
   medium: "bg-info/15 text-info border-info/15",
 };
 
@@ -255,9 +255,9 @@ export default function FairnessOverviewPanel() {
           {rows
             .filter((r) => r.breached && r.alert_message)
             .map((r) => (
-              <Card key={`msg-${r.metric_id}`} className="border-destructive/15">
+              <Card key={`msg-${r.metric_id}`} className="border-warning/15">
                 <CardContent className="py-3 text-sm flex items-start gap-2">
-                  <AlertTriangle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+                  <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
                   <div>
                     <p>{r.alert_message}</p>
                     {r.resolution && (

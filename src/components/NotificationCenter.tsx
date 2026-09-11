@@ -26,7 +26,7 @@ interface Notification {
 const typeColors: Record<string, string> = {
   info: "bg-info/10 text-info",
   success: "bg-success/10 text-success",
-  warning: "bg-warning/10 text-warning",
+  warning: "bg-warning/10 text-warning-emphasis",
   error: "bg-destructive/10 text-destructive",
 };
 

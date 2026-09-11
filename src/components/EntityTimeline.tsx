@@ -109,10 +109,10 @@ export function EntityTimeline({ entityType, entityId, tenantId }: EntityTimelin
   };
 
   const typeColors = {
-    session: "bg-info/15 text-info dark:bg-info dark:text-info",
-    audit: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
-    automation: "bg-success/15 text-success dark:bg-success dark:text-success",
-    task: "bg-primary/15 text-primary dark:bg-primary dark:text-primary",
+    session: "bg-info/15 text-info",
+    audit: "bg-warning/15 text-warning-emphasis",
+    automation: "bg-success/15 text-success",
+    task: "bg-primary/15 text-primary",
   };
 
   const filterEntries = (type?: string) =>

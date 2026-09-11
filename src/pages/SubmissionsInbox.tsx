@@ -40,12 +40,12 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 const STATUS_STYLE: Record<string, string> = {
-  received: "bg-info/15 text-info dark:text-info",
-  in_review: "bg-destructive/15 text-destructive dark:text-destructive",
-  approved: "bg-success/15 text-success dark:text-success",
-  queued_for_payment: "bg-primary/15 text-primary dark:text-primary",
-  paid: "bg-success/15 text-success dark:text-success",
-  rejected: "bg-destructive/15 text-destructive dark:text-destructive",
+  received: "bg-info/15 text-info",
+  in_review: "bg-warning/15 text-warning-emphasis",
+  approved: "bg-success/15 text-success",
+  queued_for_payment: "bg-primary/15 text-primary",
+  paid: "bg-success/15 text-success",
+  rejected: "bg-destructive/15 text-destructive",
   closed: "bg-muted text-muted-foreground",
 };
 
@@ -84,9 +84,9 @@ interface Feedback {
 }
 const FB_TYPE_LABEL: Record<string, string> = { compliment: "Compliment", feedback: "Feedback", complaint: "Complaint" };
 const FB_TYPE_STYLE: Record<string, string> = {
-  compliment: "bg-success/15 text-success dark:text-success",
-  feedback: "bg-info/15 text-info dark:text-info",
-  complaint: "bg-destructive/15 text-destructive dark:text-destructive",
+  compliment: "bg-success/15 text-success",
+  feedback: "bg-info/15 text-info",
+  complaint: "bg-warning/15 text-warning-emphasis",
 };
 function feedbackActions(status: string | null): { label: string; status: string; variant?: "default" | "outline" }[] {
   switch (status ?? "new") {
@@ -244,8 +244,8 @@ export default function SubmissionsInbox() {
               <li key={f.id} className="rounded-lg border border-border bg-card p-5">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${FB_TYPE_STYLE[f.submission_type] ?? "bg-primary/10 text-primary"}`}>{FB_TYPE_LABEL[f.submission_type] ?? f.submission_type}</span>
-                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[f.status ?? "received"] ?? "bg-info/15 text-info dark:text-info"}`}>{(f.status ?? "new").replace(/_/g, " ")}</span>
-                  {f.is_confidential && <span className="rounded-md bg-destructive/15 px-2 py-0.5 text-xs font-medium text-destructive dark:text-destructive">Confidential</span>}
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[f.status ?? "received"] ?? "bg-info/15 text-info"}`}>{(f.status ?? "new").replace(/_/g, " ")}</span>
+                  {f.is_confidential && <span className="rounded-md bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning-emphasis">Confidential</span>}
                   {f.involvement && <span className="rounded-md bg-secondary px-2 py-0.5 text-xs capitalize">{f.involvement.replace(/_/g, " ")}</span>}
                   <span className="ml-auto text-xs text-muted-foreground">{fmtDate(f.created_at)}</span>
                 </div>
@@ -334,7 +334,7 @@ export default function SubmissionsInbox() {
                       <Button size="sm" onClick={() => runCheck(sub.id)} disabled={checking === sub.id}>
                         {checking === sub.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Check with AI
                       </Button>
-                      {aiResults[sub.id]?.is_trained && <span className="rounded-md bg-success/15 px-2 py-0.5 text-xs font-medium text-success dark:text-success">AI trained on this flow</span>}
+                      {aiResults[sub.id]?.is_trained && <span className="rounded-md bg-success/15 px-2 py-0.5 text-xs font-medium text-success">AI trained on this flow</span>}
                     </div>
                     {aiResults[sub.id] && (() => {
                       const r = aiResults[sub.id];
@@ -355,7 +355,7 @@ export default function SubmissionsInbox() {
                             </dl>
                           )}
                           {typeof r.confidence === "number" && <p className="mt-2 text-xs text-muted-foreground">Reader confidence {Math.round(r.confidence * 100)}% · recommendation: <span className="font-medium capitalize text-foreground">{r.recommendation}</span></p>}
-                          {Array.isArray(r.issues) && r.issues.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-destructive dark:text-destructive">{r.issues.map((i: string, k: number) => <li key={k}>• {i}</li>)}</ul>}
+                          {Array.isArray(r.issues) && r.issues.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-warning-emphasis">{r.issues.map((i: string, k: number) => <li key={k}>• {i}</li>)}</ul>}
                           <div className="mt-3 flex flex-wrap gap-2">
                             {r.auto_approve_eligible && <Button size="sm" disabled={transition.isPending} onClick={() => claimVerdict(sub, "auto_approved")}><Sparkles className="h-3.5 w-3.5 mr-1" /> Auto-approve (trained)</Button>}
                             <Button size="sm" variant={r.auto_approve_eligible ? "outline" : "default"} disabled={transition.isPending} onClick={() => claimVerdict(sub, "approved")}>Approve &amp; train</Button>

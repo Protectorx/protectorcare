@@ -51,7 +51,7 @@ const money = (n: number | null) =>
 
 const BAND_STYLE: Record<UtilisationBand, string> = {
   under: "bg-info/15 text-info border-info/15",
-  attention: "bg-destructive/15 text-destructive border-destructive/15",
+  attention: "bg-warning/15 text-warning-emphasis border-warning/15",
   on_track: "bg-success/15 text-success border-success/15",
   over: "bg-destructive/15 text-destructive border-destructive/15",
   unknown: "bg-muted text-muted-foreground",
@@ -186,7 +186,7 @@ export default function CaseloadUtilisationPanel({ onOpenParticipant }: { onOpen
             Utilisation <span className="tabular-nums text-foreground">{formatRatio(cohort.ratio)}</span>
           </span>
           {cohort.needsAttention.length > 0 && (
-            <Badge variant="outline" className="border-destructive/15 bg-destructive/15 text-destructive">
+            <Badge variant="outline" className="border-warning/15 bg-warning/15 text-warning-emphasis">
               {cohort.needsAttention.length} need{cohort.needsAttention.length === 1 ? "s" : ""} attention
             </Badge>
           )}
@@ -239,7 +239,7 @@ export default function CaseloadUtilisationPanel({ onOpenParticipant }: { onOpen
                         <TableCell>
                           <p className="font-medium text-sm">{c.participantName}</p>
                           {u.flags.length > 0 && (
-                            <p className="text-[11px] text-destructive mt-0.5">{u.flags[0]}</p>
+                            <p className="text-[11px] text-warning-emphasis mt-0.5">{u.flags[0]}</p>
                           )}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground whitespace-nowrap">

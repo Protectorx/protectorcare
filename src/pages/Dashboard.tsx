@@ -120,7 +120,7 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
             <div className="space-y-3">
               {displayBudgets.slice(0, 5).map((b: any) => {
                 const pct = b.totalBudget > 0 ? Math.round((b.spent / b.totalBudget) * 100) : 0;
-                const color = pct >= 95 ? "text-destructive" : pct >= 80 ? "text-warning" : "text-success";
+                const color = pct >= 95 ? "text-destructive" : pct >= 80 ? "text-warning-emphasis" : "text-success";
                 return (
                   <div key={b.id} className="space-y-1">
                     <div className="flex items-center justify-between text-sm">
@@ -417,7 +417,7 @@ export default function Dashboard() {
           <p className="text-muted-foreground text-sm mt-1">Care operations overview</p>
         </div>
         {isDemo && (
-          <Badge variant="outline" className="bg-warning/10 text-warning border-warning/30">Demo Mode</Badge>
+          <Badge variant="outline" className="bg-warning/10 text-warning-emphasis border-warning/30">Demo Mode</Badge>
         )}
       </div>
 
@@ -657,7 +657,7 @@ export default function Dashboard() {
                   { reason: "Non-compliant shift — missing arrival confirmation", severity: "medium", created_at: new Date(Date.now() - 5400000).toISOString() },
                 ].map((e, i) => (
                   <div key={i} className="flex items-start gap-3 py-2 border-b last:border-0 border-border">
-                    <AlertTriangle className={`h-4 w-4 mt-0.5 shrink-0 ${e.severity === "high" ? "text-destructive" : "text-warning"}`} />
+                    <AlertTriangle className={`h-4 w-4 mt-0.5 shrink-0 ${e.severity === "high" ? "text-destructive" : "text-warning-emphasis"}`} />
                     <div className="min-w-0">
                       <p className="text-sm">{e.reason}</p>
                       <p className="text-xs text-muted-foreground">{new Date(e.created_at).toLocaleString()}</p>
@@ -671,7 +671,7 @@ export default function Dashboard() {
               <div className="space-y-1">
                 {(escalations as any[]).map((e: any) => (
                   <div key={e.id} className="flex items-start gap-3 py-2 border-b last:border-0 border-border">
-                    <AlertTriangle className={`h-4 w-4 mt-0.5 shrink-0 ${e.severity === "high" ? "text-destructive" : "text-warning"}`} />
+                    <AlertTriangle className={`h-4 w-4 mt-0.5 shrink-0 ${e.severity === "high" ? "text-destructive" : "text-warning-emphasis"}`} />
                     <div className="min-w-0">
                       <p className="text-sm">{e.reason || e.description || "Escalation"}</p>
                       <p className="text-xs text-muted-foreground">{new Date(e.created_at).toLocaleString()}</p>

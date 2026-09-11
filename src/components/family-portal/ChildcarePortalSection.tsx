@@ -318,10 +318,10 @@ export default function ChildcarePortalSection(props: Props) {
 
         {/* Health Record */}
         <TabsContent value="health" className="space-y-4">
-          <Card className="border-destructive/15 bg-destructive/15 dark:bg-destructive/15">
+          <Card className="border-warning/15 bg-warning/15">
             <CardContent className="py-3 flex gap-2 items-start">
-              <Lock className="h-4 w-4 text-destructive mt-0.5 flex-shrink-0" />
-              <p className="text-xs text-destructive dark:text-destructive">
+              <Lock className="h-4 w-4 text-warning-emphasis mt-0.5 flex-shrink-0" />
+              <p className="text-xs text-warning-emphasis">
                 Allergies, medical conditions, action plans, and immunisation status are managed by the centre.
                 To update these, contact your centre director — they're updated only with proof and operator review for child safety.
               </p>

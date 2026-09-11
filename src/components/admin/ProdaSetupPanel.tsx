@@ -100,20 +100,20 @@ function timeUntil(iso: string | null): { label: string; tone: "ok" | "warn" | "
 
 const TIME_TONE_CLASS: Record<"ok" | "warn" | "bad", string> = {
   ok:   "text-success",
-  warn: "text-warning font-medium",
+  warn: "text-warning-emphasis font-medium",
   bad:  "text-destructive font-medium",
 };
 
 const DEVICE_TIME_TONE_CLASS: Record<"ok" | "warn" | "bad", string> = {
   ok:   "text-muted-foreground",
-  warn: "text-warning font-medium",
+  warn: "text-warning-emphasis font-medium",
   bad:  "text-destructive font-medium",
 };
 
 function statusBadge(status: ProdaStatus) {
   const map: Record<ProdaStatus, { tone: string; icon: typeof Shield; label: string }> = {
     active:  { tone: "bg-success/10 text-success border-success/20",           icon: ShieldCheck, label: "Active" },
-    pending: { tone: "bg-warning/10 text-warning border-warning/20",           icon: Clock,       label: "Pending" },
+    pending: { tone: "bg-warning/10 text-warning-emphasis border-warning/20",           icon: Clock,       label: "Pending" },
     expired: { tone: "bg-destructive/10 text-destructive border-destructive/20", icon: ShieldAlert, label: "Expired" },
     locked:  { tone: "bg-destructive/10 text-destructive border-destructive/20", icon: ShieldAlert, label: "Locked" },
     revoked: { tone: "bg-muted text-muted-foreground border-border",           icon: Shield,      label: "Revoked" },
@@ -384,7 +384,7 @@ export function ProdaSetupPanel() {
       {/* Expiring-soon warning */}
       {expiringSoon.length > 0 && (
         <Alert variant="default" className="border-warning/30 bg-warning/10">
-          <AlertTriangle className="h-4 w-4 text-warning" />
+          <AlertTriangle className="h-4 w-4 text-warning-emphasis" />
           <AlertTitle>Signing key expiring soon</AlertTitle>
           <AlertDescription>
             {expiringSoon.length} credential
@@ -535,7 +535,7 @@ export function ProdaSetupPanel() {
                             : a.event_type.endsWith("_failed") || a.event_type === "token_failed"
                             ? "bg-destructive/10 text-destructive border-destructive/20"
                             : a.event_type === "expiry_warning"
-                            ? "bg-warning/10 text-warning border-warning/20"
+                            ? "bg-warning/10 text-warning-emphasis border-warning/20"
                             : ""
                         }
                       >

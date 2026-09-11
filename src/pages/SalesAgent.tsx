@@ -183,9 +183,9 @@ export default function SalesAgent() {
 
   const statusColors: Record<string, string> = {
     new: "bg-muted text-muted-foreground",
-    qualified: "bg-info/15 text-info dark:bg-info dark:text-info",
-    high_intent: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
-    converted: "bg-success/15 text-success dark:bg-success dark:text-success",
+    qualified: "bg-info/15 text-info",
+    high_intent: "bg-warning/15 text-warning-emphasis",
+    converted: "bg-success/15 text-success",
   };
 
   return (

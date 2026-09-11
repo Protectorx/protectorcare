@@ -53,7 +53,7 @@ export function ParticipantSubmissionsPanel({ clientId }: { clientId: string }) 
   const scanBadge = (scan: string | null) => {
     if (scan === "clean") return <Badge variant="outline" className="bg-success/10 text-success border-success/20"><ShieldCheck className="h-3 w-3 mr-0.5" /> Cleared</Badge>;
     if (scan === "infected") return <Badge variant="outline" className="bg-destructive/10 text-destructive border-destructive/20"><ShieldAlert className="h-3 w-3 mr-0.5" /> Blocked</Badge>;
-    if (scan === "pending" || scan == null) return <Badge variant="outline" className="bg-warning/10 text-warning border-warning/20"><Clock className="h-3 w-3 mr-0.5" /> Scanning</Badge>;
+    if (scan === "pending" || scan == null) return <Badge variant="outline" className="bg-warning/10 text-warning-emphasis border-warning/20"><Clock className="h-3 w-3 mr-0.5" /> Scanning</Badge>;
     return <Badge variant="outline" className="text-muted-foreground">{scan}</Badge>;
   };
 

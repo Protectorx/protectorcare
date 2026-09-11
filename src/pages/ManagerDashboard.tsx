@@ -15,10 +15,10 @@ import ComplianceOverrideDialog from "@/components/compliance/ComplianceOverride
 import { dbUntyped } from "@/integrations/supabase/db";
 
 const severityColor: Record<string, string> = {
-  low: "bg-info/15 text-info dark:bg-info dark:text-info",
-  medium: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
-  high: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
-  critical: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
+  low: "bg-info/15 text-info",
+  medium: "bg-warning/15 text-warning-emphasis",
+  high: "bg-warning/15 text-warning-emphasis",
+  critical: "bg-destructive/15 text-destructive",
 };
 
 export default function ManagerDashboard() {
@@ -143,7 +143,7 @@ export default function ManagerDashboard() {
         </Card>
         <Card>
           <CardContent className="pt-4 pb-3">
-            <div className="flex items-center gap-2 mb-1"><Clock className="h-4 w-4 text-warning" /><span className="text-sm text-muted-foreground">SLA Breaches</span></div>
+            <div className="flex items-center gap-2 mb-1"><Clock className="h-4 w-4 text-warning-emphasis" /><span className="text-sm text-muted-foreground">SLA Breaches</span></div>
             <p className="text-2xl font-bold">{stats.slaBreaches}</p>
           </CardContent>
         </Card>
@@ -202,7 +202,7 @@ export default function ManagerDashboard() {
                       <TableCell className="text-sm">{s.employees?.full_name || "—"}</TableCell>
                       <TableCell className="text-sm">{s.clients?.name || "—"}</TableCell>
                       <TableCell><Badge variant="outline" className="text-xs">{s.status}</Badge></TableCell>
-                      <TableCell><Badge className={`text-xs ${s.compliance_status === "error" ? "bg-destructive/10 text-destructive" : "bg-warning/10 text-warning"}`}>{s.compliance_status || "draft"}</Badge></TableCell>
+                      <TableCell><Badge className={`text-xs ${s.compliance_status === "error" ? "bg-destructive/10 text-destructive" : "bg-warning/10 text-warning-emphasis"}`}>{s.compliance_status || "draft"}</Badge></TableCell>
                       <TableCell>
                         <Button size="sm" variant="outline" onClick={() => setOverrideShiftId(s.id)}>
                           <Shield className="h-3 w-3 mr-1" /> Override

@@ -13,9 +13,9 @@ import { Mail, Send, ArrowUpRight, ArrowDownLeft, Search, Inbox, SendHorizonal, 
 import { format } from "date-fns";
 
 const STATUS_COLORS: Record<string, string> = {
-  sent: "bg-success/15 text-success dark:bg-success dark:text-success",
+  sent: "bg-success/15 text-success",
   delivered: "bg-info/15 text-info",
-  queued: "bg-destructive/15 text-destructive",
+  queued: "bg-warning/15 text-warning-emphasis",
   failed: "bg-destructive/15 text-destructive",
   received: "bg-primary/15 text-primary",
   read: "bg-success/15 text-success",
@@ -87,7 +87,7 @@ export default function Communications() {
           {[
             { label: "Total", value: stats.total, color: "text-foreground" },
             { label: "Sent", value: stats.sent, color: "text-success" },
-            { label: "Queued", value: stats.queued, color: "text-destructive" },
+            { label: "Queued", value: stats.queued, color: "text-warning-emphasis" },
             { label: "Failed", value: stats.failed, color: "text-destructive" },
           ].map((s) => (
             <Card key={s.label}>

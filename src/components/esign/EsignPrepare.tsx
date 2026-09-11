@@ -125,7 +125,18 @@ export default function EsignPrepare({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const recipientColor = (i: number) => ["bg-info", "bg-success", "bg-destructive", "bg-primary", "bg-destructive"][i % 5];
+  // Recipient coding is FUNCTIONAL colour (who signs where), not brand
+  // theming — five fixed, visually distinct hues. The theme's mono-accent
+  // tokens are three near-identical reds and would make signers 3/4/5
+  // indistinguishable on the document overlay.
+  const recipientColor = (i: number) =>
+    ["bg-[#2563eb]", "bg-[#059669]", "bg-[#d97706]", "bg-[#7c3aed]", "bg-[#db2777]"][i % 5];
+  // Overlay variant: translucent fill + solid border so the underlying PDF
+  // text stays readable. (`bg-opacity-*` is a no-op on token/arbitrary
+  // colours — the alpha must live in the colour value itself.)
+  const recipientOverlay = (i: number) =>
+    ["bg-[#2563eb]/25 border-[#2563eb]", "bg-[#059669]/25 border-[#059669]", "bg-[#d97706]/25 border-[#d97706]",
+     "bg-[#7c3aed]/25 border-[#7c3aed]", "bg-[#db2777]/25 border-[#db2777]"][i % 5];
 
   return (
     <div className="space-y-4">
@@ -215,7 +226,7 @@ export default function EsignPrepare({ onDone }: { onDone: () => void }) {
                 <div className="absolute inset-0 cursor-crosshair" onClick={(e) => placeField(i, e)}>
                   {fields.filter((f) => f.page === i + 1).map((f) => (
                     <div key={f.key}
-                      className={`absolute ${recipientColor(f.recipientIdx)} bg-opacity-30 border-2 rounded-sm flex items-center justify-center group`}
+                      className={`absolute ${recipientOverlay(f.recipientIdx)} border-2 rounded-sm flex items-center justify-center group`}
                       style={{ left: `${f.pos_x * 100}%`, top: `${f.pos_y * 100}%`, width: `${f.width * 100}%`, height: `${f.height * 100}%` }}
                       onClick={(e) => e.stopPropagation()}>
                       <span className="text-[10px] font-medium truncate px-1">{f.field_type}</span>

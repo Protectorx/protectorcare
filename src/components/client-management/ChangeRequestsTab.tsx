@@ -198,7 +198,7 @@ export default function ChangeRequestsTab() {
                           : r.status === "declined" ? "outline" : "default"
                         }>{r.status.replace(/_/g, " ")}</Badge>
                         {r.override_reason && (
-                          <div className="mt-0.5 flex items-center gap-1 text-xs text-warning">
+                          <div className="mt-0.5 flex items-center gap-1 text-xs text-warning-emphasis">
                             <ShieldAlert className="h-3 w-3" /> approved past a failed check
                           </div>
                         )}

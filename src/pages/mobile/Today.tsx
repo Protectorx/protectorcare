@@ -184,7 +184,7 @@ function ShiftStatusBadge({ status }: { status: string | null }) {
   if (!status) return null;
   const colors: Record<string, string> = {
     scheduled: "bg-info/15 text-info",
-    in_progress: "bg-destructive/15 text-destructive",
+    in_progress: "bg-warning/15 text-warning-emphasis",
     completed: "bg-success/15 text-success",
     cancelled: "bg-muted text-muted-foreground",
   };

@@ -19,22 +19,22 @@ import { dbUntyped } from "@/integrations/supabase/db";
 
 // Australian bank directory
 const AUSTRALIAN_BANKS = [
-  { code: "cba", name: "Commonwealth Bank", color: "bg-destructive", url: "https://www.commbank.com.au/business/online-banking/log-on.html", logo: "🏦" },
-  { code: "nab", name: "NAB Business", color: "bg-destructive", url: "https://ib.nab.com.au/nabib/index.jsp", logo: "🔴" },
-  { code: "anz", name: "ANZ Business", color: "bg-info", url: "https://www.anz.com.au/internet-banking/", logo: "🔵" },
-  { code: "wbc", name: "Westpac Business", color: "bg-destructive", url: "https://banking.westpac.com.au/wbc/banking/handler", logo: "🟥" },
-  { code: "bendigo", name: "Bendigo Bank", color: "bg-success", url: "https://www.bendigobank.com.au/online-banking/", logo: "🟢" },
-  { code: "bom", name: "Bank of Melbourne", color: "bg-primary", url: "https://ibanking.bankofmelbourne.com.au/ibank/loginPage.action", logo: "🟣" },
-  { code: "stgeorge", name: "St.George Business", color: "bg-success", url: "https://ibanking.stgeorge.com.au/ibank/loginPage.action", logo: "🐉" },
-  { code: "macquarie", name: "Macquarie Business", color: "bg-secondary", url: "https://personal.macquarie.com.au/", logo: "🏛️" },
-  { code: "suncorp", name: "Suncorp Bank", color: "bg-destructive", url: "https://internetbanking.suncorpbank.com.au/", logo: "☀️" },
-  { code: "bankwest", name: "Bankwest Business", color: "bg-destructive", url: "https://www.bankwest.com.au/personal/online-banking", logo: "🧡" },
-  { code: "beyond", name: "Beyond Bank", color: "bg-success", url: "https://ib.beyondbank.com.au/", logo: "💚" },
+  { code: "cba", name: "Commonwealth Bank", color: "bg-[#FFCC00] text-black", url: "https://www.commbank.com.au/business/online-banking/log-on.html", logo: "🏦" },
+  { code: "nab", name: "NAB Business", color: "bg-[#C20000]", url: "https://ib.nab.com.au/nabib/index.jsp", logo: "🔴" },
+  { code: "anz", name: "ANZ Business", color: "bg-[#007DBA]", url: "https://www.anz.com.au/internet-banking/", logo: "🔵" },
+  { code: "wbc", name: "Westpac Business", color: "bg-[#D5002B]", url: "https://banking.westpac.com.au/wbc/banking/handler", logo: "🟥" },
+  { code: "bendigo", name: "Bendigo Bank", color: "bg-[#A6093D]", url: "https://www.bendigobank.com.au/online-banking/", logo: "🟢" },
+  { code: "bom", name: "Bank of Melbourne", color: "bg-[#00447C]", url: "https://ibanking.bankofmelbourne.com.au/ibank/loginPage.action", logo: "🟣" },
+  { code: "stgeorge", name: "St.George Business", color: "bg-[#78BE20] text-black", url: "https://ibanking.stgeorge.com.au/ibank/loginPage.action", logo: "🐉" },
+  { code: "macquarie", name: "Macquarie Business", color: "bg-[#0F1B2A]", url: "https://personal.macquarie.com.au/", logo: "🏛️" },
+  { code: "suncorp", name: "Suncorp Bank", color: "bg-[#FFC72C] text-black", url: "https://internetbanking.suncorpbank.com.au/", logo: "☀️" },
+  { code: "bankwest", name: "Bankwest Business", color: "bg-[#FF6600]", url: "https://www.bankwest.com.au/personal/online-banking", logo: "🧡" },
+  { code: "beyond", name: "Beyond Bank", color: "bg-[#00747A]", url: "https://ib.beyondbank.com.au/", logo: "💚" },
   { code: "other", name: "Other Bank", color: "bg-muted", url: "", logo: "🏧" },
 ];
 
 const batchStatusColors: Record<string, string> = {
-  pending: "bg-warning/15 text-warning",
+  pending: "bg-warning/15 text-warning-emphasis",
   processing: "bg-primary/15 text-primary",
   completed: "bg-success/15 text-success",
   failed: "bg-destructive/15 text-destructive",
@@ -236,10 +236,10 @@ export default function PayrollBankPayments() {
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-2 text-sm text-muted-foreground mb-1">
-              <CreditCard className="h-4 w-4 text-warning" />
+              <CreditCard className="h-4 w-4 text-warning-emphasis" />
               Pending Expenses
             </div>
-            <p className="text-xl font-bold text-warning">A${totalPendingExpenses.toFixed(2)}</p>
+            <p className="text-xl font-bold text-warning-emphasis">A${totalPendingExpenses.toFixed(2)}</p>
             <p className="text-xs text-muted-foreground">{pendingExpenses.length} expense(s) approved</p>
           </CardContent>
         </Card>
@@ -356,7 +356,7 @@ export default function PayrollBankPayments() {
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-base flex items-center gap-2">
-              <Clock className="h-4 w-4 text-warning" />
+              <Clock className="h-4 w-4 text-warning-emphasis" />
               Pending Payments
             </CardTitle>
             <CardDescription>Payroll runs and expenses awaiting bank payment</CardDescription>
@@ -380,7 +380,7 @@ export default function PayrollBankPayments() {
                     <TableCell className="font-medium">{run.run_number}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{run.period_start} → {run.period_end}</TableCell>
                     <TableCell className="text-right font-semibold">A${Number(run.total_net).toFixed(2)}</TableCell>
-                    <TableCell><Badge className="bg-warning/15 text-warning text-xs">{run.status}</Badge></TableCell>
+                    <TableCell><Badge className="bg-warning/15 text-warning-emphasis text-xs">{run.status}</Badge></TableCell>
                     <TableCell>
                       {sessions.length > 0 && (
                         <Button

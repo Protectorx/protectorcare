@@ -193,7 +193,7 @@ export default function AppStore() {
         <div className="absolute top-3 right-3 flex gap-1.5">
           {mod.isCore && <Badge variant="outline" className="text-[10px] border-primary/30 text-primary">Core</Badge>}
           {mod.isPaid && !mod.isCore && (
-            <Badge variant="secondary" className="bg-warning/10 text-warning border-warning/30 text-[10px]">
+            <Badge variant="secondary" className="bg-warning/10 text-warning-emphasis border-warning/30 text-[10px]">
               <Crown className="h-3 w-3 mr-0.5" /> Premium
             </Badge>
           )}
@@ -426,7 +426,7 @@ export default function AppStore() {
                     <Badge variant="outline" className="text-[10px]">{CATEGORY_LABELS[selectedModule.category]}</Badge>
                     <span className="text-xs">v{selectedModule.version}</span>
                     {selectedModule.isPaid && (
-                      <Badge variant="secondary" className="bg-warning/10 text-warning border-warning/30 text-[10px]">
+                      <Badge variant="secondary" className="bg-warning/10 text-warning-emphasis border-warning/30 text-[10px]">
                         <Crown className="h-3 w-3 mr-0.5" /> Premium
                       </Badge>
                     )}

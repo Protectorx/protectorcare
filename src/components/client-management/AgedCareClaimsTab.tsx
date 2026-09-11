@@ -461,8 +461,8 @@ export function AgedCareClaimsTab() {
       <ClaimingGateBanner program="aged_care" />
 
       {/* Honest staging banner — mirrors how NDIS treats PRODA. */}
-      <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+      <div className="flex items-start gap-2 rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-emphasis" />
         <span>
           <strong>Staged, not lodged.</strong> Support at Home claiming goes through the <strong>Aged Care Provider
           Portal (ACPP)</strong> — an invoice is entered (manually or by CSV), then held for a Services Australia
@@ -635,7 +635,7 @@ export function AgedCareClaimsTab() {
                           <TableCell className="text-xs">
                             {item
                               ? <span className="text-success">{money(item.price_cap)} <span className="text-muted-foreground">/{item.unit}</span></span>
-                              : <span className="flex items-center gap-1 text-destructive"><AlertTriangle className="h-3 w-3" /> no cap</span>}
+                              : <span className="flex items-center gap-1 text-warning-emphasis"><AlertTriangle className="h-3 w-3" /> no cap</span>}
                           </TableCell>
                         </TableRow>
                       );

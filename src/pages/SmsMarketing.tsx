@@ -128,7 +128,7 @@ export default function SmsMarketing() {
                   value={form.body} onChange={e => setForm(f => ({ ...f, body: e.target.value }))} rows={5} />
                 <div className="flex justify-between mt-1">
                   <p className="text-xs text-muted-foreground">{charCount} chars · {smsCount} SMS credit{smsCount !== 1 ? "s" : ""}</p>
-                  {charCount > 160 && <p className="text-xs text-destructive">Multi-part message ({smsCount}×160)</p>}
+                  {charCount > 160 && <p className="text-xs text-warning-emphasis">Multi-part message ({smsCount}×160)</p>}
                 </div>
               </div>
 

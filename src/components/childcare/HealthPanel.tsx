@@ -16,7 +16,7 @@ import { childHealthRecordSchema, allergyEntrySchema } from "@/lib/childcare-sch
 
 const IMMUN_BADGE: Record<string, string> = {
   up_to_date: "bg-success/15 text-success border-success/15",
-  catching_up: "bg-destructive/15 text-destructive border-destructive/15",
+  catching_up: "bg-warning/15 text-warning-emphasis border-warning/15",
   medical_exemption: "bg-info/15 text-info border-info/15",
   overdue: "bg-destructive/15 text-destructive border-destructive/30",
   unknown: "bg-muted text-muted-foreground border-border",

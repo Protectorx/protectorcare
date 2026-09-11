@@ -34,7 +34,7 @@ const statusColors: Record<string, string> = {
 };
 
 const superStatusColors: Record<string, string> = {
-  pending: "bg-warning/15 text-warning",
+  pending: "bg-warning/15 text-warning-emphasis",
   paid: "bg-success/15 text-success",
   overdue: "bg-destructive/15 text-destructive",
 };
@@ -271,7 +271,7 @@ export default function Payroll() {
 
                 {dryRunResult && (
                   <div className="rounded-md border border-border bg-secondary/20 p-3 space-y-2">
-                    <p className="text-xs text-destructive dark:text-destructive">
+                    <p className="text-xs text-warning-emphasis">
                       Dry-run preview — nothing is saved yet; review before creating the run. Paid leave is valued at 8h/day with a flat 17.5% annual-leave loading; casuals excluded. Runs are blocked until the SCHADS award cutover is complete, and the created run still needs approval before anyone is paid.
                     </p>
                     <div className="max-h-64 overflow-auto">
@@ -343,7 +343,7 @@ export default function Payroll() {
           { label: "Total Pay", value: `$${totalPayAmount.toFixed(2)}`, icon: DollarSign, color: "text-primary" },
           { label: "Total Billable", value: `$${totalBillable.toFixed(2)}`, icon: TrendingUp, color: "text-success" },
           { label: "Margin", value: `$${totalMargin.toFixed(2)}`, icon: TrendingUp, color: totalMargin >= 0 ? "text-success" : "text-destructive" },
-          { label: "Super Payable", value: `$${totalSuperPending.toFixed(2)}`, icon: Shield, color: "text-warning" },
+          { label: "Super Payable", value: `$${totalSuperPending.toFixed(2)}`, icon: Shield, color: "text-warning-emphasis" },
           { label: "Super Overdue", value: String(totalSuperOverdue), icon: AlertTriangle, color: totalSuperOverdue > 0 ? "text-destructive" : "text-muted-foreground" },
         ].map((kpi) => (
           <Card key={kpi.label}><CardContent className="p-4">
@@ -558,7 +558,7 @@ export default function Payroll() {
                 <div className="flex gap-3">
                   <div className="text-right">
                     <p className="text-xs text-muted-foreground">Pending</p>
-                    <p className="font-bold text-warning">${totalSuperPending.toFixed(2)}</p>
+                    <p className="font-bold text-warning-emphasis">${totalSuperPending.toFixed(2)}</p>
                   </div>
                   {totalSuperOverdue > 0 && (
                     <div className="text-right">

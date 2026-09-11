@@ -9,6 +9,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
+import { addDays } from "@/lib/sil-reconcile";
 import { RATES } from "@/lib/rates-engine";
 import {
   reconcileSil,
@@ -108,9 +109,12 @@ export async function loadReconInputs(
     sleepoverPeriods = (data ?? []).filter((p: SleepoverPeriodInput) => p.coverage_shift_id);
   }
 
+  // One day past the period: the last night's coverage crosses midnight into
+  // periodEnd+1, and that date's holiday status prices the spillover bands
+  // (same fix as the payroll holiday window).
   const publicHolidays = await fetchHolidayDates(
     jurisdictionFromTimezone((tenantRes.data as { timezone?: string } | null)?.timezone),
-    periodStart, periodEnd,
+    periodStart, addDays(periodEnd, 1),
   );
 
   const priceByItem: Record<string, number> = {};

@@ -520,7 +520,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
 function StatCard({ label, value, icon, variant }: { label: string; value: string | number; icon: React.ReactNode; variant: "success" | "warning" | "danger" | "neutral" }) {
   const colors = {
     success: "border-primary/30 bg-primary/5 text-primary",
-    warning: "border-destructive/15 bg-destructive/15 text-destructive dark:text-destructive",
+    warning: "border-warning/15 bg-warning/15 text-warning-emphasis",
     danger: "border-destructive/30 bg-destructive/5 text-destructive",
     neutral: "border-border bg-muted/30 text-foreground",
   };

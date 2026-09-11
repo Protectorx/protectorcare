@@ -25,7 +25,7 @@ const actionIcons: Record<string, any> = {
 const actionColors: Record<string, string> = {
   note: "bg-info/10 text-info",
   message: "bg-primary/10 text-primary",
-  call: "bg-warning/10 text-warning",
+  call: "bg-warning/10 text-warning-emphasis",
   task: "bg-success/10 text-success",
   update: "bg-muted text-muted-foreground",
   create: "bg-success/10 text-success",

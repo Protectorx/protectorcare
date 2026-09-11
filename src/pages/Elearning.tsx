@@ -248,7 +248,7 @@ export default function Elearning() {
                           <Badge variant={STATUS_CONFIG[c.status]?.variant ?? "secondary"}>
                             {STATUS_CONFIG[c.status]?.label ?? c.status}
                           </Badge>
-                          {c.is_mandatory && <Badge variant="outline" className="text-destructive border-destructive"><Shield className="h-3 w-3 mr-1" />Mandatory</Badge>}
+                          {c.is_mandatory && <Badge variant="outline" className="text-warning-emphasis border-warning"><Shield className="h-3 w-3 mr-1" />Mandatory</Badge>}
                         </div>
                         <p className="text-sm text-muted-foreground mt-0.5">{c.category}</p>
                         {c.description && <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{c.description}</p>}

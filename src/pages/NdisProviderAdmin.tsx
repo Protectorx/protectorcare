@@ -172,9 +172,9 @@ export default function NdisProviderAdmin() {
                       <td className="px-2 text-center">{o.worker_count}</td>
                       <td className="px-2 text-center">{o.active_participants}</td>
                       <td className={`px-2 text-center ${o.blocking_compliance_gaps > 0 ? "font-semibold text-destructive" : ""}`}>{o.blocking_compliance_gaps}</td>
-                      <td className={`px-2 text-center ${o.open_incidents > 0 ? "font-semibold text-destructive" : ""}`}>{o.open_incidents}</td>
+                      <td className={`px-2 text-center ${o.open_incidents > 0 ? "font-semibold text-warning-emphasis" : ""}`}>{o.open_incidents}</td>
                       <td className="px-2 text-center">{o.shifts_30d}</td>
-                      <td className={`px-2 text-center ${o.shifts_missing_notes_30d > 0 ? "font-semibold text-destructive" : ""}`}>{o.shifts_missing_notes_30d}</td>
+                      <td className={`px-2 text-center ${o.shifts_missing_notes_30d > 0 ? "font-semibold text-warning-emphasis" : ""}`}>{o.shifts_missing_notes_30d}</td>
                       <td className={`px-2 text-center ${o.liability_shifts > 0 ? "font-semibold text-destructive" : ""}`}>{o.liability_shifts}</td>
                     </tr>
                   ))}

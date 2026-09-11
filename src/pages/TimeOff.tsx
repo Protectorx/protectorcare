@@ -37,7 +37,7 @@ const leaveSchema = z.object({
 type LeaveForm = z.infer<typeof leaveSchema>;
 
 const statusColors: Record<string, string> = {
-  pending: "bg-warning/10 text-warning",
+  pending: "bg-warning/10 text-warning-emphasis",
   approved: "bg-success/10 text-success",
   rejected: "bg-destructive/10 text-destructive",
 };

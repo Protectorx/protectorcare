@@ -35,7 +35,7 @@ const planColors: Record<string, string> = {
   free: "bg-muted text-muted-foreground",
   starter: "bg-success/10 text-success border-success/20",
   professional: "bg-info/10 text-info border-info/20",
-  business: "bg-warning/10 text-warning border-warning/20",
+  business: "bg-warning/10 text-warning-emphasis border-warning/20",
   enterprise: "bg-primary/10 text-primary border-primary/20",
 };
 
@@ -378,7 +378,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-medium">{mod.name}</p>
-                        {mod.isPaid && <Badge variant="outline" className="text-[10px] h-4 bg-warning/10 text-warning border-warning/20">Paid</Badge>}
+                        {mod.isPaid && <Badge variant="outline" className="text-[10px] h-4 bg-warning/10 text-warning-emphasis border-warning/20">Paid</Badge>}
                       </div>
                       <p className="text-xs text-muted-foreground truncate">{mod.description}</p>
                     </div>
@@ -647,7 +647,7 @@ function ProductionLaunchChecklist() {
   const statusConfig = {
     done: { label: "Done", color: "bg-success/15 text-success", dot: "bg-success" },
     verify: { label: "Verify in DB", color: "bg-info/15 text-info", dot: "bg-info" },
-    manual: { label: "Manual step", color: "bg-destructive/15 text-destructive", dot: "bg-destructive" },
+    manual: { label: "Manual step", color: "bg-warning/15 text-warning-emphasis", dot: "bg-warning" },
     action: { label: "Action needed", color: "bg-destructive/15 text-destructive", dot: "bg-destructive" },
   } as const;
 

@@ -24,7 +24,7 @@ type TenantRow = { id: string; name: string };
 
 const statusColors: Record<string, string> = {
   active: "bg-success/10 text-success border-success/20",
-  result_submitted: "bg-warning/10 text-warning border-warning/20",
+  result_submitted: "bg-warning/10 text-warning-emphasis border-warning/20",
   completed: "bg-info/10 text-info border-info/20",
   revoked: "bg-destructive/10 text-destructive border-destructive/20",
   expired: "bg-muted text-muted-foreground",

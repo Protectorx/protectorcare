@@ -157,7 +157,7 @@ export default function FormBuilder() {
           <CardContent className="space-y-3">
             {clinical.length > 0 && (
               <div className="flex gap-2 rounded-md border border-warning/40 bg-warning/5 p-3">
-                <ShieldAlert className="h-4 w-4 text-warning mt-0.5 shrink-0" />
+                <ShieldAlert className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
                 <div className="text-sm">
                   <p className="font-medium">{clinical.length} clinical field(s)</p>
                   <p className="text-muted-foreground">

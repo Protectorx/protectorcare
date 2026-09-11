@@ -14,7 +14,7 @@ import { Loader2, Plus, Building2, Check, Pause, Play, UserPlus } from "lucide-r
 import { toast } from "sonner";
 
 const TYPE_LABEL: Record<string, string> = { plan_management: "Plan Management", support_coordination: "Support Coordination" };
-const statusColor: Record<string, string> = { invited: "bg-muted text-muted-foreground", pending: "bg-destructive/15 text-destructive", active: "bg-success/15 text-success", suspended: "bg-destructive/10 text-destructive" };
+const statusColor: Record<string, string> = { invited: "bg-muted text-muted-foreground", pending: "bg-warning/15 text-warning-emphasis", active: "bg-success/15 text-success", suspended: "bg-destructive/10 text-destructive" };
 
 interface Entity { id: string; entity_type: string; legal_name: string; trading_name: string | null; abn: string | null; contact_email: string | null; ndis_registration_id: string | null; status: string; }
 

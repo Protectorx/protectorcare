@@ -18,7 +18,7 @@ type Assessment = { score: number; verdict: string; issues: string[]; notes: str
 
 const VERDICT_STYLE: Record<string, { label: string; cls: string; icon: typeof CheckCircle2 }> = {
   specific: { label: "Specific & participant-centred", cls: "text-success", icon: CheckCircle2 },
-  generic: { label: "Reads as generic", cls: "text-destructive", icon: AlertTriangle },
+  generic: { label: "Reads as generic", cls: "text-warning-emphasis", icon: AlertTriangle },
   templated: { label: "Looks templated", cls: "text-destructive", icon: AlertTriangle },
 };
 
@@ -123,7 +123,7 @@ export default function ScRecommendationDialog({ participantId, participantName,
                 <label key={p.provider_id} className="flex items-center gap-2 px-3 py-1.5 hover:bg-muted/50 cursor-pointer text-sm">
                   <Checkbox checked={!!selected[p.provider_id]} onCheckedChange={(c) => setSelected((s) => ({ ...s, [p.provider_id]: !!c }))} />
                   <span className="flex-1 truncate">{p.entity_name}</span>
-                  {p.affiliated && <Badge variant="outline" className="text-[10px] border-destructive text-destructive">Affiliated</Badge>}
+                  {p.affiliated && <Badge variant="outline" className="text-[10px] border-warning text-warning-emphasis">Affiliated</Badge>}
                 </label>
               ))}
             </ScrollArea>
@@ -138,7 +138,7 @@ export default function ScRecommendationDialog({ participantId, participantName,
               </Button>
             </div>
             {ai && vstyle && (
-              <div className={`rounded-md border p-2 text-xs ${ai.verdict === "specific" ? "border-success/15 bg-success/15" : "border-destructive/15 bg-destructive/15"}`}>
+              <div className={`rounded-md border p-2 text-xs ${ai.verdict === "specific" ? "border-success/15 bg-success/15" : "border-warning/15 bg-warning/15"}`}>
                 <p className={`font-medium flex items-center gap-1 ${vstyle.cls}`}><vstyle.icon className="h-3.5 w-3.5" /> {vstyle.label} · score {Math.round(ai.score * 100)}%</p>
                 {ai.issues.length > 0 && <ul className="mt-1 list-disc pl-4 text-muted-foreground">{ai.issues.map((s, i) => <li key={i}>{s}</li>)}</ul>}
               </div>
@@ -148,7 +148,7 @@ export default function ScRecommendationDialog({ participantId, participantName,
           <div className="space-y-1"><Label className="text-xs">Excluded options note (optional)</Label><Input value={excluded} onChange={(e) => setExcluded(e.target.value)} placeholder="Why any obvious provider was left out" /></div>
 
           {anyAffiliated && (
-            <label className="flex items-start gap-2 rounded-md border border-destructive/15 bg-destructive/15 p-2 text-xs cursor-pointer">
+            <label className="flex items-start gap-2 rounded-md border border-warning/15 bg-warning/15 p-2 text-xs cursor-pointer">
               <Checkbox checked={disclosure} onCheckedChange={(c) => setDisclosure(!!c)} className="mt-0.5" />
               <span>An affiliated provider is among the options. I confirm the affiliation was <strong>disclosed to the participant</strong>, who remains free to choose any option.</span>
             </label>

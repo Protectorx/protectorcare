@@ -122,7 +122,7 @@ export default function ProviderChoicePanel() {
                 </p>
               </div>
               {(c.affiliated_options_count ?? 0) > 0 && (
-                <Badge variant="outline" className="border-destructive bg-destructive/15 text-destructive text-[10px]">
+                <Badge variant="outline" className="border-warning bg-warning/15 text-warning-emphasis text-[10px]">
                   <Info className="h-3 w-3 mr-1" />
                   Includes a provider related to Protector &amp; Care
                 </Badge>
@@ -142,7 +142,7 @@ export default function ProviderChoicePanel() {
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{o.name || "Provider"}</p>
                     {o.is_affiliated && (
-                      <p className="text-[11px] text-destructive">
+                      <p className="text-[11px] text-warning-emphasis">
                         Related to Protector &amp; Care — you are free to choose any option
                       </p>
                     )}

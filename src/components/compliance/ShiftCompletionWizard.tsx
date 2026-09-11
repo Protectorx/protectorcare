@@ -1013,7 +1013,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         </DialogHeader>
 
         {!isOnline && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-destructive/15 text-destructive dark:text-destructive border border-destructive/15 text-xs font-medium">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-warning/15 text-warning-emphasis border border-warning/15 text-xs font-medium">
             <WifiOff className="h-3.5 w-3.5" />
             Offline mode — completion will be queued and synced when connected
           </div>
@@ -1063,7 +1063,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/15 border border-destructive/15 text-destructive dark:text-destructive text-sm">
+                  <div className="flex items-center gap-2 p-3 rounded-md bg-warning/15 border border-warning/15 text-warning-emphasis text-sm">
                     <AlertTriangle className="h-4 w-4" /> No check-in record found for this shift.
                   </div>
                 )}
@@ -1300,7 +1300,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 text-destructive" /> Incidents & Variations
+                  <AlertTriangle className="h-4 w-4 text-warning-emphasis" /> Incidents & Variations
                 </CardTitle>
                 <CardDescription>Document any incidents, behavioural events, medication issues, or shift variations.</CardDescription>
               </CardHeader>
@@ -1345,7 +1345,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                   <Label className="text-sm font-medium">Shift Variation (if applicable)</Label>
                   <Textarea placeholder="Late arrival, early finish, schedule changes…" value={shiftVariation} onChange={e => setShiftVariation(e.target.value)} rows={2} />
                   {durationVariance !== null && Math.abs(durationVariance) > 15 && (
-                    <p className="text-xs text-destructive mt-1">
+                    <p className="text-xs text-warning-emphasis mt-1">
                       ⚠ Duration differs from scheduled by {Math.abs(durationVariance)} minutes — please explain variation above.
                     </p>
                   )}
@@ -1416,13 +1416,13 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                     {attendance.worked_hours && <span className="ml-auto font-medium">{attendance.worked_hours}h worked</span>}
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/15 border border-destructive/15 text-destructive dark:text-destructive text-sm">
+                  <div className="flex items-center gap-2 p-3 rounded-md bg-warning/15 border border-warning/15 text-warning-emphasis text-sm">
                     <AlertTriangle className="h-4 w-4" /> No check-out recorded yet.
                   </div>
                 )}
 
                 {durationVariance !== null && Math.abs(durationVariance) > 15 && (
-                  <div className="p-3 rounded-md bg-destructive/15 border border-destructive/15 text-sm text-destructive dark:text-destructive">
+                  <div className="p-3 rounded-md bg-warning/15 border border-warning/15 text-sm text-warning-emphasis">
                     ⚠ Duration variance: {durationVariance > 0 ? "+" : ""}{durationVariance} minutes from scheduled
                   </div>
                 )}
@@ -1499,8 +1499,8 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 )}
 
                 {canComplete && (
-                  <div className={`${isOnline ? "bg-primary/10 border-primary/30" : "bg-destructive/15 border-destructive/15"} border rounded-md p-3`}>
-                    <p className={`text-sm font-semibold flex items-center gap-1 ${isOnline ? "text-primary" : "text-destructive dark:text-destructive"}`}>
+                  <div className={`${isOnline ? "bg-primary/10 border-primary/30" : "bg-warning/15 border-warning/15"} border rounded-md p-3`}>
+                    <p className={`text-sm font-semibold flex items-center gap-1 ${isOnline ? "text-primary" : "text-warning-emphasis"}`}>
                       {isOnline ? <><CheckCircle2 className="h-4 w-4" /> All compliance requirements met</> : <><WifiOff className="h-4 w-4" /> Ready to queue</>}
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
@@ -1516,7 +1516,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
               <Button
                 onClick={() => completeShift.mutate()}
                 disabled={!canComplete || completeShift.isPending}
-                className={canComplete ? "bg-primary" : "bg-destructive cursor-not-allowed"}
+                className={canComplete ? "bg-primary" : "bg-muted text-muted-foreground cursor-not-allowed"}
               >
                 {completeShift.isPending ? "Submitting…" : canComplete ? isOnline ? "✓ Complete & Sign Off" : "📶 Queue Completion" : "⊘ Blocked"}
               </Button>

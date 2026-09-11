@@ -68,7 +68,7 @@ export default function ShiftAlertsManager() {
   const severityIcon = (severity: string) => {
     switch (severity) {
       case "critical": return <AlertTriangle className="h-4 w-4 text-destructive" />;
-      case "high": return <AlertTriangle className="h-4 w-4 text-destructive" />;
+      case "high": return <AlertTriangle className="h-4 w-4 text-warning-emphasis" />;
       default: return <Bell className="h-4 w-4 text-muted-foreground" />;
     }
   };
@@ -76,9 +76,9 @@ export default function ShiftAlertsManager() {
   const typeIcon = (type: string) => {
     switch (type) {
       case "geofence_violation": return <MapPin className="h-4 w-4 text-destructive" />;
-      case "missed_checkin": return <Clock className="h-4 w-4 text-destructive" />;
+      case "missed_checkin": return <Clock className="h-4 w-4 text-warning-emphasis" />;
       case "sick_leave": return <Users className="h-4 w-4 text-info" />;
-      case "document_expired": return <FileWarning className="h-4 w-4 text-destructive" />;
+      case "document_expired": return <FileWarning className="h-4 w-4 text-warning-emphasis" />;
       default: return <Shield className="h-4 w-4" />;
     }
   };

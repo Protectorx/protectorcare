@@ -161,3 +161,20 @@ describe("database-shaped HH:MM:SS times", () => {
     expect(b.outcome).toBe(a.outcome);
   });
 });
+
+describe("zero-length shifts never trigger the min-engagement floor", () => {
+  // Regression: final-audit finding — a degenerate start==end shift produced a
+  // 2h pay item via the floor even though the dialog valued the shift at 0h.
+  it("rosteredHours 0 yields a 0h pay item, not the 2h floor", () => {
+    const r = evaluateCancellation(base({
+      cancelledAt: "2026-09-17T08:00:00", shiftDate: "2026-09-18", rosteredHours: 0,
+    }));
+    expect(r.payItemHours).toBe(0);
+  });
+  it("a real 1h engagement still floors to the 2h minimum", () => {
+    const r = evaluateCancellation(base({
+      cancelledAt: "2026-09-17T08:00:00", shiftDate: "2026-09-18", rosteredHours: 1,
+    }));
+    expect(r.payItemHours).toBe(2);
+  });
+});

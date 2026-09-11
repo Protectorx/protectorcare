@@ -213,7 +213,7 @@ export default function EntityPortal() {
                 <div key={inv.review_id} className="flex items-center justify-between gap-3 px-4 py-2.5">
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{inv.invoice_number || "Invoice"} · {money(inv.invoice_total)}
-                      {inv.provider_affiliated && <Badge variant="outline" className="ml-1 text-[10px] border-destructive text-destructive"><AlertTriangle className="h-3 w-3 mr-0.5" /> Affiliated</Badge>}
+                      {inv.provider_affiliated && <Badge variant="outline" className="ml-1 text-[10px] border-warning text-warning-emphasis"><AlertTriangle className="h-3 w-3 mr-0.5" /> Affiliated</Badge>}
                     </p>
                     <p className="text-[11px] text-muted-foreground truncate">{inv.participant_name || "Participant"}{inv.provider_name ? ` · ${inv.provider_name}` : ""}</p>
                   </div>
@@ -345,7 +345,7 @@ export default function EntityPortal() {
       {/* Affiliated-provider approval requires a disclosure */}
       <Dialog open={!!approveFor} onOpenChange={(o) => { if (!o) { setApproveFor(null); setReason(""); } }}>
         <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-destructive" /> Affiliated provider — disclosure required</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-warning-emphasis" /> Affiliated provider — disclosure required</DialogTitle></DialogHeader>
           <p className="text-xs text-muted-foreground">This invoice is from a provider affiliated with the umbrella. To approve it, record why this is in the participant's interest (min 20 characters). This is logged as a conflict-of-interest disclosure.</p>
           <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder="e.g. Participant chose this provider; rate matches the NDIS price guide; no cheaper equivalent was available." />
           <DialogFooter>

@@ -70,7 +70,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             <BetaIntegrationsBanner />
             <WorkerInvitationsBanner />
             {staleCacheWarning && !isOnline && (
-              <div className="flex items-center gap-2 px-4 py-2 bg-destructive/15 border-b border-destructive/15 text-xs text-destructive dark:text-destructive">
+              <div className="flex items-center gap-2 px-4 py-2 bg-warning/15 border-b border-warning/15 text-xs text-warning-emphasis">
                 <AlertTriangle className="h-3.5 w-3.5" />
                 Cached data is over 24 hours old — connect to refresh
               </div>

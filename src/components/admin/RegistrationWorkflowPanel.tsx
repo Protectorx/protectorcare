@@ -274,7 +274,7 @@ export function RegistrationWorkflowPanel() {
 
 function Stat({ label, value, tone }: { label: string; value: number; tone?: "ok" | "warn" | "bad" }) {
   const toneClass =
-    tone === "ok" ? "text-success" : tone === "warn" ? "text-warning" : tone === "bad" ? "text-destructive" : "";
+    tone === "ok" ? "text-success" : tone === "warn" ? "text-warning-emphasis" : tone === "bad" ? "text-destructive" : "";
   return (
     <div className="rounded border bg-background px-2 py-1.5">
       <div className={`font-medium tabular-nums ${toneClass}`}>{value}</div>

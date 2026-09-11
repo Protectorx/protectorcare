@@ -14,7 +14,7 @@ import { toast } from "sonner";
 const batchStatusColors: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
   submitted: "bg-primary/10 text-primary",
-  processing: "bg-warning/10 text-warning",
+  processing: "bg-warning/10 text-warning-emphasis",
   completed: "bg-primary/10 text-primary",
   failed: "bg-destructive/10 text-destructive",
 };

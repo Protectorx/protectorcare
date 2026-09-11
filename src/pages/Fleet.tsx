@@ -28,7 +28,7 @@ type VehicleForm = z.infer<typeof vehicleSchema>;
 const costSchema = z.object({ vehicle_id: z.string().min(1), cost_type: z.string().default("fuel"), amount: z.coerce.number().min(0), date: z.string().min(1), description: z.string().optional(), odometer: z.coerce.number().optional() });
 type CostForm = z.infer<typeof costSchema>;
 
-const statusColors: Record<string, string> = { available: "bg-success/10 text-success", in_use: "bg-primary/10 text-primary", maintenance: "bg-warning/10 text-warning", retired: "bg-muted text-muted-foreground" };
+const statusColors: Record<string, string> = { available: "bg-success/10 text-success", in_use: "bg-primary/10 text-primary", maintenance: "bg-warning/10 text-warning-emphasis", retired: "bg-muted text-muted-foreground" };
 
 export default function Fleet() {
   const [vehOpen, setVehOpen] = useState(false);

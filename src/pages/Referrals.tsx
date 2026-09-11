@@ -34,7 +34,7 @@ const schema = z.object({
 type Form = z.infer<typeof schema>;
 
 const statusColors: Record<string, string> = {
-  pending: "bg-warning/10 text-warning",
+  pending: "bg-warning/10 text-warning-emphasis",
   contacted: "bg-primary/10 text-primary",
   hired: "bg-success/10 text-success",
   rejected: "bg-destructive/10 text-destructive",

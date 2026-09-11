@@ -48,6 +48,7 @@
 
     --warning: 8 72% 58%;            /* accent-2 #e15b47 */
     --warning-foreground: 20 5% 12%;
+    --warning-emphasis: 8 55% 28%;   /* accent-2-800 #71261b — warning TEXT tone */
 
     --info: 0 2% 40%;                /* mid neutral */
     --info-foreground: 0 4% 95%;
@@ -99,6 +100,7 @@
     --success-foreground: 20 5% 10%;
     --warning: 8 72% 60%;
     --warning-foreground: 20 5% 10%;
+    --warning-emphasis: 8 70% 74%;
     --info: 0 3% 60%;
     --info-foreground: 20 5% 10%;
     --border: 20 3% 42%;

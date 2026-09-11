@@ -155,7 +155,7 @@ export function ShiftProfitabilityPanel() {
           )}
           {data.readiness.cutOver && t.unverifiedShifts > 0 && (
             <div className="flex gap-2 rounded-md border border-warning/40 bg-warning/5 p-3">
-              <Info className="h-4 w-4 text-warning mt-0.5 shrink-0" />
+              <Info className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
               <p className="text-sm text-muted-foreground">
                 {t.unverifiedShifts} of {t.shifts} shifts were costed from a rate with no verification
                 date. Their margins are indicative.

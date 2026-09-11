@@ -102,13 +102,13 @@ export function TenantRegistrationPanel() {
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-sm font-medium">{prog.label}</span>
                 {!declared ? (
-                  <Badge variant="outline" className="bg-warning/10 text-warning border-warning/20">
+                  <Badge variant="outline" className="bg-warning/10 text-warning-emphasis border-warning/20">
                     <AlertTriangle className="h-3 w-3 mr-0.5" /> Not declared
                   </Badge>
                 ) : registered && verified ? (
                   <Badge variant="outline" className="bg-success/10 text-success border-success/20"><Check className="h-3 w-3 mr-0.5" /> Registered &amp; verified{reg?.verification_method === "register_auto" ? " (register)" : ""}</Badge>
                 ) : pending ? (
-                  <Badge variant="outline" className="bg-warning/10 text-warning border-warning/20"><Clock className="h-3 w-3 mr-0.5" /> Registered — pending verification</Badge>
+                  <Badge variant="outline" className="bg-warning/10 text-warning-emphasis border-warning/20"><Clock className="h-3 w-3 mr-0.5" /> Registered — pending verification</Badge>
                 ) : (
                   <Badge variant="outline" className="bg-info/10 text-info border-info/20">Under umbrella</Badge>
                 )}
@@ -116,7 +116,7 @@ export function TenantRegistrationPanel() {
                   <span className="text-xs text-muted-foreground font-mono">{reg.registration_number}</span>
                 )}
                 {registered && !reg?.registration_number && (
-                  <span className="text-xs text-warning">registration number missing</span>
+                  <span className="text-xs text-warning-emphasis">registration number missing</span>
                 )}
               </div>
 
@@ -209,7 +209,7 @@ function PendingVerifications() {
     <Card className="border-warning/40">
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-semibold flex items-center gap-2">
-          <Clock className="h-4 w-4 text-warning" /> Registrations awaiting verification
+          <Clock className="h-4 w-4 text-warning-emphasis" /> Registrations awaiting verification
           <Badge variant="secondary">{pending.length}</Badge>
         </CardTitle>
         <p className="text-sm text-muted-foreground">

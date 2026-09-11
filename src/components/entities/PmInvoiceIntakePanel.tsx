@@ -65,7 +65,7 @@ const money = (v: number | string | null | undefined) => {
 const STATUS_STYLE: Record<string, string> = {
   received: "bg-info/15 text-info border-info/15",
   extracted: "bg-primary/15 text-primary border-primary/15",
-  needs_info: "bg-destructive/15 text-destructive border-destructive/15",
+  needs_info: "bg-warning/15 text-warning-emphasis border-warning/15",
   converted: "bg-success/15 text-success border-success/15",
   rejected: "bg-muted text-muted-foreground",
 };
@@ -386,9 +386,9 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
           </DialogHeader>
 
           {readerIssues.length > 0 && (
-            <div className="rounded-md border border-destructive/15 bg-destructive/15 p-3 space-y-1">
+            <div className="rounded-md border border-warning/15 bg-warning/15 p-3 space-y-1">
               {readerIssues.map((i, n) => (
-                <p key={n} className="text-[12px] text-destructive dark:text-destructive flex items-start gap-1.5">
+                <p key={n} className="text-[12px] text-warning-emphasis flex items-start gap-1.5">
                   <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /> {i}
                 </p>
               ))}

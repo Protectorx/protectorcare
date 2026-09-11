@@ -36,8 +36,8 @@ const taskStages = [
   { name: "Review", value: "review", color: "bg-warning/10 border-warning/30" },
   { name: "Done", value: "done", color: "bg-success/10 border-success/30" },
 ];
-const priorityColors: Record<string, string> = { low: "bg-muted text-muted-foreground", medium: "bg-info/10 text-info", high: "bg-warning/10 text-warning", urgent: "bg-destructive/10 text-destructive" };
-const projectStatusColors: Record<string, string> = { planning: "bg-muted text-muted-foreground", active: "bg-success/10 text-success", on_hold: "bg-warning/10 text-warning", completed: "bg-primary/10 text-primary", cancelled: "bg-destructive/10 text-destructive" };
+const priorityColors: Record<string, string> = { low: "bg-muted text-muted-foreground", medium: "bg-info/10 text-info", high: "bg-warning/10 text-warning-emphasis", urgent: "bg-destructive/10 text-destructive" };
+const projectStatusColors: Record<string, string> = { planning: "bg-muted text-muted-foreground", active: "bg-success/10 text-success", on_hold: "bg-warning/10 text-warning-emphasis", completed: "bg-primary/10 text-primary", cancelled: "bg-destructive/10 text-destructive" };
 
 interface Task { id: string; title: string; status: string; priority: string; projects: { name: string } | null; }
 

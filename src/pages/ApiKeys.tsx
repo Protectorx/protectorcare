@@ -97,7 +97,7 @@ export default function ApiKeys() {
         <Card className="border-warning/50 bg-warning/5">
           <CardContent className="p-4">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="h-5 w-5 text-warning shrink-0 mt-0.5" />
+              <AlertTriangle className="h-5 w-5 text-warning-emphasis shrink-0 mt-0.5" />
               <div className="flex-1 space-y-2">
                 <p className="text-sm font-medium">Save your API key now — it won't be shown again.</p>
                 <div className="flex items-center gap-2">

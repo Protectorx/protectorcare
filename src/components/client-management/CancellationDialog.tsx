@@ -381,8 +381,8 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
             </div>
 
             {evaln.gap && (
-              <div className="flex gap-2 rounded-md border border-destructive bg-destructive/15 dark:bg-destructive/15 p-2.5">
-                <AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
+              <div className="flex gap-2 rounded-md border border-warning bg-warning/15 p-2.5">
+                <AlertTriangle className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
                 <p className="text-xs">
                   <strong>The gap:</strong> this slot IS inside the claiming window, but the claim fails
                   because the worker isn't being paid. Paying the worker would make a

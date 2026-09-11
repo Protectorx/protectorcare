@@ -36,7 +36,7 @@ export function BetaIntegrationsBanner() {
   };
 
   return (
-    <div className="flex items-center gap-2 px-4 py-2 bg-destructive/15 border-b border-destructive/15 text-xs text-destructive dark:text-destructive">
+    <div className="flex items-center gap-2 px-4 py-2 bg-warning/15 border-b border-warning/15 text-xs text-warning-emphasis">
       <Wrench className="h-3.5 w-3.5 shrink-0" />
       <span className="flex-1">
         Beta: {count} integration{count === 1 ? " is" : "s are"} running in manual mode during beta.{" "}
@@ -48,7 +48,7 @@ export function BetaIntegrationsBanner() {
         type="button"
         onClick={dismiss}
         aria-label="Dismiss banner"
-        className="hover:bg-destructive/15 rounded p-0.5"
+        className="hover:bg-warning/15 rounded p-0.5"
       >
         <X className="h-3.5 w-3.5" />
       </button>

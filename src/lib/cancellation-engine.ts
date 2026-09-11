@@ -126,7 +126,12 @@ export function evaluateCancellation(input: CancellationInput): CancellationEval
     && missing.filter((c) => c !== "workerHadToBePaid").length === 0;
 
   const revenueBasis = Math.round(input.rosteredHours * input.unitPrice * 100) / 100;
-  const payItemHours = Math.max(input.rosteredHours, RATES.schads.minEngagementHoursDisability);
+  // The min-engagement floor lifts a REAL short engagement to 2h — it must
+  // never conjure pay out of a zero-length (data-error) shift the dialog's
+  // own zero-length guard already refused to value.
+  const payItemHours = input.rosteredHours > 0
+    ? Math.max(input.rosteredHours, RATES.schads.minEngagementHoursDisability)
+    : 0;
 
   const outcome: CancellationEvaluation["outcome"] =
     claimable && payable ? "payable_and_claimable"

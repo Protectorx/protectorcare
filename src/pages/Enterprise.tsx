@@ -103,7 +103,7 @@ export default function Enterprise() {
                       <TableCell className="font-medium">{row.module}</TableCell>
                       <TableCell>{row.count}</TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={row.count > 0 ? "bg-warning/10 text-warning border-warning/20" : "bg-success/10 text-success border-success/20"}>
+                        <Badge variant="outline" className={row.count > 0 ? "bg-warning/10 text-warning-emphasis border-warning/20" : "bg-success/10 text-success border-success/20"}>
                           {row.count > 0 ? `${row.count} archived` : "Clean"}
                         </Badge>
                       </TableCell>
@@ -183,7 +183,7 @@ export default function Enterprise() {
                 ].map((item) => (
                   <div key={item.label} className="flex items-center justify-between p-3 rounded-lg border">
                     <span className="text-sm font-medium">{item.label}</span>
-                    <Badge variant="outline" className={item.ok ? "bg-success/10 text-success border-success/20" : "bg-warning/10 text-warning border-warning/20"}>
+                    <Badge variant="outline" className={item.ok ? "bg-success/10 text-success border-success/20" : "bg-warning/10 text-warning-emphasis border-warning/20"}>
                       {item.status}
                     </Badge>
                   </div>

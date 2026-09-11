@@ -36,7 +36,7 @@ type CaseloadRow = {
 
 const BAND_STYLE: Record<UtilisationBand, string> = {
   under: "bg-info/15 text-info border-info/15",
-  attention: "bg-destructive/15 text-destructive border-destructive/15",
+  attention: "bg-warning/15 text-warning-emphasis border-warning/15",
   on_track: "bg-success/15 text-success border-success/15",
   over: "bg-destructive/15 text-destructive border-destructive/15",
   unknown: "bg-muted text-muted-foreground",
@@ -123,7 +123,7 @@ export default function EntityWorkQueue({
               >
                 <div className="min-w-0">
                   <p className="text-sm font-medium truncate">{r.participantName}</p>
-                  <p className="text-[11px] text-destructive truncate">{r.utilisation.flags[0]}</p>
+                  <p className="text-[11px] text-warning-emphasis truncate">{r.utilisation.flags[0]}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <Badge variant="outline" className={`text-[10px] ${BAND_STYLE[r.utilisation.band]}`}>

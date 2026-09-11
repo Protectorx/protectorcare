@@ -35,7 +35,7 @@ const AGENT_ICONS: Record<AgentType, typeof Bot> = {
   sales: Target, buyer: ShoppingBag, compliance: ShieldCheck, support: Headphones, billing: DollarSign,
 };
 const AGENT_COLORS: Record<AgentType, string> = {
-  sales: "text-info", buyer: "text-success", compliance: "text-destructive", support: "text-primary", billing: "text-destructive",
+  sales: "text-info", buyer: "text-success", compliance: "text-warning-emphasis", support: "text-primary", billing: "text-destructive",
 };
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -189,10 +189,10 @@ export default function AgentsApp() {
 
       {/* Billing Status Banner */}
       {billingStatus && billingStatus.usage_percent >= 80 && (
-        <Card className={billingStatus.status === "blocked" ? "border-destructive bg-destructive/5" : "border-destructive bg-destructive/15"}>
+        <Card className={billingStatus.status === "blocked" ? "border-destructive bg-destructive/5" : "border-warning bg-warning/15"}>
           <CardContent className="py-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <CreditCard className={`h-4 w-4 ${billingStatus.status === "blocked" ? "text-destructive" : "text-destructive"}`} />
+              <CreditCard className={`h-4 w-4 ${billingStatus.status === "blocked" ? "text-destructive" : "text-warning-emphasis"}`} />
               <span className="text-sm font-medium">
                 {billingStatus.status === "blocked" ? "Billing limit reached — agents paused" : `Usage at ${billingStatus.usage_percent}% of monthly limit`}
               </span>
@@ -655,7 +655,7 @@ export default function AgentsApp() {
                         <span>${billingStatus.current_usage.toFixed(2)} / ${billingStatus.monthly_limit.toFixed(2)}</span>
                       </div>
                       <div className="w-full bg-muted rounded-full h-3">
-                        <div className={`h-3 rounded-full transition-all ${billingStatus.usage_percent >= 100 ? "bg-destructive" : billingStatus.usage_percent >= 80 ? "bg-destructive" : "bg-primary"}`} style={{ width: `${Math.min(billingStatus.usage_percent, 100)}%` }} />
+                        <div className={`h-3 rounded-full transition-all ${billingStatus.usage_percent >= 100 ? "bg-destructive" : billingStatus.usage_percent >= 80 ? "bg-warning" : "bg-primary"}`} style={{ width: `${Math.min(billingStatus.usage_percent, 100)}%` }} />
                       </div>
                     </div>
                   </div>
@@ -677,9 +677,9 @@ export default function AgentsApp() {
                   ) : (
                     <div className="space-y-3">
                       {systemAlerts.map((alert: SystemAlert) => (
-                        <div key={alert.id} className={`flex items-start gap-3 p-3 rounded-lg border ${alert.resolved ? "opacity-50" : alert.severity === "critical" ? "border-destructive" : "border-destructive"}`}>
+                        <div key={alert.id} className={`flex items-start gap-3 p-3 rounded-lg border ${alert.resolved ? "opacity-50" : alert.severity === "critical" ? "border-destructive" : "border-warning"}`}>
                           <div className="h-8 w-8 rounded-full bg-muted flex items-center justify-center shrink-0">
-                            <AlertTriangle className={`h-4 w-4 ${alert.severity === "critical" ? "text-destructive" : "text-destructive"}`} />
+                            <AlertTriangle className={`h-4 w-4 ${alert.severity === "critical" ? "text-destructive" : "text-warning-emphasis"}`} />
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1">

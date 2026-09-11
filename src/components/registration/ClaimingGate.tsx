@@ -23,7 +23,7 @@ export function ClaimingGateBanner({ program }: { program: ProgramKey }) {
   const label = PROGRAM_LABEL[program] || program;
   return (
     <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex items-start gap-2">
-      <AlertTriangle className="h-4 w-4 text-warning mt-0.5 shrink-0" />
+      <AlertTriangle className="h-4 w-4 text-warning-emphasis mt-0.5 shrink-0" />
       <div className="space-y-1">
         {(data as any).verification_pending ? (
           <>

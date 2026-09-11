@@ -216,8 +216,8 @@ export function AnaccFundingTab() {
           {rateLoading ? (
             <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-primary" /></div>
           ) : !rate ? (
-            <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+            <div className="flex items-start gap-2 rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning-emphasis" />
               <span>No current-effective AN-ACC price loaded. Subsidy estimates can't be shown until the official AN-ACC price per NWAU is loaded into <code>an_acc_rates</code>.</span>
             </div>
           ) : (
@@ -234,7 +234,7 @@ export function AnaccFundingTab() {
                 <div className="rounded-lg border border-border bg-secondary/30 p-3">
                   <div className="text-xs text-muted-foreground">Base Care Tariff (NWAU)</div>
                   <div className="text-lg font-semibold tabular-nums">
-                    {rate.base_care_tariff_nwau == null ? <span className="text-destructive text-sm font-medium">not set</span> : Number(rate.base_care_tariff_nwau)}
+                    {rate.base_care_tariff_nwau == null ? <span className="text-warning-emphasis text-sm font-medium">not set</span> : Number(rate.base_care_tariff_nwau)}
                   </div>
                 </div>
               </div>
@@ -244,7 +244,7 @@ export function AnaccFundingTab() {
               {canEdit && (
                 <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Base Care Tariff NWAU {rate.base_care_tariff_nwau == null && <span className="text-destructive">(set the official BCT NWAU)</span>}</Label>
+                    <Label className="text-xs">Base Care Tariff NWAU {rate.base_care_tariff_nwau == null && <span className="text-warning-emphasis">(set the official BCT NWAU)</span>}</Label>
                     <Input type="number" min="0" step="0.0001" className="w-40" placeholder="e.g. 0.7854"
                       value={bctDraft} onChange={(e) => setBctDraft(e.target.value)} />
                   </div>
@@ -272,8 +272,8 @@ export function AnaccFundingTab() {
           ) : (
             <>
               {loadedClassCount === 0 && (
-                <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                <div className="flex items-start gap-2 rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning-emphasis" />
                   <span>Weights not loaded — enter the official AN-ACC class weights to enable subsidy estimates. Until then, no resident subsidy can be calculated.</span>
                 </div>
               )}
@@ -361,7 +361,7 @@ export function AnaccFundingTab() {
                         ) : result.valid ? (
                           <span className="font-semibold tabular-nums">{fmtAud(result.dailySubsidy)}</span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-xs text-destructive">
+                          <span className="inline-flex items-center gap-1 text-xs text-warning-emphasis">
                             <AlertCircle className="h-3.5 w-3.5" /> {result.error}
                           </span>
                         )}

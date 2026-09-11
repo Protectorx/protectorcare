@@ -83,25 +83,47 @@ export async function generateSchadsPayrollRun(
   //    completed care shift's hours never reach the pay run. Both tables carry
   //    employee_id/check_in/check_out/worked_hours, so we normalise to one shape.
   const empSelect = "employees(full_name, department, schads_level, schads_pay_point, schads_employment_type)";
-  const [attRes, careRes] = await Promise.all([
-    supabase
+  // Paged fetch: hosted Supabase caps every response at 1,000 rows and
+  // supabase-js returns the truncated page WITHOUT an error. Payroll must
+  // never silently drop attendance — page until a short page proves the end.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const fetchAllRows = async (build: (from: number, to: number) => any): Promise<any[]> => {
+    const PAGE = 1000;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const out: any[] = [];
+    for (let start = 0; ; start += PAGE) {
+      const { data, error } = await build(start, start + PAGE - 1);
+      if (error) throw new Error(error.message);
+      out.push(...(data ?? []));
+      if (!data || data.length < PAGE) break;
+    }
+    return out;
+  };
+  // NOTE: the scalar `shift_id` must be selected EXPLICITLY — the aliased
+  // embed `client_shifts:shift_id(...)` consumes the FK into the embedded
+  // object and does NOT return the scalar. Without it, every sleepover-bands
+  // lookup keyed by att.shift_id missed and active hours silently never paid.
+  const [hrRowsRaw, careRowsRaw] = await Promise.all([
+    fetchAllRows((from, to) => supabase
       .from("attendances")
       .select(`*, ${empSelect}`)
       .eq("tenant_id", tenantId)
       .gte("check_in", periodStart)
       .lte("check_in", periodEnd + "T23:59:59")
-      .not("check_out", "is", null),
-    supabase
+      .not("check_out", "is", null)
+      .order("check_in").range(from, to)),
+    fetchAllRows((from, to) => supabase
       .from("client_attendance")
-      .select(`employee_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
+      .select(`employee_id, shift_id, check_in, check_out, worked_hours, is_demo_data, client_shifts:shift_id(is_sleepover, is_broken_shift), ${empSelect}`)
       .eq("tenant_id", tenantId)
       .gte("check_in", periodStart)
       .lte("check_in", periodEnd + "T23:59:59")
       .not("check_out", "is", null)
-      .not("is_demo_data", "is", true), // never pay demo/seeded attendance
+      .not("is_demo_data", "is", true) // never pay demo/seeded attendance
+      .order("check_in").range(from, to)),
   ]);
-  if (attRes.error) throw new Error(`Failed to load attendances: ${attRes.error.message}`);
-  if (careRes.error) throw new Error(`Failed to load care attendance: ${careRes.error.message}`);
+  const attRes = { data: hrRowsRaw, error: null };
+  const careRes = { data: careRowsRaw, error: null };
   // Tag each record with its shift's sleepover / broken-shift flags (client_attendance → client_shifts).
   // HR `attendances` rows have no linked shift, so those allowances never apply to them.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -176,6 +198,26 @@ export async function generateSchadsPayrollRun(
     periodStart, dayAfterPeriod,
   );
 
+  // check_in/check_out are timestamptz rendered by PostgREST in UTC. Splitting
+  // the raw string priced an AEST Monday 09:00 shift as SUNDAY 23:00 — Sunday
+  // penalties and night loadings on an ordinary weekday shift. Every wall-clock
+  // derivation below (day type, loading bands, broken-shift day, ISO week) must
+  // go through the tenant's timezone first.
+  const payrollTz = (tenantRow as { timezone?: string } | null)?.timezone
+    || Intl.DateTimeFormat().resolvedOptions().timeZone || "Australia/Sydney";
+  const tzFormatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: payrollTz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+  const localParts = (iso: string): { date: string; time: string } => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return { date: iso.split("T")[0] ?? iso, time: "09:00" };
+    const parts = tzFormatter.formatToParts(d);
+    const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+    const hour = g("hour") === "24" ? "00" : g("hour");
+    return { date: `${g("year")}-${g("month")}-${g("day")}`, time: `${hour}:${g("minute")}` };
+  };
+
   // Post-cutover, each worker's award classification comes from their CONFIRMED mapping — stream is the
   // dimension the resolver needs once multiple award streams are active for a level/pay-point. Falls back
   // to the employee record when no confirmed mapping exists (pre-cutover / legacy resolution).
@@ -224,13 +266,14 @@ export async function generateSchadsPayrollRun(
   // within the period, and annual-leave loading is the flat 17.5% — the shiftworker "greater-of shift
   // penalties" variant (cl. 31.3) is not auto-computed, so verify for regular rotating-roster shiftworkers.
   const ANNUAL_LEAVE_LOADING = 0.175;
-  const { data: leaveRows } = await supabase
+  const leaveRows = await fetchAllRows((from, to) => supabase
     .from("leave_requests")
     .select("employee_id, type, start_date, end_date")
     .eq("tenant_id", tenantId)
     .eq("status", "approved")
     .lte("start_date", periodEnd)
-    .gte("end_date", periodStart);
+    .gte("end_date", periodStart)
+    .order("start_date").range(from, to));
   const leaveByEmp = new Map<string, { annualHours: number; otherPaidHours: number }>();
   for (const lv of (leaveRows ?? []) as { employee_id: string; type: string | null; start_date: string; end_date: string }[]) {
     const s = new Date(Math.max(new Date(lv.start_date).getTime(), new Date(periodStart).getTime()));
@@ -251,12 +294,33 @@ export async function generateSchadsPayrollRun(
   // (or that landed after its period's run was finalised) is still owed —
   // every run sweeps up ALL pending items to date, and folding flips them to
   // 'paid' so a later run can never pay them twice.
-  const { data: cancelRows } = await dbUntyped
+  //
+  // RECLAIM first: items are marked 'paid' at DRAFT generation, and there is
+  // no delete-run flow — an abandoned draft (wrong dates, regenerated) would
+  // strand its items 'paid' against a run that never pays anyone. Any item
+  // held by a run still in 'draft' is fair game for this run; items held by
+  // APPROVED runs are genuinely paid and stay untouched.
+  const { data: draftRuns } = await dbUntyped
+    .from("payroll_runs")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("status", "draft");
+  const draftRunIds = (draftRuns ?? []).map((r: { id: string }) => r.id);
+  if (draftRunIds.length) {
+    await dbUntyped
+      .from("cancellation_pay_items")
+      .update({ status: "pending", payroll_run_id: null, updated_at: new Date().toISOString() })
+      .eq("tenant_id", tenantId)
+      .eq("status", "paid")
+      .in("payroll_run_id", draftRunIds);
+  }
+  const cancelRows = await fetchAllRows((from, to) => dbUntyped
     .from("cancellation_pay_items")
     .select("id, employee_id, hours, amount_estimate, shift_date")
     .eq("tenant_id", tenantId)
     .eq("status", "pending")
-    .lte("shift_date", periodEnd);
+    .lte("shift_date", periodEnd)
+    .order("shift_date").range(from, to));
   const cancelByEmp = new Map<string, { hours: number; amount: number; ids: string[] }>();
   for (const cp of (cancelRows ?? []) as { id: string; employee_id: string; hours: number; amount_estimate: number | null }[]) {
     if (!(Number(cp.amount_estimate) > 0)) continue; // no snapshot = nothing payable mechanically; leave for review
@@ -358,7 +422,8 @@ export async function generateSchadsPayrollRun(
         ? [...sleepoverBandsByDate.values()].reduce((s, b) => s + b.totalHours, 0)
         : 0;
 
-      const checkInDate = att.check_in.split("T")[0];
+      const checkInLocal = localParts(att.check_in);
+      const checkInDate = checkInLocal.date;
       // ISO week key (YYYY-Www) for the weekly-OT roll-up. Cheap inline
       // computation — avoids pulling date-fns into a pure node file.
       // A sleepover contributes only its ACTIVE hours to the 38h span —
@@ -373,8 +438,8 @@ export async function generateSchadsPayrollRun(
         const weekKey = isoWeekKey(checkInDate);
         hoursByWeek[weekKey] = (hoursByWeek[weekKey] ?? 0) + hours;
       }
-      const checkInTime = att.check_in.includes("T") ? att.check_in.split("T")[1].slice(0, 5) : "09:00";
-      const checkOutTime = att.check_out?.includes("T") ? att.check_out.split("T")[1].slice(0, 5) : "17:00";
+      const checkInTime = checkInLocal.time;
+      const checkOutTime = att.check_out ? localParts(att.check_out).time : "17:00";
 
       const dayInfo = brokenDayInfo.get(checkInDate) ?? { engagements: [], flagged: false, rate: null };
       if (!isSleepoverAtt) {

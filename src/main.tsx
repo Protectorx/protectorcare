@@ -41,11 +41,11 @@ try {
   createRoot(document.getElementById("root")!).render(
     <Sentry.ErrorBoundary
       fallback={({ resetError }) => (
-        <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "system-ui, -apple-system, sans-serif", padding: 24, background: "#f8fafc", color: "#0f172a" }}>
+        <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "system-ui, -apple-system, sans-serif", padding: 24, background: "#f3f2f2", color: "#201e1d" }}>
           <div style={{ maxWidth: 480, textAlign: "center" }}>
             <h1 style={{ fontSize: 20, margin: "0 0 12px" }}>Something went wrong</h1>
-            <p style={{ margin: "0 0 16px", color: "#475569" }}>We've logged the error and our team will look into it.</p>
-            <button onClick={resetError} style={{ padding: "10px 20px", borderRadius: 8, border: 0, background: "#1a8a7a", color: "white", fontWeight: 600, cursor: "pointer" }}>Try again</button>
+            <p style={{ margin: "0 0 16px", color: "#5a5654" }}>We've logged the error and our team will look into it.</p>
+            <button onClick={resetError} style={{ padding: "10px 20px", borderRadius: 8, border: 0, background: "#ec3013", color: "white", fontWeight: 600, cursor: "pointer" }}>Try again</button>
           </div>
         </div>
       )}
@@ -63,7 +63,7 @@ try {
         <div style="max-width:480px;text-align:center">
           <h1 style="font-size:20px;margin:0 0 12px">We hit a snag loading the app</h1>
           <p style="margin:0 0 16px;color:#475569">Please refresh. If the problem persists, contact support.</p>
-          <button onclick="location.reload()" style="padding:10px 20px;border-radius:8px;border:0;background:#1a8a7a;color:white;font-weight:600;cursor:pointer">Reload</button>
+          <button onclick="location.reload()" style="padding:10px 20px;border-radius:8px;border:0;background:#ec3013;color:white;font-weight:600;cursor:pointer">Reload</button>
         </div>
       </div>`;
   }

@@ -106,7 +106,7 @@ export default function BankFeedManager() {
     const colors: Record<string, string> = {
       active: "bg-primary/10 text-primary",
       disconnected: "bg-destructive/10 text-destructive",
-      expired: "bg-warning/10 text-warning",
+      expired: "bg-warning/10 text-warning-emphasis",
     };
     return <Badge className={colors[status] || "bg-muted text-muted-foreground"}>{status}</Badge>;
   };

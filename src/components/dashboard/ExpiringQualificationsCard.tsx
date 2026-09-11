@@ -47,7 +47,7 @@ export function ExpiringQualificationsCard() {
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-sm flex items-center gap-2">
-          <ShieldAlert className="h-4 w-4 text-warning" /> Expiring this month
+          <ShieldAlert className="h-4 w-4 text-warning-emphasis" /> Expiring this month
         </CardTitle>
         <CardDescription className="text-xs">
           {rows.length === 0

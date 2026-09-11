@@ -22,11 +22,11 @@ const FREQUENCIES = ["once daily", "twice daily", "three times daily", "four tim
 const EMAR_STATUSES = ["given", "refused", "withheld", "not_available"];
 
 const statusBadge: Record<string, string> = {
-  given: "bg-success/15 text-success dark:bg-success dark:text-success",
-  refused: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
-  withheld: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
+  given: "bg-success/15 text-success",
+  refused: "bg-destructive/15 text-destructive",
+  withheld: "bg-warning/15 text-warning-emphasis",
   not_available: "bg-muted text-muted-foreground",
-  pending: "bg-info/15 text-info dark:bg-info dark:text-info",
+  pending: "bg-info/15 text-info",
 };
 
 export default function EMARTab() {

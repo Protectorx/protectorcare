@@ -119,7 +119,7 @@ export default function AuditReports() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   {selected.follow_up_required && (
-                    <div className="rounded-md border border-destructive/15 bg-destructive/15 px-3 py-2 text-sm text-destructive dark:text-destructive">
+                    <div className="rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-sm text-warning-emphasis">
                       Follow-up required{selected.follow_up_date ? ` by ${selected.follow_up_date}` : ""}.
                     </div>
                   )}

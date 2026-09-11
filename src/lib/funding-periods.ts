@@ -12,6 +12,9 @@ export interface PeriodLike {
   id: string;
   period_start: string; // YYYY-MM-DD
   period_end: string;
+  /** Owning plan's start date — used to prefer the CURRENT plan's tranche
+   *  when an outgoing and incoming plan overlap on the same day. */
+  plan_start_date?: string | null;
 }
 
 export interface RangeSegment {
@@ -42,7 +45,14 @@ export function splitRangeByPeriods(
   const segments: RangeSegment[] = [];
   let cursor = from;
   while (cursor <= to) {
-    const covering = sorted.find((p) => p.period_start <= cursor && p.period_end >= cursor);
+    // During a plan transition, tranches of the OLD and NEW plan can both
+    // cover the same day — the claim must land in the CURRENT plan's tranche,
+    // so among covering periods prefer the one whose plan started latest.
+    const candidates = sorted.filter((p) => p.period_start <= cursor && p.period_end >= cursor);
+    const covering = candidates.length <= 1 ? candidates[0] :
+      [...candidates].sort((a, b) =>
+        (b.plan_start_date ?? "").localeCompare(a.plan_start_date ?? "")
+        || a.period_start.localeCompare(b.period_start))[0];
     if (covering) {
       const end = covering.period_end < to ? covering.period_end : to;
       segments.push({ from: cursor, to: end, periodId: covering.id, days: dayCount(cursor, end) });
@@ -110,8 +120,10 @@ export async function fetchClientFundingPeriods(
   if (to) q = q.or(`plan_start_date.lte.${to},plan_start_date.is.null`, { foreignTable: "care_plans" });
   const { data, error } = await q;
   if (error) throw new Error(error.message);
-  return (data ?? []).map((p: PeriodLike) => ({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (data ?? []).map((p: any) => ({
     id: p.id, period_start: p.period_start, period_end: p.period_end,
+    plan_start_date: p.care_plans?.plan_start_date ?? null,
   }));
 }
 

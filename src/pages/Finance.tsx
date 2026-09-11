@@ -58,7 +58,7 @@ const statusColors: Record<string, string> = {
   overdue: "bg-destructive/10 text-destructive",
   cancelled: "bg-muted text-muted-foreground",
   rejected: "bg-destructive/10 text-destructive",
-  disputed: "bg-warning/10 text-warning",
+  disputed: "bg-warning/10 text-warning-emphasis",
 };
 
 const STATUS_FLOW: Record<string, string> = {
@@ -309,7 +309,7 @@ export default function Finance() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
               { label: "Total Revenue", value: fmt(totalRevenue), icon: DollarSign, color: "text-success" },
-              { label: "Outstanding", value: fmt(totalOutstanding), icon: AlertTriangle, color: "text-warning" },
+              { label: "Outstanding", value: fmt(totalOutstanding), icon: AlertTriangle, color: "text-warning-emphasis" },
               { label: "Invoices", value: invoices.length, icon: FileText, color: "text-primary" },
               { label: "Payments", value: payments.length, icon: CheckCircle, color: "text-info" },
             ].map((kpi) => (
@@ -410,7 +410,7 @@ export default function Finance() {
                             <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "rejected" })}>
                               <Ban className="h-3 w-3 mr-1" />Reject
                             </Button>
-                            <Button variant="ghost" size="sm" className="h-7 text-xs text-warning" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "disputed" })}>
+                            <Button variant="ghost" size="sm" className="h-7 text-xs text-warning-emphasis" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "disputed" })}>
                               <ShieldAlert className="h-3 w-3 mr-1" />Dispute
                             </Button>
                           </>

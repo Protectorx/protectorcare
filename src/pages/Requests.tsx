@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import { REQUEST_TYPE_LABELS, REQUEST_STATUS_LABELS } from "@/lib/portal-requests";
 
 const statusColors: Record<string, string> = {
-  pending: "bg-warning/10 text-warning",
+  pending: "bg-warning/10 text-warning-emphasis",
   approved: "bg-success/10 text-success",
   rejected: "bg-destructive/10 text-destructive",
   actioned: "bg-info/10 text-info",
@@ -72,7 +72,7 @@ export default function Requests() {
           <h1 className="text-2xl font-bold">Portal Requests</h1>
           <p className="text-muted-foreground text-sm mt-1">
             Detail updates, service and additional-hours requests from families and clients.
-            {pendingCount > 0 && <span className="ml-1 font-medium text-warning">{pendingCount} pending.</span>}
+            {pendingCount > 0 && <span className="ml-1 font-medium text-warning-emphasis">{pendingCount} pending.</span>}
           </p>
         </div>
       </div>

@@ -130,8 +130,8 @@ export function QfrReportTab() {
         </Select>
       </div>
 
-      <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+      <div className="flex items-start gap-2 rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning-emphasis" />
         <span>Live GPMS lodgement is not wired. This builds + exports a <strong>draft</strong> return; the column set and quarter boundaries must be reconciled to the official Aged Care Financial Report / QFR data spec + reporting schedule before submission.</span>
       </div>
 

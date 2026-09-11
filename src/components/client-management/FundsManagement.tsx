@@ -173,7 +173,7 @@ export default function FundsManagement({ carePlanId }: { carePlanId: string }) 
         </Card>
         <Card>
           <CardContent className="pt-4 flex items-center gap-3">
-            <TrendingUp className="h-8 w-8 text-warning" />
+            <TrendingUp className="h-8 w-8 text-warning-emphasis" />
             <div>
               <p className="text-sm text-muted-foreground">Total Spent</p>
               <p className="text-xl font-bold">${totalSpent.toLocaleString()}</p>

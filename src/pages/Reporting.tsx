@@ -19,8 +19,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "@/hooks/use-toast";
 
 const COLORS = [
-  "hsl(174, 62%, 38%)", "hsl(210, 80%, 52%)", "hsl(38, 92%, 50%)",
-  "hsl(152, 60%, 40%)", "hsl(0, 72%, 51%)", "hsl(280, 60%, 50%)",
+  "hsl(var(--chart-1))", "hsl(var(--chart-2))", "hsl(var(--chart-3))",
+  "hsl(var(--chart-4))", "hsl(var(--chart-5))", "hsl(var(--muted-foreground))",
 ];
 
 const PRESETS = [
@@ -215,7 +215,7 @@ export default function Reporting() {
             <CardContent>
               <ResponsiveContainer width="100%" height={300}>
                 <BarChart data={pipelineData}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(220, 13%, 91%)" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border) / 0.35)" />
                   <XAxis dataKey="stage" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} />
                   <YAxis tick={{ fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={(v) => `$${v / 1000}k`} />
                   <Tooltip formatter={(v: number) => `$${v.toLocaleString()}`} />
@@ -263,7 +263,7 @@ export default function Reporting() {
             <CardContent>
               <ResponsiveContainer width="100%" height={300}>
                 <BarChart data={inventoryAgg.byCategory} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(220, 13%, 91%)" />
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border) / 0.35)" />
                   <XAxis type="number" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={(v) => `$${v / 1000}k`} />
                   <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} width={100} />
                   <Tooltip formatter={(v: number) => `$${v.toLocaleString()}`} />

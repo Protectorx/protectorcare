@@ -37,7 +37,7 @@ const employeeSchema = z.object({
 type EmployeeFormData = z.infer<typeof employeeSchema>;
 
 const leaveStatusColors: Record<string, string> = {
-  pending: "bg-warning/10 text-warning",
+  pending: "bg-warning/10 text-warning-emphasis",
   approved: "bg-success/10 text-success",
   rejected: "bg-destructive/10 text-destructive",
 };

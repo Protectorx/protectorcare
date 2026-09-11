@@ -209,7 +209,7 @@ export function WorkflowVisualEditor({ onClose }: { onClose: () => void }) {
                 <div className="flex items-center justify-between mb-2">
                   <Badge variant="outline" className={`text-[10px] ${
                     step.type === "trigger" ? "bg-info/10 text-info" :
-                    step.type === "condition" ? "bg-warning/10 text-warning" :
+                    step.type === "condition" ? "bg-warning/10 text-warning-emphasis" :
                     "bg-success/10 text-success"
                   }`}>
                     {step.type === "trigger" ? "⚡ When" : step.type === "condition" ? "🔍 If" : "✅ Then"}

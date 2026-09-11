@@ -79,7 +79,7 @@ export default function ParticipantEngagementsTab() {
       </div>
 
       {pmEntities.length === 0 && scEntities.length === 0 && (
-        <Card><CardContent className="py-4 text-sm text-destructive">No active PM/SC providers yet — invite and approve some in "PM/SC Providers" first.</CardContent></Card>
+        <Card><CardContent className="py-4 text-sm text-warning-emphasis">No active PM/SC providers yet — invite and approve some in "PM/SC Providers" first.</CardContent></Card>
       )}
 
       <Card><CardContent className="p-0 divide-y">

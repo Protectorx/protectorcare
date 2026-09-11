@@ -31,9 +31,9 @@ export function StubBanner({
         className,
       )}
     >
-      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-warning" aria-hidden="true" />
+      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-warning-emphasis" aria-hidden="true" />
       <div className="space-y-0.5">
-        <p className="font-semibold text-warning-foreground">{title}</p>
+        <p className="font-semibold text-foreground">{title}</p>
         <p className="text-muted-foreground">{message}</p>
       </div>
     </div>

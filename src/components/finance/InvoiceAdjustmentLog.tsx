@@ -71,7 +71,7 @@ export function InvoiceAdjustmentLog({ invoiceId, open, onOpenChange }: Props) {
 
   const typeColors: Record<string, string> = {
     credit_note: "bg-info/10 text-info",
-    debit_note: "bg-warning/10 text-warning",
+    debit_note: "bg-warning/10 text-warning-emphasis",
     discount: "bg-success/10 text-success",
     write_off: "bg-destructive/10 text-destructive",
   };

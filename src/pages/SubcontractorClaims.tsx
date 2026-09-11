@@ -181,7 +181,7 @@ export default function SubcontractorClaims() {
                 <p className="text-[11px] text-muted-foreground">
                   {s.shift_date} · {s.status}
                   {s.authorization_status === "rejected" && <Badge variant="outline" className="ml-1 text-[10px] text-destructive border-destructive/40">Rejected</Badge>}
-                  {s.subcontractor_liability && <Badge variant="outline" className="ml-1 text-[10px] border-destructive text-destructive">Liability</Badge>}
+                  {s.subcontractor_liability && <Badge variant="outline" className="ml-1 text-[10px] border-warning text-warning-emphasis">Liability</Badge>}
                   {s.coordinator_done && <span className="ml-1">· SC ✓</span>}
                   {s.provider_done && <span className="ml-1">· PRTCAS ✓</span>}
                 </p>

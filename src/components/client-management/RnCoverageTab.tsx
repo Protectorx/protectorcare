@@ -180,8 +180,8 @@ export function RnCoverageTab() {
       </div>
 
       {rnCount === 0 && (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+        <div className="flex items-start gap-2 rounded-lg border border-warning/15 bg-warning/15 p-3 text-sm">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning-emphasis" />
           <span>No employees are marked as Registered Nurses, so coverage can't be assessed. {isAdmin ? "Mark your RNs below." : "Ask an admin to mark your RN staff."}</span>
         </div>
       )}

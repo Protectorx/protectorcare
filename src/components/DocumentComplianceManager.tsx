@@ -66,7 +66,7 @@ export default function DocumentComplianceManager() {
     const days = differenceInDays(new Date(doc.expiry_date), today);
     if (days < 0) return <Badge variant="destructive">Expired {Math.abs(days)}d ago</Badge>;
     if (days <= 7) return <Badge variant="destructive">Expires in {days}d</Badge>;
-    if (days <= 30) return <Badge className="bg-destructive text-white">Expires in {days}d</Badge>;
+    if (days <= 30) return <Badge className="bg-warning text-white">Expires in {days}d</Badge>;
     return <Badge variant="secondary">Valid</Badge>;
   };
 
@@ -94,8 +94,8 @@ export default function DocumentComplianceManager() {
         </Card>
         <Card className="cursor-pointer" onClick={() => setFilter("expiring")}>
           <CardContent className="pt-4">
-            <p className="text-xs text-muted-foreground flex items-center gap-1"><Clock className="h-3 w-3 text-destructive" />Expiring Soon</p>
-            <p className="text-xl font-bold text-destructive">{stats.expiring}</p>
+            <p className="text-xs text-muted-foreground flex items-center gap-1"><Clock className="h-3 w-3 text-warning-emphasis" />Expiring Soon</p>
+            <p className="text-xl font-bold text-warning-emphasis">{stats.expiring}</p>
           </CardContent>
         </Card>
         <Card className="cursor-pointer" onClick={() => setFilter("expired")}>

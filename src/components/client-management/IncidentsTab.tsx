@@ -30,15 +30,15 @@ const SEVERITIES = ["low", "medium", "high", "critical"];
 const STATUSES = ["open", "investigating", "resolved", "closed"];
 
 const severityColor: Record<string, string> = {
-  low: "bg-info/15 text-info dark:bg-info dark:text-info",
-  medium: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
-  high: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
-  critical: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
+  low: "bg-info/15 text-info",
+  medium: "bg-warning/15 text-warning-emphasis",
+  high: "bg-warning/15 text-warning-emphasis",
+  critical: "bg-destructive/15 text-destructive",
 };
 
 const triageBadge: Record<string, { label: string; cls: string }> = {
-  needs_triage: { label: "Needs triage — NOT reported", cls: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive" },
-  routed: { label: "Routed to regulator", cls: "bg-success/15 text-success dark:bg-success dark:text-success" },
+  needs_triage: { label: "Needs triage — NOT reported", cls: "bg-destructive/15 text-destructive" },
+  routed: { label: "Routed to regulator", cls: "bg-success/15 text-success" },
 };
 
 const statusIcon: Record<string, React.ReactNode> = {
@@ -193,7 +193,7 @@ export default function IncidentsTab() {
   return (
     <div className="space-y-4">
       {triageCount > 0 && !triageOnly && (
-        <div className="rounded-md border border-destructive bg-destructive/15 dark:bg-destructive/15 p-3 text-sm">
+        <div className="rounded-md border border-destructive bg-destructive/15 p-3 text-sm">
           <div className="flex items-start gap-2">
             <AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
             <div>

@@ -34,31 +34,31 @@ const STATE_META: Record<
   live: {
     label: "Live",
     icon: CheckCircle2,
-    tone: "bg-success/15 text-success border-success/15 dark:bg-success dark:text-success",
+    tone: "bg-success/15 text-success border-success/15",
     description: "Fully operational",
   },
   beta: {
     label: "Beta",
     icon: Clock,
-    tone: "bg-info/15 text-info border-info/15 dark:bg-info dark:text-info",
+    tone: "bg-info/15 text-info border-info/15",
     description: "Working, not battle-tested",
   },
   manual: {
     label: "Manual (beta)",
     icon: Wrench,
-    tone: "bg-destructive/15 text-destructive border-destructive/15 dark:bg-destructive dark:text-destructive",
+    tone: "bg-warning/15 text-warning-emphasis border-warning/15",
     description: "Functionality exists; integration step done by humans during beta",
   },
   planned: {
     label: "Planned",
     icon: Calendar,
-    tone: "bg-muted text-muted-foreground border-border dark:bg-secondary dark:text-muted-foreground",
+    tone: "bg-muted text-muted-foreground border-border",
     description: "On the roadmap, not yet built",
   },
   disabled: {
     label: "Disabled",
     icon: XCircle,
-    tone: "bg-destructive/15 text-destructive border-destructive/15 dark:bg-destructive dark:text-destructive",
+    tone: "bg-destructive/15 text-destructive border-destructive/15",
     description: "Explicitly turned off",
   },
 };

@@ -21,12 +21,12 @@ export const QUALIFICATION_STATUS_CONFIG: Record<
   },
   expiring_soon: {
     label: "Expires soon",
-    className: "bg-warning/10 text-warning border-warning/30",
+    className: "bg-warning/10 text-warning-emphasis border-warning/30",
     tone: "warning",
   },
   expiring_critical: {
     label: "Expires this week",
-    className: "bg-warning/20 text-warning border-warning/40",
+    className: "bg-warning/20 text-warning-emphasis border-warning/40",
     tone: "warning",
   },
   expired: {

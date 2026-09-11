@@ -15,9 +15,9 @@ interface Props {
 }
 
 const STATUS_COLORS: Record<string, string> = {
-  sent: "bg-success/15 text-success dark:bg-success dark:text-success",
+  sent: "bg-success/15 text-success",
   delivered: "bg-info/15 text-info",
-  queued: "bg-destructive/15 text-destructive",
+  queued: "bg-warning/15 text-warning-emphasis",
   failed: "bg-destructive/15 text-destructive",
   received: "bg-primary/15 text-primary",
   read: "bg-success/15 text-success",

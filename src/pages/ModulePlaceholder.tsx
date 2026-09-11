@@ -48,7 +48,7 @@ export default function ModulePlaceholder() {
             <h1 className="text-2xl font-bold">{mod.name}</h1>
             <Badge variant="outline">{CATEGORY_LABELS[mod.category]}</Badge>
             {mod.isPaid && (
-              <Badge variant="secondary" className="bg-warning/10 text-warning border-warning/30">
+              <Badge variant="secondary" className="bg-warning/10 text-warning-emphasis border-warning/30">
                 <Crown className="h-3 w-3 mr-1" /> Premium
               </Badge>
             )}
