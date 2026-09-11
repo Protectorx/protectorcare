@@ -26,7 +26,7 @@ import SilReconcilePanel from "@/components/sil/SilReconcilePanel";
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const COVERAGE_TYPES = ["active_day", "evening", "sleepover", "active_night"] as const;
 
-interface House { id: string; name: string; address: string | null; capacity: number; sda_enrolled: boolean; is_active: boolean; }
+interface House { id: string; name: string; address: string | null; capacity: number; sda_enrolled: boolean; high_intensity: boolean; is_active: boolean; }
 interface Residency { id: string; client_id: string; room: string | null; move_in_date: string; move_out_date: string | null; tenancy_reference: string | null; clients?: { name: string | null } | null; }
 interface RocVersion { id: string; version_no: number; status: string; effective_from: string; effective_to: string | null; ndia_submitted: boolean; created_by: string | null; }
 interface RocBlock { id: string; day_of_week: number; start_time: string; end_time: string; coverage_type: string; worker_count: number; ratio_label: string | null; shares: Record<string, number>; }
@@ -37,7 +37,7 @@ export default function SilHousesPage() {
   const [selectedHouse, setSelectedHouse] = useState<string | null>(null);
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
   const [houseOpen, setHouseOpen] = useState(false);
-  const [houseForm, setHouseForm] = useState({ name: "", address: "", capacity: "3", sda_enrolled: false });
+  const [houseForm, setHouseForm] = useState({ name: "", address: "", capacity: "3", sda_enrolled: false, high_intensity: false });
   const [resOpen, setResOpen] = useState(false);
   const [resForm, setResForm] = useState({ client_id: "", room: "", move_in_date: new Date().toISOString().slice(0, 10), tenancy_reference: "", related_party_declared: false });
   const [verOpen, setVerOpen] = useState(false);
@@ -49,7 +49,7 @@ export default function SilHousesPage() {
   const { data: houses = [], isLoading } = useQuery({
     queryKey: ["sil_houses", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_houses").select("id, name, address, capacity, sda_enrolled, is_active")
+      const { data } = await dbUntyped.from("sil_houses").select("id, name, address, capacity, sda_enrolled, high_intensity, is_active")
         .eq("tenant_id", tenant!.id).eq("is_active", true).order("name");
       return (data ?? []) as House[];
     },
@@ -113,10 +113,23 @@ export default function SilHousesPage() {
       await dbUntyped.from("sil_houses").insert({
         tenant_id: tenant!.id, name: houseForm.name.trim(), address: houseForm.address || null,
         capacity: Math.max(1, Number(houseForm.capacity) || 1), sda_enrolled: houseForm.sda_enrolled,
+        high_intensity: houseForm.high_intensity,
         created_by: user?.id ?? null,
       });
     },
-    onSuccess: () => { invalidate(["sil_houses"]); setHouseOpen(false); setHouseForm({ name: "", address: "", capacity: "3", sda_enrolled: false }); toast.success("House created"); },
+    onSuccess: () => { invalidate(["sil_houses"]); setHouseOpen(false); setHouseForm({ name: "", address: "", capacity: "3", sda_enrolled: false, high_intensity: false }); toast.success("House created"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // The claiming engine picks HI vs standard SIL items off this flag — a house
+  // set up wrongly must be correctable, prospectively (past reconciliations keep
+  // the items they were built with).
+  const toggleHi = useMutation({
+    mutationFn: async ({ id, next }: { id: string; next: boolean }) => {
+      const { error } = await dbUntyped.from("sil_houses").update({ high_intensity: next }).eq("id", id);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: (_d, v) => { invalidate(["sil_houses"]); toast.success(v.next ? "House marked high-intensity — future reconciliations claim the HI items" : "House marked standard intensity"); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -236,7 +249,7 @@ export default function SilHousesPage() {
                 className={`w-full text-left rounded border px-2.5 py-2 text-sm hover:bg-muted/40 ${house?.id === h.id ? "ring-1 ring-primary" : ""}`}
                 onClick={() => { setSelectedHouse(h.id); setSelectedVersion(null); }}>
                 <p className="font-medium">{h.name}</p>
-                <p className="text-xs text-muted-foreground">{h.address || "—"} · cap {h.capacity}{h.sda_enrolled ? " · SDA" : ""}</p>
+                <p className="text-xs text-muted-foreground">{h.address || "—"} · cap {h.capacity}{h.sda_enrolled ? " · SDA" : ""}{h.high_intensity ? " · HI" : ""}</p>
               </button>
             ))}
           </CardContent>
@@ -248,7 +261,15 @@ export default function SilHousesPage() {
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center justify-between">
                   <span className="flex items-center gap-2"><Users className="h-4 w-4" /> Residents ({currentResidents.length}/{house.capacity})</span>
-                  <Button size="sm" variant="outline" onClick={() => setResOpen(true)}>Add resident</Button>
+                  <span className="flex items-center gap-2">
+                    <Button size="sm" variant={house.high_intensity ? "default" : "outline"} className="h-7 text-xs"
+                      disabled={toggleHi.isPending}
+                      onClick={() => toggleHi.mutate({ id: house.id, next: !house.high_intensity })}
+                      title="High-intensity houses claim the HI SIL line items — flip this if the house was set up wrongly">
+                      {house.high_intensity ? "High intensity" : "Standard intensity"}
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setResOpen(true)}>Add resident</Button>
+                  </span>
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-1 text-sm">
@@ -379,6 +400,10 @@ export default function SilHousesPage() {
                 SDA enrolled
               </label>
             </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={houseForm.high_intensity} onChange={(e) => setHouseForm((p) => ({ ...p, high_intensity: e.target.checked }))} />
+              High-intensity supports (claims the HI SIL line items)
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setHouseOpen(false)}>Cancel</Button>

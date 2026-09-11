@@ -7,6 +7,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { scanBytes } from "../_shared/av.ts";
 import { detectFileType, extMatchesBytes, sha256Hex } from "../_shared/filetype.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "null", // internal-only; no browser origin should call this
@@ -18,10 +19,13 @@ const json = (status: number, body: unknown) =>
 serveWithSentry("scan-upload", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
-    // Internal caller only: the bearer must be the service-role key.
-    const auth = req.headers.get("Authorization") || "";
+    // Internal caller only. The pg_cron sweep authenticates with the VAULT
+    // service_role_key, which differs from the runtime env key — the shared
+    // helper accepts both (requires verify_jwt=true so the gateway has already
+    // verified the token's signature). Exact-matching the env key alone left
+    // every sweep call 401ing and no quarantined upload was ever scanned.
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    if (auth !== `Bearer ${serviceKey}`) return json(401, { error: "unauthorized" });
+    if (!isServiceRoleAuth(req)) return json(401, { error: "unauthorized" });
 
     const { bucket, path } = await req.json().catch(() => ({}));
     if (!bucket || !path) return json(400, { error: "bucket and path required" });

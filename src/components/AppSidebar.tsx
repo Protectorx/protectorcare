@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, FileSearch, Landmark } from "lucide-react";
+import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -312,6 +312,35 @@ export function AppSidebar() {
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
+                {/* /ops-inbox is ModuleRoute-gated on manager-dashboard — hide the link when disabled. */}
+                {(devBypass || isReadOnly || isModuleEnabled("manager-dashboard")) && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton asChild>
+                      <NavLink
+                        to={devBypass ? "/ops-inbox?dev_bypass=true" : "/ops-inbox"}
+                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        {!collapsed && <span>Ops Inbox</span>}
+                      </NavLink>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
+                {isAdmin && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton asChild>
+                      <NavLink
+                        to="/api-integrations"
+                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
+                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      >
+                        <Webhook className="h-3.5 w-3.5 shrink-0" />
+                        {!collapsed && <span>API & Integrations</span>}
+                      </NavLink>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
                 {isAdmin && (
                   <SidebarMenuItem>
                     <SidebarMenuButton asChild>

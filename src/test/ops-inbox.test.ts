@@ -11,6 +11,7 @@ const ex = (over: Partial<OpsExceptionRow>): OpsExceptionRow => ({
   type: "timesheet_delta",
   severity: "money",
   cause: "test",
+  source_table: "worker_timesheets", source_id: `src-${seq}`,
   rule_id: null, rule_version: null,
   entities: [], impact: {}, deadline: null, group_key: null, actions: [],
   status: "open",

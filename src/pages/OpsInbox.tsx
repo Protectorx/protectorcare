@@ -6,6 +6,7 @@
 // if the numbers are bad, the product says so.
 import { useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
@@ -37,8 +38,24 @@ const TYPE_LABEL: Record<string, string> = {
 const money = (n: number) =>
   `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+// NAVIGATION actions: clicking takes you to the surface where the fix happens
+// and does NOT resolve the card — the card closes itself (close_healed / the
+// system triggers) once the underlying cause is actually gone. Every other
+// action key resolves via the RPC, and the resolution trigger PERFORMS it
+// (approve/trim/reject the timesheet, confirm the booking + escort shift,
+// record privately-funded, notify the worker).
+const NAV_ACTIONS: Record<string, (first: OpsExceptionRow) => string> = {
+  open_notification: (f) =>
+    f.source_table === "regulatory_notifications" ? `/regulatory-notifications/${f.source_id}` : "/regulatory-notifications",
+  check_plan: () => "/funding-periods",
+  attach_line: () => "/client-management",
+  stage_reassignment: () => "/planning",
+  resubmit: () => "/client-management",
+};
+
 export default function OpsInbox() {
   const { tenant, user } = useAuth();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [policyOpen, setPolicyOpen] = useState(false);
   const [ruleForm, setRuleForm] = useState({ enabled: false, tolerance_minutes: "15" });
@@ -130,7 +147,7 @@ export default function OpsInbox() {
     },
     onSuccess: (n) => {
       qc.invalidateQueries({ queryKey: ["ops-exceptions"] });
-      toast.success(n > 1 ? `Cause cleared — ${n} exceptions resolved in one commit` : "Resolved");
+      toast.success(n > 1 ? `Cause cleared — ${n} exceptions resolved in one commit` : "Resolved — the action was applied");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -244,7 +261,11 @@ export default function OpsInbox() {
                       {(first.actions ?? []).map((a) => (
                         <Button key={a.key} size="sm" variant={a.suggested ? "default" : "outline"} className="h-7 text-xs"
                           disabled={resolve.isPending}
-                          onClick={() => resolve.mutate({ card, action: a.key })}>
+                          onClick={() => {
+                            const dest = NAV_ACTIONS[a.key];
+                            if (dest) navigate(dest(first));
+                            else resolve.mutate({ card, action: a.key });
+                          }}>
                           {a.label}
                         </Button>
                       ))}

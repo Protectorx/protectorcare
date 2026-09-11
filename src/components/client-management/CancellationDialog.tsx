@@ -245,6 +245,26 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
       const { error: stErr } = await dbUntyped.from("client_shifts")
         .update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", shift.id);
       if (stErr) throw new Error(stErr.message);
+
+      // 5. The worker hears about it — a notification, not a ghost shift.
+      //    Best-effort: a notify failure must not undo the cancellation.
+      if (shift.employee_id) {
+        try {
+          const { data: emp } = await dbUntyped.from("employees")
+            .select("user_id").eq("id", shift.employee_id).maybeSingle();
+          if (emp?.user_id) {
+            const payLine = evaln.outcome === "payable_and_claimable" || evaln.outcome === "payable_not_claimable"
+              ? ` You will still be paid ${evaln.payItemHours}h for the cancelled time unless a replacement shift covering it is offered to you.`
+              : "";
+            await dbUntyped.from("notifications").insert({
+              tenant_id: tenant!.id, user_id: emp.user_id,
+              title: "Shift cancelled",
+              message: `Your shift on ${shift.shift_date} (${shift.start_time}–${shift.end_time}) was cancelled.${payLine}`,
+              type: "roster", is_read: false, link: "/worker",
+            });
+          }
+        } catch { /* best-effort */ }
+      }
       return evaln.outcome;
     },
     onSuccess: (outcome) => {

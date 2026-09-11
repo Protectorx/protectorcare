@@ -157,6 +157,19 @@ export default function ClinicalBookingsTab() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // The appointment happened — close the record so it stops looking like an
+  // open booking. (confirmed → completed is the state machine's only exit
+  // besides a clinic cancellation.)
+  const complete = useMutation({
+    mutationFn: async (a: Appt) => {
+      const { error } = await dbUntyped.from("clinical_appointments")
+        .update({ state: "completed" }).eq("id", a.id);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["clinical-appointments"] }); toast.success("Marked completed."); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   // A clinic cancellation drives the LINKED SHIFT through the G1 two-rule-set
   // flow — payability evaluated, pay item queued, fill pool — never a silent
   // calendar delete.
@@ -217,11 +230,23 @@ export default function ClinicalBookingsTab() {
                     Booked it{a.escort_requested ? " + escort" : ""}
                   </Button>
                 )}
-                {a.state === "confirmed" && (
-                  <Button size="sm" variant="outline" className="h-7 text-xs text-destructive"
-                    onClick={() => clinicCancel.mutate(a)} disabled={clinicCancel.isPending}>
-                    Clinic cancelled
+                {a.state === "expired" && (
+                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => confirm.mutate(a)} disabled={confirm.isPending}
+                    title="The handoff expired unconfirmed, but the clinic did book it — revive the record">
+                    Booked it after all{a.escort_requested ? " + escort" : ""}
                   </Button>
+                )}
+                {a.state === "confirmed" && (
+                  <>
+                    <Button size="sm" variant="outline" className="h-7 text-xs"
+                      onClick={() => complete.mutate(a)} disabled={complete.isPending}>
+                      Completed
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-7 text-xs text-destructive"
+                      onClick={() => clinicCancel.mutate(a)} disabled={clinicCancel.isPending}>
+                      Clinic cancelled
+                    </Button>
+                  </>
                 )}
               </span>
             </div>

@@ -142,6 +142,21 @@ export default function ApiIntegrations() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // An endpoint must be disable-able the moment its receiver is compromised or
+  // retired — waiting for the failure breaker is not a security control.
+  const toggleEndpoint = useMutation({
+    mutationFn: async (ep: { id: string; is_active: boolean }) => {
+      const { error } = await dbUntyped.from("webhook_endpoints").update(
+        ep.is_active
+          ? { is_active: false, disabled_reason: "disabled by an administrator" }
+          : { is_active: true, disabled_reason: null, consecutive_failures: 0 },
+      ).eq("id", ep.id);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: (_d, ep) => { qc.invalidateQueries({ queryKey: ["webhook-endpoints"] }); toast.success(ep.is_active ? "Endpoint disabled — no further deliveries." : "Endpoint re-enabled — the failure counter was reset."); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   const toggleAdm = useMutation({
     mutationFn: async (row: { feature_key: string; feature_label: string; decision_kind: string; personal_information: string; active: boolean }) => {
       const { error } = await dbUntyped.from("adm_register").upsert({
@@ -216,9 +231,16 @@ export default function ApiIntegrations() {
                 <code className="text-xs">{e.url}</code>
                 <Badge variant={e.is_active ? "default" : "destructive"}>{e.is_active ? "active" : "disabled"}</Badge>
                 <span className="text-[11px] text-muted-foreground">{(e.events ?? []).join(" · ")}</span>
-                <Button size="sm" variant="ghost" className="h-6 text-xs ml-auto" onClick={() => copy(e.secret, "Signing secret")}>
-                  <Copy className="h-3 w-3 mr-1" /> Secret
-                </Button>
+                <span className="ml-auto flex items-center gap-1">
+                  <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => copy(e.secret, "Signing secret")}>
+                    <Copy className="h-3 w-3 mr-1" /> Secret
+                  </Button>
+                  <Button size="sm" variant="ghost" className={`h-6 text-xs ${e.is_active ? "text-destructive" : ""}`}
+                    disabled={toggleEndpoint.isPending}
+                    onClick={() => toggleEndpoint.mutate({ id: e.id, is_active: e.is_active })}>
+                    {e.is_active ? "Disable" : "Re-enable"}
+                  </Button>
+                </span>
               </div>
               {e.disabled_reason && <p className="text-[11px] text-destructive">{e.disabled_reason}</p>}
             </div>

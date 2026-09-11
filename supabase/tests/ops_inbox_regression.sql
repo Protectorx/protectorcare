@@ -107,4 +107,95 @@ begin
   raise notice 'ops inbox regression: all checks passed';
 end $$;
 
+-- ===========================================================================
+-- Phase L — inbox actions ACT, healed cards close themselves
+-- ===========================================================================
+do $$
+declare
+  v_t uuid; v_c uuid; v_emp uuid; v_wt uuid; v_a1 uuid; v_a2 uuid;
+  v_ex uuid; v_status text; v_state text; v_priv boolean; v_escort uuid;
+  fails text := '';
+begin
+  insert into public.tenants (name, slug, plan)
+  values ('Ops L Co', 'opl-'||substr(md5(random()::text),1,8), 'starter') returning id into v_t;
+  insert into public.clients (tenant_id, name, segment) values (v_t, 'L client', 'ndis') returning id into v_c;
+  insert into public.employees (tenant_id, full_name, is_active)
+  values (v_t, 'L Worker', true) returning id into v_emp;
+
+  -- ---- L1: 'approve' on a timesheet card approves the timesheet ----------
+  insert into public.worker_timesheets (tenant_id, employee_id, week_start, status, total_hours, submitted_at)
+  values (v_t, v_emp, date_trunc('week', current_date)::date, 'submitted', 30, now()) returning id into v_wt;
+  perform public.emit_ops_exception(v_t, 'timesheet_delta', 'money', 'L variance',
+    'worker_timesheets', v_wt::text, '[]'::jsonb, '{}'::jsonb, null, null,
+    '[{"key":"approve","label":"Approve"}]'::jsonb, 'TS-01', 1);
+  select id into v_ex from public.ops_exceptions
+   where tenant_id = v_t and source_id = v_wt::text and status = 'open';
+  perform public.resolve_ops_exception(v_ex, 'approve', null);
+  select status into v_status from public.worker_timesheets where id = v_wt;
+  if v_status is distinct from 'approved' then
+    fails := fails || '[L1 the approve action left the timesheet '||coalesce(v_status,'?')||'] ';
+  end if;
+
+  -- ---- L2: 'mark_booked' confirms the handoff AND creates the escort -----
+  insert into public.clinical_appointments
+      (tenant_id, client_id, clinic_name, appointment_start, appointment_end,
+       state, handed_off_at, escort_requested, travel_lead_minutes, return_travel_minutes)
+  values (v_t, v_c, 'L Clinic', now() + interval '3 days', now() + interval '3 days 1 hour',
+          'handed_off', now() - interval '25 hours', true, 30, 30)
+  returning id into v_a1;
+  perform public.emit_ops_exception(v_t, 'handoff_expiring', 'operational', 'L handoff',
+    'clinical_appointments', v_a1::text, '[]'::jsonb, '{}'::jsonb, null, null,
+    '[{"key":"mark_booked","label":"Mark as booked"}]'::jsonb, 'SWEEP-HO', 1);
+  select id into v_ex from public.ops_exceptions
+   where tenant_id = v_t and source_id = v_a1::text and status = 'open';
+  perform public.resolve_ops_exception(v_ex, 'mark_booked', null);
+  select state, escort_shift_id into v_state, v_escort from public.clinical_appointments where id = v_a1;
+  if v_state is distinct from 'confirmed' then
+    fails := fails || '[L2 mark_booked left the appointment '||coalesce(v_state,'?')||'] ';
+  end if;
+  if v_escort is null then
+    fails := fails || '[L2b mark_booked confirmed an escorted appointment without the escort shift] ';
+  end if;
+
+  -- ---- L3: 'confirm_private' records the answer and the emitter skips it -
+  insert into public.clinical_appointments
+      (tenant_id, client_id, clinic_name, appointment_start, appointment_end,
+       state, confirmed_at, funded, escort_requested)
+  values (v_t, v_c, 'L Clinic 2', now() + interval '10 days', now() + interval '10 days 1 hour',
+          'confirmed', now(), false, false)
+  returning id into v_a2;
+  perform public.emit_ops_exception(v_t, 'unfunded_booking', 'operational', 'L unfunded',
+    'clinical_appointments', v_a2::text, '[]'::jsonb, '{}'::jsonb, null, null,
+    '[{"key":"confirm_private","label":"Confirm private"}]'::jsonb, 'SWEEP-UB', 1);
+  select id into v_ex from public.ops_exceptions
+   where tenant_id = v_t and source_id = v_a2::text and status = 'open';
+  perform public.resolve_ops_exception(v_ex, 'confirm_private', null);
+  select privately_funded into v_priv from public.clinical_appointments where id = v_a2;
+  if not v_priv then
+    fails := fails || '[L3 confirm_private did not record privately_funded] ';
+  end if;
+  -- The sweep must NOT re-emit for a privately-funded booking.
+  perform public.sweep_ops_exceptions();
+  if exists (select 1 from public.ops_exceptions
+              where tenant_id = v_t and type = 'unfunded_booking'
+                and source_id = v_a2::text and status = 'open') then
+    fails := fails || '[L3b the sweep re-nagged a privately-funded booking] ';
+  end if;
+
+  -- ---- L4: a healed statutory card closes itself -------------------------
+  perform public.emit_ops_exception(v_t, 'incident_clock', 'statutory', 'L healed clock',
+    'regulatory_notifications', gen_random_uuid()::text, '[]'::jsonb, '{}'::jsonb, now(), null,
+    '[{"key":"open_notification","label":"Open"}]'::jsonb, 'SWEEP-IC', 1);
+  perform public.close_healed_ops_exceptions();
+  if not exists (select 1 from public.ops_exceptions
+                  where tenant_id = v_t and type = 'incident_clock' and status = 'superseded') then
+    fails := fails || '[L4 close_healed left a healed statutory card open] ';
+  end if;
+
+  if fails <> '' then
+    raise exception 'OPS ACTIONS (PHASE L) REGRESSION FAILED: %', fails;
+  end if;
+  raise notice 'ops actions (phase L) regression: all checks passed';
+end $$;
+
 rollback;

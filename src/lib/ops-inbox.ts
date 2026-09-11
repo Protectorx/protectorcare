@@ -12,6 +12,8 @@ export interface OpsExceptionRow {
   type: string;
   severity: OpsSeverity;
   cause: string;
+  source_table: string;
+  source_id: string;
   rule_id: string | null;
   rule_version: number | null;
   entities: Array<{ kind: string; id: string; label?: string }>;
