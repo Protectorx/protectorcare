@@ -1,0 +1,65 @@
+name: Red-CI alarm
+
+# Every CI job on this repo is ADVISORY (GitHub Free/private cannot enforce required
+# status checks), which is how claiming_gates sat red on main for a week without
+# anyone noticing (Sep 2026 verification-pass finding). This workflow turns a red
+# run on main into an OPEN ISSUE — something the repo owner actually sees — and
+# closes it again the moment the workflow goes green. One alarm covers every
+# monitored workflow; add new workflows to the `workflows:` list below.
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - DB regression (money, incidents, entitlements)
+      - Security tests
+      - Semgrep (SAST)
+    types: [completed]
+
+permissions:
+  issues: write
+
+jobs:
+  alarm:
+    name: File or clear the red-CI issue
+    if: github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: File, bump, or close
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WF: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          title="CI RED on main: $WF"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "in:title \"$title\"" --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+
+          case "$CONCLUSION" in
+            failure|timed_out)
+              if [ -n "$existing" ]; then
+                gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" \
+                  --body "Still red at \`$SHA\` — $RUN_URL"
+              else
+                gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body \
+"The **$WF** workflow failed on \`main\` at \`$SHA\`.
+
+Run: $RUN_URL
+
+This issue was filed automatically because CI on this repo is advisory-only
+(the plan cannot enforce required status checks). It stays open — and gets a
+comment on every further red run — until the workflow passes on main again,
+at which point it closes itself. Do not close it by hand while CI is red."
+              fi
+              ;;
+            success)
+              if [ -n "$existing" ]; then
+                gh issue close "$existing" --repo "$GITHUB_REPOSITORY" \
+                  --comment "Green again at \`$SHA\` — $RUN_URL"
+              fi
+              ;;
+          esac

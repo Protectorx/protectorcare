@@ -186,6 +186,37 @@ WHERE NOT EXISTS (SELECT 1 FROM public.ndis_price_guide g WHERE g.tenant_id = t.
 ON CONFLICT (tenant_id, support_item_number) DO NOTHING;
 
 -- ---------------------------------------------------------------------------
+-- 3b. Replay-safety backfill: any tenant with no ACTIVE award rates gets them.
+--     Step 1 only cut over LEGACY-ACTIVE tenants, which is all prod had — but
+--     on a pristine build-from-migrations the umbrella tenant is seeded AFTER
+--     the award load (which targeted "tenants that already have SCHADS data"),
+--     so it reaches this migration rate-less and the assert below broke every
+--     CI replay from 3 Sep. Activate dormant award rows, seed from the global
+--     template where none exist, retire any legacy stragglers.
+-- ---------------------------------------------------------------------------
+do $$
+declare r record; v_has_template boolean;
+begin
+  select exists (select 1 from public.schads_pay_rates where source = 'award_default')
+    into v_has_template;
+  for r in
+    select t.id from public.tenants t
+     where not exists (select 1 from public.schads_pay_rates x
+                        where x.tenant_id = t.id and x.source = 'award_default' and x.is_active)
+  loop
+    update public.schads_pay_rates
+       set is_active = true, updated_at = now()
+     where tenant_id = r.id and source = 'award_default' and is_active = false;
+    if not found and v_has_template then
+      perform public.seed_default_rates(r.id);
+    end if;
+    update public.schads_pay_rates
+       set is_active = false, superseded_at = now(), updated_at = now()
+     where tenant_id = r.id and source = 'legacy' and is_active;
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- 4. The migration proves its own claims
 -- ---------------------------------------------------------------------------
 do $$
@@ -196,17 +227,29 @@ begin
     raise exception '% legacy rate row(s) are still active — the cutover did not complete', n;
   end if;
 
-  select count(*) into n from public.tenants t
-   where not exists (select 1 from public.schads_pay_rates r
-                      where r.tenant_id = t.id and r.source = 'award_default' and r.is_active);
-  if n > 0 then
-    raise exception '% tenant(s) have no active award rates after cutover', n;
+  -- Meaningful only where award data exists at all: on a pristine replay with
+  -- zero award rows anywhere there is nothing any tenant COULD be cut over to,
+  -- and later tenant creation seeds from the same (empty) template harmlessly.
+  if exists (select 1 from public.schads_pay_rates where source = 'award_default') then
+    select count(*) into n from public.tenants t
+     where not exists (select 1 from public.schads_pay_rates r
+                        where r.tenant_id = t.id and r.source = 'award_default' and r.is_active);
+    if n > 0 then
+      raise exception '% tenant(s) have no active award rates after cutover', n;
+    end if;
   end if;
 
-  select count(*) into n from public.tenants t
-   where not exists (select 1 from public.ndis_price_guide g where g.tenant_id = t.id);
-  if n > 0 then
-    raise exception '% tenant(s) still have no NDIS price list', n;
+  -- Same replay-safety condition: only assert full price coverage while the
+  -- catalogue actually has a currently-effective item to seed from (a replay
+  -- after the 2026-27 window lapses has nothing to copy — not a defect).
+  if exists (select 1 from ndis.papl_catalogue pc
+              where pc.effective_from <= current_date
+                and (pc.effective_to is null or pc.effective_to >= current_date)) then
+    select count(*) into n from public.tenants t
+     where not exists (select 1 from public.ndis_price_guide g where g.tenant_id = t.id);
+    if n > 0 then
+      raise exception '% tenant(s) still have no NDIS price list', n;
+    end if;
   end if;
 
   if position('legacy_placeholder' in

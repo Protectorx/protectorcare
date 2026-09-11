@@ -8,11 +8,8 @@
   "high": true,
   "critical": true,
   "skip-dev": true,
-  "allowlist": [
-    // react-router "Arbitrary Constructor Injection via deserializeErrors() in SSR Hydration".
-    // NOT REACHABLE: this is a client-only Vite SPA — there is no server-side render/hydration path,
-    // so deserializeErrors() never runs on server-supplied data. Real fix is the react-router v6→v7
-    // upgrade (a tracked migration, not a hot-patch). Re-audit after that upgrade and remove this line.
-    "GHSA-337j-9hxr-rhxg"
-  ]
+  // (Empty. The react-router GHSA-337j-9hxr-rhxg entry was removed 11 Sep 2026 — the v6→v7
+  // upgrade it was conditioned on shipped in the Sep dependency pass, so the advisory no longer
+  // matches anything in the tree. Add entries only after assessing the advisory.)
+  "allowlist": []
 }
