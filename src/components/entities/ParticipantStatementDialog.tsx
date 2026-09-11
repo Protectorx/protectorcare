@@ -149,7 +149,7 @@ export default function ParticipantStatementDialog({
             </p>
 
             {data.uncategorised_invoice_count > 0 && (
-              <p className="text-[12px] text-amber-600 dark:text-amber-500 flex items-start gap-1.5">
+              <p className="text-[12px] text-destructive dark:text-destructive flex items-start gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                 {data.uncategorised_invoice_count} invoice{data.uncategorised_invoice_count === 1 ? " is" : "s are"} not
                 charged to a budget category, so the category totals below will not add up to the transaction total.

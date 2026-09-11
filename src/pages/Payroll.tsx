@@ -271,7 +271,7 @@ export default function Payroll() {
 
                 {dryRunResult && (
                   <div className="rounded-md border border-border bg-secondary/20 p-3 space-y-2">
-                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                    <p className="text-xs text-destructive dark:text-destructive">
                       Dry-run preview — nothing is saved yet; review before creating the run. Paid leave is valued at 8h/day with a flat 17.5% annual-leave loading; casuals excluded. Runs are blocked until the SCHADS award cutover is complete, and the created run still needs approval before anyone is paid.
                     </p>
                     <div className="max-h-64 overflow-auto">

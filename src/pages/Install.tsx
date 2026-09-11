@@ -86,7 +86,7 @@ export default function InstallPage() {
       <Card className="max-w-md w-full">
         <CardHeader className="text-center">
           <div className="h-16 w-16 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-3">
-            {standalone || installed ? <CheckCircle2 className="h-8 w-8 text-emerald-600" /> : <Download className="h-8 w-8 text-primary" />}
+            {standalone || installed ? <CheckCircle2 className="h-8 w-8 text-success" /> : <Download className="h-8 w-8 text-primary" />}
           </div>
           <CardTitle className="text-xl">
             {standalone ? "You're using the app" : installed ? "Installed!" : "Install ProtectorCare"}
@@ -102,7 +102,7 @@ export default function InstallPage() {
         <CardContent className="space-y-5">
           {/* Already installed / just installed — no steps needed */}
           {standalone || installed ? (
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm text-center text-muted-foreground">
+            <div className="rounded-lg border border-success/15 bg-success/15 p-3 text-sm text-center text-muted-foreground">
               You're all set — no further action needed.
             </div>
           ) : (

@@ -30,15 +30,15 @@ const SEVERITIES = ["low", "medium", "high", "critical"];
 const STATUSES = ["open", "investigating", "resolved", "closed"];
 
 const severityColor: Record<string, string> = {
-  low: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-  medium: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
-  high: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
-  critical: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+  low: "bg-info/15 text-info dark:bg-info dark:text-info",
+  medium: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
+  high: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
+  critical: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
 };
 
 const triageBadge: Record<string, { label: string; cls: string }> = {
-  needs_triage: { label: "Needs triage — NOT reported", cls: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200" },
-  routed: { label: "Routed to regulator", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200" },
+  needs_triage: { label: "Needs triage — NOT reported", cls: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive" },
+  routed: { label: "Routed to regulator", cls: "bg-success/15 text-success dark:bg-success dark:text-success" },
 };
 
 const statusIcon: Record<string, React.ReactNode> = {
@@ -193,9 +193,9 @@ export default function IncidentsTab() {
   return (
     <div className="space-y-4">
       {triageCount > 0 && !triageOnly && (
-        <div className="rounded-md border border-red-300 bg-red-50 dark:bg-red-950/30 p-3 text-sm">
+        <div className="rounded-md border border-destructive bg-destructive/15 dark:bg-destructive/15 p-3 text-sm">
           <div className="flex items-start gap-2">
-            <AlertTriangle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+            <AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
             <div>
               <span className="font-medium">
                 {triageCount} reportable incident{triageCount === 1 ? "" : "s"} awaiting triage.

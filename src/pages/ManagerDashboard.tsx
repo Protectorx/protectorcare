@@ -15,10 +15,10 @@ import ComplianceOverrideDialog from "@/components/compliance/ComplianceOverride
 import { dbUntyped } from "@/integrations/supabase/db";
 
 const severityColor: Record<string, string> = {
-  low: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-  medium: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
-  high: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
-  critical: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+  low: "bg-info/15 text-info dark:bg-info dark:text-info",
+  medium: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
+  high: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
+  critical: "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive",
 };
 
 export default function ManagerDashboard() {

@@ -342,7 +342,7 @@ function CcsClaimsPanel({ centreId }: { centreId: string | null }) {
                     <TableCell className="text-right">{Number(r.hours_attended).toFixed(2)}</TableCell>
                     <TableCell className="text-right">{fmtMoney(r.hourly_fee_cents)}</TableCell>
                     <TableCell className="text-right">{Number(r.ccs_percent).toFixed(0)}%</TableCell>
-                    <TableCell className="text-right text-emerald-600">{fmtMoney(r.ccs_subsidy_cents)}</TableCell>
+                    <TableCell className="text-right text-success">{fmtMoney(r.ccs_subsidy_cents)}</TableCell>
                     <TableCell className="text-right">{fmtMoney(r.parent_gap_cents)}</TableCell>
                     <TableCell>
                       <ClaimStatusBadge row={r} />

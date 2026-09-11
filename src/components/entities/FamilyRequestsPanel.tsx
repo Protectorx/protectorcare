@@ -47,7 +47,7 @@ export default function FamilyRequestsPanel() {
                   <p className="text-[11px] text-muted-foreground">for {r.participant_name || "participant"}</p>
                 </div>
                 <div className="flex gap-1 shrink-0">
-                  <Button size="sm" variant="outline" className="h-7 text-xs text-emerald-600" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, approve: true })}>
+                  <Button size="sm" variant="outline" className="h-7 text-xs text-success" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, approve: true })}>
                     <Check className="h-3.5 w-3.5 mr-0.5" /> Approve
                   </Button>
                   <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, approve: false })}>

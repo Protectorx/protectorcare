@@ -246,7 +246,7 @@ export default function DataExchange() {
               {importResult && (
                 <div className="space-y-2 pt-2">
                   <div className="flex items-center gap-2 text-sm">
-                    <CheckCircle2 className="h-4 w-4 text-green-500" />
+                    <CheckCircle2 className="h-4 w-4 text-success" />
                     <span>{importResult.inserted} records imported successfully</span>
                   </div>
                   {importResult.errors.map((err, i) => (

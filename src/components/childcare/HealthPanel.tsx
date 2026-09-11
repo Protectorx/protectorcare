@@ -15,9 +15,9 @@ import { toast } from "sonner";
 import { childHealthRecordSchema, allergyEntrySchema } from "@/lib/childcare-schemas";
 
 const IMMUN_BADGE: Record<string, string> = {
-  up_to_date: "bg-emerald-500/15 text-emerald-700 border-emerald-500/30",
-  catching_up: "bg-amber-500/15 text-amber-700 border-amber-500/30",
-  medical_exemption: "bg-blue-500/15 text-blue-700 border-blue-500/30",
+  up_to_date: "bg-success/15 text-success border-success/15",
+  catching_up: "bg-destructive/15 text-destructive border-destructive/15",
+  medical_exemption: "bg-info/15 text-info border-info/15",
   overdue: "bg-destructive/15 text-destructive border-destructive/30",
   unknown: "bg-muted text-muted-foreground border-border",
 };

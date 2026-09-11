@@ -35,10 +35,10 @@ type CaseloadRow = {
 };
 
 const BAND_STYLE: Record<UtilisationBand, string> = {
-  under: "bg-blue-100 text-blue-900 border-blue-200",
-  attention: "bg-amber-100 text-amber-900 border-amber-200",
-  on_track: "bg-emerald-100 text-emerald-900 border-emerald-200",
-  over: "bg-red-100 text-red-900 border-red-200",
+  under: "bg-info/15 text-info border-info/15",
+  attention: "bg-destructive/15 text-destructive border-destructive/15",
+  on_track: "bg-success/15 text-success border-success/15",
+  over: "bg-destructive/15 text-destructive border-destructive/15",
   unknown: "bg-muted text-muted-foreground",
 };
 
@@ -107,7 +107,7 @@ export default function EntityWorkQueue({
           </p>
         ) : queue.length === 0 ? (
           <div className="px-4 py-8 text-center">
-            <CheckCircle2 className="h-5 w-5 text-emerald-600 mx-auto mb-1.5" />
+            <CheckCircle2 className="h-5 w-5 text-success mx-auto mb-1.5" />
             <p className="text-sm text-muted-foreground">
               Nothing needs attention — every plan is tracking within range.
             </p>
@@ -123,7 +123,7 @@ export default function EntityWorkQueue({
               >
                 <div className="min-w-0">
                   <p className="text-sm font-medium truncate">{r.participantName}</p>
-                  <p className="text-[11px] text-amber-700 truncate">{r.utilisation.flags[0]}</p>
+                  <p className="text-[11px] text-destructive truncate">{r.utilisation.flags[0]}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <Badge variant="outline" className={`text-[10px] ${BAND_STYLE[r.utilisation.band]}`}>

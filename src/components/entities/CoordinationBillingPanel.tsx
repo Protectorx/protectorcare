@@ -58,9 +58,9 @@ const ITEM_LABEL: Record<string, string> = {
 
 const STATUS_STYLE: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
-  approved: "bg-blue-100 text-blue-900 border-blue-200",
-  billed: "bg-emerald-100 text-emerald-900 border-emerald-200",
-  rejected: "bg-red-100 text-red-900 border-red-200",
+  approved: "bg-info/15 text-info border-info/15",
+  billed: "bg-success/15 text-success border-success/15",
+  rejected: "bg-destructive/15 text-destructive border-destructive/15",
 };
 
 export default function CoordinationBillingPanel() {

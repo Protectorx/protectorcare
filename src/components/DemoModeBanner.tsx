@@ -43,11 +43,11 @@ export function DemoModeBanner() {
   };
 
   return (
-    <div className="flex items-center justify-between gap-3 px-4 py-2 bg-purple-500/10 border-b border-purple-500/30 text-xs">
-      <div className="flex items-center gap-2 text-purple-700 dark:text-purple-300 min-w-0">
+    <div className="flex items-center justify-between gap-3 px-4 py-2 bg-primary/15 border-b border-primary/15 text-xs">
+      <div className="flex items-center gap-2 text-primary dark:text-primary min-w-0">
         <Sparkles className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">
-          <strong>Demo mode active</strong> — {counts?.clients ?? 0} clients · {counts?.shifts ?? 0} shifts · {counts?.invoices ?? 0} invoices are sample data and tagged <code className="px-1 py-0.5 rounded bg-purple-500/20 font-mono">DEMO</code>. Safe to delete anytime.
+          <strong>Demo mode active</strong> — {counts?.clients ?? 0} clients · {counts?.shifts ?? 0} shifts · {counts?.invoices ?? 0} invoices are sample data and tagged <code className="px-1 py-0.5 rounded bg-primary/15 font-mono">DEMO</code>. Safe to delete anytime.
         </span>
       </div>
       <div className="flex items-center gap-2 shrink-0">
@@ -68,7 +68,7 @@ export function DemoModeBanner() {
         </AlertDialog>
         <button
           onClick={() => { sessionStorage.setItem("demo_banner_dismissed", "1"); setDismissed(true); }}
-          className="text-purple-600 hover:text-purple-800 dark:text-purple-400"
+          className="text-primary hover:text-primary dark:text-primary"
           aria-label="Dismiss"
         >
           <X className="h-3.5 w-3.5" />

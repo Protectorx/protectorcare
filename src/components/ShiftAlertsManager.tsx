@@ -68,7 +68,7 @@ export default function ShiftAlertsManager() {
   const severityIcon = (severity: string) => {
     switch (severity) {
       case "critical": return <AlertTriangle className="h-4 w-4 text-destructive" />;
-      case "high": return <AlertTriangle className="h-4 w-4 text-orange-500" />;
+      case "high": return <AlertTriangle className="h-4 w-4 text-destructive" />;
       default: return <Bell className="h-4 w-4 text-muted-foreground" />;
     }
   };
@@ -76,9 +76,9 @@ export default function ShiftAlertsManager() {
   const typeIcon = (type: string) => {
     switch (type) {
       case "geofence_violation": return <MapPin className="h-4 w-4 text-destructive" />;
-      case "missed_checkin": return <Clock className="h-4 w-4 text-orange-500" />;
-      case "sick_leave": return <Users className="h-4 w-4 text-blue-500" />;
-      case "document_expired": return <FileWarning className="h-4 w-4 text-amber-500" />;
+      case "missed_checkin": return <Clock className="h-4 w-4 text-destructive" />;
+      case "sick_leave": return <Users className="h-4 w-4 text-info" />;
+      case "document_expired": return <FileWarning className="h-4 w-4 text-destructive" />;
       default: return <Shield className="h-4 w-4" />;
     }
   };
@@ -146,7 +146,7 @@ export default function ShiftAlertsManager() {
                         </Button>
                       )}
                       {a.status === "resolved" && (
-                        <span className="text-xs text-green-600">✓ {a.resolution_notes?.slice(0, 30)}</span>
+                        <span className="text-xs text-success">✓ {a.resolution_notes?.slice(0, 30)}</span>
                       )}
                     </TableCell>
                   </TableRow>

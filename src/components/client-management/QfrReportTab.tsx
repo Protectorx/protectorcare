@@ -130,8 +130,8 @@ export function QfrReportTab() {
         </Select>
       </div>
 
-      <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
         <span>Live GPMS lodgement is not wired. This builds + exports a <strong>draft</strong> return; the column set and quarter boundaries must be reconciled to the official Aged Care Financial Report / QFR data spec + reporting schedule before submission.</span>
       </div>
 
@@ -140,7 +140,7 @@ export function QfrReportTab() {
           <div className="grid gap-4 sm:grid-cols-3">
             <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Revenue (aged-care claims)</div><div className="mt-1 text-2xl font-bold">{fmtMoney(snapshot.revenueTotal)}</div></CardContent></Card>
             <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Expenses</div><div className="mt-1 text-2xl font-bold">{fmtMoney(snapshot.expensesTotal)}</div></CardContent></Card>
-            <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Net result</div><div className={`mt-1 text-2xl font-bold ${net < 0 ? "text-red-600" : "text-emerald-600"}`}>{fmtMoney(net)}</div></CardContent></Card>
+            <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Net result</div><div className={`mt-1 text-2xl font-bold ${net < 0 ? "text-destructive" : "text-success"}`}>{fmtMoney(net)}</div></CardContent></Card>
           </div>
 
           <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Care hours by staff category + labour cost</CardTitle></CardHeader>

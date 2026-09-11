@@ -72,7 +72,7 @@ export function SchadsVerify({ runId }: { runId: string }) {
                   <td className="p-2 text-right tabular-nums">{money(r.actual)}</td>
                   <td className="p-2 text-right tabular-nums">{money(r.expected)}</td>
                   <td className={`p-2 text-right tabular-nums ${r.shortfall > 0 ? "text-destructive font-semibold" : ""}`}>{r.shortfall > 0 ? money(r.shortfall) : "—"}</td>
-                  <td className="p-2">{r.compliant ? <span className="text-emerald-600">✓ OK</span> : <span className="text-destructive font-semibold">Underpaid</span>}</td>
+                  <td className="p-2">{r.compliant ? <span className="text-success">✓ OK</span> : <span className="text-destructive font-semibold">Underpaid</span>}</td>
                 </tr>
               ))}
             </tbody>

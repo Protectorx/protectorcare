@@ -12,7 +12,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { DollarSign, TrendingUp, AlertTriangle } from "lucide-react";
 import { dbUntyped } from "@/integrations/supabase/db";
 
-const COLORS = ["hsl(var(--primary))", "hsl(var(--accent))", "#10b981", "#f59e0b", "#ef4444"];
+const COLORS = ["hsl(var(--chart-1))", "hsl(var(--chart-2))", "hsl(var(--chart-3))", "hsl(var(--chart-4))", "hsl(var(--chart-5))"];
 
 export default function BudgetReports() {
   const { tenant } = useAuth();
@@ -172,7 +172,7 @@ export default function BudgetReports() {
                 <Tooltip />
                 <Bar dataKey="allocated" fill="hsl(var(--muted-foreground))" name="Allocated" />
                 <Bar dataKey="spent" fill="hsl(var(--primary))" name="Spent" />
-                <Bar dataKey="committed" fill="#f59e0b" name="Committed" />
+                <Bar dataKey="committed" fill="hsl(var(--chart-3))" name="Committed" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>

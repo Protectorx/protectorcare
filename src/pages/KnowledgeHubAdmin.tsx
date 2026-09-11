@@ -148,7 +148,7 @@ export default function KnowledgeHubAdmin() {
               <p className="text-[11px] text-muted-foreground truncate">/{r.slug}{r.enriched_at ? ` · enriched ${new Date(r.enriched_at).toLocaleDateString()}` : ""}</p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Badge className={r.is_published ? "bg-emerald-500/10 text-emerald-600" : "bg-muted text-muted-foreground"}>{r.is_published ? "Published" : "Draft"}</Badge>
+              <Badge className={r.is_published ? "bg-success/15 text-success" : "bg-muted text-muted-foreground"}>{r.is_published ? "Published" : "Draft"}</Badge>
               {r.slug && <Button size="sm" variant="ghost" className="h-7 text-xs" asChild><a href={`/knowledge/${r.slug}`} target="_blank" rel="noreferrer"><ExternalLink className="h-3.5 w-3.5" /></a></Button>}
               <Button size="sm" variant={r.is_published ? "outline" : "default"} className="h-7 text-xs" onClick={() => togglePublish.mutate({ id: r.id, next: !r.is_published })}>{r.is_published ? "Unpublish" : "Publish"}</Button>
             </div>

@@ -14,12 +14,12 @@ import { Loader2, CalendarDays, Users, UserX, ArrowRight, AlertCircle } from "lu
 // manager can see the whole roster, spot unassigned shifts, and jump in to fix them.
 
 const STATUS_STYLE: Record<string, string> = {
-  scheduled: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-  confirmed: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  in_progress: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  completed: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
+  scheduled: "bg-info/15 text-info dark:text-info",
+  confirmed: "bg-success/15 text-success dark:text-success",
+  in_progress: "bg-destructive/15 text-destructive dark:text-destructive",
+  completed: "bg-success/15 text-success dark:text-success",
   cancelled: "bg-muted text-muted-foreground",
-  missed: "bg-red-500/10 text-red-600 dark:text-red-400",
+  missed: "bg-destructive/15 text-destructive dark:text-destructive",
 };
 
 const RANGE_LABELS: Record<string, string> = { today: "Today", week: "Next 7 days", all: "All upcoming" };
@@ -102,7 +102,7 @@ export default function Planning() {
           <div><div className="text-2xl font-bold">{stats.total}</div><div className="text-xs text-muted-foreground">{RANGE_LABELS[range]}</div></div>
         </CardContent></Card>
         <Card><CardContent className="flex items-center gap-3 p-4">
-          <UserX className={`h-5 w-5 ${stats.unassigned > 0 ? "text-amber-500" : "text-muted-foreground"}`} />
+          <UserX className={`h-5 w-5 ${stats.unassigned > 0 ? "text-destructive" : "text-muted-foreground"}`} />
           <div><div className="text-2xl font-bold">{stats.unassigned}</div><div className="text-xs text-muted-foreground">Unassigned</div></div>
         </CardContent></Card>
       </div>
@@ -143,7 +143,7 @@ export default function Planning() {
                   <TableCell className="whitespace-nowrap">{fmtTime(s.start_time)}–{fmtTime(s.end_time)}</TableCell>
                   <TableCell>{s.clients?.name || "—"}</TableCell>
                   <TableCell>
-                    {s.employees?.full_name || <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400"><UserX className="h-3.5 w-3.5" /> Unassigned</span>}
+                    {s.employees?.full_name || <span className="inline-flex items-center gap-1 text-destructive dark:text-destructive"><UserX className="h-3.5 w-3.5" /> Unassigned</span>}
                   </TableCell>
                   <TableCell className="text-muted-foreground">{s.title || "—"}</TableCell>
                   <TableCell><Badge className={STATUS_STYLE[s.status] ?? "bg-muted text-muted-foreground"} variant="secondary">{(s.status || "scheduled").replace(/_/g, " ")}</Badge></TableCell>

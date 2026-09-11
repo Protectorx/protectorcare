@@ -65,9 +65,9 @@ export default function WorkerSupportTickets({ tenantId, userId, employeeId }: P
 
   const statusIcon = (status: string) => {
     switch (status) {
-      case "open": return <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />;
-      case "in_progress": return <Clock className="h-3.5 w-3.5 text-blue-500" />;
-      case "resolved": case "closed": return <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />;
+      case "open": return <AlertTriangle className="h-3.5 w-3.5 text-destructive" />;
+      case "in_progress": return <Clock className="h-3.5 w-3.5 text-info" />;
+      case "resolved": case "closed": return <CheckCircle2 className="h-3.5 w-3.5 text-success" />;
       default: return <Ticket className="h-3.5 w-3.5" />;
     }
   };

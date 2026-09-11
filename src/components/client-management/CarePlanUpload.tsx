@@ -882,9 +882,9 @@ support_categories must be an array of objects with category, support_item_numbe
           {/* Segment auto-correction notice — the document looks like the OTHER programme, so it
               will be filed there. Persistent (not just the toast) so the reviewer can't miss it. */}
           {segmentMismatch(extractedData, segment) && (
-            <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            <div className="rounded-md border border-destructive/15 bg-destructive/15 p-3 text-sm">
               <div className="flex items-center gap-2 font-medium">
-                <AlertTriangle className="h-4 w-4 text-amber-600" />
+                <AlertTriangle className="h-4 w-4 text-destructive" />
                 Programme corrected: filing under {extractedData?.detected_segment === "ndis" ? "NDIS" : "Aged Care"}
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -899,7 +899,7 @@ support_categories must be an array of objects with category, support_item_numbe
 
           {/* F6: AI extraction confidence — relay how much to trust the extracted values */}
           {extractedData?.confidence !== undefined && (
-            <div className={`rounded-md border p-3 text-sm ${extractedData.confidence >= 0.75 ? "border-success/30 bg-success/5" : "border-amber-500/40 bg-amber-500/5"}`}>
+            <div className={`rounded-md border p-3 text-sm ${extractedData.confidence >= 0.75 ? "border-success/30 bg-success/5" : "border-destructive/15 bg-destructive/15"}`}>
               <div className="flex items-center gap-2 font-medium">
                 <Sparkles className="h-4 w-4 text-primary" />
                 AI extraction confidence: {Math.round(extractedData.confidence * 100)}%
@@ -915,7 +915,7 @@ support_categories must be an array of objects with category, support_item_numbe
 
           {/* AI-detected complexity → drives the +2% QA levy; flagged on the client on save */}
           {extractedData?.is_complex && (
-            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+            <div className="rounded-md border border-destructive/15 bg-destructive/15 p-3 text-sm">
               <div className="flex items-center gap-2 font-medium">
                 <Sparkles className="h-4 w-4 text-primary" />
                 Complex / restrictive-practice participant detected

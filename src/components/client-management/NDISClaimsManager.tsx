@@ -606,8 +606,8 @@ export default function NDISClaimsManager() {
                 </Select>
               </div>
               {silContextWarning && (
-                <div className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-2.5">
-                  <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
+                <div className="flex gap-2 rounded-md border border-destructive bg-destructive/15 dark:bg-destructive/15 p-2.5">
+                  <AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
                   <p className="text-xs">{silContextWarning}</p>
                 </div>
               )}
@@ -674,7 +674,7 @@ export default function NDISClaimsManager() {
             return (
               <>
                 <div className="flex items-center gap-3 text-sm">
-                  <span className="flex items-center gap-1 text-emerald-600"><CheckCircle2 className="h-4 w-4" /> {validCount} valid</span>
+                  <span className="flex items-center gap-1 text-success"><CheckCircle2 className="h-4 w-4" /> {validCount} valid</span>
                   {invalidCount > 0 && <span className="flex items-center gap-1 text-destructive"><AlertTriangle className="h-4 w-4" /> {invalidCount} with errors</span>}
                   <span className="text-muted-foreground ml-auto">Only valid rows are exported.</span>
                 </div>

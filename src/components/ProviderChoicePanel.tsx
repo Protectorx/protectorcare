@@ -122,7 +122,7 @@ export default function ProviderChoicePanel() {
                 </p>
               </div>
               {(c.affiliated_options_count ?? 0) > 0 && (
-                <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-900 text-[10px]">
+                <Badge variant="outline" className="border-destructive bg-destructive/15 text-destructive text-[10px]">
                   <Info className="h-3 w-3 mr-1" />
                   Includes a provider related to Protector &amp; Care
                 </Badge>
@@ -142,7 +142,7 @@ export default function ProviderChoicePanel() {
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{o.name || "Provider"}</p>
                     {o.is_affiliated && (
-                      <p className="text-[11px] text-amber-700">
+                      <p className="text-[11px] text-destructive">
                         Related to Protector &amp; Care — you are free to choose any option
                       </p>
                     )}
@@ -196,7 +196,7 @@ export default function ProviderChoicePanel() {
                       {c.selection_method ? ` · ${METHOD_LABEL[c.selection_method] ?? c.selection_method}` : ""}
                     </p>
                   </div>
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 text-success shrink-0" />
                 </div>
               );
             })}

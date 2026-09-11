@@ -57,9 +57,9 @@ const FINDINGS = [
 ];
 
 const FINDING_STYLE: Record<string, string> = {
-  compliant: "bg-emerald-100 text-emerald-900 border-emerald-200",
-  minor_issue: "bg-amber-100 text-amber-900 border-amber-200",
-  breach: "bg-red-100 text-red-900 border-red-200",
+  compliant: "bg-success/15 text-success border-success/15",
+  minor_issue: "bg-destructive/15 text-destructive border-destructive/15",
+  breach: "bg-destructive/15 text-destructive border-destructive/15",
   not_assessable: "bg-muted text-muted-foreground",
 };
 
@@ -175,7 +175,7 @@ export default function ScAuditQueuePanel() {
                     <TableCell className="text-xs text-muted-foreground">{r.entity_name || "—"}</TableCell>
                     <TableCell className="text-xs max-w-[220px]">
                       {r.risk_reason ? (
-                        <span className="text-amber-700">{r.risk_reason}</span>
+                        <span className="text-destructive">{r.risk_reason}</span>
                       ) : (
                         <span className="text-muted-foreground">random baseline check</span>
                       )}
@@ -189,7 +189,7 @@ export default function ScAuditQueuePanel() {
                     <TableCell className="text-xs">
                       {r.selected_provider_name || <span className="text-muted-foreground">no choice recorded</span>}
                       {r.selected_affiliated && (
-                        <Badge variant="outline" className="ml-1 text-[10px] border-amber-300 bg-amber-50 text-amber-900">
+                        <Badge variant="outline" className="ml-1 text-[10px] border-destructive bg-destructive/15 text-destructive">
                           related
                         </Badge>
                       )}

@@ -104,7 +104,7 @@ export default function WorkerPayslipsTab({ employeeId }: { employeeId?: string;
               </div>
             ))}
           </div>
-          <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400">
+          <div className="mt-3 flex items-start gap-2 rounded-md border border-destructive/15 bg-destructive/15 px-3 py-2 text-[11px] text-destructive dark:text-destructive">
             <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
             <span>{DISCLAIMER}</span>
           </div>

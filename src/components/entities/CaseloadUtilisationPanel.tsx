@@ -50,10 +50,10 @@ const money = (n: number | null) =>
   n == null ? "—" : n.toLocaleString(undefined, { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
 
 const BAND_STYLE: Record<UtilisationBand, string> = {
-  under: "bg-blue-100 text-blue-900 border-blue-200",
-  attention: "bg-amber-100 text-amber-900 border-amber-200",
-  on_track: "bg-emerald-100 text-emerald-900 border-emerald-200",
-  over: "bg-red-100 text-red-900 border-red-200",
+  under: "bg-info/15 text-info border-info/15",
+  attention: "bg-destructive/15 text-destructive border-destructive/15",
+  on_track: "bg-success/15 text-success border-success/15",
+  over: "bg-destructive/15 text-destructive border-destructive/15",
   unknown: "bg-muted text-muted-foreground",
 };
 
@@ -186,7 +186,7 @@ export default function CaseloadUtilisationPanel({ onOpenParticipant }: { onOpen
             Utilisation <span className="tabular-nums text-foreground">{formatRatio(cohort.ratio)}</span>
           </span>
           {cohort.needsAttention.length > 0 && (
-            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-900">
+            <Badge variant="outline" className="border-destructive/15 bg-destructive/15 text-destructive">
               {cohort.needsAttention.length} need{cohort.needsAttention.length === 1 ? "s" : ""} attention
             </Badge>
           )}
@@ -239,7 +239,7 @@ export default function CaseloadUtilisationPanel({ onOpenParticipant }: { onOpen
                         <TableCell>
                           <p className="font-medium text-sm">{c.participantName}</p>
                           {u.flags.length > 0 && (
-                            <p className="text-[11px] text-amber-700 mt-0.5">{u.flags[0]}</p>
+                            <p className="text-[11px] text-destructive mt-0.5">{u.flags[0]}</p>
                           )}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
@@ -273,16 +273,16 @@ export default function CaseloadUtilisationPanel({ onOpenParticipant }: { onOpen
                           <span
                             className={
                               u.pace === "overspending" || u.pace === "exhausted"
-                                ? "text-red-700 font-medium"
+                                ? "text-destructive font-medium"
                                 : u.pace === "underspending"
-                                  ? "text-blue-700"
+                                  ? "text-info"
                                   : "text-muted-foreground"
                             }
                           >
                             {PACE_LABEL[u.pace]}
                           </span>
                           {u.exhaustsBeforePlanEnd && u.projectedExhaustDate && (
-                            <span className="block text-[11px] text-red-700">
+                            <span className="block text-[11px] text-destructive">
                               runs out ~{format(parseISO(u.projectedExhaustDate), "dd MMM yy")}
                             </span>
                           )}

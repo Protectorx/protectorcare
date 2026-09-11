@@ -13,12 +13,12 @@ import { Mail, Send, ArrowUpRight, ArrowDownLeft, Search, Inbox, SendHorizonal, 
 import { format } from "date-fns";
 
 const STATUS_COLORS: Record<string, string> = {
-  sent: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300",
-  delivered: "bg-blue-100 text-blue-800",
-  queued: "bg-yellow-100 text-yellow-800",
-  failed: "bg-red-100 text-red-800",
-  received: "bg-purple-100 text-purple-800",
-  read: "bg-emerald-100 text-emerald-800",
+  sent: "bg-success/15 text-success dark:bg-success dark:text-success",
+  delivered: "bg-info/15 text-info",
+  queued: "bg-destructive/15 text-destructive",
+  failed: "bg-destructive/15 text-destructive",
+  received: "bg-primary/15 text-primary",
+  read: "bg-success/15 text-success",
 };
 
 const TRIGGER_ICONS: Record<string, React.ReactNode> = {
@@ -86,9 +86,9 @@ export default function Communications() {
         <div className="grid grid-cols-4 gap-3">
           {[
             { label: "Total", value: stats.total, color: "text-foreground" },
-            { label: "Sent", value: stats.sent, color: "text-green-600" },
-            { label: "Queued", value: stats.queued, color: "text-yellow-600" },
-            { label: "Failed", value: stats.failed, color: "text-red-600" },
+            { label: "Sent", value: stats.sent, color: "text-success" },
+            { label: "Queued", value: stats.queued, color: "text-destructive" },
+            { label: "Failed", value: stats.failed, color: "text-destructive" },
           ].map((s) => (
             <Card key={s.label}>
               <CardContent className="p-3">
@@ -156,9 +156,9 @@ export default function Communications() {
                     <TableRow key={comm.id}>
                       <TableCell>
                         {comm.direction === "outbound" ? (
-                          <ArrowUpRight className="h-4 w-4 text-blue-500" />
+                          <ArrowUpRight className="h-4 w-4 text-info" />
                         ) : comm.direction === "inbound" ? (
-                          <ArrowDownLeft className="h-4 w-4 text-green-500" />
+                          <ArrowDownLeft className="h-4 w-4 text-success" />
                         ) : (
                           <Bell className="h-4 w-4 text-muted-foreground" />
                         )}

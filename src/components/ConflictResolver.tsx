@@ -78,7 +78,7 @@ export function ConflictResolver({ item, open, onOpenChange, onResolved }: Confl
               onClick={() => handleResolve("keep_server")}
               disabled={resolving}
             >
-              <ArrowLeft className="h-4 w-4 text-blue-500" />
+              <ArrowLeft className="h-4 w-4 text-info" />
               <div className="text-left">
                 <p className="text-sm font-medium">Keep server version</p>
                 <p className="text-xs text-muted-foreground">Discard your local changes</p>

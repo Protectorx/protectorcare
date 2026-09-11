@@ -40,12 +40,12 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 const STATUS_STYLE: Record<string, string> = {
-  received: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-  in_review: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  approved: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  queued_for_payment: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
-  paid: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
-  rejected: "bg-red-500/10 text-red-600 dark:text-red-400",
+  received: "bg-info/15 text-info dark:text-info",
+  in_review: "bg-destructive/15 text-destructive dark:text-destructive",
+  approved: "bg-success/15 text-success dark:text-success",
+  queued_for_payment: "bg-primary/15 text-primary dark:text-primary",
+  paid: "bg-success/15 text-success dark:text-success",
+  rejected: "bg-destructive/15 text-destructive dark:text-destructive",
   closed: "bg-muted text-muted-foreground",
 };
 
@@ -84,9 +84,9 @@ interface Feedback {
 }
 const FB_TYPE_LABEL: Record<string, string> = { compliment: "Compliment", feedback: "Feedback", complaint: "Complaint" };
 const FB_TYPE_STYLE: Record<string, string> = {
-  compliment: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  feedback: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-  complaint: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  compliment: "bg-success/15 text-success dark:text-success",
+  feedback: "bg-info/15 text-info dark:text-info",
+  complaint: "bg-destructive/15 text-destructive dark:text-destructive",
 };
 function feedbackActions(status: string | null): { label: string; status: string; variant?: "default" | "outline" }[] {
   switch (status ?? "new") {
@@ -244,8 +244,8 @@ export default function SubmissionsInbox() {
               <li key={f.id} className="rounded-lg border border-border bg-card p-5">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${FB_TYPE_STYLE[f.submission_type] ?? "bg-primary/10 text-primary"}`}>{FB_TYPE_LABEL[f.submission_type] ?? f.submission_type}</span>
-                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[f.status ?? "received"] ?? "bg-blue-500/10 text-blue-600 dark:text-blue-400"}`}>{(f.status ?? "new").replace(/_/g, " ")}</span>
-                  {f.is_confidential && <span className="rounded-md bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">Confidential</span>}
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[f.status ?? "received"] ?? "bg-info/15 text-info dark:text-info"}`}>{(f.status ?? "new").replace(/_/g, " ")}</span>
+                  {f.is_confidential && <span className="rounded-md bg-destructive/15 px-2 py-0.5 text-xs font-medium text-destructive dark:text-destructive">Confidential</span>}
                   {f.involvement && <span className="rounded-md bg-secondary px-2 py-0.5 text-xs capitalize">{f.involvement.replace(/_/g, " ")}</span>}
                   <span className="ml-auto text-xs text-muted-foreground">{fmtDate(f.created_at)}</span>
                 </div>
@@ -334,7 +334,7 @@ export default function SubmissionsInbox() {
                       <Button size="sm" onClick={() => runCheck(sub.id)} disabled={checking === sub.id}>
                         {checking === sub.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Check with AI
                       </Button>
-                      {aiResults[sub.id]?.is_trained && <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">AI trained on this flow</span>}
+                      {aiResults[sub.id]?.is_trained && <span className="rounded-md bg-success/15 px-2 py-0.5 text-xs font-medium text-success dark:text-success">AI trained on this flow</span>}
                     </div>
                     {aiResults[sub.id] && (() => {
                       const r = aiResults[sub.id];
@@ -347,7 +347,7 @@ export default function SubmissionsInbox() {
                               {r.checks.map((c: { field: string; claimed: string | null; extracted: string | null; match: boolean }) => (
                                 <div key={c.field} className="flex flex-col">
                                   <dt className="flex items-center gap-1 text-xs uppercase tracking-wide text-muted-foreground">
-                                    {c.match ? <Check className="h-3 w-3 text-emerald-600" /> : <X className="h-3 w-3 text-red-500" />} {c.field}
+                                    {c.match ? <Check className="h-3 w-3 text-success" /> : <X className="h-3 w-3 text-destructive" />} {c.field}
                                   </dt>
                                   <dd className="text-xs">claim {c.claimed ?? "—"} · doc {c.extracted ?? "—"}</dd>
                                 </div>
@@ -355,7 +355,7 @@ export default function SubmissionsInbox() {
                             </dl>
                           )}
                           {typeof r.confidence === "number" && <p className="mt-2 text-xs text-muted-foreground">Reader confidence {Math.round(r.confidence * 100)}% · recommendation: <span className="font-medium capitalize text-foreground">{r.recommendation}</span></p>}
-                          {Array.isArray(r.issues) && r.issues.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-amber-700 dark:text-amber-400">{r.issues.map((i: string, k: number) => <li key={k}>• {i}</li>)}</ul>}
+                          {Array.isArray(r.issues) && r.issues.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-destructive dark:text-destructive">{r.issues.map((i: string, k: number) => <li key={k}>• {i}</li>)}</ul>}
                           <div className="mt-3 flex flex-wrap gap-2">
                             {r.auto_approve_eligible && <Button size="sm" disabled={transition.isPending} onClick={() => claimVerdict(sub, "auto_approved")}><Sparkles className="h-3.5 w-3.5 mr-1" /> Auto-approve (trained)</Button>}
                             <Button size="sm" variant={r.auto_approve_eligible ? "outline" : "default"} disabled={transition.isPending} onClick={() => claimVerdict(sub, "approved")}>Approve &amp; train</Button>

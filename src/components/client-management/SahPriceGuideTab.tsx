@@ -252,7 +252,7 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
                   <TableCell className="whitespace-nowrap">{row.effective_from}</TableCell>
                   <TableCell className="max-w-[160px] truncate text-xs text-muted-foreground">{row.source || "—"}</TableCell>
                   <TableCell>
-                    <Badge variant="secondary" className={row.is_active ? "bg-emerald-500/10 text-emerald-600" : ""}>
+                    <Badge variant="secondary" className={row.is_active ? "bg-success/15 text-success" : ""}>
                       {row.is_active ? "Active" : "Retired"}
                     </Badge>
                   </TableCell>
@@ -450,7 +450,7 @@ function ContributionsSection({ canWrite }: { canWrite: boolean }) {
                   <TableCell className="text-right tabular-nums font-medium">{Number(row.contribution_percent)}%</TableCell>
                   <TableCell className="whitespace-nowrap">{row.effective_from}</TableCell>
                   <TableCell>
-                    <Badge variant="secondary" className={row.is_active ? "bg-emerald-500/10 text-emerald-600" : ""}>
+                    <Badge variant="secondary" className={row.is_active ? "bg-success/15 text-success" : ""}>
                       {row.is_active ? "Active" : "Retired"}
                     </Badge>
                   </TableCell>

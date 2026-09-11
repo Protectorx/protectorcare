@@ -36,11 +36,11 @@ export default function DashboardTab() {
 
   const cards = [
     { label: "Total Clients", value: stats?.clients ?? 0, icon: Users, color: "text-primary" },
-    { label: "Notes & Tasks", value: stats?.notes ?? 0, icon: ClipboardList, color: "text-amber-600" },
-    { label: "Tasks Completed", value: stats?.tasksCompleted ?? 0, icon: CheckCircle2, color: "text-emerald-600" },
-    { label: "Documents", value: stats?.documents ?? 0, icon: FileText, color: "text-blue-600" },
-    { label: "Attendance Records", value: stats?.attendance ?? 0, icon: Clock, color: "text-violet-600" },
-    { label: "Shifts Scheduled", value: stats?.shifts ?? 0, icon: CalendarDays, color: "text-rose-600" },
+    { label: "Notes & Tasks", value: stats?.notes ?? 0, icon: ClipboardList, color: "text-destructive" },
+    { label: "Tasks Completed", value: stats?.tasksCompleted ?? 0, icon: CheckCircle2, color: "text-success" },
+    { label: "Documents", value: stats?.documents ?? 0, icon: FileText, color: "text-info" },
+    { label: "Attendance Records", value: stats?.attendance ?? 0, icon: Clock, color: "text-primary" },
+    { label: "Shifts Scheduled", value: stats?.shifts ?? 0, icon: CalendarDays, color: "text-destructive" },
   ];
 
   return (

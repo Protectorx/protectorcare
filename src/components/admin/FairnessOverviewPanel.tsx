@@ -69,9 +69,9 @@ const METRIC_LABEL: Record<string, string> = {
 };
 
 const SEVERITY_STYLE: Record<string, string> = {
-  critical: "bg-red-100 text-red-900 border-red-200",
-  high: "bg-amber-100 text-amber-900 border-amber-200",
-  medium: "bg-blue-100 text-blue-900 border-blue-200",
+  critical: "bg-destructive/15 text-destructive border-destructive/15",
+  high: "bg-destructive/15 text-destructive border-destructive/15",
+  medium: "bg-info/15 text-info border-info/15",
 };
 
 export default function FairnessOverviewPanel() {
@@ -211,7 +211,7 @@ export default function FairnessOverviewPanel() {
                               {r.alert_severity ?? "breach"}
                             </Badge>
                           ) : (
-                            <Badge variant="outline" className="text-[10px] border-emerald-200 bg-emerald-50 text-emerald-900">
+                            <Badge variant="outline" className="text-[10px] border-success/15 bg-success/15 text-success">
                               within range
                             </Badge>
                           )}
@@ -237,7 +237,7 @@ export default function FairnessOverviewPanel() {
                             </Button>
                           )}
                           {r.resolution && (
-                            <CheckCircle2 className="h-4 w-4 text-emerald-600 inline" />
+                            <CheckCircle2 className="h-4 w-4 text-success inline" />
                           )}
                         </TableCell>
                       </TableRow>
@@ -255,9 +255,9 @@ export default function FairnessOverviewPanel() {
           {rows
             .filter((r) => r.breached && r.alert_message)
             .map((r) => (
-              <Card key={`msg-${r.metric_id}`} className="border-amber-200">
+              <Card key={`msg-${r.metric_id}`} className="border-destructive/15">
                 <CardContent className="py-3 text-sm flex items-start gap-2">
-                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <AlertTriangle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
                   <div>
                     <p>{r.alert_message}</p>
                     {r.resolution && (

@@ -461,8 +461,8 @@ export function AgedCareClaimsTab() {
       <ClaimingGateBanner program="aged_care" />
 
       {/* Honest staging banner — mirrors how NDIS treats PRODA. */}
-      <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
         <span>
           <strong>Staged, not lodged.</strong> Support at Home claiming goes through the <strong>Aged Care Provider
           Portal (ACPP)</strong> — an invoice is entered (manually or by CSV), then held for a Services Australia
@@ -475,8 +475,8 @@ export function AgedCareClaimsTab() {
 
       {/* Fail-closed notice: no caps loaded → every claim validates as invalid. */}
       {priceGuide.length === 0 && (
-        <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+        <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
           <span>No current Support at Home price caps are loaded for this organisation. Claims can be built, but they will all
             validate as invalid (fail-closed) until an admin loads the SaH price guide. Prices are never assumed.</span>
         </div>
@@ -634,8 +634,8 @@ export function AgedCareClaimsTab() {
                           <TableCell className="text-right tabular-nums">{money(r.rate)}</TableCell>
                           <TableCell className="text-xs">
                             {item
-                              ? <span className="text-emerald-600">{money(item.price_cap)} <span className="text-muted-foreground">/{item.unit}</span></span>
-                              : <span className="flex items-center gap-1 text-amber-600"><AlertTriangle className="h-3 w-3" /> no cap</span>}
+                              ? <span className="text-success">{money(item.price_cap)} <span className="text-muted-foreground">/{item.unit}</span></span>
+                              : <span className="flex items-center gap-1 text-destructive"><AlertTriangle className="h-3 w-3" /> no cap</span>}
                           </TableCell>
                         </TableRow>
                       );
@@ -669,7 +669,7 @@ export function AgedCareClaimsTab() {
           ) : (
             <>
               <div className="flex items-center gap-3 text-sm">
-                <span className="flex items-center gap-1 text-emerald-600"><CheckCircle2 className="h-4 w-4" /> {validCount} valid</span>
+                <span className="flex items-center gap-1 text-success"><CheckCircle2 className="h-4 w-4" /> {validCount} valid</span>
                 {validateResults.length - validCount > 0 && (
                   <span className="flex items-center gap-1 text-destructive"><AlertTriangle className="h-4 w-4" /> {validateResults.length - validCount} with errors</span>
                 )}

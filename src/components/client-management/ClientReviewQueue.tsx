@@ -329,7 +329,7 @@ function AccuracyLine({ stats }: { stats: { samples: number; approval_rate: numb
   }
   const pct = stats.approval_rate != null ? Math.round(stats.approval_rate * 100) : 0;
   return (
-    <p className={`mt-1 text-xs ${stats.is_trained ? "text-emerald-600" : "text-muted-foreground"}`}>
+    <p className={`mt-1 text-xs ${stats.is_trained ? "text-success" : "text-muted-foreground"}`}>
       AI accuracy: <span className="font-medium">{pct}%</span> over {stats.samples} review{stats.samples === 1 ? "" : "s"}.{" "}
       {stats.is_trained
         ? "Trained — high-confidence extractions now auto-approve."

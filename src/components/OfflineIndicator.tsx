@@ -82,13 +82,13 @@ export function OfflineIndicator() {
         }}
         className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
           !isOnline
-            ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30"
+            ? "bg-destructive/15 text-destructive dark:text-destructive border border-destructive/15"
             : isReconnecting
-            ? "bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30 animate-pulse"
+            ? "bg-info/15 text-info dark:text-info border border-info/15 animate-pulse"
             : failedCount > 0 || conflictCount > 0 || manualCount > 0
             ? "bg-destructive/10 text-destructive border border-destructive/30"
             : staleCacheWarning
-            ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+            ? "bg-destructive/15 text-destructive dark:text-destructive border border-destructive/15"
             : "bg-primary/10 text-primary border border-primary/30"
         }`}
       >

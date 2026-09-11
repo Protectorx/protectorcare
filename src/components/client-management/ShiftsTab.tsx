@@ -324,7 +324,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                   />
                 )}
                 {conflictLabel && (
-                  <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                  <div className="flex items-start gap-2 rounded-md border border-destructive/15 bg-destructive/15 px-3 py-2 text-xs text-destructive dark:text-destructive">
                     <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                     <span>This worker is <b>{conflictLabel}</b> for this shift. You can still assign them — check first.</span>
                   </div>
@@ -371,7 +371,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                     <div className="flex items-center gap-2">
                       <span>{s.shift_date}</span>
                       {s.regulatory_override && (
-                        <Badge variant="outline" className="text-amber-600 border-amber-300 text-[10px] gap-1">
+                        <Badge variant="outline" className="text-destructive border-destructive text-[10px] gap-1">
                           <Shield className="h-3 w-3" />
                           Override
                         </Badge>

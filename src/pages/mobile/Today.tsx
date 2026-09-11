@@ -132,7 +132,7 @@ export default function Today() {
 
               <div className="pt-2">
                 {shift.status === "completed" ? (
-                  <div className="flex items-center justify-center gap-1.5 text-sm font-medium text-emerald-700 py-2">
+                  <div className="flex items-center justify-center gap-1.5 text-sm font-medium text-success py-2">
                     <CheckCircle2 className="h-4 w-4" /> Completed
                   </div>
                 ) : shift.status === "in_progress" ? (
@@ -183,10 +183,10 @@ export default function Today() {
 function ShiftStatusBadge({ status }: { status: string | null }) {
   if (!status) return null;
   const colors: Record<string, string> = {
-    scheduled: "bg-blue-100 text-blue-700",
-    in_progress: "bg-amber-100 text-amber-700",
-    completed: "bg-emerald-100 text-emerald-700",
-    cancelled: "bg-slate-100 text-slate-600",
+    scheduled: "bg-info/15 text-info",
+    in_progress: "bg-destructive/15 text-destructive",
+    completed: "bg-success/15 text-success",
+    cancelled: "bg-muted text-muted-foreground",
   };
   const cls = colors[status] ?? "bg-muted text-muted-foreground";
   return (

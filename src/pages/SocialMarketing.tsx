@@ -17,10 +17,10 @@ import { Plus, Loader2, Megaphone, Share2, Heart, ThumbsUp, MessageSquare } from
 import { dbUntyped } from "@/integrations/supabase/db";
 
 const PLATFORMS = [
-  { value: "facebook", label: "Facebook", limit: 63206, color: "text-blue-600" },
-  { value: "instagram", label: "Instagram", limit: 2200,  color: "text-pink-600" },
-  { value: "linkedin", label: "LinkedIn",  limit: 3000,  color: "text-sky-700" },
-  { value: "twitter",  label: "X (Twitter)", limit: 280,  color: "text-slate-800" },
+  { value: "facebook", label: "Facebook", limit: 63206, color: "text-info" },
+  { value: "instagram", label: "Instagram", limit: 2200,  color: "text-destructive" },
+  { value: "linkedin", label: "LinkedIn",  limit: 3000,  color: "text-info" },
+  { value: "twitter",  label: "X (Twitter)", limit: 280,  color: "text-muted-foreground" },
 ];
 
 const CARE_TEMPLATES = [

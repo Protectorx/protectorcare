@@ -109,8 +109,8 @@ export function DexReportTab() {
         </Select>
       </div>
 
-      <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
         <span>Live DEX lodgement is not wired. This builds + exports a <strong>draft</strong> extract; it must be transformed into the official DEX bulk-upload (SIF XML) format — with the current service-type codes and reference-data enums — and lodged via the Data Exchange portal or web service. Reporting periods here are calendar quarters and must be reconciled to your DEX reporting schedule.</span>
       </div>
 

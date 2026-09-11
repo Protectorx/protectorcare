@@ -112,11 +112,11 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
                           {expired && <span className="text-destructive"> · expired</span>}</p>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        {d?.status === "verified" && <Badge className="text-[10px] bg-emerald-500/10 text-emerald-600"><CheckCircle2 className="h-3 w-3 mr-0.5" />verified</Badge>}
+                        {d?.status === "verified" && <Badge className="text-[10px] bg-success/15 text-success"><CheckCircle2 className="h-3 w-3 mr-0.5" />verified</Badge>}
                         {d?.status === "rejected" && <Badge className="text-[10px] bg-destructive/10 text-destructive">rejected</Badge>}
                         {d?.expires_at && !expired && d.status !== "verified" && <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
                         {d?.file_path && <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => view(d.file_path, d.storage_bucket)}><ExternalLink className="h-3.5 w-3.5" /></Button>}
-                        {d?.file_path && <Button size="sm" variant="ghost" className="h-7 text-xs text-emerald-600" onClick={() => setDoc.mutate({ id: d.id, status: "verified" })}><Check className="h-3.5 w-3.5" /></Button>}
+                        {d?.file_path && <Button size="sm" variant="ghost" className="h-7 text-xs text-success" onClick={() => setDoc.mutate({ id: d.id, status: "verified" })}><Check className="h-3.5 w-3.5" /></Button>}
                         {d?.file_path && <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" onClick={() => setDoc.mutate({ id: d.id, status: "rejected" })}><X className="h-3.5 w-3.5" /></Button>}
                         {!d?.file_path && <FileText className="h-4 w-4 text-muted-foreground/40" />}
                       </div>

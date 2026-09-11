@@ -144,7 +144,7 @@ export default function ProfileChangeApprovals() {
                 <div key={r.id} className="flex items-center justify-between gap-3 p-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{empMap[r.employee_id] ?? "Worker"} <span className="text-muted-foreground font-normal">· {s.label}</span></p>
-                    <p className="text-[11px] text-muted-foreground">Takes effect {r.effective_at ? fmt(r.effective_at) : "—"} · <span className="text-amber-600">{r.effective_at ? countdown(r.effective_at) : ""}</span></p>
+                    <p className="text-[11px] text-muted-foreground">Takes effect {r.effective_at ? fmt(r.effective_at) : "—"} · <span className="text-destructive">{r.effective_at ? countdown(r.effective_at) : ""}</span></p>
                   </div>
                   <Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate(r.id)}><X className="h-4 w-4 mr-1" /> Cancel</Button>
                 </div>

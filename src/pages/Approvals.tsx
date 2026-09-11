@@ -133,8 +133,8 @@ export default function Approvals() {
                 <TableCell>
                   {r.status === "pending" && (
                     <div className="flex gap-1">
-                      <Button size="sm" variant="ghost" onClick={() => updateStatus.mutate({ id: r.id, status: "approved" })}><CheckCircle className="h-4 w-4 text-green-600" /></Button>
-                      <Button size="sm" variant="ghost" onClick={() => updateStatus.mutate({ id: r.id, status: "rejected" })}><XCircle className="h-4 w-4 text-red-600" /></Button>
+                      <Button size="sm" variant="ghost" onClick={() => updateStatus.mutate({ id: r.id, status: "approved" })}><CheckCircle className="h-4 w-4 text-success" /></Button>
+                      <Button size="sm" variant="ghost" onClick={() => updateStatus.mutate({ id: r.id, status: "rejected" })}><XCircle className="h-4 w-4 text-destructive" /></Button>
                     </div>
                   )}
                 </TableCell>

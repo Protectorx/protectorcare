@@ -119,7 +119,7 @@ export default function BulkInviteWorkers({ onDone }: { onDone?: () => void }) {
         {raw.trim() && (
           <p className="text-xs text-muted-foreground">
             {valid.length} valid row{valid.length === 1 ? "" : "s"}
-            {invalid > 0 && <span className="text-amber-600"> · {invalid} skipped (missing name/email)</span>}
+            {invalid > 0 && <span className="text-destructive"> · {invalid} skipped (missing name/email)</span>}
           </p>
         )}
 

@@ -180,16 +180,16 @@ export function RnCoverageTab() {
       </div>
 
       {rnCount === 0 && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
           <span>No employees are marked as Registered Nurses, so coverage can't be assessed. {isAdmin ? "Mark your RNs below." : "Ask an admin to mark your RN staff."}</span>
         </div>
       )}
 
       {/* Summary */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <Card><CardContent className="flex items-center gap-3 p-4"><ShieldCheck className="h-5 w-5 text-emerald-500" /><div><div className="text-2xl font-bold">{summary.fullyCovered}</div><div className="text-xs text-muted-foreground">Days fully covered</div></div></CardContent></Card>
-        <Card><CardContent className="flex items-center gap-3 p-4"><ShieldAlert className={`h-5 w-5 ${summary.withGaps > 0 ? "text-red-500" : "text-muted-foreground"}`} /><div><div className="text-2xl font-bold">{summary.withGaps}</div><div className="text-xs text-muted-foreground">Days with gaps</div></div></CardContent></Card>
+        <Card><CardContent className="flex items-center gap-3 p-4"><ShieldCheck className="h-5 w-5 text-success" /><div><div className="text-2xl font-bold">{summary.fullyCovered}</div><div className="text-xs text-muted-foreground">Days fully covered</div></div></CardContent></Card>
+        <Card><CardContent className="flex items-center gap-3 p-4"><ShieldAlert className={`h-5 w-5 ${summary.withGaps > 0 ? "text-destructive" : "text-muted-foreground"}`} /><div><div className="text-2xl font-bold">{summary.withGaps}</div><div className="text-xs text-muted-foreground">Days with gaps</div></div></CardContent></Card>
         <Card><CardContent className="flex items-center gap-3 p-4"><CheckCircle2 className="h-5 w-5 text-muted-foreground" /><div><div className="text-2xl font-bold">{summary.exempt}</div><div className="text-xs text-muted-foreground">Exempt</div></div></CardContent></Card>
       </div>
 
@@ -206,7 +206,7 @@ export function RnCoverageTab() {
                 {!r.exempt && (r.covered > 0) && (
                   <div className="absolute inset-0">
                     {(coverageByDate.get(r.date) ?? []).map(([a, b], i) => (
-                      <div key={i} className="absolute top-0 h-full bg-emerald-500/70" style={{ left: `${(a / 1440) * 100}%`, width: `${((b - a) / 1440) * 100}%` }} />
+                      <div key={i} className="absolute top-0 h-full bg-success/15" style={{ left: `${(a / 1440) * 100}%`, width: `${((b - a) / 1440) * 100}%` }} />
                     ))}
                   </div>
                 )}
@@ -214,8 +214,8 @@ export function RnCoverageTab() {
               </div>
               <div className="w-40 shrink-0 text-right">
                 {r.exempt ? <Badge variant="secondary" className="bg-muted text-muted-foreground">Exempt</Badge>
-                  : r.gaps.length === 0 ? <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-600"><ShieldCheck className="h-3 w-3 mr-0.5" />Covered</Badge>
-                  : <Badge variant="secondary" className="bg-red-500/10 text-red-600" title={r.gaps.map(([a, b]) => `${fmtHM(a)}–${fmtHM(b)}`).join(", ")}><ShieldAlert className="h-3 w-3 mr-0.5" />Gap {Math.round((1440 - r.covered) / 60 * 10) / 10}h</Badge>}
+                  : r.gaps.length === 0 ? <Badge variant="secondary" className="bg-success/15 text-success"><ShieldCheck className="h-3 w-3 mr-0.5" />Covered</Badge>
+                  : <Badge variant="secondary" className="bg-destructive/15 text-destructive" title={r.gaps.map(([a, b]) => `${fmtHM(a)}–${fmtHM(b)}`).join(", ")}><ShieldAlert className="h-3 w-3 mr-0.5" />Gap {Math.round((1440 - r.covered) / 60 * 10) / 10}h</Badge>}
               </div>
             </div>
           ))}

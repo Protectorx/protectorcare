@@ -19,17 +19,17 @@ import { dbUntyped } from "@/integrations/supabase/db";
 
 // Australian bank directory
 const AUSTRALIAN_BANKS = [
-  { code: "cba", name: "Commonwealth Bank", color: "bg-yellow-500", url: "https://www.commbank.com.au/business/online-banking/log-on.html", logo: "🏦" },
-  { code: "nab", name: "NAB Business", color: "bg-red-600", url: "https://ib.nab.com.au/nabib/index.jsp", logo: "🔴" },
-  { code: "anz", name: "ANZ Business", color: "bg-blue-600", url: "https://www.anz.com.au/internet-banking/", logo: "🔵" },
-  { code: "wbc", name: "Westpac Business", color: "bg-red-500", url: "https://banking.westpac.com.au/wbc/banking/handler", logo: "🟥" },
-  { code: "bendigo", name: "Bendigo Bank", color: "bg-green-600", url: "https://www.bendigobank.com.au/online-banking/", logo: "🟢" },
-  { code: "bom", name: "Bank of Melbourne", color: "bg-purple-600", url: "https://ibanking.bankofmelbourne.com.au/ibank/loginPage.action", logo: "🟣" },
-  { code: "stgeorge", name: "St.George Business", color: "bg-green-700", url: "https://ibanking.stgeorge.com.au/ibank/loginPage.action", logo: "🐉" },
-  { code: "macquarie", name: "Macquarie Business", color: "bg-gray-800", url: "https://personal.macquarie.com.au/", logo: "🏛️" },
-  { code: "suncorp", name: "Suncorp Bank", color: "bg-yellow-600", url: "https://internetbanking.suncorpbank.com.au/", logo: "☀️" },
-  { code: "bankwest", name: "Bankwest Business", color: "bg-orange-500", url: "https://www.bankwest.com.au/personal/online-banking", logo: "🧡" },
-  { code: "beyond", name: "Beyond Bank", color: "bg-teal-600", url: "https://ib.beyondbank.com.au/", logo: "💚" },
+  { code: "cba", name: "Commonwealth Bank", color: "bg-destructive", url: "https://www.commbank.com.au/business/online-banking/log-on.html", logo: "🏦" },
+  { code: "nab", name: "NAB Business", color: "bg-destructive", url: "https://ib.nab.com.au/nabib/index.jsp", logo: "🔴" },
+  { code: "anz", name: "ANZ Business", color: "bg-info", url: "https://www.anz.com.au/internet-banking/", logo: "🔵" },
+  { code: "wbc", name: "Westpac Business", color: "bg-destructive", url: "https://banking.westpac.com.au/wbc/banking/handler", logo: "🟥" },
+  { code: "bendigo", name: "Bendigo Bank", color: "bg-success", url: "https://www.bendigobank.com.au/online-banking/", logo: "🟢" },
+  { code: "bom", name: "Bank of Melbourne", color: "bg-primary", url: "https://ibanking.bankofmelbourne.com.au/ibank/loginPage.action", logo: "🟣" },
+  { code: "stgeorge", name: "St.George Business", color: "bg-success", url: "https://ibanking.stgeorge.com.au/ibank/loginPage.action", logo: "🐉" },
+  { code: "macquarie", name: "Macquarie Business", color: "bg-secondary", url: "https://personal.macquarie.com.au/", logo: "🏛️" },
+  { code: "suncorp", name: "Suncorp Bank", color: "bg-destructive", url: "https://internetbanking.suncorpbank.com.au/", logo: "☀️" },
+  { code: "bankwest", name: "Bankwest Business", color: "bg-destructive", url: "https://www.bankwest.com.au/personal/online-banking", logo: "🧡" },
+  { code: "beyond", name: "Beyond Bank", color: "bg-success", url: "https://ib.beyondbank.com.au/", logo: "💚" },
   { code: "other", name: "Other Bank", color: "bg-muted", url: "", logo: "🏧" },
 ];
 

@@ -19,8 +19,8 @@ import { cn } from "@/lib/utils";
 import { dbUntyped } from "@/integrations/supabase/db";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; variant: "default" | "secondary" | "outline" }> = {
-  active:  { label: "Active",   color: "text-green-600",  variant: "default" },
-  waiting: { label: "Waiting",  color: "text-amber-600",  variant: "secondary" },
+  active:  { label: "Active",   color: "text-success",  variant: "default" },
+  waiting: { label: "Waiting",  color: "text-destructive",  variant: "secondary" },
   ended:   { label: "Ended",    color: "text-muted-foreground", variant: "outline" },
 };
 
@@ -112,14 +112,14 @@ export default function LiveChat() {
         <Card><CardContent className="pt-4">
           <p className="text-xs text-muted-foreground">Active</p>
           <div className="flex items-center gap-2 mt-1">
-            <Circle className="h-2.5 w-2.5 fill-green-500 text-green-500" />
+            <Circle className="h-2.5 w-2.5 fill-green-500 text-success" />
             <p className="text-2xl font-bold">{active}</p>
           </div>
         </CardContent></Card>
         <Card><CardContent className="pt-4">
           <p className="text-xs text-muted-foreground">Waiting</p>
           <div className="flex items-center gap-2 mt-1">
-            <Clock className="h-3.5 w-3.5 text-amber-500" />
+            <Clock className="h-3.5 w-3.5 text-destructive" />
             <p className="text-2xl font-bold">{waiting}</p>
           </div>
         </CardContent></Card>

@@ -77,15 +77,15 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
       </div>
 
       {e.onboarding_status === "submitted" && (
-        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm flex items-start gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" /><p>Submitted — Protector & Care is reviewing your application. You can still update information here until it's approved.</p></div>
+        <div className="rounded-md border border-success/15 bg-success/15 p-3 text-sm flex items-start gap-2"><CheckCircle2 className="h-4 w-4 text-success mt-0.5 shrink-0" /><p>Submitted — Protector & Care is reviewing your application. You can still update information here until it's approved.</p></div>
       )}
       {e.onboarding_status === "changes_requested" && e.review_notes && (
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm flex items-start gap-2"><AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" /><div><p className="font-medium">Changes requested</p><p className="text-muted-foreground">{e.review_notes}</p></div></div>
+        <div className="rounded-md border border-destructive/15 bg-destructive/15 p-3 text-sm flex items-start gap-2"><AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" /><div><p className="font-medium">Changes requested</p><p className="text-muted-foreground">{e.review_notes}</p></div></div>
       )}
 
       {/* Business + bank details */}
       <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Business &amp; bank details {fieldsComplete && <CheckCircle2 className="h-4 w-4 text-emerald-600" />}</CardTitle></CardHeader>
+        <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Business &amp; bank details {fieldsComplete && <CheckCircle2 className="h-4 w-4 text-success" />}</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Legal name *" v={f.legal_name} on={(x) => setF((s) => ({ ...s, legal_name: x }))} ro={readOnly} />
@@ -175,10 +175,10 @@ function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: string; re
     <div className="px-4 py-3">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
-          {have ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : req.is_required ? <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" /> : <span className="h-2 w-2 rounded-full bg-muted-foreground/40 shrink-0" />}
+          {have ? <CheckCircle2 className="h-4 w-4 text-success shrink-0" /> : req.is_required ? <span className="h-2 w-2 rounded-full bg-destructive shrink-0" /> : <span className="h-2 w-2 rounded-full bg-muted-foreground/40 shrink-0" />}
           <span className="text-sm font-medium truncate">{req.label}</span>
           {!req.is_required && <Badge variant="outline" className="text-[10px]">optional</Badge>}
-          {doc?.status === "verified" && <Badge className="text-[10px] bg-emerald-500/10 text-emerald-600">verified</Badge>}
+          {doc?.status === "verified" && <Badge className="text-[10px] bg-success/15 text-success">verified</Badge>}
           {doc?.status === "rejected" && <Badge className="text-[10px] bg-destructive/10 text-destructive">rejected</Badge>}
           {expired && <Badge className="text-[10px] bg-destructive/10 text-destructive"><Clock className="h-3 w-3 mr-0.5" />expired</Badge>}
         </div>

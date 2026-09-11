@@ -125,7 +125,7 @@ export default function EsignPrepare({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const recipientColor = (i: number) => ["bg-blue-500", "bg-emerald-500", "bg-amber-500", "bg-purple-500", "bg-pink-500"][i % 5];
+  const recipientColor = (i: number) => ["bg-info", "bg-success", "bg-destructive", "bg-primary", "bg-destructive"][i % 5];
 
   return (
     <div className="space-y-4">

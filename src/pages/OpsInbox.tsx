@@ -206,12 +206,10 @@ export default function OpsInbox() {
           { label: "Median time to clear", value: metrics.medianClearHours == null ? "—" : `${metrics.medianClearHours}h` },
           { label: "Auto-approved (7d)", value: String(autoApprovedWeek) },
         ].map((k) => (
-          <Card key={k.label}>
-            <CardContent className="pt-4">
-              <p className="text-xs text-muted-foreground">{k.label}</p>
-              <p className={`text-xl font-bold ${k.tone === "bad" ? "text-destructive" : ""}`}>{k.value}</p>
-            </CardContent>
-          </Card>
+          <div key={k.label} className="kpi-card">
+            <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground mb-0.5">{k.label}</p>
+            <p className={`text-2xl font-extrabold tracking-tight ${k.tone === "bad" ? "text-destructive" : ""}`}>{k.value}</p>
+          </div>
         ))}
       </div>
 
@@ -219,7 +217,7 @@ export default function OpsInbox() {
         <Card><CardContent className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></CardContent></Card>
       ) : cards.length === 0 ? (
         <Card><CardContent className="py-12 text-center">
-          <CheckCircle2 className="h-8 w-8 mx-auto text-emerald-600 mb-2" />
+          <CheckCircle2 className="h-8 w-8 mx-auto text-success mb-2" />
           <p className="text-sm font-medium">Queue clear.</p>
           <p className="text-xs text-muted-foreground">Nothing needs a human right now — that is the product working.</p>
         </CardContent></Card>

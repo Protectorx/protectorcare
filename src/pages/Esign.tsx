@@ -135,7 +135,7 @@ export default function Esign() {
           <DialogHeader><DialogTitle>Integrity check</DialogTitle></DialogHeader>
           {verifyResult && (
             <div className="space-y-3 text-sm">
-              <div className={`flex items-center gap-2 font-medium ${verifyResult.valid ? "text-emerald-600" : "text-destructive"}`}>
+              <div className={`flex items-center gap-2 font-medium ${verifyResult.valid ? "text-success" : "text-destructive"}`}>
                 {verifyResult.valid ? <ShieldCheck className="h-5 w-5" /> : <ShieldAlert className="h-5 w-5" />}
                 {verifyResult.valid ? "Valid — signature intact, document unmodified" : "Invalid — the sealed document may have been altered"}
               </div>

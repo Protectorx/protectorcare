@@ -645,10 +645,10 @@ function ProductionLaunchChecklist() {
   ];
 
   const statusConfig = {
-    done: { label: "Done", color: "bg-green-100 text-green-800", dot: "bg-green-500" },
-    verify: { label: "Verify in DB", color: "bg-blue-100 text-blue-800", dot: "bg-blue-500" },
-    manual: { label: "Manual step", color: "bg-amber-100 text-amber-800", dot: "bg-amber-500" },
-    action: { label: "Action needed", color: "bg-red-100 text-red-800", dot: "bg-red-500" },
+    done: { label: "Done", color: "bg-success/15 text-success", dot: "bg-success" },
+    verify: { label: "Verify in DB", color: "bg-info/15 text-info", dot: "bg-info" },
+    manual: { label: "Manual step", color: "bg-destructive/15 text-destructive", dot: "bg-destructive" },
+    action: { label: "Action needed", color: "bg-destructive/15 text-destructive", dot: "bg-destructive" },
   } as const;
 
   return (

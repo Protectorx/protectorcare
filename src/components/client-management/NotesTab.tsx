@@ -124,7 +124,7 @@ export default function NotesTab() {
       const status = n._queueItem?.status;
       if (status === "conflict") return "border-destructive/40";
       if (status === "failed") return "border-destructive/30";
-      return "border-amber-500/30";
+      return "border-destructive/15";
     }
     return "";
   };

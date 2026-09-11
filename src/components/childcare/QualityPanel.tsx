@@ -16,10 +16,10 @@ import { qipActionSchema, acecqaAssessmentSchema, isQipActionOverdue } from "@/l
 import { dbUntyped } from "@/integrations/supabase/db";
 
 const RATING_COLOR: Record<string, string> = {
-  excellent: "bg-violet-500/15 text-violet-700 border-violet-500/30",
-  exceeding: "bg-emerald-500/15 text-emerald-700 border-emerald-500/30",
-  meeting: "bg-blue-500/15 text-blue-700 border-blue-500/30",
-  working_towards: "bg-amber-500/15 text-amber-700 border-amber-500/30",
+  excellent: "bg-primary/15 text-primary border-primary/15",
+  exceeding: "bg-success/15 text-success border-success/15",
+  meeting: "bg-info/15 text-info border-info/15",
+  working_towards: "bg-destructive/15 text-destructive border-destructive/15",
   significant_improvement_required: "bg-destructive/15 text-destructive border-destructive/30",
   not_yet_assessed: "bg-muted text-muted-foreground border-border",
 };

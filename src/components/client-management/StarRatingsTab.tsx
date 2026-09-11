@@ -26,7 +26,7 @@ function StarRow({ value }: { value: number | null }) {
   return (
     <div className="flex gap-0.5">
       {[1, 2, 3, 4, 5].map((i) => (
-        <Star key={i} className={`h-4 w-4 ${i <= value ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"}`} />
+        <Star key={i} className={`h-4 w-4 ${i <= value ? "fill-amber-400 text-destructive" : "text-muted-foreground/30"}`} />
       ))}
     </div>
   );
@@ -91,7 +91,7 @@ export function StarRatingsTab() {
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-lg font-semibold flex items-center gap-2"><Star className="h-5 w-5 text-amber-400" /> Quality Indicators <span className="text-sm font-normal text-muted-foreground">(indicative)</span></h2>
+        <h2 className="text-lg font-semibold flex items-center gap-2"><Star className="h-5 w-5 text-destructive" /> Quality Indicators <span className="text-sm font-normal text-muted-foreground">(indicative)</span></h2>
         <p className="text-sm text-muted-foreground">An internal readiness view over the last {PERIOD_DAYS} days.</p>
       </div>
 
@@ -131,7 +131,7 @@ export function StarRatingsTab() {
 
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><MessageSquareText className="h-4 w-4 text-primary" /> Residents' Experience</CardTitle></CardHeader>
           <CardContent className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 text-sm text-amber-600"><AlertCircle className="h-4 w-4" /> Not available</span>
+            <span className="inline-flex items-center gap-1.5 text-sm text-destructive"><AlertCircle className="h-4 w-4" /> Not available</span>
             <p className="text-xs text-muted-foreground">No resident experience survey data. This sub-category can't be computed until survey results are captured.</p>
           </CardContent></Card>
       </div>

@@ -113,7 +113,7 @@ function MessageArea({ threadId }: { threadId: string }) {
       {/* Header */}
       <div className="p-3 border-b flex items-center justify-between bg-muted/20">
         <div className="flex items-center gap-2">
-          <Lock className="h-3.5 w-3.5 text-green-600" />
+          <Lock className="h-3.5 w-3.5 text-success" />
           <span className="text-sm text-muted-foreground">End-to-end encrypted</span>
         </div>
       </div>

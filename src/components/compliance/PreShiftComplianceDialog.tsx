@@ -153,9 +153,9 @@ export default function PreShiftComplianceDialog({
 
           {/* Risk Alerts */}
           {(recentIncidents.length > 0 || emarAlerts.length > 0) && (
-            <Card className="border-amber-500/30">
+            <Card className="border-destructive/15">
               <CardHeader className="pb-2">
-                <CardTitle className="text-xs flex items-center gap-2 text-amber-600"><AlertTriangle className="h-3.5 w-3.5" /> Alerts & Risks</CardTitle>
+                <CardTitle className="text-xs flex items-center gap-2 text-destructive"><AlertTriangle className="h-3.5 w-3.5" /> Alerts & Risks</CardTitle>
               </CardHeader>
               <CardContent className="text-xs space-y-2">
                 {recentIncidents.map((inc: any) => (

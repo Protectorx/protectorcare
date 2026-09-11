@@ -35,7 +35,7 @@ const AGENT_ICONS: Record<AgentType, typeof Bot> = {
   sales: Target, buyer: ShoppingBag, compliance: ShieldCheck, support: Headphones, billing: DollarSign,
 };
 const AGENT_COLORS: Record<AgentType, string> = {
-  sales: "text-blue-500", buyer: "text-emerald-500", compliance: "text-amber-500", support: "text-violet-500", billing: "text-rose-500",
+  sales: "text-info", buyer: "text-success", compliance: "text-destructive", support: "text-primary", billing: "text-destructive",
 };
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -189,10 +189,10 @@ export default function AgentsApp() {
 
       {/* Billing Status Banner */}
       {billingStatus && billingStatus.usage_percent >= 80 && (
-        <Card className={billingStatus.status === "blocked" ? "border-destructive bg-destructive/5" : "border-amber-500 bg-amber-500/5"}>
+        <Card className={billingStatus.status === "blocked" ? "border-destructive bg-destructive/5" : "border-destructive bg-destructive/15"}>
           <CardContent className="py-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <CreditCard className={`h-4 w-4 ${billingStatus.status === "blocked" ? "text-destructive" : "text-amber-500"}`} />
+              <CreditCard className={`h-4 w-4 ${billingStatus.status === "blocked" ? "text-destructive" : "text-destructive"}`} />
               <span className="text-sm font-medium">
                 {billingStatus.status === "blocked" ? "Billing limit reached — agents paused" : `Usage at ${billingStatus.usage_percent}% of monthly limit`}
               </span>
@@ -313,7 +313,7 @@ export default function AgentsApp() {
                       {agentActions.map((action) => (
                         <div key={action.id} className="flex items-start gap-3 p-3 rounded-lg border">
                           <div className="h-8 w-8 rounded-full bg-muted flex items-center justify-center shrink-0">
-                            {action.status === "completed" ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : action.status === "failed" ? <AlertTriangle className="h-4 w-4 text-destructive" /> : <Clock className="h-4 w-4 text-muted-foreground" />}
+                            {action.status === "completed" ? <CheckCircle2 className="h-4 w-4 text-success" /> : action.status === "failed" ? <AlertTriangle className="h-4 w-4 text-destructive" /> : <Clock className="h-4 w-4 text-muted-foreground" />}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2"><span className="text-sm font-medium">{action.action_type}</span><Badge variant="outline" className="text-[10px]">{action.status}</Badge></div>
@@ -351,7 +351,7 @@ export default function AgentsApp() {
                           <div className="space-y-1.5">
                             {(plan.steps as any[])?.map((step: any, idx: number) => (
                               <div key={step.id || idx} className="flex items-center gap-2 text-xs">
-                                {idx < plan.current_step ? <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" /> :
+                                {idx < plan.current_step ? <CheckCircle2 className="h-3 w-3 text-success shrink-0" /> :
                                  idx === plan.current_step && plan.status === "active" ? <Loader2 className="h-3 w-3 animate-spin text-primary shrink-0" /> :
                                  <div className="h-3 w-3 rounded-full border border-muted-foreground/30 shrink-0" />}
                                 <span className={idx < plan.current_step ? "text-muted-foreground line-through" : ""}>{step.description}</span>
@@ -599,7 +599,7 @@ export default function AgentsApp() {
                   {dlqEvents.length === 0 ? <div className="text-center text-muted-foreground text-sm py-8">No failed events. System is healthy.</div> : (
                     <div className="space-y-3">
                       {dlqEvents.map((ev) => (
-                        <div key={ev.id} className={`p-3 rounded-lg border ${ev.status === "failed" ? "border-destructive/50" : ev.status === "resolved" ? "border-emerald-500/50" : ""}`}>
+                        <div key={ev.id} className={`p-3 rounded-lg border ${ev.status === "failed" ? "border-destructive/50" : ev.status === "resolved" ? "border-success/15" : ""}`}>
                           <div className="flex items-center justify-between mb-1">
                             <div className="flex items-center gap-2">
                               <Skull className="h-3.5 w-3.5 text-destructive" />
@@ -655,7 +655,7 @@ export default function AgentsApp() {
                         <span>${billingStatus.current_usage.toFixed(2)} / ${billingStatus.monthly_limit.toFixed(2)}</span>
                       </div>
                       <div className="w-full bg-muted rounded-full h-3">
-                        <div className={`h-3 rounded-full transition-all ${billingStatus.usage_percent >= 100 ? "bg-destructive" : billingStatus.usage_percent >= 80 ? "bg-amber-500" : "bg-primary"}`} style={{ width: `${Math.min(billingStatus.usage_percent, 100)}%` }} />
+                        <div className={`h-3 rounded-full transition-all ${billingStatus.usage_percent >= 100 ? "bg-destructive" : billingStatus.usage_percent >= 80 ? "bg-destructive" : "bg-primary"}`} style={{ width: `${Math.min(billingStatus.usage_percent, 100)}%` }} />
                       </div>
                     </div>
                   </div>
@@ -677,9 +677,9 @@ export default function AgentsApp() {
                   ) : (
                     <div className="space-y-3">
                       {systemAlerts.map((alert: SystemAlert) => (
-                        <div key={alert.id} className={`flex items-start gap-3 p-3 rounded-lg border ${alert.resolved ? "opacity-50" : alert.severity === "critical" ? "border-destructive" : "border-amber-500"}`}>
+                        <div key={alert.id} className={`flex items-start gap-3 p-3 rounded-lg border ${alert.resolved ? "opacity-50" : alert.severity === "critical" ? "border-destructive" : "border-destructive"}`}>
                           <div className="h-8 w-8 rounded-full bg-muted flex items-center justify-center shrink-0">
-                            <AlertTriangle className={`h-4 w-4 ${alert.severity === "critical" ? "text-destructive" : "text-amber-500"}`} />
+                            <AlertTriangle className={`h-4 w-4 ${alert.severity === "critical" ? "text-destructive" : "text-destructive"}`} />
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1">

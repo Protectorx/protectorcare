@@ -115,7 +115,7 @@ export default function CarerSkillsTab() {
                 <div className="flex items-center gap-2 text-xs">
                   {s.certification_date && <span>Cert: {format(new Date(s.certification_date), "dd MMM yyyy")}</span>}
                   {s.expiry_date && (
-                    <Badge className={isExpired(s.expiry_date) ? "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200" : isExpiring(s.expiry_date) ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200" : "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"}>
+                    <Badge className={isExpired(s.expiry_date) ? "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive" : isExpiring(s.expiry_date) ? "bg-destructive/15 text-destructive dark:bg-destructive dark:text-destructive" : "bg-success/15 text-success dark:bg-success dark:text-success"}>
                       {isExpired(s.expiry_date) && <AlertTriangle className="h-3 w-3 mr-1" />}
                       Exp: {format(new Date(s.expiry_date), "dd MMM yyyy")}
                     </Badge>

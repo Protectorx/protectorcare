@@ -1,4 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -6,98 +7,112 @@
 
 @layer base {
   :root {
-    --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+    --font-sans: 'Archivo', system-ui, sans-serif;
     --font-mono: 'IBM Plex Mono', monospace;
 
-    /* Creamy-grey theme: warm neutral surfaces (hue ~34–44, low saturation) in place of
-       the old cool blue-greys. Brand teal accent + semantic colors are kept. */
-    --background: 40 22% 93.5%;      /* creamy grey */
-    --foreground: 30 12% 14%;        /* warm near-black */
+    /* Modernist theme — ported from handoff/design/modernist-ports/_modernist-base.css.
+       Hex values converted to HSL triplets so the existing hsl(var(--x)) plumbing and
+       every semantic utility class keep working unchanged.
+         bg #f3f2f2 · surface #eae9e9 · text #201e1d
+         accent #ec3013 · 600 #dd2b0f · 700 #ae1800 · 800 #7c1405 · accent-2 #e15b47
+       Elevation is INVERTED: surfaces sit slightly DARKER than the page, flat, no shadows.
+       Severity is MONO-ACCENT: the red family carries urgency; everything else is neutral. */
+    --background: 0 4% 95%;          /* #f3f2f2 */
+    --foreground: 20 5% 12%;         /* #201e1d */
 
-    --card: 44 34% 97.5%;            /* creamy white — lifts off the background */
-    --card-foreground: 30 12% 14%;
+    --card: 0 2% 92%;                /* #eae9e9 — darker than bg (inverted elevation) */
+    --card-foreground: 20 5% 12%;
 
-    --popover: 44 34% 97.5%;
-    --popover-foreground: 30 12% 14%;
+    --popover: 0 4% 95%;             /* dialogs float on the page colour + shadow */
+    --popover-foreground: 20 5% 12%;
 
-    --primary: 174 62% 38%;
-    --primary-foreground: 0 0% 100%;
+    --primary: 8 85% 50%;            /* accent #ec3013 */
+    --primary-foreground: 0 4% 95%;  /* page colour, per the Modernist button spec */
 
-    --secondary: 40 18% 89%;         /* warm grey */
-    --secondary-foreground: 30 12% 14%;
+    --secondary: 0 7% 91%;           /* neutral-200 #eae7e7 */
+    --secondary-foreground: 20 5% 12%;
 
-    --muted: 40 20% 90.5%;
-    /* Warm muted body text — ~6.5:1 on the creamy surfaces, still clearly secondary. */
-    --muted-foreground: 35 10% 38%;
+    --muted: 0 7% 91%;
+    --muted-foreground: 20 4% 35%;   /* ≈ text at 70% over bg */
 
-    --accent: 174 62% 38%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 20 4% 88%;             /* hover wash: text 7% over bg */
+    --accent-foreground: 20 5% 12%;
 
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 100%;
+    /* Mono-accent severity: destructive/warning ARE the accent family; success and
+       info are calm neutrals. Red means "needs a human"; dark neutral means "fine". */
+    --destructive: 8 87% 46%;        /* accent-600 #dd2b0f */
+    --destructive-foreground: 0 4% 95%;
 
-    --success: 152 60% 40%;
-    --success-foreground: 0 0% 100%;
+    --success: 0 2% 26%;             /* neutral-800 #444141 */
+    --success-foreground: 0 4% 95%;
 
-    --warning: 38 92% 50%;
-    --warning-foreground: 0 0% 100%;
+    --warning: 8 72% 58%;            /* accent-2 #e15b47 */
+    --warning-foreground: 20 5% 12%;
 
-    --info: 205 74% 50%;
-    --info-foreground: 0 0% 100%;
+    --info: 0 2% 40%;                /* mid neutral */
+    --info-foreground: 0 4% 95%;
 
-    --border: 38 17% 84%;            /* warm grey border */
-    --input: 38 17% 84%;
-    --ring: 174 62% 38%;
+    --border: 20 4% 62%;             /* divider: text at 40% over bg */
+    --input: 20 4% 62%;
+    --ring: 8 85% 50%;
 
-    --radius: 0.5rem;
+    --radius: 0rem;
 
-    --sidebar-background: 34 13% 15%;   /* warm charcoal (was cool navy) */
-    --sidebar-foreground: 40 10% 76%;
-    --sidebar-primary: 174 62% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 34 11% 21%;
-    --sidebar-accent-foreground: 40 10% 90%;
-    --sidebar-border: 34 11% 23%;
-    --sidebar-ring: 174 62% 48%;
-    --sidebar-muted: 38 9% 46%;
+    /* Modernist has no dark chrome — the sidebar joins the light surface family,
+       separated by the 2px structural divider. */
+    --sidebar-background: 0 2% 92%;
+    --sidebar-foreground: 20 5% 12%;
+    --sidebar-primary: 8 100% 34%;   /* accent-700 #ae1800 — the link/active colour */
+    --sidebar-primary-foreground: 0 4% 95%;
+    --sidebar-accent: 20 4% 87%;
+    --sidebar-accent-foreground: 20 5% 12%;
+    --sidebar-border: 20 4% 62%;
+    --sidebar-ring: 8 85% 50%;
+    --sidebar-muted: 20 4% 40%;
 
-    --chart-1: 174 62% 38%;
-    --chart-2: 210 80% 52%;
-    --chart-3: 38 92% 50%;
-    --chart-4: 152 60% 40%;
-    --chart-5: 0 72% 51%;
+    --chart-1: 8 85% 50%;            /* accent */
+    --chart-2: 0 2% 26%;             /* neutral-800 */
+    --chart-3: 8 72% 58%;            /* accent-2 */
+    --chart-4: 20 4% 45%;            /* mid neutral */
+    --chart-5: 8 100% 34%;           /* accent-700 */
   }
 
   .dark {
-    /* Warm charcoal counterpart to the creamy-grey light theme. */
-    --background: 30 10% 9%;
-    --foreground: 40 10% 90%;
-    --card: 32 9% 13%;
-    --card-foreground: 40 10% 90%;
-    --popover: 32 9% 13%;
-    --popover-foreground: 40 10% 90%;
-    --primary: 174 62% 48%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 32 8% 18%;
-    --secondary-foreground: 40 10% 90%;
-    --muted: 32 8% 18%;
-    /* Lightened for readability on dark warm surfaces. */
-    --muted-foreground: 38 9% 66%;
-    --accent: 32 8% 18%;
-    --accent-foreground: 40 10% 90%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 32 8% 20%;
-    --input: 32 8% 20%;
-    --ring: 174 62% 48%;
-    --sidebar-background: 30 12% 7%;
-    --sidebar-foreground: 40 10% 75%;
-    --sidebar-primary: 174 62% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 32 9% 13%;
-    --sidebar-accent-foreground: 40 10% 90%;
-    --sidebar-border: 32 9% 13%;
-    --sidebar-ring: 174 62% 48%;
+    /* Modernist inverse: near-black warm neutrals, same red family lifted for contrast. */
+    --background: 20 5% 10%;
+    --foreground: 0 4% 93%;
+    --card: 20 4% 14%;
+    --card-foreground: 0 4% 93%;
+    --popover: 20 5% 10%;
+    --popover-foreground: 0 4% 93%;
+    --primary: 8 85% 55%;
+    --primary-foreground: 20 5% 10%;
+    --secondary: 20 4% 17%;
+    --secondary-foreground: 0 4% 93%;
+    --muted: 20 4% 17%;
+    --muted-foreground: 0 3% 65%;
+    --accent: 20 4% 20%;
+    --accent-foreground: 0 4% 93%;
+    --destructive: 8 87% 52%;
+    --destructive-foreground: 0 4% 95%;
+    --success: 0 3% 72%;
+    --success-foreground: 20 5% 10%;
+    --warning: 8 72% 60%;
+    --warning-foreground: 20 5% 10%;
+    --info: 0 3% 60%;
+    --info-foreground: 20 5% 10%;
+    --border: 20 3% 42%;
+    --input: 20 3% 42%;
+    --ring: 8 85% 55%;
+    --sidebar-background: 20 4% 14%;
+    --sidebar-foreground: 0 4% 93%;
+    --sidebar-primary: 8 85% 58%;
+    --sidebar-primary-foreground: 20 5% 10%;
+    --sidebar-accent: 20 4% 20%;
+    --sidebar-accent-foreground: 0 4% 93%;
+    --sidebar-border: 20 3% 42%;
+    --sidebar-ring: 8 85% 55%;
+    --sidebar-muted: 0 3% 55%;
   }
 }
 
@@ -109,23 +124,49 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
     font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.55;
   }
 
+  /* Modernist type: Archivo 800 headings, tight leading, -0.015em tracking. */
   h1, h2, h3, h4, h5, h6 {
-    @apply font-semibold tracking-tight;
+    @apply font-extrabold;
+    line-height: 1.12;
+    letter-spacing: -0.015em;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.3);
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--primary));
+    outline-offset: 2px;
+  }
+
+  /* 2px structural dividers (Modernist geometry): table headers and rules.
+     Row separators stay 1px, matching the reference ports. */
+  thead tr {
+    border-bottom-width: 2px;
+  }
+  hr {
+    height: 2px;
+    border: 0;
+    background: hsl(var(--border));
   }
 }
 
 @layer components {
+  /* Modernist KPI: 2px top rule, flat, no card chrome. */
   .kpi-card {
-    @apply bg-card rounded-lg border p-5 transition-shadow hover:shadow-md;
+    @apply bg-transparent rounded-none border-0 border-t-2 border-border p-0 pt-2;
   }
 
   .module-header {
-    @apply flex items-center justify-between pb-4 border-b mb-6;
+    @apply flex items-center justify-between pb-4 border-b-2 mb-6;
   }
 
   .data-table-row {
-    @apply border-b transition-colors hover:bg-muted/50;
+    @apply border-b transition-colors hover:bg-foreground/[0.04];
   }
 }

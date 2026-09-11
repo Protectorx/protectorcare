@@ -240,7 +240,7 @@ export default function PmPaymentRunPanel({ entityId }: { entityId: string }) {
                 <div className="text-sm">
                   <span className="font-medium tabular-nums">{chosen.length} selected · {money(chosenTotal)}</span>
                   {uncategorised > 0 && (
-                    <span className="ml-2 text-[12px] text-amber-600 dark:text-amber-500 inline-flex items-center gap-1">
+                    <span className="ml-2 text-[12px] text-destructive dark:text-destructive inline-flex items-center gap-1">
                       <AlertTriangle className="h-3.5 w-3.5" />
                       {uncategorised} will be paid without being charged to a budget
                     </span>
@@ -286,10 +286,10 @@ export default function PmPaymentRunPanel({ entityId }: { entityId: string }) {
                     variant="outline"
                     className={
                       b.status === "paid"
-                        ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30 text-[10px]"
+                        ? "bg-success/15 text-success border-success/15 text-[10px]"
                         : b.status === "cancelled"
                           ? "text-[10px] text-muted-foreground"
-                          : "bg-blue-500/10 text-blue-600 border-blue-500/30 text-[10px]"
+                          : "bg-info/15 text-info border-info/15 text-[10px]"
                     }
                   >
                     {b.status === "draft" ? "Awaiting payment" : b.status === "paid" ? "Paid" : "Cancelled"}
@@ -368,7 +368,7 @@ export default function PmPaymentRunPanel({ entityId }: { entityId: string }) {
               <Input className="h-9" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="So the payment can be traced later" />
             </div>
             {num(payBatch?.lines_without_budget_category) > 0 && (
-              <p className="text-[12px] text-amber-600 dark:text-amber-500 flex items-start gap-1.5">
+              <p className="text-[12px] text-destructive dark:text-destructive flex items-start gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                 {payBatch?.lines_without_budget_category} of these invoices have no budget category, so they will be paid
                 but not charged against any participant's plan.
@@ -422,7 +422,7 @@ function PayableLine({
       <TableCell className="py-2 text-xs">
         {row.provider_name || "—"}
         {row.provider_affiliated && (
-          <Badge variant="outline" className="ml-1 text-[10px] border-amber-500 text-amber-600">
+          <Badge variant="outline" className="ml-1 text-[10px] border-destructive text-destructive">
             <AlertTriangle className="h-3 w-3 mr-0.5" /> Affiliated
           </Badge>
         )}

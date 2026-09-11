@@ -45,7 +45,7 @@ const stateBadge = (d: DocStatus) => {
   switch (d.state) {
     case "missing": return <Badge variant="destructive" className="text-[10px]">Missing</Badge>;
     case "expired": return <Badge variant="destructive" className="text-[10px]">Expired {d.daysUntil != null ? `${Math.abs(d.daysUntil)}d ago` : ""}</Badge>;
-    case "expiring": return <Badge className="bg-amber-500 text-white text-[10px]">Expires in {d.daysUntil}d</Badge>;
+    case "expiring": return <Badge className="bg-destructive text-white text-[10px]">Expires in {d.daysUntil}d</Badge>;
     default: return <Badge variant="secondary" className="text-[10px]">Valid</Badge>;
   }
 };
@@ -154,8 +154,8 @@ export default function WorkerComplianceHub() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <StatCard active={filter === "all"} onClick={() => setFilter("all")} icon={<Users className="h-3 w-3" />} label="Workers" value={stats.total} />
         <StatCard active={filter === "blocked"} onClick={() => setFilter("blocked")} icon={<ShieldAlert className="h-3 w-3 text-destructive" />} label="Blocked" value={stats.blocked} valueClass="text-destructive" />
-        <StatCard active={filter === "at_risk"} onClick={() => setFilter("at_risk")} icon={<Clock className="h-3 w-3 text-amber-500" />} label="At risk" value={stats.at_risk} valueClass="text-amber-600" />
-        <StatCard active={filter === "ok"} onClick={() => setFilter("ok")} icon={<ShieldCheck className="h-3 w-3 text-emerald-500" />} label="Compliant" value={stats.ok} valueClass="text-emerald-600" />
+        <StatCard active={filter === "at_risk"} onClick={() => setFilter("at_risk")} icon={<Clock className="h-3 w-3 text-destructive" />} label="At risk" value={stats.at_risk} valueClass="text-destructive" />
+        <StatCard active={filter === "ok"} onClick={() => setFilter("ok")} icon={<ShieldCheck className="h-3 w-3 text-success" />} label="Compliant" value={stats.ok} valueClass="text-success" />
       </div>
 
       <Card>
@@ -180,7 +180,7 @@ export default function WorkerComplianceHub() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {w.band === "blocked" && <Badge variant="destructive" className="text-[10px]">Shift-blocked</Badge>}
-                    {w.band === "at_risk" && <Badge className="bg-amber-500 text-white text-[10px]">At risk</Badge>}
+                    {w.band === "at_risk" && <Badge className="bg-destructive text-white text-[10px]">At risk</Badge>}
                     {w.band === "ok" && <Badge variant="secondary" className="text-[10px]">Compliant</Badge>}
                     {issues > 0 && <span className="text-xs text-muted-foreground">{w.result.missing}M · {w.result.expired}E · {w.result.expiring}⏳</span>}
                   </div>

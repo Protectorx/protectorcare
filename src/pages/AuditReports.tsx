@@ -87,7 +87,7 @@ export default function AuditReports() {
                     onClick={() => setSelectedId(r.id)}
                     className={`w-full text-left px-4 py-3 border-b hover:bg-muted/50 flex items-center gap-2 ${selectedId === r.id ? "bg-muted" : ""}`}
                   >
-                    {pass ? <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" /> : <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />}
+                    {pass ? <CheckCircle2 className="h-4 w-4 text-success shrink-0" /> : <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />}
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium truncate">{r.client_shifts?.clients?.name || "Shift"} · {r.client_shifts?.shift_date || ""}</p>
                       <p className="text-xs text-muted-foreground">
@@ -119,7 +119,7 @@ export default function AuditReports() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   {selected.follow_up_required && (
-                    <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+                    <div className="rounded-md border border-destructive/15 bg-destructive/15 px-3 py-2 text-sm text-destructive dark:text-destructive">
                       Follow-up required{selected.follow_up_date ? ` by ${selected.follow_up_date}` : ""}.
                     </div>
                   )}

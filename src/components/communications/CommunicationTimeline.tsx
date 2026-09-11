@@ -15,12 +15,12 @@ interface Props {
 }
 
 const STATUS_COLORS: Record<string, string> = {
-  sent: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300",
-  delivered: "bg-blue-100 text-blue-800",
-  queued: "bg-yellow-100 text-yellow-800",
-  failed: "bg-red-100 text-red-800",
-  received: "bg-purple-100 text-purple-800",
-  read: "bg-emerald-100 text-emerald-800",
+  sent: "bg-success/15 text-success dark:bg-success dark:text-success",
+  delivered: "bg-info/15 text-info",
+  queued: "bg-destructive/15 text-destructive",
+  failed: "bg-destructive/15 text-destructive",
+  received: "bg-primary/15 text-primary",
+  read: "bg-success/15 text-success",
 };
 
 const CHANNEL_ICONS: Record<string, React.ReactNode> = {
@@ -77,9 +77,9 @@ export function CommunicationTimeline({ entityType, entityId, entityEmail, title
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       {comm.direction === "outbound" ? (
-                        <ArrowUpRight className="h-3.5 w-3.5 text-blue-500" />
+                        <ArrowUpRight className="h-3.5 w-3.5 text-info" />
                       ) : (
-                        <ArrowDownLeft className="h-3.5 w-3.5 text-green-500" />
+                        <ArrowDownLeft className="h-3.5 w-3.5 text-success" />
                       )}
                       {CHANNEL_ICONS[comm.channel] || <Mail className="h-4 w-4" />}
                       <span className="text-sm font-medium truncate">{comm.subject || "(no subject)"}</span>

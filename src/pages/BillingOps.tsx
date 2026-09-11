@@ -144,8 +144,8 @@ export default function BillingOps() {
                   <span className="font-medium">Provider {shortId(r.provider_id)}</span>
                   <span className="text-sm text-muted-foreground">{r.clients?.name ?? ""}</span>
                   <span className="text-xs text-muted-foreground">gross {money(r.gross_amount)} · fee {r.platform_fee_pct}% {money(r.platform_fee_amount)}</span>
-                  <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">remit {money(r.remittance_amount)}</span>
-                  {r.status === "held" && <span className="rounded bg-red-500/10 px-2 py-0.5 text-xs font-medium text-red-600 dark:text-red-400">on hold</span>}
+                  <span className="rounded bg-success/15 px-2 py-0.5 text-xs font-medium text-success dark:text-success">remit {money(r.remittance_amount)}</span>
+                  {r.status === "held" && <span className="rounded bg-destructive/15 px-2 py-0.5 text-xs font-medium text-destructive dark:text-destructive">on hold</span>}
                   {r.status === "held" ? (
                     <Button className="ml-auto" size="sm" variant="outline" disabled={release.isPending} onClick={() => release.mutate(r.provider_id)}>Release holds</Button>
                   ) : (

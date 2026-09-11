@@ -173,8 +173,8 @@ export function CareMinutesTab() {
       </div>
 
       {!target && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <div className="flex items-start gap-2 rounded-lg border border-destructive/15 bg-destructive/15 p-3 text-sm">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
           <span>No care-minute targets loaded. Actuals are recorded, but compliance (met/short) can't be shown until an admin loads the official targets from health.gov.au. Targets are never assumed.</span>
         </div>
       )}
@@ -214,10 +214,10 @@ export function CareMinutesTab() {
                     <TableCell>
                       {r.rnMet === null ? <span className="text-xs text-muted-foreground">—</span> : (
                         <div className="flex gap-1">
-                          <Badge variant="secondary" className={r.rnMet ? "bg-emerald-500/10 text-emerald-600" : "bg-red-500/10 text-red-600"}>
+                          <Badge variant="secondary" className={r.rnMet ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive"}>
                             {r.rnMet ? <CheckCircle2 className="h-3 w-3 mr-0.5" /> : <AlertCircle className="h-3 w-3 mr-0.5" />}RN
                           </Badge>
-                          <Badge variant="secondary" className={r.totalMet ? "bg-emerald-500/10 text-emerald-600" : "bg-red-500/10 text-red-600"}>
+                          <Badge variant="secondary" className={r.totalMet ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive"}>
                             {r.totalMet ? <CheckCircle2 className="h-3 w-3 mr-0.5" /> : <AlertCircle className="h-3 w-3 mr-0.5" />}Total
                           </Badge>
                         </div>

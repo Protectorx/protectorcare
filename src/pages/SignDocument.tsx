@@ -142,7 +142,7 @@ export default function SignDocument() {
 
   // ── Render states ──
   if (loading) return <Centered><Loader2 className="h-6 w-6 animate-spin" /></Centered>;
-  if (outcome === "signed") return <Centered><div className="text-center"><CheckCircle2 className="h-12 w-12 text-emerald-500 mx-auto mb-3" /><h1 className="text-xl font-semibold">Signed — thank you</h1><p className="text-muted-foreground text-sm mt-1">A completion certificate will be issued once all parties have signed.</p></div></Centered>;
+  if (outcome === "signed") return <Centered><div className="text-center"><CheckCircle2 className="h-12 w-12 text-success mx-auto mb-3" /><h1 className="text-xl font-semibold">Signed — thank you</h1><p className="text-muted-foreground text-sm mt-1">A completion certificate will be issued once all parties have signed.</p></div></Centered>;
   if (outcome === "declined") return <Centered><div className="text-center"><XCircle className="h-12 w-12 text-destructive mx-auto mb-3" /><h1 className="text-xl font-semibold">You declined to sign</h1><p className="text-muted-foreground text-sm mt-1">The sender has been notified.</p></div></Centered>;
   if (error) return <Centered><div className="text-center"><XCircle className="h-10 w-10 text-destructive mx-auto mb-3" /><p>{error}</p></div></Centered>;
 
@@ -160,7 +160,7 @@ export default function SignDocument() {
 
   if (!session) return <Centered><p>Not found.</p></Centered>;
 
-  const recipientColor = "bg-blue-500";
+  const recipientColor = "bg-info";
   return (
     <div className="min-h-screen bg-muted/30">
       <header className="sticky top-0 z-10 bg-background border-b px-4 py-3 flex items-center gap-3">
@@ -206,7 +206,7 @@ export default function SignDocument() {
                     : !!(values[f.id] ?? "").trim();
                   return (
                     <div key={f.id}
-                      className={`absolute border-2 rounded-sm flex items-center justify-center text-[10px] ${filled ? "border-emerald-500 bg-emerald-500/10" : `${recipientColor} border-dashed bg-blue-500/10`}`}
+                      className={`absolute border-2 rounded-sm flex items-center justify-center text-[10px] ${filled ? "border-success bg-success/15" : `${recipientColor} border-dashed bg-info/15`}`}
                       style={{ left: `${f.pos_x * 100}%`, top: `${f.pos_y * 100}%`, width: `${f.width * 100}%`, height: `${f.height * 100}%` }}>
                       {(f.field_type === "signature" || f.field_type === "initial") && signature
                         ? <img src={signature} alt="sig" className="max-h-full max-w-full" />

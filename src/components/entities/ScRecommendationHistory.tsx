@@ -44,9 +44,9 @@ type Rec = {
 };
 
 const VERDICT_STYLE: Record<string, string> = {
-  specific: "bg-emerald-100 text-emerald-900 border-emerald-200",
-  generic: "bg-amber-100 text-amber-900 border-amber-200",
-  templated: "bg-red-100 text-red-900 border-red-200",
+  specific: "bg-success/15 text-success border-success/15",
+  generic: "bg-destructive/15 text-destructive border-destructive/15",
+  templated: "bg-destructive/15 text-destructive border-destructive/15",
 };
 
 export default function ScRecommendationHistory() {
@@ -179,8 +179,8 @@ export default function ScRecommendationHistory() {
                             variant="outline"
                             className={`text-[10px] ${
                               r.disclosure_shown
-                                ? "border-amber-200 bg-amber-50 text-amber-900"
-                                : "border-red-300 bg-red-50 text-red-900"
+                                ? "border-destructive/15 bg-destructive/15 text-destructive"
+                                : "border-destructive bg-destructive/15 text-destructive"
                             }`}
                           >
                             <Info className="h-3 w-3 mr-0.5" />
@@ -209,7 +209,7 @@ export default function ScRecommendationHistory() {
                         <>
                           <span className="font-medium">{r.selected_provider_name || "Provider"}</span>
                           {r.selected_affiliated && (
-                            <Badge variant="outline" className="ml-1 text-[10px] border-amber-300 bg-amber-50 text-amber-900">
+                            <Badge variant="outline" className="ml-1 text-[10px] border-destructive bg-destructive/15 text-destructive">
                               related
                             </Badge>
                           )}

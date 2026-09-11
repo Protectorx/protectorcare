@@ -18,7 +18,7 @@ import { printRpAuthorisationForm, printRpUseRecord, practiceLabel } from "@/lib
 import RpComplianceSection from "@/components/client-management/RpComplianceSection";
 
 const PRACTICE_TYPES = ["seclusion", "chemical", "mechanical", "physical", "environmental", "psychosocial"];
-const statusColor: Record<string, string> = { draft: "bg-muted text-muted-foreground", pending: "bg-amber-500/10 text-amber-600", authorised: "bg-emerald-500/10 text-emerald-600", rejected: "bg-destructive/10 text-destructive", expired: "bg-muted text-muted-foreground" };
+const statusColor: Record<string, string> = { draft: "bg-muted text-muted-foreground", pending: "bg-destructive/15 text-destructive", authorised: "bg-success/15 text-success", rejected: "bg-destructive/10 text-destructive", expired: "bg-muted text-muted-foreground" };
 
 interface Rpa { id: string; client_id: string | null; practice_type: string; description: string; bsp_reference: string | null; risk_level: string | null; frequency: string | null; authoriser: string | null; review_date: string | null; status: string; clients?: { name: string | null; ndis_number?: string | null } | null; }
 
