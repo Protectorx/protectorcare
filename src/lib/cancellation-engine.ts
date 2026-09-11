@@ -64,8 +64,13 @@ export interface CancellationEvaluation {
   payItemHours: number;
 }
 
+// start_time arrives as HH:MM from form inputs but HH:MM:SS from the database
+// (postgres `time` columns). Appending ":00" to the latter built an invalid
+// "T09:00:00:00" timestamp — Date.parse returned NaN, exactNoticeHours became
+// NaN, and NaN < windowHours is false, so EVERY cancellation evaluated "not
+// payable" regardless of notice. Normalise to HH:MM before building the ISO.
 const shiftStartMs = (shiftDate: string, startTime: string): number =>
-  Date.parse(`${shiftDate}T${(startTime || "00:00").padStart(5, "0")}:00`);
+  Date.parse(`${shiftDate}T${(startTime || "00:00").padStart(5, "0").slice(0, 5)}:00`);
 
 /** CLEAR days: complete calendar days strictly between the cancellation moment
  *  and the shift's date. Cancelling Mon 15:00 for a shift Thu (any time) leaves
