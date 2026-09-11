@@ -39,21 +39,23 @@ jobs:
             --search "in:title \"$title\"" --json number,title \
             --jq ".[] | select(.title == \"$title\") | .number" | head -1)
 
+          body_red=$(printf '%s\n' \
+            "The **$WF** workflow failed on \`main\` at \`$SHA\`." \
+            "" \
+            "Run: $RUN_URL" \
+            "" \
+            "This issue was filed automatically because CI on this repo is advisory-only" \
+            "(the plan cannot enforce required status checks). It stays open — and gets a" \
+            "comment on every further red run — until the workflow passes on main again," \
+            "at which point it closes itself. Do not close it by hand while CI is red.")
+
           case "$CONCLUSION" in
             failure|timed_out)
               if [ -n "$existing" ]; then
                 gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" \
                   --body "Still red at \`$SHA\` — $RUN_URL"
               else
-                gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body \
-"The **$WF** workflow failed on \`main\` at \`$SHA\`.
-
-Run: $RUN_URL
-
-This issue was filed automatically because CI on this repo is advisory-only
-(the plan cannot enforce required status checks). It stays open — and gets a
-comment on every further red run — until the workflow passes on main again,
-at which point it closes itself. Do not close it by hand while CI is red."
+                gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body_red"
               fi
               ;;
             success)
