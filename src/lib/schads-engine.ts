@@ -559,6 +559,79 @@ export function calculateSleepoverPay(
   };
 }
 
+/**
+ * Sleepover pay with each calendar date's OWN day type — the pay-side twin of
+ * the claims fix. A Sunday-anchored sleepover's 02:00 Monday activity pays
+ * weekday rates, and the night into a public holiday pays the PH penalty from
+ * midnight. One allowance per sleepover regardless of how many dates the
+ * activity touches (the allowance is the engagement, not the calendar).
+ */
+export function calculateSleepoverPayByDate(
+  rate: SchadsRate,
+  bandsByDate: Map<string, SleepoverActiveBands>,
+  dayTypeFor: (date: string) => DayType,
+  isCasual: boolean = false,
+  casualLoading: number = 0.25,
+): SchadsPayResult {
+  const baseRate = rate.base_hourly_rate;
+  const casualEmbedded = rate.employment_type === "casual";
+  const casualComponent = (isCasual && !casualEmbedded) ? casualLoading : 0;
+
+  let basePay = 0;
+  let loadingAmount = 0;
+  let totalHours = 0;
+  let anchorType: DayType = "weekday";
+  let anchorMultiplier = 1.0;
+  let first = true;
+  const parts: string[] = [`sleepover allowance $${rate.sleepover_allowance.toFixed(2)}`];
+
+  for (const [date, bands] of [...bandsByDate.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    if (bands.totalHours <= 0) continue;
+    const dayType = dayTypeFor(date);
+    let multiplier = 1.0;
+    switch (dayType) {
+      case "saturday": multiplier = rate.saturday_multiplier; break;
+      case "sunday": multiplier = rate.sunday_multiplier; break;
+      case "public_holiday": multiplier = rate.public_holiday_multiplier; break;
+    }
+    if (first) { anchorType = dayType; anchorMultiplier = multiplier; first = false; }
+    const effective = baseRate * (multiplier + casualComponent);
+    basePay += bands.totalHours * effective;
+    loadingAmount +=
+      bands.nightHours * baseRate * rate.night_loading +
+      bands.eveningHours * baseRate * rate.evening_loading;
+    totalHours += bands.totalHours;
+    parts.push(`${date} (${dayType}): ${bands.totalHours.toFixed(2)}h × $${effective.toFixed(2)}`);
+  }
+  if (totalHours === 0) parts.push("no active periods logged");
+
+  totalHours = Math.round(totalHours * 100) / 100;
+  const allowanceAmount = rate.sleepover_allowance;
+  const totalPay = basePay + loadingAmount + allowanceAmount;
+  const blendedRate = totalHours > 0
+    ? Math.round((basePay / totalHours) * 100) / 100
+    : baseRate * (anchorMultiplier + casualComponent);
+
+  return {
+    baseRate,
+    effectiveRate: blendedRate,
+    penaltyMultiplier: anchorMultiplier,
+    penaltyType: anchorType,
+    normalHours: totalHours,
+    overtimeHours: 0,
+    loadingAmount: Math.round(loadingAmount * 100) / 100,
+    overtimeAmount: 0,
+    allowanceAmount,
+    basePay: Math.round(basePay * 100) / 100,
+    totalPay: Math.round(totalPay * 100) / 100,
+    schadsLevel: rate.classification_level,
+    breakdown: parts.join(" · "),
+    paidHours: totalHours,
+    minEngagementTopUpHours: 0,
+    minEngagementTopUpAmount: 0,
+  };
+}
+
 /** Closed active periods for a shift, as loading bands. */
 export async function fetchSleepoverBands(shiftId: string): Promise<SleepoverActiveBands> {
   const { data } = await dbUntyped

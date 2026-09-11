@@ -5,7 +5,7 @@ import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { emitEvent } from "@/lib/event-bus";
 import {
   getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness,
-  calculateSleepoverPay, computeSleepoverActiveBands, EMPTY_SLEEPOVER_BANDS,
+  calculateSleepoverPayByDate, computeSleepoverActiveBandsByDate,
   computeBrokenShiftTier, brokenShiftAllowanceFor,
   type SchadsPayResult, type SchadsRate, type SleepoverActiveBands,
 } from "@/lib/schads-engine";
@@ -132,7 +132,10 @@ export async function generateSchadsPayrollRun(
     );
   }
   const attendances = [...hrDeduped, ...careRows];
-  if (attendances.length === 0) throw new Error("No attendance records found for this period");
+  // No attendance is NOT yet a dead end: a period can still owe paid leave or
+  // cancellation pay (the common cancel-only week: the one rostered shift was
+  // the one cancelled). The "nothing payable at all" check happens after those
+  // folds have had their chance to add employees.
 
   // Sleepover shifts pay the allowance + the DEVICE-LOGGED active periods —
   // never the attendance span at night rates (a 22:00–06:00 sleepover is not
@@ -142,7 +145,11 @@ export async function generateSchadsPayrollRun(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ...new Set(attendances.filter((a: any) => a._sleepover && a.shift_id).map((a: any) => String(a.shift_id))),
   ];
-  const sleepoverBandsByShift = new Map<string, SleepoverActiveBands>();
+  // Per calendar DATE, not per shift: the piece of a sleepover after midnight
+  // belongs to the NEXT day's rate type (a Sunday-anchored sleepover's 02:00
+  // Monday activity is weekday-night, not Sunday) — the same banding the
+  // claims side uses, so what we pay and what we claim can never diverge.
+  const sleepoverBandsByShift = new Map<string, Map<string, SleepoverActiveBands>>();
   if (sleepoverShiftIds.length > 0) {
     const { data: spRows } = await dbUntyped
       .from("sleepover_periods")
@@ -155,15 +162,18 @@ export async function generateSchadsPayrollRun(
       arr.push(r);
       byShift.set(r.shift_id, arr);
     }
-    for (const [sid, rows] of byShift) sleepoverBandsByShift.set(sid, computeSleepoverActiveBands(rows));
+    for (const [sid, rows] of byShift) sleepoverBandsByShift.set(sid, computeSleepoverActiveBandsByDate(rows));
   }
 
   // Public holidays for the period → SCHADS public-holiday penalty (getDayType). Jurisdiction is
   // derived from the tenant timezone; unknown falls back to nationally-observed holidays only.
+  // The range extends one day past the period: the last night's sleepover activity crosses
+  // midnight into a date whose holiday status still prices this run.
   const { data: tenantRow } = await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+  const dayAfterPeriod = new Date(Date.parse(periodEnd) + 86400000).toISOString().slice(0, 10);
   const holidays = await fetchHolidayDates(
     jurisdictionFromTimezone((tenantRow as { timezone?: string } | null)?.timezone),
-    periodStart, periodEnd,
+    periodStart, dayAfterPeriod,
   );
 
   // Post-cutover, each worker's award classification comes from their CONFIRMED mapping — stream is the
@@ -237,12 +247,15 @@ export async function generateSchadsPayrollRun(
   // window was never filled. The SCHADS interpretation was snapshotted at
   // cancellation time; the obligation survives to the payslip here. Items a
   // fill shift superseded are already status='superseded' and never pay.
+  // NO lower date bound: an item from a week that never had a payroll run
+  // (or that landed after its period's run was finalised) is still owed —
+  // every run sweeps up ALL pending items to date, and folding flips them to
+  // 'paid' so a later run can never pay them twice.
   const { data: cancelRows } = await dbUntyped
     .from("cancellation_pay_items")
     .select("id, employee_id, hours, amount_estimate, shift_date")
     .eq("tenant_id", tenantId)
     .eq("status", "pending")
-    .gte("shift_date", periodStart)
     .lte("shift_date", periodEnd);
   const cancelByEmp = new Map<string, { hours: number; amount: number; ids: string[] }>();
   for (const cp of (cancelRows ?? []) as { id: string; employee_id: string; hours: number; amount_estimate: number | null }[]) {
@@ -296,6 +309,12 @@ export async function generateSchadsPayrollRun(
     }
   }
 
+  // Only NOW is an empty period a genuine no-op: no attendance, no paid
+  // leave, and no cancellation obligations.
+  if (byEmployee.size === 0) {
+    throw new Error("Nothing payable this period — no attendance, no paid leave, and no pending cancellation pay");
+  }
+
   // 3. Calculate per employee
   const entries: EmployeePayBreakdown[] = [];
 
@@ -331,18 +350,29 @@ export async function generateSchadsPayrollRun(
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const isSleepoverAtt = !!(att as any)._sleepover;
-      const sleepoverBands = isSleepoverAtt
+      const sleepoverBandsByDate = isSleepoverAtt
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ? (sleepoverBandsByShift.get(String((att as any).shift_id ?? "")) ?? EMPTY_SLEEPOVER_BANDS)
+        ? (sleepoverBandsByShift.get(String((att as any).shift_id ?? "")) ?? new Map<string, SleepoverActiveBands>())
         : null;
+      const sleepoverTotalHours = sleepoverBandsByDate
+        ? [...sleepoverBandsByDate.values()].reduce((s, b) => s + b.totalHours, 0)
+        : 0;
 
       const checkInDate = att.check_in.split("T")[0];
       // ISO week key (YYYY-Www) for the weekly-OT roll-up. Cheap inline
       // computation — avoids pulling date-fns into a pure node file.
       // A sleepover contributes only its ACTIVE hours to the 38h span —
-      // sleeping is not ordinary hours.
-      const weekKey = isoWeekKey(checkInDate);
-      hoursByWeek[weekKey] = (hoursByWeek[weekKey] ?? 0) + (sleepoverBands ? sleepoverBands.totalHours : hours);
+      // sleeping is not ordinary hours — and each date's piece counts toward
+      // ITS OWN week (post-midnight Sunday activity belongs to Monday's week).
+      if (sleepoverBandsByDate) {
+        for (const [d, b] of sleepoverBandsByDate) {
+          const wk = isoWeekKey(d);
+          hoursByWeek[wk] = (hoursByWeek[wk] ?? 0) + b.totalHours;
+        }
+      } else {
+        const weekKey = isoWeekKey(checkInDate);
+        hoursByWeek[weekKey] = (hoursByWeek[weekKey] ?? 0) + hours;
+      }
       const checkInTime = att.check_in.includes("T") ? att.check_in.split("T")[1].slice(0, 5) : "09:00";
       const checkOutTime = att.check_out?.includes("T") ? att.check_out.split("T")[1].slice(0, 5) : "17:00";
 
@@ -363,15 +393,15 @@ export async function generateSchadsPayrollRun(
         if (rate) {
           if (!dayInfo.rate) dayInfo.rate = rate;
           const dayType = getDayType(checkInDate, holidays);
-          const result = sleepoverBands
-            ? calculateSleepoverPay(rate, sleepoverBands, dayType, emp.isCasual)
+          const result = sleepoverBandsByDate
+            ? calculateSleepoverPayByDate(rate, sleepoverBandsByDate, (d) => getDayType(d, holidays), emp.isCasual)
             : calculateSchadsPay(rate, hours, dayType, checkInTime, checkOutTime, 7.6, false, false, emp.isCasual);
           totalGross += result.totalPay;
           totalNormal += result.normalHours;
           totalOT += result.overtimeHours;
           shiftBreakdowns.push({
             date: checkInDate,
-            hours: sleepoverBands ? sleepoverBands.totalHours : hours,
+            hours: sleepoverBandsByDate ? Math.round(sleepoverTotalHours * 100) / 100 : hours,
             dayType,
             level: emp.schadsLevel,
             baseRate: result.baseRate,

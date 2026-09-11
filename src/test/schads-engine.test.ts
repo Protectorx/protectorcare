@@ -11,7 +11,9 @@ import {
   getTimeband,
   calculateSchadsPay,
   calculateSleepoverPay,
+  calculateSleepoverPayByDate,
   computeSleepoverActiveBands,
+  computeSleepoverActiveBandsByDate,
   computeBrokenShiftTier,
   brokenShiftAllowanceFor,
   computeRateReadiness,
@@ -335,6 +337,69 @@ describe("sleepover active periods — device-logged, never reconstructed", () =
     const bands = computeSleepoverActiveBands([P("2026-09-05T02:00:00", "2026-09-05T03:00:00")]);
     const r = calculateSleepoverPay(casualRow, bands, "weekday", true);
     expect(r.effectiveRate).toBeCloseTo(38.23, 2); // embedded — no extra 25%
+  });
+});
+
+describe("sleepover pay per calendar date — the pay side of the anchor-day fix", () => {
+  const P = (start: string, end: string | null) => ({ start_ts: start, end_ts: end });
+
+  it("a Sunday sleepover's post-midnight activity pays Monday rates, not Sunday", () => {
+    // 2026-09-06 is a Sunday. Activity 23:00 Sun → 00:30 Mon:
+    //   Sun 23:00–24:00 = 1.0h EVENING band at ×2.0; Mon 00:00–00:30 = 0.5h night at ×1.0.
+    const byDate = computeSleepoverActiveBandsByDate([
+      P("2026-09-06T23:00:00", "2026-09-07T00:30:00"),
+    ]);
+    const r = calculateSleepoverPayByDate(LEVEL_2_1_RATE, byDate, (d) => getDayType(d, []));
+    const expected =
+      1.0 * 30.58 * 2.0 +           // Sunday hour
+      0.5 * 30.58 * 1.0 +           // Monday half-hour (weekday — the fix)
+      1.0 * 30.58 * 0.15 +          // evening loading on the pre-midnight hour
+      0.5 * 30.58 * 0.30 +          // night loading on the post-midnight piece
+      58.71;                        // one allowance
+    expect(r.totalPay).toBeCloseTo(expected, 2);
+    // The pre-fix (anchor-day) figure priced the Monday piece at Sunday ×2.0.
+    const anchorDayFigure = expected + 0.5 * 30.58; // +$15.29 over-pay
+    expect(r.totalPay).not.toBeCloseTo(anchorDayFigure, 2);
+  });
+
+  it("the night INTO a public holiday pays the PH penalty from midnight", () => {
+    const byDate = computeSleepoverActiveBandsByDate([
+      P("2026-09-06T23:00:00", "2026-09-07T01:00:00"),
+    ]);
+    const r = calculateSleepoverPayByDate(
+      LEVEL_2_1_RATE, byDate,
+      (d) => (d === "2026-09-07" ? "public_holiday" : getDayType(d, [])),
+    );
+    const expected =
+      1.0 * 30.58 * 2.0 +           // Sunday hour (evening band)
+      1.0 * 30.58 * 2.5 +           // public-holiday hour after midnight (night band)
+      1.0 * 30.58 * 0.15 +          // evening loading pre-midnight
+      1.0 * 30.58 * 0.30 +          // night loading post-midnight
+      58.71;
+    expect(r.totalPay).toBeCloseTo(expected, 2);
+  });
+
+  it("pays exactly ONE allowance no matter how many dates the activity touches", () => {
+    const byDate = computeSleepoverActiveBandsByDate([
+      P("2026-09-06T23:00:00", "2026-09-07T01:00:00"),
+    ]);
+    const r = calculateSleepoverPayByDate(LEVEL_2_1_RATE, byDate, () => "weekday");
+    expect(r.allowanceAmount).toBeCloseTo(58.71, 2);
+  });
+
+  it("an undisturbed night pays the allowance alone", () => {
+    const r = calculateSleepoverPayByDate(LEVEL_2_1_RATE, new Map(), () => "weekday");
+    expect(r.totalPay).toBeCloseTo(58.71, 2);
+    expect(r.paidHours).toBe(0);
+  });
+
+  it("matches the single-day function when nothing crosses midnight", () => {
+    const periods = [P("2026-09-05T02:00:00", "2026-09-05T03:00:00")];
+    const single = calculateSleepoverPay(LEVEL_2_1_RATE, computeSleepoverActiveBands(periods), "weekday");
+    const byDate = calculateSleepoverPayByDate(
+      LEVEL_2_1_RATE, computeSleepoverActiveBandsByDate(periods), () => "weekday",
+    );
+    expect(byDate.totalPay).toBeCloseTo(single.totalPay, 2);
   });
 });
 

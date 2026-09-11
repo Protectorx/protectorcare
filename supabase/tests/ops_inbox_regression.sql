@@ -198,4 +198,51 @@ begin
   raise notice 'ops actions (phase L) regression: all checks passed';
 end $$;
 
+-- ===========================================================================
+-- Phase M — a settled cancellation pay item heals its card; pending survives
+-- ===========================================================================
+do $$
+declare
+  v_t uuid; v_c uuid; v_emp uuid; v_s1 uuid; v_s2 uuid;
+  v_paid uuid; v_pending uuid;
+  fails text := '';
+begin
+  insert into public.tenants (name, slug, plan)
+  values ('Ops M Co', 'opm-'||substr(md5(random()::text),1,8), 'starter') returning id into v_t;
+  insert into public.clients (tenant_id, name, segment) values (v_t, 'M client', 'ndis') returning id into v_c;
+  insert into public.employees (tenant_id, full_name, is_active)
+  values (v_t, 'M Worker', true) returning id into v_emp;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_emp, current_date + 7, '09:00', '17:00', 'scheduled') returning id into v_s1;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_emp, current_date + 7, '18:00', '20:00', 'scheduled') returning id into v_s2;
+  insert into public.cancellation_pay_items
+      (tenant_id, shift_id, employee_id, shift_date, window_start, window_end, hours, amount_estimate, status)
+  values (v_t, v_s1, v_emp, current_date + 7, '09:00', '17:00', 8, 244.64, 'paid') returning id into v_paid;
+  insert into public.cancellation_pay_items
+      (tenant_id, shift_id, employee_id, shift_date, window_start, window_end, hours, amount_estimate, status)
+  values (v_t, v_s2, v_emp, current_date + 7, '18:00', '20:00', 2, 61.16, 'pending') returning id into v_pending;
+
+  perform public.emit_ops_exception(v_t, 'cancellation_payable', 'money', 'M paid',
+    'cancellation_pay_items', v_paid::text, '[]'::jsonb, '{}'::jsonb, null, null, '[]'::jsonb, null, null);
+  perform public.emit_ops_exception(v_t, 'cancellation_payable', 'money', 'M pending',
+    'cancellation_pay_items', v_pending::text, '[]'::jsonb, '{}'::jsonb, null, null, '[]'::jsonb, null, null);
+
+  perform public.close_healed_ops_exceptions();
+
+  if not exists (select 1 from public.ops_exceptions
+                  where tenant_id = v_t and source_id = v_paid::text and status = 'superseded') then
+    fails := fails || '[M1 the paid item''s card did not heal] ';
+  end if;
+  if not exists (select 1 from public.ops_exceptions
+                  where tenant_id = v_t and source_id = v_pending::text and status = 'open') then
+    fails := fails || '[M2 the pending item''s card must stay open] ';
+  end if;
+
+  if fails <> '' then
+    raise exception 'CANCELLATION CARD HEAL (PHASE M) REGRESSION FAILED: %', fails;
+  end if;
+  raise notice 'cancellation card heal (phase M) regression: all checks passed';
+end $$;
+
 rollback;
