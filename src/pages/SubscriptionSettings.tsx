@@ -118,6 +118,62 @@ export default function SubscriptionSettings() {
     ? (currentPlan?.annual_price_cents ?? null)
     : (currentPlan?.monthly_price_cents ?? null);
 
+  // The plan chooser must be reachable with OR without a subscriptions row: a fresh signup has
+  // none (atomic-onboard creates the tenant only), and "No subscription on file" used to be a
+  // dead end with no way to upgrade.
+  const planChooser = (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button>{sub?.plan_code ? "Change plan" : "Choose a plan"}</Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Choose a plan</DialogTitle>
+        </DialogHeader>
+        <p className="text-xs text-muted-foreground -mt-2">
+          Per worker per month, minimum 5 workers, unlimited participants. Your workspace currently has {workers} active worker{workers === 1 ? "" : "s"}.
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {plans.filter((p) => p.is_public).map((p) => (
+            <Card key={p.code} className={p.code === sub?.plan_code ? "border-primary" : ""}>
+              <CardContent className="p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">{p.display_name}</span>
+                  <span className="text-lg font-bold">
+                    {formatAud(p.monthly_price_cents)}
+                    {p.monthly_price_cents != null && (
+                      <span className="text-xs text-muted-foreground font-normal">
+                        {p.billing_unit === "worker" ? "/worker/mo" : "/mo"}
+                      </span>
+                    )}
+                  </span>
+                </div>
+                {p.billing_unit === "worker" && p.monthly_price_cents != null && (
+                  <p className="text-xs text-muted-foreground">
+                    ≈ {formatAud(estimateBillCents(p, workers, "monthly"))}/mo for you ({billableQuantity(workers, p.min_seats)} billable workers)
+                  </p>
+                )}
+                <ul className="text-xs text-muted-foreground space-y-1">
+                  {p.features.slice(0, 4).map((f, i) => (
+                    <li key={i} className="flex items-start gap-1.5"><Check className="h-3 w-3 text-primary mt-0.5 shrink-0" />{f}</li>
+                  ))}
+                </ul>
+                <Button
+                  size="sm"
+                  className="w-full"
+                  disabled={p.code === sub?.plan_code || changePlan.isPending}
+                  onClick={() => changePlan.mutate(p.code)}
+                >
+                  {p.code === sub?.plan_code ? "Current plan" : p.code === "enterprise" ? "Contact sales" : "Switch to this plan"}
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
   if (!isAdmin) {
     return (
       <div className="p-6 max-w-3xl mx-auto">
@@ -164,8 +220,13 @@ export default function SubscriptionSettings() {
           <CardTitle className="text-base">Current plan</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          {!sub ? (
-            <p className="text-sm text-muted-foreground">No subscription on file.</p>
+          {!sub || !sub.plan_code ? (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                You're on the free workspace. Pick a paid plan to unlock its modules — one month free, no charge until day 30.
+              </p>
+              {planChooser}
+            </div>
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-3">
@@ -220,48 +281,7 @@ export default function SubscriptionSettings() {
                   </Button>
                 </div>
               )}
-              <Dialog>
-                <DialogTrigger asChild>
-                  <Button>Change plan</Button>
-                </DialogTrigger>
-                <DialogContent className="max-w-3xl">
-                  <DialogHeader>
-                    <DialogTitle>Choose a plan</DialogTitle>
-                  </DialogHeader>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {plans.filter((p) => p.is_public).map((p) => (
-                      <Card key={p.code} className={p.code === sub.plan_code ? "border-primary" : ""}>
-                        <CardContent className="p-4 space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold">{p.display_name}</span>
-                            <span className="text-lg font-bold">
-                              {formatAud(p.monthly_price_cents)}
-                              {p.monthly_price_cents != null && (
-                                <span className="text-xs text-muted-foreground font-normal">
-                                  {p.billing_unit === "worker" ? "/worker/mo" : "/mo"}
-                                </span>
-                              )}
-                            </span>
-                          </div>
-                          <ul className="text-xs text-muted-foreground space-y-1">
-                            {p.features.slice(0, 4).map((f, i) => (
-                              <li key={i} className="flex items-start gap-1.5"><Check className="h-3 w-3 text-primary mt-0.5 shrink-0" />{f}</li>
-                            ))}
-                          </ul>
-                          <Button
-                            size="sm"
-                            className="w-full"
-                            disabled={p.code === sub.plan_code || changePlan.isPending}
-                            onClick={() => changePlan.mutate(p.code)}
-                          >
-                            {p.code === sub.plan_code ? "Current plan" : "Switch to this plan"}
-                          </Button>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                </DialogContent>
-              </Dialog>
+              {planChooser}
 
               <button
                 type="button"
