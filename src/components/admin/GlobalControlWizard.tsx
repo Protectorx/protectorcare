@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 
 const SECTIONS = [
   {
@@ -15,7 +16,15 @@ const SECTIONS = [
     icon: Building2,
     items: [
       { label: "Create Organisation", route: "/settings", description: "Set up your workspace" },
-      { label: "Add Clients", route: "/client-management", description: "Register participants" },
+      // Client creation lives in ClientsTab's "New Client" dialog (local state, no deep link yet).
+      // The query params are inert today; they become live once ClientManagement reads ?tab= and
+      // ClientsTab reads ?create= — until then the hint tells the user the one click that's left.
+      {
+        label: "Add Clients",
+        route: "/client-management?tab=clients&create=1",
+        description: "Register participants — Clients tab, then New Client",
+        hint: "Open the Clients tab and click New Client to register a participant.",
+      },
       { label: "Add Workers", route: "/hr", description: "Register support workers" },
       { label: "Configure Billing", route: "/finance", description: "Set up invoicing & pricing" },
     ],
@@ -68,11 +77,15 @@ export function GlobalControlWizard() {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8" title="Control Wizard">
+        <Button variant="ghost" size="icon" className="h-8 w-8" title="Control Wizard" aria-label="Open Control Wizard">
           <Settings2 className="h-4 w-4" />
         </Button>
       </SheetTrigger>
-      <SheetContent side="right" className="w-[400px] sm:w-[440px] p-0 flex flex-col">
+      <SheetContent
+        side="right"
+        className="w-[400px] sm:w-[440px] p-0 flex flex-col"
+        description="Shortcuts for setting up, managing, importing and exporting your workspace."
+      >
         <SheetHeader className="p-6 pb-4">
           <SheetTitle className="flex items-center gap-2">
             <Settings2 className="h-5 w-5 text-primary" />
@@ -118,6 +131,7 @@ export function GlobalControlWizard() {
                 onClick={() => {
                   navigate(item.route);
                   setOpen(false);
+                  if ("hint" in item && item.hint) toast(item.label, { description: item.hint });
                 }}
               >
                 <CardContent className="p-4 flex items-center justify-between">

@@ -13,6 +13,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { ProtectedRoute, isDevBypass } from "@/components/ProtectedRoute";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppLayout } from "@/components/AppLayout";
+import { ScrollToTop } from "@/components/ScrollToTop";
 import { TrialGate } from "@/components/TrialGate";
 import { Loader2 } from "lucide-react";
 
@@ -360,6 +361,7 @@ const App = () => (
               <AuthProvider>
                 <WorkerSessionProvider>
                 <MobileRedirector />
+                <ScrollToTop />
                 <Routes>
                   {/* ── Mobile worker app ── */}
                   <Route path="/m" element={<MobileLayout />}>

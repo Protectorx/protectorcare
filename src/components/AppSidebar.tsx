@@ -7,7 +7,7 @@ import { NavLink } from "@/components/NavLink";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem,
-  SidebarFooter, useSidebar,
+  SidebarFooter, SidebarRail, useSidebar,
 } from "@/components/ui/sidebar";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
@@ -222,19 +222,21 @@ export function AppSidebar() {
 
     const isOpen = openCategory === group.key;
 
+    // Collapsed (icon rail): the group accordion has no header to click, so every group's icons
+    // are shown; otherwise the rail would only show the one group that happened to be open.
     return (
       <SidebarGroup key={group.key}>
-        <Collapsible open={isOpen} onOpenChange={(open) => setOpenCategory(open ? group.key : null)}>
-          <CollapsibleTrigger className="w-full">
-            {!collapsed && (
+        <Collapsible open={collapsed || isOpen} onOpenChange={(open) => setOpenCategory(open ? group.key : null)}>
+          {!collapsed && (
+            <CollapsibleTrigger className="w-full">
               <div className="flex items-center justify-between px-2 py-1 rounded-md hover:bg-sidebar-accent transition-colors cursor-pointer">
                 <span className="text-sidebar-muted text-[10px] uppercase tracking-wider font-semibold">
                   {group.label}
                 </span>
                 <ChevronRight className={`h-3 w-3 text-sidebar-muted transition-transform duration-200 ${isOpen ? "rotate-90" : ""}`} />
               </div>
-            )}
-          </CollapsibleTrigger>
+            </CollapsibleTrigger>
+          )}
           <CollapsibleContent>
             <SidebarGroupContent>
               <SidebarMenu>
@@ -242,7 +244,7 @@ export function AppSidebar() {
                   const to = devBypass ? `${item.route}?dev_bypass=true` : item.route;
                   return (
                     <SidebarMenuItem key={item.id}>
-                      <SidebarMenuButton asChild>
+                      <SidebarMenuButton asChild tooltip={item.name}>
                         <NavLink
                           to={to}
                           end={item.route === "/dashboard"}
@@ -275,7 +277,7 @@ export function AppSidebar() {
             <SidebarGroupContent>
               <SidebarMenu>
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="Engaged participants">
                     <NavLink
                       to={devBypass ? `${engagedRoute}?dev_bypass=true` : engagedRoute}
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -288,7 +290,7 @@ export function AppSidebar() {
                 </SidebarMenuItem>
                 {isManagerPlus && (
                   <SidebarMenuItem>
-                    <SidebarMenuButton asChild>
+                    <SidebarMenuButton asChild tooltip="Timesheet Approvals">
                       <NavLink
                         to="/admin/timesheet-approvals"
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -315,7 +317,7 @@ export function AppSidebar() {
                 {/* /ops-inbox is ModuleRoute-gated on manager-dashboard — hide the link when disabled. */}
                 {(devBypass || isReadOnly || isModuleEnabled("manager-dashboard")) && (
                   <SidebarMenuItem>
-                    <SidebarMenuButton asChild>
+                    <SidebarMenuButton asChild tooltip="Ops Inbox">
                       <NavLink
                         to={devBypass ? "/ops-inbox?dev_bypass=true" : "/ops-inbox"}
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -329,7 +331,7 @@ export function AppSidebar() {
                 )}
                 {isAdmin && (
                   <SidebarMenuItem>
-                    <SidebarMenuButton asChild>
+                    <SidebarMenuButton asChild tooltip="API & Integrations">
                       <NavLink
                         to="/api-integrations"
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -343,7 +345,7 @@ export function AppSidebar() {
                 )}
                 {isAdmin && (
                   <SidebarMenuItem>
-                    <SidebarMenuButton asChild>
+                    <SidebarMenuButton asChild tooltip="PRTCAS Approvals">
                       <NavLink
                         to={devBypass ? "/prtcas-approvals?dev_bypass=true" : "/prtcas-approvals"}
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -357,7 +359,7 @@ export function AppSidebar() {
                 )}
                 {isPlatformAdmin && (
                   <SidebarMenuItem>
-                    <SidebarMenuButton asChild>
+                    <SidebarMenuButton asChild tooltip="Knowledge Hub (SEO)">
                       <NavLink
                         to={devBypass ? "/knowledge-admin?dev_bypass=true" : "/knowledge-admin"}
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -370,7 +372,7 @@ export function AppSidebar() {
                   </SidebarMenuItem>
                 )}
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="Portal Requests">
                     <NavLink
                       to={devBypass ? "/requests?dev_bypass=true" : "/requests"}
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -382,7 +384,7 @@ export function AppSidebar() {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="Timesheet Approvals">
                     <NavLink
                       to="/admin/timesheet-approvals"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -395,7 +397,7 @@ export function AppSidebar() {
                 </SidebarMenuItem>
                 {isAdmin && (
                   <SidebarMenuItem>
-                    <SidebarMenuButton asChild>
+                    <SidebarMenuButton asChild tooltip="Profile Change Approvals">
                       <NavLink
                         to="/admin/profile-change-approvals"
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -408,7 +410,7 @@ export function AppSidebar() {
                   </SidebarMenuItem>
                 )}
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="Form Submissions">
                     <NavLink
                       to="/admin/submissions"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -420,7 +422,7 @@ export function AppSidebar() {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="Billing Ops">
                     <NavLink
                       to="/admin/billing-ops"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -432,7 +434,7 @@ export function AppSidebar() {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="Subcontractor Claims">
                     <NavLink
                       to="/admin/subcontractor-claims"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -445,7 +447,7 @@ export function AppSidebar() {
                 </SidebarMenuItem>
                 {/* Previously orphaned pages — reachable only by URL until these links were added. */}
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="Audit Reports">
                     <NavLink
                       to="/audit-reports"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -457,7 +459,7 @@ export function AppSidebar() {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="Regulatory Notices">
                     <NavLink
                       to="/regulatory-notifications"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -477,7 +479,7 @@ export function AppSidebar() {
             <SidebarGroupContent>
               <SidebarMenu>
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild>
+                  <SidebarMenuButton asChild tooltip="NDIS Providers">
                     <NavLink
                       to="/admin/ndis-providers"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
@@ -587,6 +589,8 @@ export function AppSidebar() {
           </Collapsible>
         </div>
       </SidebarFooter>
+      {/* Click/drag handle on the sidebar's edge — a second, always-visible way to collapse/expand. */}
+      <SidebarRail />
     </Sidebar>
   );
 }
