@@ -5,7 +5,7 @@ type Cell = boolean | string;
 
 interface Row {
   label: string;
-  values: [Cell, Cell, Cell, Cell]; // Starter, Growth, Multi, Enterprise
+  values: [Cell, Cell, Cell, Cell]; // Starter, Growth, Business, Enterprise
 }
 
 interface Section {
@@ -13,20 +13,20 @@ interface Section {
   rows: Row[];
 }
 
-const TIERS = ["Starter", "Growth", "Multi-Segment", "Enterprise"] as const;
+// Pricing v4 (2026-09-23): per worker, minimum 5, unlimited clients. Multi-Segment is retired.
+const TIERS = ["Starter", "Growth", "Business", "Enterprise"] as const;
 
 const SECTIONS: Section[] = [
   {
     title: "Operations",
     rows: [
-      { label: "Capabilities included", values: ["1", "1", "2–3", "All"] },
-      { label: "Active clients per capability", values: ["30", "120", "150", "Unlimited"] },
-      { label: "Staff / educator seats", values: ["Unlimited", "Unlimited", "Unlimited", "Unlimited"] },
+      { label: "Price per worker / month", values: ["A$7", "A$12", "A$18", "Custom"] },
+      { label: "Minimum billable workers", values: ["5", "5", "5", "By contract"] },
+      { label: "Active clients / participants", values: ["Unlimited", "Unlimited", "Unlimited", "Unlimited"] },
+      { label: "Care segments included", values: ["2", "2", "2", "All"] },
       { label: "Rostering & geofenced check-in", values: [true, true, true, true] },
       { label: "SCHADS payroll automation", values: [true, true, true, true] },
       { label: "Family Portal", values: [true, true, true, true] },
-      { label: "Multi-segment family portal", values: [false, false, true, true] },
-      { label: "Flex overage ($3.50 / active / month)", values: [true, true, true, true] },
     ],
   },
   {

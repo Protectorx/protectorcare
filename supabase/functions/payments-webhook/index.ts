@@ -3,12 +3,15 @@
 //   checkout.session.completed (mode=subscription)  → capture customer/subscription
 //   customer.subscription.created|updated           → sync subscriptions + tenants.plan
 //   customer.subscription.deleted                   → cancel → tenants.plan = free
+//   invoice.upcoming                                → recount billable workers, set quantity
+//                                                     (pricing v4 per-worker; no proration)
 // Setting tenants.plan fires trg_tenant_plan_sync_modules, which reallocates the
 // tenant's modules to the new tier automatically.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@17.5.0";
 import { verifyStripeWebhook } from "../_shared/stripe.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { syncStripeSeatQuantity } from "../_shared/billing-seats.ts";
 
 let _sb: ReturnType<typeof createClient> | null = null;
 function sb() {
@@ -51,6 +54,7 @@ async function syncTenantSubscription(fields: {
   stripe_subscription_id?: string | null;
   current_period_end?: string | null;
   billing_cycle?: string | null;
+  seats?: number | null;
 }) {
   const { data: existing } = await sb()
     .from("subscriptions")
@@ -69,6 +73,7 @@ async function syncTenantSubscription(fields: {
   if (fields.stripe_subscription_id !== undefined) payload.stripe_subscription_id = fields.stripe_subscription_id;
   if (fields.current_period_end !== undefined) payload.current_period_end = fields.current_period_end;
   if (fields.billing_cycle) payload.billing_cycle = fields.billing_cycle;
+  if (fields.seats != null) { payload.seats = fields.seats; payload.seats_synced_at = new Date().toISOString(); }
 
   if (existing) {
     await sb().from("subscriptions").update(payload).eq("id", existing.id);
@@ -101,7 +106,23 @@ async function handleSubscriptionEvent(subObj: Stripe.Subscription) {
     stripe_subscription_id: subObj.id,
     current_period_end: isoOrNull(subObj.current_period_end),
     billing_cycle: item?.price?.recurring?.interval === "year" ? "annual" : "monthly",
+    // Per-worker plans: the line-item quantity is the billed worker count.
+    seats: item?.quantity ?? null,
   });
+}
+
+// Stripe fires invoice.upcoming a few days before each renewal. Recount the tenant's billable
+// workers and set the quantity so the renewal invoice bills the true count (minimum applied).
+async function handleInvoiceUpcoming(inv: Stripe.Invoice) {
+  const subId = typeof inv.subscription === "string" ? inv.subscription : inv.subscription?.id;
+  if (!subId) return;
+  const { getStripe } = await import("../_shared/stripe.ts");
+  const stripe = getStripe();
+  const sub = await stripe.subscriptions.retrieve(subId);
+  const tenantId = (sub.metadata?.tenant_id as string) || "";
+  if (!tenantId) { console.warn("invoice.upcoming without tenant_id", subId); return; }
+  const r = await syncStripeSeatQuantity({ stripe, admin: sb(), tenantId, reason: `invoice.upcoming:${inv.id}` });
+  console.log("seat sync", { tenantId, ...r });
 }
 
 async function handleDocPayment(session: Stripe.Checkout.Session) {
@@ -195,6 +216,9 @@ serveWithSentry("payments-webhook", async (req) => {
         await handleSubscriptionEvent({ ...sub, status: "canceled" } as Stripe.Subscription);
         break;
       }
+      case "invoice.upcoming":
+        await handleInvoiceUpcoming(event.data.object as Stripe.Invoice);
+        break;
       default:
         // ignore other events
         break;

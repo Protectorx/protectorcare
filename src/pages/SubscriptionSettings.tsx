@@ -12,7 +12,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { AlertCircle, Check } from "lucide-react";
 import { toast } from "sonner";
 import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
-import { formatAud, type PlanCode } from "@/lib/plan-schemas";
+import { formatAud, billableQuantity, estimateBillCents, type PlanCode } from "@/lib/plan-schemas";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { startStripeCheckout } from "@/lib/stripe";
 
@@ -32,7 +32,7 @@ export default function SubscriptionSettings() {
     queryFn: async () => {
       const { data } = await dbUntyped
         .from("subscriptions")
-        .select("id, plan_code, billing_cycle, status, trial_ends_at, next_invoice_date, created_at")
+        .select("id, plan_code, billing_cycle, status, trial_ends_at, next_invoice_date, created_at, seats, seats_synced_at")
         .eq("tenant_id", tenantId)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -78,6 +78,45 @@ export default function SubscriptionSettings() {
     },
     onError: (e: Error) => toast.error(e.message),
   });
+
+  // Pricing v4: per-worker billing. The live count comes from the same DB function checkout and
+  // the invoice.upcoming webhook use, so this page shows exactly what the next invoice will bill.
+  const { data: liveWorkers } = useQuery({
+    queryKey: ["billable-seats", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.rpc("tenant_billable_seats", { _tenant_id: tenantId });
+      if (error) throw error;
+      return Number(data ?? 0);
+    },
+    enabled: !!tenantId && isAdmin,
+  });
+
+  const syncSeats = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await supabase.functions.invoke("billing-sync-seats", {});
+      if (error) throw new Error(error.message || "Could not sync workers");
+      return data as { seats: number; quantity: number; updated: boolean; previous: number | null };
+    },
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["subscription", tenantId] });
+      qc.invalidateQueries({ queryKey: ["billable-seats", tenantId] });
+      toast.success(
+        r.updated
+          ? `Stripe updated: ${r.quantity} billable workers from your next invoice`
+          : `Up to date: ${r.quantity} billable workers`,
+      );
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const isPerWorker = currentPlan?.billing_unit === "worker";
+  const cycle = sub?.billing_cycle === "annual" ? "annual" : "monthly";
+  const workers = liveWorkers ?? (sub?.seats as number | null | undefined) ?? 0;
+  const billedQty = currentPlan ? billableQuantity(workers, currentPlan.min_seats) : workers;
+  const estimate = currentPlan ? estimateBillCents(currentPlan, workers, cycle) : null;
+  const unitCents = cycle === "annual"
+    ? (currentPlan?.annual_price_cents ?? null)
+    : (currentPlan?.monthly_price_cents ?? null);
 
   if (!isAdmin) {
     return (
@@ -134,11 +173,33 @@ export default function SubscriptionSettings() {
                 <Badge variant={sub.status === "trialing" ? "secondary" : "default"}>{sub.status}</Badge>
                 <Badge variant="outline">{sub.billing_cycle}</Badge>
               </div>
-              <dl className="grid grid-cols-2 gap-4 text-sm">
+              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
                 <div>
-                  <dt className="text-muted-foreground">Monthly price</dt>
-                  <dd className="font-medium">{formatAud(currentPlan?.monthly_price_cents ?? null)}</dd>
+                  <dt className="text-muted-foreground">{isPerWorker ? "Price per worker" : "Monthly price"}</dt>
+                  <dd className="font-medium">
+                    {formatAud(unitCents)}
+                    {isPerWorker && unitCents != null && (
+                      <span className="text-xs text-muted-foreground font-normal"> /{cycle === "annual" ? "yr" : "mo"}</span>
+                    )}
+                  </dd>
                 </div>
+                {isPerWorker && (
+                  <div>
+                    <dt className="text-muted-foreground">Billable workers</dt>
+                    <dd className="font-medium" data-testid="billable-workers">
+                      {billedQty}
+                      <span className="text-xs text-muted-foreground font-normal">
+                        {" "}({workers} active · min {currentPlan?.min_seats})
+                      </span>
+                    </dd>
+                  </div>
+                )}
+                {isPerWorker && (
+                  <div>
+                    <dt className="text-muted-foreground">Estimated {cycle === "annual" ? "annual" : "monthly"} bill</dt>
+                    <dd className="font-medium" data-testid="estimated-bill">{formatAud(estimate)}</dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-muted-foreground">Trial ends</dt>
                   <dd className="font-medium">
@@ -146,6 +207,19 @@ export default function SubscriptionSettings() {
                   </dd>
                 </div>
               </dl>
+              {isPerWorker && (
+                <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                  <span>
+                    Billed per active worker before each invoice, never fewer than {currentPlan?.min_seats}.
+                    {sub.seats_synced_at
+                      ? ` Last synced to Stripe ${new Date(sub.seats_synced_at as string).toLocaleString("en-AU")}.`
+                      : " Not yet synced to Stripe."}
+                  </span>
+                  <Button size="sm" variant="outline" onClick={() => syncSeats.mutate()} disabled={syncSeats.isPending}>
+                    {syncSeats.isPending ? "Syncing…" : "Sync workers now"}
+                  </Button>
+                </div>
+              )}
               <Dialog>
                 <DialogTrigger asChild>
                   <Button>Change plan</Button>
@@ -160,7 +234,14 @@ export default function SubscriptionSettings() {
                         <CardContent className="p-4 space-y-3">
                           <div className="flex items-center justify-between">
                             <span className="font-semibold">{p.display_name}</span>
-                            <span className="text-lg font-bold">{formatAud(p.monthly_price_cents)}<span className="text-xs text-muted-foreground font-normal">/mo</span></span>
+                            <span className="text-lg font-bold">
+                              {formatAud(p.monthly_price_cents)}
+                              {p.monthly_price_cents != null && (
+                                <span className="text-xs text-muted-foreground font-normal">
+                                  {p.billing_unit === "worker" ? "/worker/mo" : "/mo"}
+                                </span>
+                              )}
+                            </span>
                           </div>
                           <ul className="text-xs text-muted-foreground space-y-1">
                             {p.features.slice(0, 4).map((f, i) => (

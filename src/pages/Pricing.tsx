@@ -32,17 +32,19 @@ const PLAN_TAGLINES: Record<PlanCode, string> = {
   enterprise: "For multi-site groups with governance, SSO and unlimited scale",
 };
 
-const ACTIVE_TOOLTIP =
-  "Active = a client/participant/child with status 'active' AND at least one shift, session, or service event in the last 90 days. Archived clients, leads, or long-suspended don't count.";
+// Pricing v4 (2026-09-23): per worker, minimum 5, unlimited clients. The worker definition here
+// must match tenant_billable_seats() in the database — that function is what checkout bills.
+const WORKER_TOOLTIP =
+  "A billable worker is an active employee record in your workspace — anyone you roster, pay or track. Terminated or archived staff don't count. Office admins without an employee record aren't billed. Minimum 5 per plan.";
 
 const FAQS: Array<{ q: string; a: string }> = [
   {
-    q: 'What counts as an "active client"?',
-    a: "An active client/participant/child has status 'active' AND at least one shift, session, or service event in the last 90 days. Archived, deceased, or long-suspended clients don't count toward your limit.",
+    q: "What counts as a billable worker?",
+    a: "Any active employee record in your workspace — the people you roster, pay or track. Terminated or archived staff drop off automatically. Office admins who aren't set up as employees aren't billed. Every self-serve plan has a five-worker minimum.",
   },
   {
-    q: "What if I exceed the active client limit?",
-    a: "We don't lock you out. You'll get an in-app prompt to upgrade when you cross your limit. We also offer flex overage at $3.50 per additional active client per month, billed in arrears, so you can keep operating while you decide whether to upgrade tiers.",
+    q: "How is my worker count billed?",
+    a: "Before each invoice we count your active workers and bill that many — never fewer than five. Add workers any time: nothing is charged mid-cycle, and the next invoice reflects the new count. Annual plans are trued up at renewal. You can see the live count and sync it to Stripe from Settings → Subscription.",
   },
   {
     q: "Are PRODA and CCS submissions really included with no per-claim fee?",
@@ -53,8 +55,8 @@ const FAQS: Array<{ q: string; a: string }> = [
     a: "Yes. Go to Settings → Care Services and toggle any capability. Disabling preserves your data — you can re-enable any time and pick up where you left off.",
   },
   {
-    q: "Why is ProtectorCare priced higher than per-user tools like ShiftCare?",
-    a: "Per-user tools punish you for hiring. We charge per active participant or child instead, so staff growth is free. For a provider with 15 carers and 50 participants, ShiftCare's $9/user/mo seat model costs $135/mo for staff alone — before claiming, family portal, or compliance modules sold separately. ProtectorCare Growth at $549/mo covers up to 90 active participants across two care segments. Most providers find the per-active model cheaper at scale and far simpler to forecast.",
+    q: "How does this compare with ShiftCare?",
+    a: "ShiftCare Essentials is $8 per user per month for scheduling and timesheets, with claiming, the family portal and compliance sold separately or on higher tiers. ProtectorCare Starter is A$7 per worker with in-platform claiming, the family portal, compliance docs and AI onboarding included — and unlimited participants on every tier, so a growing caseload never changes your bill.",
   },
   {
     q: "Is there a setup fee or contract minimum?",
@@ -106,12 +108,12 @@ export default function Pricing() {
         <title>Pricing — ProtectorCare</title>
         <meta
           name="description"
-          content="Simple, transparent pricing for ProtectorCare. Pay for active participants, not staff seats. One month free on any paid tier — no charge until day 30."
+          content="Simple per-worker pricing for ProtectorCare. From A$7 per worker per month, minimum 5 workers, unlimited participants. One month free on any paid tier — no charge until day 30."
         />
         <meta property="og:title" content="Pricing — ProtectorCare" />
         <meta
           property="og:description"
-          content="NDIS and aged care operations software. Pricing from $299/month. Pay per active participant, not per staff seat."
+          content="NDIS and aged care operations software. From A$7 per worker per month. Unlimited participants, no per-claim fees."
         />
         <link rel="canonical" href="https://prtcas.com.au/pricing" />
       </Helmet>
@@ -162,11 +164,11 @@ export default function Pricing() {
         <div className="mx-auto max-w-3xl text-center">
           <Badge variant="outline" className="mb-4">Pricing</Badge>
           <h1 className="text-4xl sm:text-5xl font-bold text-foreground tracking-tight">
-            Pay for participants, not seats.
+            Simple per-worker pricing.
           </h1>
           <p className="mt-5 text-lg text-muted-foreground">
-            Unlimited staff. No per-claim fees. Switch on care segments as you grow.
-            Built for Australian NDIS, Aged Care and Childcare providers.
+            From A$7 per worker per month, minimum 5 workers. Unlimited participants. No per-claim fees.
+            Built for Australian NDIS and aged care providers.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
             <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> 1 month free on any paid tier</span>
@@ -201,7 +203,7 @@ export default function Pricing() {
               aria-pressed={cycle === "annual"}
             >
               Annual
-              {/* Pricing v3: annual is exactly 10 x monthly, i.e. two months free. Keep this badge
+              {/* Annual is exactly 10 x monthly per worker, i.e. two months free. Keep this badge
                   and the stored annual_price_cents in lockstep — they disagreed before v3. */}
               <Badge variant="secondary" className="text-[10px] px-1.5">2 months free</Badge>
             </button>
@@ -252,16 +254,14 @@ export default function Pricing() {
                           {isEnterprise ? (
                             <>
                               <div className="flex items-baseline gap-1">
-                                <span className="text-sm text-muted-foreground">From</span>
                                 <span
                                   className="text-4xl font-bold text-foreground"
                                   data-testid={`plan-price-${plan.code}`}
                                 >
-                                  {formatAud(monthlyDisplayCents ?? 199900)}
+                                  Custom
                                 </span>
-                                <span className="text-sm text-muted-foreground">/month</span>
                               </div>
-                              <p className="mt-1 text-xs text-muted-foreground">Custom annual contract</p>
+                              <p className="mt-1 text-xs text-muted-foreground">Volume per-worker pricing · custom contract</p>
                             </>
                           ) : (
                             <>
@@ -272,15 +272,15 @@ export default function Pricing() {
                                 >
                                   {formatAud(monthlyDisplayCents)}
                                 </span>
-                                <span className="text-sm text-muted-foreground">/month</span>
+                                <span className="text-sm text-muted-foreground">/worker/month</span>
                               </div>
                               {cycle === "annual" && plan.annual_price_cents != null && (
                                 <p className="mt-1 text-xs text-muted-foreground">
-                                  Billed annually as {formatAud(plan.annual_price_cents)}
+                                  Billed annually as {formatAud(plan.annual_price_cents)} per worker · minimum {plan.min_seats} workers
                                 </p>
                               )}
                               {cycle === "monthly" && (
-                                <p className="mt-1 text-xs text-muted-foreground">AUD, billed monthly</p>
+                                <p className="mt-1 text-xs text-muted-foreground">AUD per worker, billed monthly · minimum {plan.min_seats} workers</p>
                               )}
                             </>
                           )}
@@ -292,19 +292,19 @@ export default function Pricing() {
                               <Check className="h-4 w-4 text-primary mt-0.5 shrink-0" />
                               <span className="text-foreground/90">
                                 {feat}
-                                {/active clients/i.test(feat) && (
+                                {/minimum \d+ workers/i.test(feat) && (
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <button
                                         type="button"
                                         className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
-                                        aria-label="What is an active client?"
+                                        aria-label="What counts as a worker?"
                                       >
                                         <HelpCircle className="h-3.5 w-3.5" />
                                       </button>
                                     </TooltipTrigger>
                                     <TooltipContent className="max-w-xs">
-                                      <p className="text-xs">{ACTIVE_TOOLTIP}</p>
+                                      <p className="text-xs">{WORKER_TOOLTIP}</p>
                                     </TooltipContent>
                                   </Tooltip>
                                 )}
@@ -330,9 +330,9 @@ export default function Pricing() {
             </div>
           )}
 
-          {/* OVERAGE NOTE — below the cards, above the matrix */}
+          {/* WORKER-COUNT NOTE — below the cards, above the matrix */}
           <p className="mt-6 text-center text-xs text-muted-foreground max-w-2xl mx-auto">
-            Need more active clients than your plan allows? Flex overage is $3.50 per additional active per month, billed in arrears. No hard cap, no surprises — upgrade when it makes sense.
+            Add workers any time. Before each invoice we count your active workers and bill that many — never fewer than five, and nothing mid-cycle. Terminated staff drop off automatically.
           </p>
         </div>
       </section>

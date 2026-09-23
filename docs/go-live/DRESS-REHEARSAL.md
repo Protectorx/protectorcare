@@ -15,7 +15,7 @@ obviously fake but realistic ("Banksia Care Services"); everything is torn down 
 | # | Step | Expected | Evidence |
 |---|------|----------|----------|
 | 1.1 | Open `https://app.prtcas.com.au` in a clean browser profile | Marketing page renders, console clean | screenshot |
-| 1.2 | Pricing page → choose **Starter ($299/mo)** → Sign up | Signup form; no dead links | screenshot |
+| 1.2 | Pricing page → choose **Starter (A$7/worker, min 5 → A$35/mo)** → Sign up | Signup form; no dead links | screenshot |
 | 1.3 | Create account `rehearsal+banksia@…` (real inbox Ozzie controls) | Account created; verification/welcome email **actually arrives** | email screenshot |
 | 1.4 | **[OZZIE]** Complete live Stripe checkout with a real card | Checkout succeeds on the live key | Stripe dashboard |
 | 1.5 | Webhook lands | `subscriptions` row active; tenant provisioned with Starter's 12 modules; `payments` row recorded | SQL check |

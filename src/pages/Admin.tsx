@@ -418,7 +418,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                     <CardDescription>{cfg.description}</CardDescription>
                     <div className="mt-2">
                       <span className="text-3xl font-bold">{cfg.price}</span>
-                      <span className="text-muted-foreground">/{cfg.period}</span>
+                      <span className="text-muted-foreground">{cfg.price === "Custom" ? ` · ${cfg.period}` : `/${cfg.period}`}</span>
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-4">

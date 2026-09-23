@@ -24,9 +24,12 @@ Say each answer out loud in the session; Claude records them.
 
 - **0.1 [OZZIE] Domain:** app goes live at `app.prtcas.com.au` (recommended — zero risk to
   the legacy site) — the apex cutover stays a separate future decision. Confirm or override.
-- **0.2 [OZZIE] Pricing model:** confirm flat tiers (pricing v3: Starter $299 / Growth $549 /
-  Business $899 / Enterprise $1,499, annual = 10×monthly) **is final**, closing the open
-  per-worker vs per-active-participant question. If not final, stop here — pricing gates Stripe setup.
+- **0.2 Pricing model — DECIDED 2026-09-23: PER-WORKER (pricing v4).** Starter A$7 /
+  Growth A$12 / Business A$18 per worker per month (annual = 10× → A$70 / A$120 / A$180 per
+  worker per year), minimum 5 billable workers, unlimited active clients, Enterprise contact
+  sales. A billable worker = an active, non-deleted, non-demo employee record. Shipped in
+  migration `20260923100000_pricing_v4_per_worker.sql`; the old flat-tier Stripe price ids
+  were cleared, so checkout is `plan_not_purchasable` until 5.3 creates per-worker prices.
 - **0.3 [OZZIE] Casual-cell rounding:** published-cell vs computed-multiplier SCHADS casual
   rates. Payroll signoff — a paying customer inherits this on day one.
 - **0.4 [OZZIE] Trial policy:** card-up-front (current build's behaviour) vs free trial.
@@ -101,11 +104,16 @@ Sender domain in code: `notify.prtcas.com.au`.
 - **5.2 [OZZIE]** Provide the **live** secret key + create the webhook endpoint:
   `https://vdvjthiuabourrnhmgjr.supabase.co/functions/v1/payments-webhook`
   (events: checkout/session completed, subscription created/updated/deleted, invoice
-  paid/payment_failed) → provide the signing secret. If you prefer, hand Claude a
+  paid/payment_failed, **invoice.upcoming** — the per-worker seat recount runs on it) →
+  provide the signing secret. If you prefer, hand Claude a
   restricted key and the products get created by script.
-- **5.3 [CLAUDE]** Create live Products/Prices for all five plans — monthly AND annual —
-  including the currently-missing Business (both) and Enterprise annual. Update
-  `subscription_plans.stripe_price_monthly_id/annual_id` for every row.
+- **5.3 [CLAUDE]** Create live Products/Prices for the three self-serve plans as
+  **per-unit licensed prices** (unit = one worker): Starter A$7.00 / A$70.00, Growth A$12.00 /
+  A$120.00, Business A$18.00 / A$180.00 (monthly / annual, AUD). Checkout sends
+  `quantity = max(5, billable workers)`; the webhook resets quantity on `invoice.upcoming`.
+  Enterprise is contact-sales (no price). Write the ids back to
+  `subscription_plans.stripe_price_monthly_id/annual_id`. Do the same in TEST mode first so
+  the dress rehearsal can run before go-live.
 - **5.4 [CLAUDE]** Set secrets: `STRIPE_SECRET_KEY` (live), `STRIPE_WEBHOOK_SECRET`;
   flip `VITE_STRIPE_PUBLISHABLE_KEY` in Vercel to the live pk; redeploy.
 - **5.5 [JOINT]** $1-style live test: real checkout on the cheapest plan with a real card →

@@ -185,14 +185,31 @@ begin
               where s.m in ('payroll','ai','agents','auditor-portal','field-service','sales-agent')) then
     v_fail := v_fail || ' [E12 a premium add-on leaked into the business tier]'; end if;
 
-  -- The billing table must agree with the published sheet.
+  -- The billing table must agree with the published sheet — PER-WORKER since pricing v4
+  -- (2026-09-23): A$7 / A$12 / A$18 per worker per month, minimum 5 workers, unlimited clients.
   if not exists (select 1 from public.subscription_plans
-                  where code='starter' and monthly_price_cents=29900 and annual_price_cents=299000) then
-    v_fail := v_fail || ' [E13 starter is not priced A$299 / A$2,990]'; end if;
+                  where code='starter' and monthly_price_cents=700 and annual_price_cents=7000
+                    and billing_unit='worker' and min_seats=5) then
+    v_fail := v_fail || ' [E13 starter is not priced A$7 / A$70 per worker with a 5-worker minimum]'; end if;
   if not exists (select 1 from public.subscription_plans
-                  where code='business' and monthly_price_cents=89900 and annual_price_cents=899000
-                    and is_public) then
+                  where code='business' and monthly_price_cents=1800 and annual_price_cents=18000
+                    and billing_unit='worker' and min_seats=5 and is_public) then
     v_fail := v_fail || ' [E14 the business tier is missing or mispriced]'; end if;
+  -- E17: every public tier bills per worker with the same 5-worker floor. A flat-priced public
+  -- tier reappearing here means the old model leaked back — its Stripe ids would bill 5x.
+  if exists (select 1 from public.subscription_plans
+              where is_public and (billing_unit <> 'worker' or min_seats <> 5)) then
+    v_fail := v_fail || ' [E17 a public tier is not per-worker with a 5-worker minimum]'; end if;
+  -- E18: per-worker means unlimited clients; no public tier may carry a client cap.
+  if exists (select 1 from public.subscription_plans
+              where is_public and max_active_clients_per_capability is not null) then
+    v_fail := v_fail || ' [E18 a public tier still carries an active-client cap]'; end if;
+  -- E19: the seat definition exists, is INVOKER (not definer), and anon cannot call it.
+  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='tenant_billable_seats' and not p.prosecdef) then
+    v_fail := v_fail || ' [E19 tenant_billable_seats is missing or SECURITY DEFINER]'; end if;
+  if has_function_privilege('anon', 'public.tenant_billable_seats(uuid)', 'EXECUTE') then
+    v_fail := v_fail || ' [E19 anon can execute tenant_billable_seats]'; end if;
   -- Annual must be exactly ten months (two free) on every PUBLIC tier that has an annual price.
   -- Scoped to is_public deliberately: the retired multi_segment row keeps its pre-v3 annual price
   -- (which used the old 0.85 x 10 formula) and must not be dragged into the new rule.

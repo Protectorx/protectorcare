@@ -93,12 +93,14 @@ describe("Module tier system", () => {
     // Subset of Growth — otherwise Growth's "Everything in Starter" is false.
     for (const m of STARTER_MODULES) expect(PROFESSIONAL_MODULES).toContain(m);
     // Not free, and capped at exactly what it grants.
-    expect(TIER_CONFIGS.starter.price).toBe("A$299");
+    // Pricing v4 (2026-09-23): per worker, minimum 5.
+    expect(TIER_CONFIGS.starter.price).toBe("A$7");
+    expect(TIER_CONFIGS.starter.period).toBe("worker / month");
     expect(TIER_CONFIGS.starter.maxModules).toBe(STARTER_MODULES.length);
   });
 
   // Regression: TIER_CONFIGS.free was named "Starter" at A$0 while subscription_plans.starter is
-  // "Starter" (A$299/mo under pricing v3), so the in-app plan card and the public pricing page
+  // "Starter" (A$7/worker/mo under pricing v4), so the in-app plan card and the public pricing page
   // showed the same tier name at two different prices.
   it("no two tiers share a display name", async () => {
     const { TIER_CONFIGS } = await import("@/lib/module-tiers");

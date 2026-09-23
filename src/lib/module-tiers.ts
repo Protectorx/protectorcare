@@ -25,7 +25,7 @@ export const PLATFORM_MODULES = ["dashboard", "settings", "app-store", "admin", 
 // Modules included in the free (unpaid / beta) plan
 export const FREE_MODULES = ["client-management", "worker-portal", "discuss", "documents"];
 
-// Modules included in the PAID Starter tier (A$299/mo). Scoped to what Starter is advertised as
+// Modules included in the PAID Starter tier (A$7 per worker per month, min 5). Scoped to what Starter is advertised as
 // including — "Core operations", "Compliance docs", "In-platform claiming", "Family Portal" —
 // because the published ladder is capacity-based ("Everything in Starter" + more clients), not a
 // module ladder. Must stay a subset of PROFESSIONAL_MODULES so that claim holds literally.
@@ -92,7 +92,7 @@ export function canAccessPremium(plan: PlanTier): boolean {
 
 export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   free: {
-    // NOT called "Starter" — Starter is the paid A$299/mo tier below. This tier previously carried
+    // NOT called "Starter" — Starter is the paid A$7/worker/mo tier below. This tier previously carried
     // that name at A$0, so the in-app plan card and the public pricing page showed the same tier
     // name at two different prices.
     name: "Free",
@@ -113,14 +113,15 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   },
   starter: {
     name: "Starter",
-    price: "A$299",
-    period: "month",
-    description: "For small care teams delivering, documenting and claiming for up to 30 clients",
+    // Pricing v4 (2026-09-23): per worker, minimum 5 billable workers, unlimited clients.
+    price: "A$7",
+    period: "worker / month",
+    description: "For small care teams delivering, documenting and claiming — minimum 5 workers",
     maxModules: 14,
     features: [
+      "Unlimited active clients",
       "2 care segments",
-      "Up to 30 active clients",
-      "Unlimited staff seats",
+      "Minimum 5 workers",
       "Care delivery & rostering",
       "Compliance docs",
       "In-platform claiming",
@@ -135,15 +136,15 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   },
   professional: {
     name: "Growth",
-    price: "A$549",
-    period: "month",
+    price: "A$12",
+    period: "worker / month",
     description: "For growing providers hiring, reporting and scaling their roster",
     // 24 since the SIL Homes & Roster of Care module joined Growth+ (handoff program, Sep 2026).
     maxModules: 24,
     highlighted: true,
     features: [
       "Everything in Starter",
-      "Up to 90 active clients",
+      "Unlimited active clients",
       "HR & recruitment",
       "Worker onboarding approvals",
       "Expenses & reimbursements",
@@ -159,13 +160,13 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   },
   business: {
     name: "Business",
-    price: "A$899",
-    period: "month",
+    price: "A$18",
+    period: "worker / month",
     description: "For established providers running the full commercial operation",
     maxModules: -1,
     features: [
       "Everything in Growth",
-      "Up to 150 active clients",
+      "Unlimited active clients",
       "CRM, contacts & sales",
       "Projects & helpdesk",
       "Appointments & scheduling",
@@ -179,14 +180,14 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
   },
   enterprise: {
     name: "Enterprise",
-    price: "From A$1,499",
-    period: "month",
+    price: "Custom",
+    period: "volume per-worker pricing",
     description: "For multi-site groups with governance, SSO and unlimited scale",
     maxModules: -1,
     features: [
       "Everything in Business",
       "Unlimited care segments",
-      "Unlimited active clients",
+      "Volume per-worker pricing",
       "AI onboarding included",
       "Payroll & auditor portal",
       "SSO & SAML",

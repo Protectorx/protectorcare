@@ -18,6 +18,9 @@ export function useSubscriptionPlans() {
       if (error) throw error;
       return (data ?? []).map((r: any) => ({
         ...r,
+        // Pricing v4 columns; defaulted so a stale cache or an older row shape still renders.
+        billing_unit: r.billing_unit === "worker" ? "worker" : "tenant",
+        min_seats: Number(r.min_seats ?? 1),
         features: Array.isArray(r.features) ? r.features : [],
       })) as SubscriptionPlanRow[];
     },

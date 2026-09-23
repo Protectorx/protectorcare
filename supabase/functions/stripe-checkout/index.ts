@@ -7,6 +7,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { billableQuantity, countBillableSeats } from "../_shared/billing-seats.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
@@ -65,13 +66,22 @@ serveWithSentry("stripe-checkout", async (req) => {
     const interval = body.interval === "year" ? "year" : "month";
     const { data: plan } = await admin
       .from("subscription_plans")
-      .select("code, stripe_price_monthly_id, stripe_price_annual_id")
+      .select("code, stripe_price_monthly_id, stripe_price_annual_id, billing_unit, min_seats")
       .eq("code", planCode)
       .maybeSingle();
     const priceId = interval === "year"
       ? plan?.stripe_price_annual_id
       : plan?.stripe_price_monthly_id;
     if (!plan || !priceId) return json({ error: "plan_not_purchasable" }, 400);
+
+    // Pricing v4: per-worker plans bill quantity = max(min_seats, billable workers). The Stripe
+    // price is per worker, so this quantity IS the bill. Flat (legacy) plans stay at quantity 1.
+    let quantity = 1;
+    let seats: number | null = null;
+    if (plan.billing_unit === "worker") {
+      seats = await countBillableSeats(admin, String(tenantId));
+      quantity = billableQuantity(seats, Number(plan.min_seats ?? 5));
+    }
 
     // Reuse a Stripe customer per tenant if we already have one.
     const { data: existingSub } = await admin
@@ -85,14 +95,20 @@ serveWithSentry("stripe-checkout", async (req) => {
 
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
-      line_items: [{ price: priceId, quantity: 1 }],
+      line_items: [{ price: priceId, quantity }],
       ...(existingSub?.stripe_customer_id
         ? { customer: existingSub.stripe_customer_id }
         : { customer_email: user.email ?? undefined }),
       client_reference_id: String(tenantId),
-      metadata: { kind: "subscription", tenant_id: String(tenantId), plan_code: planCode, user_id: user.id },
+      metadata: {
+        kind: "subscription", tenant_id: String(tenantId), plan_code: planCode, user_id: user.id,
+        billing_unit: plan.billing_unit ?? "tenant", seats_at_checkout: String(seats ?? ""),
+      },
       subscription_data: {
-        metadata: { tenant_id: String(tenantId), plan_code: planCode, user_id: user.id },
+        metadata: {
+          tenant_id: String(tenantId), plan_code: planCode, user_id: user.id,
+          billing_unit: plan.billing_unit ?? "tenant",
+        },
       },
       allow_promotion_codes: true,
       success_url: `${origin}/settings/subscription?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
