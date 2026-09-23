@@ -13,19 +13,18 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
-import { Search, ArrowRight, Users, Package, UserCheck, FolderKanban, Handshake, Contact, FileText, BookOpen } from "lucide-react";
+import { Search, ArrowRight, Users, UserCheck, FileText, ClipboardList } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { groupRecordHits, searchRecords, type RecordHit } from "@/lib/search/record-search";
 
+// Record kinds returned by public.global_search(_q, _limit) — the SECURITY INVOKER search that
+// replaced the old DEFINER overload (which took a client-supplied tenant id and never searched
+// clients or care plans). See supabase/migrations/20260923120000_global_search.sql.
 const entityIcons: Record<string, React.ElementType> = {
-  Partner: Users,
-  Product: Package,
-  Employee: UserCheck,
-  Project: FolderKanban,
-  Deal: Handshake,
-  Contact: Contact,
-  Invoice: FileText,
-  Knowledge: BookOpen,
+  client: Users,
+  employee: UserCheck,
+  care_plan: ClipboardList,
+  invoice: FileText,
 };
 
 export function CommandPalette() {
@@ -50,31 +49,24 @@ export function CommandPalette() {
   // Global search via RPC
   const debouncedQuery = useDebounce(query, 300);
 
-  const { data: searchResults = [] } = useQuery({
+  const { data: searchResults = [], isError: searchFailed } = useQuery<RecordHit[]>({
     queryKey: ["global_search", tenantId, debouncedQuery],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!tenantId || !debouncedQuery || debouncedQuery.length < 2) return [];
-      const { data, error } = await dbUntyped.rpc("global_search", {
-        _tenant_id: tenantId,
-        _query: debouncedQuery,
-        _limit: 20,
-      });
-      if (error) { console.error("Global search error:", error); return []; }
-      return (data || []) as { entity_type: string; entity_id: string; title: string; subtitle: string | null; route: string }[];
+      try {
+        return await searchRecords(debouncedQuery, { limit: 20, signal });
+      } catch (e) {
+        console.error("Global search error:", e);
+        throw e;
+      }
     },
     enabled: !!tenantId && open && debouncedQuery.length >= 2,
     staleTime: 10000,
+    retry: false,
   });
 
-  // Group results by entity_type
-  const grouped = useMemo(() => {
-    const map: Record<string, typeof searchResults> = {};
-    for (const r of searchResults) {
-      if (!map[r.entity_type]) map[r.entity_type] = [];
-      map[r.entity_type].push(r);
-    }
-    return map;
-  }, [searchResults]);
+  // Group results by kind in a stable display order (clients, staff, care plans, invoices).
+  const grouped = useMemo(() => groupRecordHits(searchResults), [searchResults]);
 
   const goTo = (path: string) => {
     setOpen(false);
@@ -92,13 +84,17 @@ export function CommandPalette() {
       <CommandList>
         <CommandEmpty>No results found.</CommandEmpty>
 
+        {searchFailed && (
+          <div className="px-3 py-2 text-xs text-destructive" role="status">Record search unavailable — modules still work.</div>
+        )}
+
         {/* Search results */}
-        {Object.entries(grouped).map(([type, items]) => {
+        {grouped.map(({ kind: type, label, items }) => {
           const Icon = entityIcons[type] || ArrowRight;
           return (
-            <CommandGroup key={type} heading={type + "s"}>
+            <CommandGroup key={type} heading={label}>
               {items.map((item) => (
-                <CommandItem key={`${type}-${item.entity_id}`} onSelect={() => goTo(item.route)} className="flex items-center gap-2">
+                <CommandItem key={`${type}-${item.id}`} onSelect={() => goTo(item.route)} className="flex items-center gap-2">
                   <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
                   <span className="truncate">{item.title}</span>
                   {item.subtitle && (
