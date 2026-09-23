@@ -22,6 +22,10 @@ import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert"
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { gateShiftFunding, commitShiftFunding } from "@/lib/budget-consumption";
 import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
+import {
+  normalizeSegment, segmentOf, segmentConfig, resolveShiftBilling, toBillingItem, shiftBillingCode,
+  type Segment, type BillingItem,
+} from "@/lib/segment-config";
 
 function calcHours(start: string, end: string): number {
   const [sh, sm] = start.split(":").map(Number);
@@ -31,6 +35,13 @@ function calcHours(start: string, end: string): number {
   return Math.round((diff / 60) * 100) / 100;
 }
 
+const EMPTY_FORM = {
+  client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "",
+  // The chosen billing item id — an NDIS support item number OR a Support at Home service code,
+  // depending on the client's segment. Mapped to the right client_shifts column at submit.
+  billing_item_id: "", is_sleepover: false, is_broken_shift: false,
+};
+
 export default function ShiftsTab({ segment }: { segment?: string }) {
   const { tenantId, user, roles } = useAuth();
   const qc = useQueryClient();
@@ -39,10 +50,9 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
   const [filterClient, setFilterClient] = useState("");
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
   const [cancellingShiftId, setCancellingShiftId] = useState<string | null>(null);
-  const [form, setForm] = useState({
-    client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "",
-    ndis_support_item_number: "", is_sleepover: false, is_broken_shift: false,
-  });
+  const [form, setForm] = useState({ ...EMPTY_FORM });
+  // The view's segment (from the page's segment selector); null when mounted without one.
+  const viewSegment: Segment | null = normalizeSegment(segment);
 
   const isManager = roles.includes("platform_admin") || roles.includes("company_admin") || roles.includes("manager");
   const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
@@ -79,12 +89,25 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
   const { data: clients = [] } = useQuery({
     queryKey: ["clients", tenantId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      const { data, error } = await supabase.from("clients").select("id, name, segment").order("name");
       if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
   });
+
+  // Create Shift picker: only clients filed under the view's segment. A client's OWN segment is
+  // what the money chain bills by, so rostering an aged-care client from the NDIS view (or vice
+  // versa) is refused rather than silently filed under the wrong funder.
+  const rosterableClients = useMemo(
+    () => (viewSegment ? clients.filter((c) => segmentOf(c) === viewSegment) : clients),
+    [clients, viewSegment],
+  );
+  const hiddenClientCount = clients.length - rosterableClients.length;
+  const selectedClient = useMemo(() => clients.find((c) => c.id === form.client_id) ?? null, [clients, form.client_id]);
+  const clientSegment: Segment = selectedClient ? segmentOf(selectedClient) : (viewSegment ?? "ndis");
+  const cfg = segmentConfig(clientSegment);
+  const billingSource = cfg.billing;
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees_active", tenantId],
@@ -96,14 +119,32 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
     enabled: !!tenantId,
   });
 
-  const { data: priceGuideItems = [] } = useQuery({
-    queryKey: ["ndis-price-guide-select"],
+  // Billing pick list — loaded from the segment's OWN price table, never the other's:
+  //   ndis      → ndis_price_guide (support_item_number / price_national)
+  //   aged_care → sah_price_guide  (service_code / price_cap; tenant-scoped, active, effective today —
+  //               the same filter resolveAgedCareRate applies when the shift is billed)
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: billingItems = [] } = useQuery<BillingItem[]>({
+    queryKey: ["shift-billing-items", billingSource.table, tenantId, today],
     queryFn: async () => {
-      const { data, error } = await dbUntyped.from("ndis_price_guide")
-        .select("support_item_number, support_item_name, price_national, unit")
-        .order("support_item_number");
+      const f = billingSource.filters;
+      let q = dbUntyped.from(billingSource.table).select(billingSource.selectColumns);
+      if (f.tenantScoped) q = q.eq("tenant_id", tenantId);
+      if (f.activeFlagColumn) q = q.eq(f.activeFlagColumn, true);
+      if (f.effectiveFromColumn) q = q.lte(f.effectiveFromColumn, today);
+      if (f.effectiveToColumn) q = q.or(`${f.effectiveToColumn}.is.null,${f.effectiveToColumn}.gte.${today}`);
+      q = q.order(billingSource.idColumn);
+      if (f.effectiveFromColumn) q = q.order(f.effectiveFromColumn, { ascending: false });
+      const { data, error } = await q;
       if (error) throw error;
-      return data || [];
+      // One entry per code — the latest-effective row wins (order above).
+      const seen = new Set<string>();
+      const items: BillingItem[] = [];
+      for (const row of (data || []) as Record<string, unknown>[]) {
+        const item = toBillingItem(billingSource.segment, row);
+        if (item && !seen.has(item.id)) { seen.add(item.id); items.push(item); }
+      }
+      return items;
     },
     enabled: !!tenantId,
   });
@@ -122,36 +163,51 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
     enabled: !!tenantId,
   });
 
-  const selectedPriceItem = useMemo(() => {
-    if (!form.ndis_support_item_number) return null;
-    return priceGuideItems.find((p: any) => p.support_item_number === form.ndis_support_item_number);
-  }, [form.ndis_support_item_number, priceGuideItems]);
+  // Resolve + guard the billing columns in BOTH directions (no NDIS item on an aged-care shift,
+  // no SaH service on an NDIS shift, client segment must match the view). Recomputed as the form
+  // changes so the inline message tracks the selection; re-checked at submit.
+  const billing = useMemo(
+    () => resolveShiftBilling({ segment: clientSegment, itemId: form.billing_item_id, items: billingItems, viewSegment }),
+    [clientSegment, form.billing_item_id, billingItems, viewSegment],
+  );
+  const selectedItem = billing.ok ? billing.item : null;
+  const billingBlocked = !!form.client_id && !billing.ok;
 
   const create = useMutation({
     mutationFn: async () => {
-      const unitPrice = selectedPriceItem?.price_national || 0;
+      // Submit-time guard: a cross-segment billing item never reaches the row, even if the UI was bypassed.
+      if (billing.ok === false) throw new Error(billing.message);
+      const { patch } = billing;
+      const unitPrice = patch.unit_price;
       // Funding gate (commit-at-roster): hard-block a shift that would overspend a TRACKED budget.
       // Untracked clients (no funding bucket) pass through unchanged — the gate only bites where a
       // budget is being tracked. Reuses the shared funding engine, not a re-implementation.
+      // NDIS: the item number resolves the Core/Capacity/... bucket. Aged care: SaH buckets are
+      // 'sah_service' / 'sah_care_management' (not NDIS categories), so no item/category hint is
+      // passed and the gate checks the client's active aged-care bucket, as it did before.
+      const { t } = cfg;
       const gate = await gateShiftFunding({
         clientId: form.client_id,
-        segment: segment || "ndis",
-        itemNumber: form.ndis_support_item_number || null,
-        supportCategory: (selectedPriceItem as { support_item_name?: string } | null)?.support_item_name ?? null,
+        segment: patch.segment,
+        itemNumber: patch.ndis_support_item_number,
+        supportCategory: patch.segment === "ndis" ? (selectedItem?.name ?? null) : null,
         unitPrice,
         hours: calcHours(form.start_time, form.end_time),
       });
       if (!gate.allowed) {
         throw new Error(gate.reason === "unresolved_category"
-          ? "This support item can't be matched to a funding category. Check the item number, or record the participant's plan budget first."
-          : `Insufficient funding: this shift ($${gate.cost.toFixed(2)}) exceeds the participant's remaining budget for this support category.`);
+          ? `This ${t.billingItem} can't be matched to a funding category. Check the ${t.billingItemCode}, or record the ${t.person}'s ${t.budget} first.`
+          : `Insufficient funding: this shift ($${gate.cost.toFixed(2)}) exceeds the ${t.person}'s remaining ${t.budget} for this category.`);
       }
       const shiftId = crypto.randomUUID();
+      const { billing_item_id: _pick, ...shiftFields } = form;
       await insertMutation("client_shifts", {
         id: shiftId,
-        tenant_id: tenantId!, ...form,
-        ndis_support_item_number: form.ndis_support_item_number || null,
-        unit_price: unitPrice,
+        tenant_id: tenantId!, ...shiftFields,
+        // segment + ndis_support_item_number + service_type + unit_price come from the resolved
+        // patch: the CLIENT's segment (not the view's — previously the DB default filed every
+        // shift from this form as 'ndis'), with the other segment's column explicitly null.
+        ...patch,
         created_by: user?.id,
       }, { tenantId: tenantId!, userId: user?.id });
       // Reserve the committed cost against the resolved bucket (only when a bucket was matched).
@@ -163,7 +219,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
         employeeId: form.employee_id || null,
         shiftDate: form.shift_date,
         startTime: form.start_time, endTime: form.end_time,
-        unitPrice, supportItemNumber: form.ndis_support_item_number || null,
+        unitPrice, supportItemNumber: patch.ndis_support_item_number,
         isSleepover: form.is_sleepover, isBrokenShift: form.is_broken_shift,
       });
     },
@@ -171,7 +227,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
       toast.success("Shift created");
       setOpen(false);
-      setForm({ client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "", ndis_support_item_number: "", is_sleepover: false, is_broken_shift: false });
+      setForm({ ...EMPTY_FORM });
     },
     onError: (e: any) => {
       // DB-level regulatory hard-block surfaces here when the UI fail-open
@@ -190,7 +246,8 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
       if (!rosterCheck.data || rosterCheck.data.ok) {
         throw new Error("Override called but no block detected");
       }
-      const unitPrice = selectedPriceItem?.price_national || 0;
+      if (billing.ok === false) throw new Error(billing.message);
+      const { patch } = billing;
 
       const { data, error } = await dbUntyped.rpc("create_shift_with_override", {
         _shift: {
@@ -201,9 +258,11 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
           start_time: form.start_time,
           end_time: form.end_time,
           notes: form.notes,
-          ndis_support_item_number: form.ndis_support_item_number || null,
-          unit_price: unitPrice,
-          segment: segment || "ndis",
+          // segment / ndis_support_item_number / service_type / unit_price. NOTE: the RPC
+          // (migration 20260718130000) persists segment + ndis_support_item_number + unit_price but
+          // not service_type yet — an aged-care override shift lands without its service code
+          // until the RPC gains that column.
+          ...patch,
         },
         _justification: justification,
         _blocked_reasons: rosterCheck.data.reasons,
@@ -217,7 +276,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
       qc.invalidateQueries({ queryKey: ["can-roster-educator"] });
       toast.success("Shift created with regulatory override (logged)");
       setOpen(false);
-      setForm({ client_id: "", employee_id: "", shift_date: "", start_time: "09:00", end_time: "17:00", notes: "", ndis_support_item_number: "", is_sleepover: false, is_broken_shift: false });
+      setForm({ ...EMPTY_FORM });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -267,32 +326,50 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
             <DialogContent>
               <DialogHeader><DialogTitle>Create Shift</DialogTitle></DialogHeader>
               <div className="grid gap-3">
-                <Select value={form.client_id} onValueChange={v => set("client_id", v)}>
-                  <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
-                  <SelectContent>{clients.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                {/* Changing the client can change the segment → the billing list; clear the pick. */}
+                <Select value={form.client_id} onValueChange={v => setForm(f => ({ ...f, client_id: v, billing_item_id: "" }))}>
+                  <SelectTrigger><SelectValue placeholder={`Select ${cfg.t.person}`} /></SelectTrigger>
+                  <SelectContent>{rosterableClients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                 </Select>
+                {hiddenClientCount > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {hiddenClientCount} client{hiddenClientCount === 1 ? " is" : "s are"} filed under the other segment and not listed —
+                    shifts bill by the client's segment, so switch views or correct it under Clients first.
+                  </p>
+                )}
                 <Select value={form.employee_id} onValueChange={v => set("employee_id", v)}>
                   <SelectTrigger><SelectValue placeholder="Select worker" /></SelectTrigger>
                   <SelectContent>{employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
                 </Select>
 
                 <div>
-                  <Label className="text-xs text-muted-foreground mb-1 block">NDIS Support Item (for billing)</Label>
-                  <Select value={form.ndis_support_item_number} onValueChange={v => set("ndis_support_item_number", v)}>
-                    <SelectTrigger><SelectValue placeholder="Select support item..." /></SelectTrigger>
+                  <Label className="text-xs text-muted-foreground mb-1 block">
+                    {billingSource.label} <span className="font-mono">[{cfg.t.segmentName}]</span>
+                  </Label>
+                  <Select value={form.billing_item_id} onValueChange={v => set("billing_item_id", v)}>
+                    <SelectTrigger><SelectValue placeholder={billingSource.placeholder} /></SelectTrigger>
                     <SelectContent className="max-h-[250px]">
-                      {priceGuideItems.map((p: any) => (
-                        <SelectItem key={p.support_item_number} value={p.support_item_number}>
-                          <span className="font-mono text-xs mr-2">{p.support_item_number}</span>
-                          <span className="truncate">{p.support_item_name}</span>
+                      {billingItems.length === 0 && (
+                        <div className="px-2 py-1.5 text-xs text-muted-foreground">{billingSource.emptyMessage}</div>
+                      )}
+                      {billingItems.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          <span className="font-mono text-xs mr-2">{p.id}</span>
+                          <span className="truncate">{p.name}</span>
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  {selectedPriceItem && (
+                  {selectedItem && (
                     <div className="flex items-center gap-1 mt-1 text-xs text-muted-foreground">
                       <DollarSign className="h-3 w-3" />
-                      Rate: ${Number(selectedPriceItem.price_national).toFixed(2)}/{selectedPriceItem.unit || "Hour"}
+                      Rate: ${selectedItem.price.toFixed(2)}/{selectedItem.unit} · claims to {cfg.claim.routeLabel}
+                    </div>
+                  )}
+                  {billingBlocked && billing.ok === false && (
+                    <div className="flex items-start gap-2 mt-2 border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>{billing.message}</span>
                     </div>
                   )}
                 </div>
@@ -333,7 +410,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                   onClick={() => create.mutate()}
                   disabled={
                     !form.client_id || !form.employee_id || !form.shift_date ||
-                    create.isPending || isBlocked
+                    create.isPending || isBlocked || billingBlocked
                   }
                 >
                   Create Shift
@@ -352,7 +429,7 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
               <TableHead>Worker</TableHead>
               <TableHead>Client</TableHead>
               <TableHead>Time</TableHead>
-              <TableHead>Support Item</TableHead>
+              <TableHead>Billing item</TableHead>
               <TableHead className="text-right">Rate</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Compliance</TableHead>
@@ -381,7 +458,8 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                   <TableCell>{s.employee_id ? ((s as any).employees?.full_name || "—") : <Badge variant="outline" className="text-xs">Unassigned</Badge>}</TableCell>
                   <TableCell>{clientName(s.client_id)}</TableCell>
                   <TableCell className="text-sm">{s.start_time} – {s.end_time}</TableCell>
-                  <TableCell className="font-mono text-xs">{s.ndis_support_item_number || "—"}</TableCell>
+                  {/* NDIS rows show the support item; aged-care rows their SaH service code. */}
+                  <TableCell className="font-mono text-xs">{shiftBillingCode(s) || "—"}</TableCell>
                   <TableCell className="text-right text-sm">
                     {rate > 0 ? (
                       <span className="text-primary font-medium">${rate.toFixed(2)} × {hours}h = ${(rate * hours).toFixed(2)}</span>

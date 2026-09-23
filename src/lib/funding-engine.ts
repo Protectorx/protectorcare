@@ -47,8 +47,12 @@ export async function checkFunding(
     };
   }
 
-  // Use first matching bucket
-  const bucket = buckets[0];
+  // Use the first matching bucket — except for an uncategorised aged-care check, where the
+  // service-delivery bucket (sah_service) must win over care/package management: "first active
+  // bucket" could otherwise reserve a support worker's shift against sah_care_management.
+  const bucket = (!categoryCode && segment === "aged_care"
+    ? buckets.find((b: { category_code?: string | null }) => b.category_code === "sah_service")
+    : undefined) ?? buckets[0];
   const remaining = bucket.allocated_amount - bucket.spent_amount - bucket.committed_amount;
   const allowed = remaining >= amount;
 

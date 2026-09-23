@@ -16,13 +16,20 @@ import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
 import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
+import { normalizeSegment, segmentOf, terminologyFor, type Segment } from "@/lib/segment-config";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-export default function RosteringTab() {
+export default function RosteringTab({ segment }: { segment?: string }) {
   const qc = useQueryClient();
   const { tenantId, user, roles } = useAuth();
   const { childcare } = useTenantCapabilities();
+  // Segment for labels + the client picker: an explicit prop wins, else the app-wide active
+  // segment. (Early Learning never reaches this tab — ClientManagement renders its own module.)
+  const { activeSegment } = useActiveSegment();
+  const viewSegment: Segment | null = normalizeSegment(segment) ?? normalizeSegment(activeSegment);
+  const t = terminologyFor(viewSegment ?? "ndis");
   const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
   const [open, setOpen] = useState(false);
   const [shiftOpen, setShiftOpen] = useState(false);
@@ -61,7 +68,7 @@ export default function RosteringTab() {
     enabled: !!selectedTemplate,
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("roster_template_shifts")
-        .select("*, clients(name), employees(full_name)")
+        .select("*, clients(name, segment), employees(full_name)")
         .eq("template_id", selectedTemplate)
         .order("day_of_week");
       if (error) throw error;
@@ -72,11 +79,18 @@ export default function RosteringTab() {
   const { data: clients } = useQuery({
     queryKey: ["clients-list"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      const { data, error } = await supabase.from("clients").select("id, name, segment").order("name");
       if (error) throw error;
       return data || [];
     },
   });
+
+  // Template-shift picker: only clients filed under the view's segment — a generated shift bills
+  // by the client's segment (NDIS vs Services Australia), so the two must not be mixed silently.
+  const rosterableClients = useMemo(
+    () => (viewSegment ? (clients ?? []).filter((c) => segmentOf(c) === viewSegment) : (clients ?? [])),
+    [clients, viewSegment],
+  );
 
   const { data: employees } = useQuery({
     queryKey: ["employees-list"],
@@ -212,6 +226,9 @@ export default function RosteringTab() {
           start_time: ts.start_time,
           end_time: ts.end_time,
           status: "scheduled",
+          // The CLIENT's segment drives claiming. Without this, client_shifts.segment defaulted
+          // to 'ndis' for every generated shift — aged-care clients included.
+          segment: ts.clients ? segmentOf(ts.clients) : (viewSegment ?? "ndis"),
           created_by: profile.id,
         };
       });
@@ -293,7 +310,15 @@ export default function RosteringTab() {
                       <span className="font-medium">{s.start_time?.slice(0, 5)}–{s.end_time?.slice(0, 5)}</span>
                       <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => deleteShift.mutate(s.id)}><Trash2 className="h-3 w-3" /></Button>
                     </div>
-                    {s.clients?.name && <p className="text-muted-foreground">{s.clients.name}</p>}
+                    {s.clients?.name && (
+                      <p className="text-muted-foreground">
+                        {s.clients.name}
+                        {/* Flag a client from the other segment so a mixed template is visible. */}
+                        {viewSegment && segmentOf(s.clients) !== viewSegment && (
+                          <span className="ml-1 font-mono">[{terminologyFor(segmentOf(s.clients)).segmentName}]</span>
+                        )}
+                      </p>
+                    )}
                     {s.employees?.full_name && <Badge variant="outline" className="text-xs">{s.employees.full_name}</Badge>}
                   </div>
                 ))}
@@ -320,10 +345,10 @@ export default function RosteringTab() {
               <div><Label>End Time</Label><Input type="time" value={shiftForm.end_time} onChange={e => setShiftForm(p => ({ ...p, end_time: e.target.value }))} /></div>
             </div>
             <div>
-              <Label>Client</Label>
+              <Label>{t.personTitle}</Label>
               <Select value={shiftForm.client_id} onValueChange={v => setShiftForm(p => ({ ...p, client_id: v }))}>
                 <SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger>
-                <SelectContent>{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                <SelectContent>{rosterableClients.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div>
