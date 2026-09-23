@@ -112,7 +112,7 @@ export default function LiveChat() {
         <Card><CardContent className="pt-4">
           <p className="text-xs text-muted-foreground">Active</p>
           <div className="flex items-center gap-2 mt-1">
-            <Circle className="h-2.5 w-2.5 fill-green-500 text-success" />
+            <Circle className="h-2.5 w-2.5 fill-success text-success" />
             <p className="text-2xl font-bold">{active}</p>
           </div>
         </CardContent></Card>

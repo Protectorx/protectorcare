@@ -67,12 +67,12 @@ export const template = {
 
 const main = { backgroundColor: '#ffffff', fontFamily: 'Arial, sans-serif' }
 const container = { padding: '24px 28px', maxWidth: '560px' }
-const h1 = { fontSize: '22px', fontWeight: 'bold', color: '#0a1d4a', margin: '0 0 16px' }
+const h1 = { fontSize: '22px', fontWeight: 'bold', color: '#201e1d', margin: '0 0 16px' }
 const text = { fontSize: '14px', color: '#333', lineHeight: '1.5', margin: '0 0 16px' }
 const muted = { fontSize: '13px', color: '#777', lineHeight: '1.5', margin: '20px 0 0' }
 const footer = { fontSize: '12px', color: '#999', margin: '32px 0 0' }
-const link = { color: '#0a1d4a', textDecoration: 'underline' }
+const link = { color: '#ae1800', textDecoration: 'underline' }
 const btn = {
-  backgroundColor: '#0a1d4a', color: '#ffffff', padding: '12px 22px',
-  borderRadius: '6px', textDecoration: 'none', fontSize: '14px', fontWeight: 'bold',
+  backgroundColor: '#ec3013', color: '#ffffff', padding: '12px 22px',
+  borderRadius: '0', textDecoration: 'none', fontSize: '14px', fontWeight: 'bold',
 }

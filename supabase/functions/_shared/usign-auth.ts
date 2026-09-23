@@ -84,7 +84,7 @@ export async function mintAndInvite(
   const html = `<div style="font-family:system-ui,sans-serif;max-width:520px;margin:auto">
     <h2>Signature requested</h2>
     <p>Hi ${recipient.name}, you've been asked to sign <strong>${envelope.title}</strong>.</p>
-    <p><a href="${signUrl}" style="display:inline-block;background:#1a8a7a;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none">Review &amp; sign</a></p>
+    <p><a href="${signUrl}" style="display:inline-block;background:#ec3013;color:#fff;padding:12px 22px;border-radius:0;text-decoration:none">Review &amp; sign</a></p>
     <p style="color:#64748b;font-size:13px">Or paste this link: ${signUrl}</p>
     ${recipient.auth_method === "access_code" ? `<p style="color:#64748b;font-size:13px">You'll also need the access code provided to you separately.</p>` : ""}
   </div>`;

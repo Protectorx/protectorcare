@@ -31,6 +31,27 @@ export function MobileLayout() {
     }
   }, [location.pathname, navigate, isSetupFlow]);
 
+  // The worker app is its own installable PWA: while the mobile shell is mounted, point the
+  // manifest link at /mobile.webmanifest (start_url /m/today, its own id) so "Add to Home
+  // Screen" here installs the worker app, not the back-office app whose manifest the build
+  // generates at /manifest.webmanifest. Restored on unmount.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const created = !link;
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "manifest";
+      document.head.appendChild(link);
+    }
+    const previous = link.getAttribute("href");
+    link.setAttribute("href", "/mobile.webmanifest");
+    return () => {
+      if (created) link!.remove();
+      else if (previous) link!.setAttribute("href", previous);
+    };
+  }, []);
+
   if (loading) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-background">

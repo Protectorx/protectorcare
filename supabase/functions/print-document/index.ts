@@ -43,10 +43,10 @@ body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; font-size: 12p
   .no-print { display: none !important; }
   tr { page-break-inside: avoid; }
 }
-.header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; border-bottom: 3px solid #2563eb; padding-bottom: 12px; }
-.company { font-size: 18px; font-weight: 700; color: #2563eb; }
+.header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; border-bottom: 3px solid #ec3013; padding-bottom: 12px; }
+.company { font-size: 18px; font-weight: 700; color: #ec3013; }
 .doc-type { font-size: 12px; color: #6b7280; margin-top: 3px; }
-.badge { background: #dbeafe; color: #2563eb; padding: 3px 10px; border-radius: 12px; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; }
+.badge { background: #fde4df; color: #ec3013; padding: 3px 10px; border-radius: 0; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; }
 .section { margin-bottom: 16px; }
 .section-title { font-weight: 700; font-size: 12px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 3px; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.5px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -61,7 +61,7 @@ td { padding: 5px 8px; border-bottom: 1px solid #f3f4f6; font-size: 11px; }
 .s-green { background: #dcfce7; color: #166534; }
 .s-yellow { background: #fef9c3; color: #854d0e; }
 .s-red { background: #fee2e2; color: #991b1b; }
-.s-blue { background: #dbeafe; color: #1d4ed8; }
+.s-blue { background: #fde4df; color: #1d4ed8; }
 .highlight { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 6px; padding: 12px; margin-top: 12px; }
 .warn-box { background: #fef2f2; border: 1px solid #fca5a5; border-radius: 6px; padding: 10px 12px; margin: 12px 0; font-size: 11px; }
 .sign-row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 20px; }
@@ -155,7 +155,7 @@ async function invoiceHtml(db: any, id: string, tenantId: string, tenantName: st
   <div class="highlight">
     <div style="display:flex;justify-content:space-between;margin-bottom:4px"><span>Subtotal</span><span>${fmt(inv.subtotal)}</span></div>
     <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span>GST (10%)</span><span>${fmt(inv.tax_amount)}</span></div>
-    <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:700"><span>TOTAL</span><span style="color:#2563eb">${fmt(inv.total)}</span></div>
+    <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:700"><span>TOTAL</span><span style="color:#ec3013">${fmt(inv.total)}</span></div>
   </div>
 </div>
 ${inv.notes ? `<div class="section"><div class="section-title">Notes</div><p style="color:#4b5563;line-height:1.6">${esc(inv.notes)}</p></div>` : ""}
@@ -201,7 +201,7 @@ async function carePlanHtml(db: any, id: string, tenantId: string, tenantName: s
     <div class="field"><div class="field-label">Plan Type</div><div class="field-value">${esc(String(plan.plan_type ?? "NDIS").toUpperCase())}</div></div>
     <div class="field"><div class="field-label">Status</div><div class="field-value"><span class="status s-green">${esc(plan.status)}</span></div></div>
     <div class="field"><div class="field-label">Plan Period</div><div class="field-value">${esc(plan.plan_start_date ?? "—")} to ${esc(plan.plan_end_date ?? "—")}</div></div>
-    <div class="field"><div class="field-label">Total Budget</div><div class="field-value" style="color:#2563eb;font-size:14px">${fmt(plan.total_budget)}</div></div>
+    <div class="field"><div class="field-label">Total Budget</div><div class="field-value" style="color:#ec3013;font-size:14px">${fmt(plan.total_budget)}</div></div>
     <div class="field"><div class="field-label">Plan Manager</div><div class="field-value">${esc(plan.plan_manager ?? "—")}</div></div>
   </div>
 </div></div>

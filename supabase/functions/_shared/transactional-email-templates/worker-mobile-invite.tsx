@@ -85,10 +85,10 @@ const text = { fontSize: '15px', color: '#334155', lineHeight: '1.6', margin: '0
 const smallText = { fontSize: '13px', color: '#64748b', lineHeight: '1.5', margin: '16px 0 0' }
 const buttonSection = { textAlign: 'center' as const, margin: '28px 0' }
 const button = {
-  backgroundColor: '#0f766e',
+  backgroundColor: '#ec3013',
   color: '#ffffff',
   padding: '14px 28px',
-  borderRadius: '8px',
+  borderRadius: '0',
   fontSize: '15px',
   fontWeight: 'bold',
   textDecoration: 'none',

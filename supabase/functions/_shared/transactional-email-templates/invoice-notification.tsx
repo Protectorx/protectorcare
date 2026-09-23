@@ -93,10 +93,10 @@ export const template = {
   },
 } satisfies TemplateEntry
 
-const main = { backgroundColor: '#ffffff', fontFamily: "'IBM Plex Sans', Arial, sans-serif" }
+const main = { backgroundColor: '#ffffff', fontFamily: "'Archivo', Arial, sans-serif" }
 const container = { padding: '32px 28px', maxWidth: '560px', margin: '0 auto' }
 const headerSection = {
-  borderBottom: '3px solid #1a8a7a',
+  borderBottom: '3px solid #ec3013',
   paddingBottom: '16px',
   marginBottom: '24px',
 }
@@ -115,7 +115,7 @@ const text = {
 const detailsBox = {
   backgroundColor: '#f8fafb',
   border: '1px solid #e5e7eb',
-  borderRadius: '8px',
+  borderRadius: '0',
   padding: '20px 24px',
   margin: '20px 0 24px',
 }

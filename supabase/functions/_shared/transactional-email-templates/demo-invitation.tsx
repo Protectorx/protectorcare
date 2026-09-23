@@ -59,20 +59,20 @@ export const template = {
   previewData: { name: 'Sarah', company: 'Sunrise Care' },
 } satisfies TemplateEntry
 
-const main = { backgroundColor: '#ffffff', fontFamily: "'IBM Plex Sans', Arial, sans-serif" }
+const main = { backgroundColor: '#ffffff', fontFamily: "'Archivo', Arial, sans-serif" }
 const container = { padding: '20px 25px', maxWidth: '560px', margin: '0 auto' }
 const header = { textAlign: 'center' as const, marginBottom: '24px' }
-const h1 = { fontSize: '24px', fontWeight: '700', color: 'hsl(174, 62%, 38%)', margin: '0' }
+const h1 = { fontSize: '24px', fontWeight: '700', color: '#ec3013', margin: '0' }
 const h2 = { fontSize: '20px', fontWeight: '600', color: 'hsl(220, 25%, 10%)', margin: '0 0 16px' }
 const text = { fontSize: '15px', color: 'hsl(220, 10%, 46%)', lineHeight: '1.6', margin: '0 0 20px' }
 const buttonSection = { textAlign: 'center' as const, margin: '28px 0' }
 const button = {
-  backgroundColor: 'hsl(174, 62%, 38%)',
+  backgroundColor: '#ec3013',
   color: '#ffffff',
   fontSize: '15px',
   fontWeight: '600',
   padding: '12px 32px',
-  borderRadius: '8px',
+  borderRadius: '0',
   textDecoration: 'none',
   display: 'inline-block',
 }

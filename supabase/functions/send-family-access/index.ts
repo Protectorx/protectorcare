@@ -64,10 +64,10 @@ serveWithSentry("send-family-access", async (req) => {
 
   const html = [
     `<div style="font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;max-width:520px;margin:auto">`,
-    `<h2 style="color:#2563eb">${esc(tenantName)} — Family Portal access</h2>`,
+    `<h2 style="color:#ec3013">${esc(tenantName)} — Family Portal access</h2>`,
     `<p>Hi ${esc((fu as any).name || "")},</p>`,
     `<p>You now have read-only access to ${esc(clientName)}'s care information — shift schedule, care notes, and updates.</p>`,
-    `<p><a href="${esc(link)}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Open the Family Portal</a></p>`,
+    `<p><a href="${esc(link)}" style="display:inline-block;background:#ec3013;color:#fff;padding:10px 18px;border-radius:0;text-decoration:none;font-weight:600">Open the Family Portal</a></p>`,
     `<p style="font-size:12px;color:#6b7280">If the button doesn't work, paste this access code in the portal:<br><code style="font-size:12px">${esc(token)}</code></p>`,
     `<p style="font-size:12px;color:#9ca3af">Access is read-only and can be revoked at any time by ${esc(tenantName)}.</p>`,
     `</div>`,
