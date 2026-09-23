@@ -16,7 +16,10 @@ const DEFAULT_MODEL = "claude-sonnet-5";
 // Ollama whenever its key is present, else Anthropic. All callers send OpenAI-shaped
 // bodies, so Ollama Cloud's OpenAI-compatible endpoint is a near drop-in — no translation.
 const OLLAMA_BASE_URL = (Deno.env.get("OLLAMA_BASE_URL") || "https://ollama.com").replace(/\/+$/, "");
-const OLLAMA_DEFAULT_MODEL = "qwen2.5";
+// gpt-oss:120b: exists on Ollama Cloud, included in the account's free usage tier, and returned
+// clean JSON in <1s on the 2026-09-23 probe. "qwen2.5" (the old default) 404s on Ollama Cloud,
+// and the larger "pro" models 402 without paid credits. OLLAMA_MODEL still overrides this.
+const OLLAMA_DEFAULT_MODEL = "gpt-oss:120b";
 
 // Accepts BOTH env schemes seen in this project: LLM_PROVIDER (deployed variant) and
 // AI_PROVIDER. Either forces the provider; otherwise we auto-pick Ollama whenever its key
