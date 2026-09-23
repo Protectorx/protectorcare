@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { Loader2, Calculator, AlertCircle, Save, Info } from "lucide-react";
 import { calculateDailySubsidy, type AnaccRates } from "@/lib/anacc-funding";
+import { reseedWeightDraft, seedResidentClass } from "@/lib/anacc-funding-draft";
 
 // Residential aged-care AN-ACC funding surface. Two jobs:
 //   (1) a DATA-ENTRY surface for the official AN-ACC class NWAU weights (classes 1-13) — the
@@ -43,6 +44,18 @@ interface Resident {
   id: string;
   name: string | null;
 }
+interface ResidentDetailRow {
+  client_id: string;
+  an_acc_classification: number | null;
+}
+
+// Stable empty defaults for the queries below. `data` is undefined while a query is loading or
+// disabled (e.g. no current AN-ACC rate → the weights query never runs); an inline `= []` there
+// allocates a NEW array every render, which re-fires any effect keyed on it. That was the render
+// loop QA hit on this tab — see the seed effects below.
+const NO_RESIDENTS: Resident[] = [];
+const NO_DETAILS: ResidentDetailRow[] = [];
+const NO_WEIGHTS: ClassWeightRow[] = [];
 
 const audFmt = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", minimumFractionDigits: 2 });
 const fmtAud = (n: number) => audFmt.format(n);
@@ -65,7 +78,7 @@ export function AnaccFundingTab() {
   const [bctDraft, setBctDraft] = useState("");
 
   // Aged-care residents (tenant-scoped).
-  const { data: residents = [] } = useQuery({
+  const { data: residents = NO_RESIDENTS } = useQuery({
     queryKey: ["anacc_residents", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("clients").select("id, name")
@@ -77,25 +90,20 @@ export function AnaccFundingTab() {
   });
 
   // Persisted per-resident AN-ACC classification (resident_details) — seeds the picker.
-  const { data: residentDetails = [] } = useQuery({
+  const { data: residentDetails = NO_DETAILS } = useQuery({
     queryKey: ["resident_details", tenantId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("resident_details")
         .select("client_id, an_acc_classification").eq("tenant_id", tenantId!);
       if (error) throw error;
-      return (data ?? []) as { client_id: string; an_acc_classification: number | null }[];
+      return (data ?? []) as ResidentDetailRow[];
     },
     enabled: !!tenantId,
   });
+  // Seed picks from persisted classes. The reducer returns `prev` itself when nothing new arrives,
+  // so React bails out — this effect can never schedule a render by itself.
   useEffect(() => {
-    if (!residentDetails.length) return;
-    setResidentClass((prev) => {
-      const next = { ...prev };
-      for (const d of residentDetails) {
-        if (d.an_acc_classification != null && next[d.client_id] == null) next[d.client_id] = String(d.an_acc_classification);
-      }
-      return next;
-    });
+    setResidentClass((prev) => seedResidentClass(prev, residentDetails));
   }, [residentDetails]);
 
   // Persist a resident's class so it survives reloads (admins only).
@@ -125,7 +133,7 @@ export function AnaccFundingTab() {
   const rateId = rate?.id ?? null;
 
   // Class NWAU weights for the current rate.
-  const { data: weights = [], isLoading: weightsLoading } = useQuery({
+  const { data: weights = NO_WEIGHTS, isLoading: weightsLoading } = useQuery({
     queryKey: ["anacc_class_nwau", rateId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("an_acc_class_nwau")
@@ -137,11 +145,12 @@ export function AnaccFundingTab() {
     enabled: !!rateId,
   });
 
-  // Seed editable drafts from the server truth (re-seeds after a successful save).
+  // Seed editable drafts from the server truth (re-seeds after a successful save). Compare-before-set:
+  // reseedWeightDraft returns `prev` when the seed is unchanged, so a no-op seed is a no-op render.
+  // (Previously this set a fresh `{}` on every run while `weights` was a fresh `[]` on every render:
+  // setState → render → effect → setState … and the page hung.)
   useEffect(() => {
-    const seed: Record<number, string> = {};
-    for (const w of weights) seed[w.classification] = String(w.nwau_weight);
-    setWeightDraft(seed);
+    setWeightDraft((prev) => reseedWeightDraft(prev, weights));
   }, [weights]);
   useEffect(() => {
     setBctDraft(rate?.base_care_tariff_nwau == null ? "" : String(rate.base_care_tariff_nwau));

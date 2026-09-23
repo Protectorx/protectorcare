@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { Loader2, ShieldCheck, ShieldAlert, AlertCircle, ChevronLeft, ChevronRight, ChevronDown, UserCog, Plus, CheckCircle2 } from "lucide-react";
+import { addDays, formatDayEnAu, formatWeekRange, mondayOf, todayIso, weekDays } from "@/lib/rn-coverage-week";
 
 // Residential aged-care 24/7 Registered Nurse coverage — reuses the existing rostering (client_shifts
 // of RN-flagged employees). For each day it reconstructs the hour-by-hour RN presence (handling
@@ -22,16 +23,8 @@ const toMin = (t: string | null): number => {
   const [h, m] = t.split(":");
   return (Number(h) || 0) * 60 + (Number(m) || 0);
 };
-const addDays = (iso: string, n: number): string => {
-  const d = new Date(iso + "T00:00:00");
-  d.setDate(d.getDate() + n);
-  return d.toISOString().split("T")[0];
-};
 const fmtHM = (min: number): string => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
-const fmtDay = (iso: string): string => {
-  const d = new Date(iso + "T00:00:00");
-  return isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" });
-};
+// Date arithmetic and day/range labels live in src/lib/rn-coverage-week.ts (pure, tz-safe, Mon–Sun week).
 
 interface Shift { shift_date: string; start_time: string | null; end_time: string | null; employee_id: string | null; status: string | null; }
 interface Emp { id: string; full_name: string | null; position: string | null; is_registered_nurse: boolean; }
@@ -61,11 +54,12 @@ export function RnCoverageTab() {
   const tenantId = tenant?.id;
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
-  const today = new Date().toISOString().split("T")[0];
-  // 7-day window ending today by default.
-  const [windowStart, setWindowStart] = useState(() => addDays(today, -6));
-  const windowEnd = addDays(windowStart, 6);
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(windowStart, i)), [windowStart]);
+  // Local calendar date — not the UTC date, which is "yesterday" until ~10am AEST.
+  const today = todayIso();
+  // Default window: the current Monday–Sunday week (the roster's week convention).
+  const [windowStart, setWindowStart] = useState(() => mondayOf(todayIso()));
+  const days = useMemo(() => weekDays(windowStart), [windowStart]);
+  const windowEnd = days[6];
   const [staffOpen, setStaffOpen] = useState(false);
   const [exOpen, setExOpen] = useState(false);
   const [exForm, setExForm] = useState({ effective_from: today, effective_to: "", reason: "" });
@@ -174,7 +168,7 @@ export function RnCoverageTab() {
         </div>
         <div className="flex items-center gap-1">
           <Button variant="outline" size="icon" className="h-9 w-9" onClick={() => setWindowStart((s) => addDays(s, -7))}><ChevronLeft className="h-4 w-4" /></Button>
-          <span className="px-2 text-sm text-muted-foreground whitespace-nowrap">{fmtDay(windowStart)} – {fmtDay(windowEnd)}</span>
+          <span className="px-2 text-sm text-muted-foreground whitespace-nowrap">{formatWeekRange(days[0], days[6])}</span>
           <Button variant="outline" size="icon" className="h-9 w-9" onClick={() => setWindowStart((s) => addDays(s, 7))}><ChevronRight className="h-4 w-4" /></Button>
         </div>
       </div>
@@ -200,7 +194,7 @@ export function RnCoverageTab() {
           : isError ? <div className="text-sm text-destructive">Couldn't load shifts.</div>
           : rows.map((r) => (
             <div key={r.date} className="flex items-center gap-3">
-              <div className="w-28 shrink-0 text-sm font-medium">{fmtDay(r.date)}</div>
+              <div className="w-28 shrink-0 text-sm font-medium">{formatDayEnAu(r.date)}</div>
               {/* 24h bar */}
               <div className="relative h-4 flex-1 overflow-hidden rounded bg-muted" title={`${Math.round(r.covered / 60 * 10) / 10}h covered`}>
                 {!r.exempt && (r.covered > 0) && (
