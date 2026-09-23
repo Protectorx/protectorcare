@@ -166,8 +166,19 @@ serveWithSentry("ai-assistant", async (req) => {
       }
       const t = await response.text();
       console.error("AI gateway error:", response.status, t);
-      return new Response(JSON.stringify({ error: "AI service temporarily unavailable" }), {
-        status: 500,
+      // A 401/403 from the provider is not "temporarily unavailable" — it is a rejected key.
+      // Say so, so the operator looks at the credential (platform secrets, or the tenant's own
+      // connection) instead of retrying. Seen live 2026-09-23: Ollama Cloud answering 401 to the
+      // platform key turned every care-plan upload into "AI extraction returned no data".
+      const authFailed = response.status === 401 || response.status === 403;
+      return new Response(JSON.stringify({
+        error: authFailed
+          ? "The AI provider rejected its credentials. Platform AI needs a valid key (operator), or connect your own AI key under Settings → AI Connection. You can still enter details manually."
+          : "AI service temporarily unavailable. Please try again shortly, or enter details manually.",
+        code: authFailed ? "ai_provider_auth_failed" : "ai_provider_error",
+        provider_status: response.status,
+      }), {
+        status: 503,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

@@ -344,7 +344,18 @@ support_categories must be an array of objects with category, support_item_numbe
           context: `Document filename: ${file.name}\nUser-selected programme (verify against the content; correct it if wrong): ${segment}\n\nExtracted care plan text:\n${documentText}`,
         },
       });
-      if (!extractResult?.reply) throw new Error("AI extraction returned no data.");
+      if (extractError || !extractResult?.reply) {
+        // supabase-js reports every non-2xx as "Edge Function returned a non-2xx status code";
+        // the function's real reason (rejected provider key, rate limit, credits) is in the body.
+        // Surfacing it is the difference between "AI is broken" and "fix the key / go manual".
+        let reason = "";
+        try {
+          const ctx = (extractError as { context?: Response } | null)?.context;
+          const body = ctx ? await ctx.clone().json() : extractResult;
+          reason = String(body?.error ?? "");
+        } catch { /* no body */ }
+        throw new Error(reason || "AI extraction returned no data. Use manual entry, or try again shortly.");
+      }
 
       const parsed = parseExtractedData(extractResult.reply);
       if (!parsed) {
