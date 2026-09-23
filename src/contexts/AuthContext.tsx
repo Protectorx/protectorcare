@@ -26,7 +26,11 @@ interface Tenant {
   id: string;
   name: string;
   slug: string;
-  plan: "free" | "professional" | "enterprise";
+  plan: "free" | "starter" | "professional" | "business" | "enterprise";
+  // 30-day trial clock (set by the DB default at creation; NULL = exempt). Enforced by TrialGate
+  // against tenant_trial_status(); expire_trials() drops entitlements to free when it lapses.
+  trial_ends_at?: string | null;
+  trial_expired_at?: string | null;
   org_status?: string;
   deletion_requested_at?: string;
   deletion_requested_by?: string;

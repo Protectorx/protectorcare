@@ -13,6 +13,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { ProtectedRoute, isDevBypass } from "@/components/ProtectedRoute";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppLayout } from "@/components/AppLayout";
+import { TrialGate } from "@/components/TrialGate";
 import { Loader2 } from "lucide-react";
 
 // Eagerly loaded (critical path — small, no code splitting needed)
@@ -207,7 +208,10 @@ function ModuleRoute({
   return (
     <ProtectedRoute requiredRoles={roles} moduleId={moduleId}>
       <AppLayout>
-        <LP>{children}</LP>
+        {/* 30-day trial: banner in the last week, hard paywall after (except /settings/subscription). */}
+        <TrialGate>
+          <LP>{children}</LP>
+        </TrialGate>
       </AppLayout>
     </ProtectedRoute>
   );

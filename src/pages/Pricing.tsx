@@ -67,8 +67,8 @@ const FAQS: Array<{ q: string; a: string }> = [
     a: "Yes — 15% discount for NDIS-registered NFPs and registered charities. Contact us with your ABN.",
   },
   {
-    q: "How does the free month work?",
-    a: "Every paid tier starts with one month free. A card is required to begin, and you are charged on day 30 unless you cancel before then. Your fair-use AI onboarding allowance applies during the trial.",
+    q: "How does the 30-day trial work?",
+    a: "Every workspace starts with 30 days free — no card needed. Pick any tier and switch between them as often as you like during the trial. Add payment details whenever you're ready: you won't be charged until the trial ends. If the trial ends before payment details are added, your data stays safe but access pauses until an admin adds them. Your fair-use AI onboarding allowance applies during the trial.",
   },
 ];
 
@@ -108,7 +108,7 @@ export default function Pricing() {
         <title>Pricing — ProtectorCare</title>
         <meta
           name="description"
-          content="Simple per-worker pricing for ProtectorCare. From A$7 per worker per month, minimum 5 workers, unlimited participants. One month free on any paid tier — no charge until day 30."
+          content="Simple per-worker pricing for ProtectorCare. From A$7 per worker per month, minimum 5 workers, unlimited participants. 30-day free trial, no card to start."
         />
         <meta property="og:title" content="Pricing — ProtectorCare" />
         <meta
@@ -171,8 +171,8 @@ export default function Pricing() {
             Built for Australian NDIS and aged care providers.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> 1 month free on any paid tier</span>
-            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Cancel before day 30</span>
+            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> 30-day free trial, no card to start</span>
+            <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Switch plans freely during the trial</span>
             <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Cancel any time</span>
           </div>
         </div>
@@ -366,9 +366,9 @@ export default function Pricing() {
       {/* FINAL CTA */}
       <section className="px-4 sm:px-6 py-16 bg-primary/5 border-y">
         <div className="mx-auto max-w-3xl text-center">
-          <h2 className="text-3xl sm:text-4xl font-bold text-foreground">One month free. No charge until day 30.</h2>
+          <h2 className="text-3xl sm:text-4xl font-bold text-foreground">30 days free. No card to start.</h2>
           <p className="mt-3 text-muted-foreground">
-            Start on any paid tier and pay nothing for 30 days. Cancel before day 30 and you are not charged. Migration assistance included on annual and Enterprise.
+            Start on any tier, switch freely while you trial, and add payment details when you're ready — you're not charged until the 30 days are up. Migration assistance included on annual and Enterprise.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button asChild size="lg" className="rounded-full">

@@ -87,6 +87,11 @@ async function syncTenantSubscription(fields: {
     ? tenantPlanForCode(fields.plan_code)
     : "free";
   await sb().from("tenants").update({ plan: nextPlan }).eq("id", fields.tenant_id).neq("plan", nextPlan);
+
+  // A live subscription lifts the trial paywall: clear the expiry stamp expire_trials() set.
+  if (fields.stripe_subscription_id && (fields.status === "active" || fields.status === "trialing" || fields.status === "past_due")) {
+    await sb().from("tenants").update({ trial_expired_at: null }).eq("id", fields.tenant_id).not("trial_expired_at", "is", null);
+  }
 }
 
 async function handleSubscriptionEvent(subObj: Stripe.Subscription) {

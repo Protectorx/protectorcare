@@ -9,16 +9,20 @@ import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { AlertCircle, Check } from "lucide-react";
+import { AlertCircle, Check, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
 import { formatAud, billableQuantity, estimateBillCents, type PlanCode } from "@/lib/plan-schemas";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { startStripeCheckout } from "@/lib/stripe";
+import { useTrialStatus } from "@/components/TrialGate";
 
-// Billing tiers (subscriptions.plan_code) map onto the three module tiers via the
-// server-side plan_code → tenants.plan mapping in payments-webhook. multi_segment
-// shares Professional's module set; its extra value is more care segments.
+// Billing tiers (subscriptions.plan_code) map onto the module tiers via the server-side
+// plan_code → tenants.plan mapping in payments-webhook (paid) and trial-set-plan (trial).
+//
+// 30-day trial (2026-09-23): while tenant_trial_status() says 'trial', plan switches are free and
+// instant (trial-set-plan, no card). Once it says 'expired', every path leads to Stripe checkout.
+// Checkout honours the remaining trial days, so adding a card early never charges early.
 
 export default function SubscriptionSettings() {
   const { tenantId, roles } = useAuth();
@@ -26,13 +30,14 @@ export default function SubscriptionSettings() {
   const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
   const { data: plans = [] } = useSubscriptionPlans();
   const [cancelOpen, setCancelOpen] = useState(false);
+  const trial = useTrialStatus();
 
   const { data: sub } = useQuery({
     queryKey: ["subscription", tenantId],
     queryFn: async () => {
       const { data } = await dbUntyped
         .from("subscriptions")
-        .select("id, plan_code, billing_cycle, status, trial_ends_at, next_invoice_date, created_at, seats, seats_synced_at")
+        .select("id, plan_code, billing_cycle, status, trial_ends_at, next_invoice_date, created_at, seats, seats_synced_at, stripe_subscription_id")
         .eq("tenant_id", tenantId)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -47,21 +52,51 @@ export default function SubscriptionSettings() {
     [plans, sub?.plan_code],
   );
 
-  const trialDaysLeft = useMemo(() => {
-    if (!sub?.trial_ends_at) return null;
-    const ms = new Date(sub.trial_ends_at).getTime() - Date.now();
-    return Math.ceil(ms / (1000 * 60 * 60 * 24));
-  }, [sub?.trial_ends_at]);
+  const inTrial = trial?.state === "trial";
+  const expired = trial?.state === "expired";
+  const trialEnds = trial?.endsAt ?? (sub?.trial_ends_at ? new Date(sub.trial_ends_at as string) : null);
 
-  // Plan changes go through Stripe Checkout. On payment the payments-webhook sets
-  // subscriptions.plan_code + tenants.plan, and the DB trigger re-allocates the
-  // tenant's modules. Enterprise stays contact-sales.
+  // Trial: switch instantly with no card. Otherwise: Stripe Checkout, after which the
+  // payments-webhook sets subscriptions.plan_code + tenants.plan and the DB trigger re-allocates
+  // the tenant's modules. Enterprise stays contact-sales.
   const changePlan = useMutation({
     mutationFn: async (code: PlanCode) => {
       if (code === "enterprise") {
         window.location.href = "mailto:hello@prtcas.com.au?subject=Enterprise%20plan%20enquiry";
-        return;
+        return { mode: "sales" as const };
       }
+      if (inTrial) {
+        const { data, error } = await supabase.functions.invoke("trial-set-plan", { body: { plan_code: code } });
+        if (error) {
+          let detail = "";
+          try { detail = String((await (error as { context?: Response }).context?.clone().json())?.detail ?? ""); } catch { /* no body */ }
+          throw new Error(detail || error.message || "Could not switch plan");
+        }
+        if ((data as { error?: string } | null)?.error) throw new Error(String((data as { detail?: string }).detail || (data as { error?: string }).error));
+        return { mode: "trial" as const, plan: code };
+      }
+      const interval = sub?.billing_cycle === "annual" ? "year" : "month";
+      await startStripeCheckout({ kind: "subscription", plan_code: code, interval });
+      return { mode: "checkout" as const };
+    },
+    onSuccess: (r) => {
+      if (r?.mode === "trial") {
+        toast.success("Plan switched — free during your trial. Reloading your workspace…");
+        qc.invalidateQueries({ queryKey: ["subscription", tenantId] });
+        qc.invalidateQueries({ queryKey: ["trial-status", tenantId] });
+        // tenants.plan changed server-side → modules re-allocated; the auth context caches the
+        // tenant row, so a reload is the honest way to show the new sidebar.
+        setTimeout(() => window.location.reload(), 700);
+      }
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  // "Add payment details" during the trial: checkout on the current (or cheapest) plan. Stripe
+  // gets trial_end = the tenant's clock, so nothing is charged until the trial actually ends.
+  const addPaymentDetails = useMutation({
+    mutationFn: async () => {
+      const code = (sub?.plan_code as PlanCode | null) || "starter";
       const interval = sub?.billing_cycle === "annual" ? "year" : "month";
       await startStripeCheckout({ kind: "subscription", plan_code: code, interval });
     },
@@ -117,6 +152,14 @@ export default function SubscriptionSettings() {
   const unitCents = cycle === "annual"
     ? (currentPlan?.annual_price_cents ?? null)
     : (currentPlan?.monthly_price_cents ?? null);
+  const hasStripe = !!sub?.stripe_subscription_id;
+
+  const switchLabel = (code: PlanCode) => {
+    if (code === sub?.plan_code) return "Current plan";
+    if (code === "enterprise") return "Contact sales";
+    if (inTrial) return "Switch now — free during trial";
+    return expired ? "Choose & add payment details" : "Switch to this plan";
+  };
 
   // The plan chooser must be reachable with OR without a subscriptions row: a fresh signup has
   // none (atomic-onboard creates the tenant only), and "No subscription on file" used to be a
@@ -132,6 +175,7 @@ export default function SubscriptionSettings() {
         </DialogHeader>
         <p className="text-xs text-muted-foreground -mt-2">
           Per worker per month, minimum 5 workers, unlimited participants. Your workspace currently has {workers} active worker{workers === 1 ? "" : "s"}.
+          {inTrial && trialEnds ? ` Switching is free until your trial ends on ${trialEnds.toLocaleDateString("en-AU")}.` : ""}
         </p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {plans.filter((p) => p.is_public).map((p) => (
@@ -163,8 +207,9 @@ export default function SubscriptionSettings() {
                   className="w-full"
                   disabled={p.code === sub?.plan_code || changePlan.isPending}
                   onClick={() => changePlan.mutate(p.code)}
+                  data-testid={`switch-plan-${p.code}`}
                 >
-                  {p.code === sub?.plan_code ? "Current plan" : p.code === "enterprise" ? "Contact sales" : "Switch to this plan"}
+                  {switchLabel(p.code)}
                 </Button>
               </CardContent>
             </Card>
@@ -194,24 +239,43 @@ export default function SubscriptionSettings() {
         <p className="text-sm text-muted-foreground mt-1">Manage your plan and billing cycle.</p>
       </header>
 
-      <Alert>
-        <AlertCircle className="h-4 w-4" />
-        <AlertTitle>Secure billing by Stripe</AlertTitle>
-        <AlertDescription>
-          Plan changes go through Stripe Checkout. Update your payment method, switch
-          plans, or cancel any time from the Stripe billing portal.{" "}
-          <a href="/settings/integrations" className="underline font-medium">
-            See integration status
-          </a>
-          .
-        </AlertDescription>
-      </Alert>
+      {expired && (
+        <Alert variant="destructive" data-testid="trial-expired-alert">
+          <Lock className="h-4 w-4" />
+          <AlertTitle>Your 30-day trial ended{trialEnds ? ` on ${trialEnds.toLocaleDateString("en-AU")}` : ""}</AlertTitle>
+          <AlertDescription>
+            Choose a plan and add payment details to continue. Nothing has been deleted — your workspace picks up exactly where it left off.
+          </AlertDescription>
+        </Alert>
+      )}
 
-      {trialDaysLeft != null && trialDaysLeft <= 7 && trialDaysLeft >= 0 && (
+      {inTrial && (
+        <Alert data-testid="trial-active-alert">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>
+            Free trial — {trial?.daysLeft} day{trial?.daysLeft === 1 ? "" : "s"} left{trialEnds ? ` (ends ${trialEnds.toLocaleDateString("en-AU")})` : ""}
+          </AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>Switch plans freely until then. Add payment details any time — you won't be charged until the trial ends.</span>
+            <Button size="sm" variant="outline" onClick={() => addPaymentDetails.mutate()} disabled={addPaymentDetails.isPending}>
+              Add payment details
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {!inTrial && !expired && (
         <Alert>
           <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Your trial ends in {trialDaysLeft} day{trialDaysLeft === 1 ? "" : "s"}</AlertTitle>
-          <AlertDescription>Pick a plan to continue using ProtectorCare without interruption.</AlertDescription>
+          <AlertTitle>Secure billing by Stripe</AlertTitle>
+          <AlertDescription>
+            Plan changes go through Stripe Checkout. Update your payment method, switch
+            plans, or cancel any time from the Stripe billing portal.{" "}
+            <a href="/settings/integrations" className="underline font-medium">
+              See integration status
+            </a>
+            .
+          </AlertDescription>
         </Alert>
       )}
 
@@ -223,7 +287,9 @@ export default function SubscriptionSettings() {
           {!sub || !sub.plan_code ? (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                You're on the free workspace. Pick a paid plan to unlock its modules — one month free, no charge until day 30.
+                {expired
+                  ? "Pick a plan to continue — payment details are collected at checkout."
+                  : "You're on the free workspace. Pick a paid plan to unlock its modules — free for the rest of your 30-day trial."}
               </p>
               {planChooser}
             </div>
@@ -231,7 +297,9 @@ export default function SubscriptionSettings() {
             <>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-2xl font-semibold">{currentPlan?.display_name ?? sub.plan_code ?? "—"}</span>
-                <Badge variant={sub.status === "trialing" ? "secondary" : "default"}>{sub.status}</Badge>
+                <Badge variant={inTrial || sub.status === "trialing" ? "secondary" : expired ? "destructive" : "default"}>
+                  {expired ? "trial ended" : inTrial ? "trial" : sub.status}
+                </Badge>
                 <Badge variant="outline">{sub.billing_cycle}</Badge>
               </div>
               <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
@@ -262,13 +330,15 @@ export default function SubscriptionSettings() {
                   </div>
                 )}
                 <div>
-                  <dt className="text-muted-foreground">Trial ends</dt>
+                  <dt className="text-muted-foreground">{hasStripe ? "Next invoice" : "Trial ends"}</dt>
                   <dd className="font-medium">
-                    {sub.trial_ends_at ? new Date(sub.trial_ends_at).toLocaleDateString("en-AU") : "—"}
+                    {hasStripe
+                      ? (sub.next_invoice_date ? new Date(sub.next_invoice_date as string).toLocaleDateString("en-AU") : "—")
+                      : (trialEnds ? trialEnds.toLocaleDateString("en-AU") : "—")}
                   </dd>
                 </div>
               </dl>
-              {isPerWorker && (
+              {isPerWorker && hasStripe && (
                 <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                   <span>
                     Billed per active worker before each invoice, never fewer than {currentPlan?.min_seats}.
@@ -281,16 +351,25 @@ export default function SubscriptionSettings() {
                   </Button>
                 </div>
               )}
-              {planChooser}
+              <div className="flex flex-wrap items-center gap-3">
+                {planChooser}
+                {(inTrial || expired) && !hasStripe && (
+                  <Button variant={expired ? "default" : "outline"} onClick={() => addPaymentDetails.mutate()} disabled={addPaymentDetails.isPending}>
+                    {expired ? "Add payment details to continue" : "Add payment details"}
+                  </Button>
+                )}
+              </div>
 
-              <button
-                type="button"
-                onClick={() => setCancelOpen(true)}
-                className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                disabled={manageBilling.isPending}
-              >
-                Manage billing &amp; cancel
-              </button>
+              {hasStripe && (
+                <button
+                  type="button"
+                  onClick={() => setCancelOpen(true)}
+                  className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                  disabled={manageBilling.isPending}
+                >
+                  Manage billing &amp; cancel
+                </button>
+              )}
 
               <AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>
                 <AlertDialogContent>

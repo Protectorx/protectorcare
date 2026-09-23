@@ -32,8 +32,14 @@ Say each answer out loud in the session; Claude records them.
   were cleared, so checkout is `plan_not_purchasable` until 5.3 creates per-worker prices.
 - **0.3 [OZZIE] Casual-cell rounding:** published-cell vs computed-multiplier SCHADS casual
   rates. Payroll signoff — a paying customer inherits this on day one.
-- **0.4 [OZZIE] Trial policy:** card-up-front (current build's behaviour) vs free trial.
-  Card-up-front needs no code change.
+- **0.4 Trial policy — DECIDED 2026-09-23: 30-day free trial, no card to start.** Every
+  self-serve tenant gets `tenants.trial_ends_at = created + 30 days`. During the trial the admin
+  switches Starter/Growth/Business freely (`trial-set-plan`, no Stripe). Hourly `expire_trials()`
+  drops lapsed, unpaid tenants to the free entitlement set and the app shows a hard paywall
+  (TrialGate) until a Stripe subscription lands; the paywall only opens Settings → Subscription.
+  Checkout passes the remaining trial as `subscription_data.trial_end`, so a card added early is
+  not charged early. Platform tenant and Enterprise are exempt. Existing tenants were backfilled
+  with a fresh 30 days from 23 Sep 2026 — nobody is walled before Phase 5 (Stripe) is done.
 
 ## Phase 1 — Deployment (gates everything else)
 

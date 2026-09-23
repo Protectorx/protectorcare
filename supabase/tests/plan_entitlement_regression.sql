@@ -210,6 +210,23 @@ begin
     v_fail := v_fail || ' [E19 tenant_billable_seats is missing or SECURITY DEFINER]'; end if;
   if has_function_privilege('anon', 'public.tenant_billable_seats(uuid)', 'EXECUTE') then
     v_fail := v_fail || ' [E19 anon can execute tenant_billable_seats]'; end if;
+  -- E20: the 30-day trial (2026-09-23). New tenants get a clock by default, the status function is
+  -- INVOKER and closed to anon, the expiry job is scheduled, and the guard covers the clock.
+  if not exists (select 1 from information_schema.columns
+                  where table_name='tenants' and column_name='trial_ends_at'
+                    and column_default ilike '%30 days%') then
+    v_fail := v_fail || ' [E20 tenants.trial_ends_at is missing or has no 30-day default]'; end if;
+  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='tenant_trial_status' and not p.prosecdef) then
+    v_fail := v_fail || ' [E20 tenant_trial_status is missing or SECURITY DEFINER]'; end if;
+  if has_function_privilege('anon', 'public.tenant_trial_status(uuid)', 'EXECUTE') then
+    v_fail := v_fail || ' [E20 anon can execute tenant_trial_status]'; end if;
+  if has_function_privilege('authenticated', 'public.expire_trials()', 'EXECUTE') then
+    v_fail := v_fail || ' [E20 authenticated can run expire_trials]'; end if;
+  if not exists (select 1 from cron.job where jobname = 'expire-trials') then
+    v_fail := v_fail || ' [E20 expire-trials cron is not scheduled]'; end if;
+  if position('trial_ends_at' in pg_get_functiondef('public.tg_tenants_guard_billing_columns()'::regprocedure)) = 0 then
+    v_fail := v_fail || ' [E20 the billing guard does not cover trial_ends_at]'; end if;
   -- Annual must be exactly ten months (two free) on every PUBLIC tier that has an annual price.
   -- Scoped to is_public deliberately: the retired multi_segment row keeps its pre-v3 annual price
   -- (which used the old 0.85 x 10 formula) and must not be dragged into the new rule.

@@ -83,6 +83,12 @@ serveWithSentry("stripe-checkout", async (req) => {
       quantity = billableQuantity(seats, Number(plan.min_seats ?? 5));
     }
 
+    // 30-day trial: if the tenant still has trial days left, Stripe must not charge before they end.
+    // Stripe requires trial_end ≥ 48h out; inside that window the first invoice is simply due now.
+    const { data: tenantRow } = await admin.from("tenants").select("trial_ends_at").eq("id", tenantId).maybeSingle();
+    const trialEndsMs = tenantRow?.trial_ends_at ? new Date(tenantRow.trial_ends_at as string).getTime() : 0;
+    const trialEndUnix = trialEndsMs - Date.now() > 48 * 3600 * 1000 ? Math.floor(trialEndsMs / 1000) : null;
+
     // Reuse a Stripe customer per tenant if we already have one.
     const { data: existingSub } = await admin
       .from("subscriptions")
@@ -109,7 +115,10 @@ serveWithSentry("stripe-checkout", async (req) => {
           tenant_id: String(tenantId), plan_code: planCode, user_id: user.id,
           billing_unit: plan.billing_unit ?? "tenant",
         },
+        ...(trialEndUnix ? { trial_end: trialEndUnix } : {}),
       },
+      // Always collect a card, even while the trial still has days to run.
+      payment_method_collection: "always",
       allow_promotion_codes: true,
       success_url: `${origin}/settings/subscription?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/settings/subscription?checkout=cancelled`,

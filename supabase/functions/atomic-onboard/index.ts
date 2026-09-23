@@ -223,10 +223,12 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       .slice(0, 50) + "-" + crypto.randomUUID().slice(0, 8);
 
     // Create tenant with plan info
+    // trial_ends_at comes from the column default (now() + 30 days): every self-serve workspace
+    // is a 30-day trial of whichever plan it picked. TrialGate + expire_trials() enforce it.
     const { data: tenant, error: tenantErr } = await supabase
       .from("tenants")
       .insert({ name: company_name, slug, plan: validPlan, max_modules: planConfig.maxModules })
-      .select("id")
+      .select("id, trial_ends_at")
       .single();
 
     if (tenantErr) {
@@ -267,6 +269,19 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+
+    // The trial's subscription row: one per tenant, status 'trialing', mirrors the tenant clock so
+    // Settings → Subscription, trial-set-plan and expire_trials() all read the same thing.
+    // Non-fatal: the tenant clock on tenants.trial_ends_at is the enforcement truth.
+    const { error: subErr } = await supabase.from("subscriptions").insert({
+      tenant_id: tenant.id,
+      plan_code: validPlan === "free" ? null : effectivePlanCode,
+      status: "trialing",
+      billing_cycle: "monthly",
+      trial_ends_at: tenant.trial_ends_at ?? null,
+      created_by: userId,
+    });
+    if (subErr) console.error("[atomic-onboard] trial subscription row failed:", subErr.message);
 
     // Seed tenant_capabilities for the new tenant
     const capRows = ALL_CAPS.map((cap) => ({
