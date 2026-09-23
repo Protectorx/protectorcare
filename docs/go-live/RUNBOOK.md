@@ -67,6 +67,13 @@ Say each answer out loud in the session; Claude records them.
 
 Sender domain in code: `notify.prtcas.com.au`.
 
+State verified 23 Sep 2026: everything downstream of the credentials is already live — the
+`drain_email_queue` cron runs every 2 minutes and succeeds, the vault holds `service_role_key`
+and `supabase_url`, queues and DLQ are empty. `process-email-queue` no-ops until 2.5 lands, so
+**2.1–2.5 are the only missing pieces for employee invite emails.** Until then, "Invite to
+mobile" and the CSV bulk invite still create the invite and hand the admin a copyable setup
+link, and say so instead of claiming the email was sent.
+
 - **2.1 [OZZIE]** AWS: create (or reuse) an account; SES in `ap-southeast-2`; verify the
   domain identity `notify.prtcas.com.au` → SES gives 3 DKIM CNAMEs (+ MX/TXT for the
   custom MAIL FROM if offered).

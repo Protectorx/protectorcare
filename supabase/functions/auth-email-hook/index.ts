@@ -45,11 +45,14 @@ const EMAIL_TEMPLATES: Record<string, React.ComponentType<any>> = {
   reauthentication: ReauthenticationEmail,
 }
 
-// Configuration
-const SITE_NAME = "Unified Business Hub"
-const SENDER_DOMAIN = "notify.notify.protectorcare.com.au"
-const ROOT_DOMAIN = "notify.protectorcare.com.au"
-const FROM_DOMAIN = "notify.notify.protectorcare.com.au" // Domain shown in From address (may be root or sender subdomain)
+// Configuration. Must match send-transactional-email: the SES-verified identity is
+// notify.prtcas.com.au. This file carried a doubled, pre-migration subdomain
+// (notify.notify.protectorcare.com.au) — SES would have rejected every auth email as an
+// unverified identity even after credentials existed.
+const SITE_NAME = "ProtectorCare"
+const SENDER_DOMAIN = "notify.prtcas.com.au"
+const ROOT_DOMAIN = "prtcas.com.au"
+const FROM_DOMAIN = "notify.prtcas.com.au" // Domain shown in From address (may be root or sender subdomain)
 
 // Sample data for preview mode ONLY (not used in actual email sending).
 // URLs are baked in at scaffold time from the project's real data.

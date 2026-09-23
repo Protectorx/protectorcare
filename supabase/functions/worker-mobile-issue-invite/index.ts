@@ -100,9 +100,14 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
     return json({ error: 'Failed to create invite' }, 500)
   }
 
-  // Queue email via send-transactional-email
+  // Queue email via send-transactional-email. The invite row exists regardless, so the admin can
+  // always hand the setup link over directly — that is what `setup_url` in the response is for.
   const setupUrl = `${SETUP_URL_BASE}/${token}`
   const firstName = (employee.full_name || '').split(' ')[0] || ''
+  let emailQueued = false
+  // Outbound email only leaves the queue once SES credentials exist (process-email-queue no-ops
+  // without them). Tell the UI, so it never claims "sent" for mail that cannot go anywhere.
+  let deliveryConfigured = !!(Deno.env.get('SES_AWS_ACCESS_KEY_ID') && Deno.env.get('SES_AWS_SECRET_ACCESS_KEY'))
   try {
     const emailRes = await admin.functions.invoke('send-transactional-email', {
       body: {
@@ -118,9 +123,21 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
       },
     })
     if (emailRes.error) console.error('email queue error', emailRes.error)
+    else {
+      emailQueued = !!(emailRes.data as { queued?: boolean } | null)?.queued
+      const dc = (emailRes.data as { delivery_configured?: boolean } | null)?.delivery_configured
+      if (typeof dc === 'boolean') deliveryConfigured = dc
+    }
   } catch (e) {
     console.error('email invoke threw', e)
   }
 
-  return json({ ok: true, invite_id: invite.id, email_sent_to: employee.email })
+  return json({
+    ok: true,
+    invite_id: invite.id,
+    email_sent_to: employee.email,
+    email_queued: emailQueued,
+    delivery_configured: deliveryConfigured,
+    setup_url: setupUrl,
+  })
 })

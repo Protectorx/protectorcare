@@ -11,7 +11,9 @@ import { UserPlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 interface ParsedRow { full_name: string; email: string; position: string; phone: string; }
-interface RowResult { email: string; state: "created" | "invited" | "duplicate" | "error"; detail?: string; }
+// "link" = the invite exists but email delivery is not configured on the platform yet, so the
+// admin must hand the setup link over themselves (the row carries it).
+interface RowResult { email: string; state: "created" | "invited" | "link" | "duplicate" | "error"; detail?: string; setupUrl?: string; }
 
 const HEADER_ALIASES: Record<string, keyof ParsedRow> = {
   name: "full_name", full_name: "full_name", "full name": "full_name", worker: "full_name",
@@ -80,8 +82,15 @@ export default function BulkInviteWorkers({ onDone }: { onDone?: () => void }) {
         have.add(key);
         // Send the worker-mobile onboarding invite (best-effort — the record exists either way).
         try {
-          const { error: invErr } = await supabase.functions.invoke("worker-mobile-issue-invite", { body: { employee_id: emp.id } });
-          out.push({ email: r.email, state: invErr ? "created" : "invited", detail: invErr ? "record created, invite failed" : undefined });
+          const { data: inv, error: invErr } = await supabase.functions.invoke("worker-mobile-issue-invite", { body: { employee_id: emp.id } });
+          const res = inv as { email_queued?: boolean; delivery_configured?: boolean; setup_url?: string } | null;
+          if (invErr) {
+            out.push({ email: r.email, state: "created", detail: "record created, invite failed" });
+          } else if (res?.delivery_configured === false || res?.email_queued === false) {
+            out.push({ email: r.email, state: "link", detail: "email not configured — copy link", setupUrl: res?.setup_url });
+          } else {
+            out.push({ email: r.email, state: "invited", setupUrl: res?.setup_url });
+          }
         } catch {
           out.push({ email: r.email, state: "created", detail: "record created, invite failed" });
         }
@@ -92,10 +101,29 @@ export default function BulkInviteWorkers({ onDone }: { onDone?: () => void }) {
     setResults(out);
     setRunning(false);
     const invited = out.filter((o) => o.state === "invited").length;
+    const linkOnly = out.filter((o) => o.state === "link").length;
     const created = out.filter((o) => o.state === "created").length;
     qc.invalidateQueries({ queryKey: ["compliance_employees"] });
-    toast.success(`${invited} invited, ${created} created, ${out.filter((o) => o.state === "duplicate").length} skipped`);
+    if (linkOnly > 0) {
+      toast.warning(
+        `${linkOnly} invite${linkOnly === 1 ? "" : "s"} created but email delivery isn't set up yet — use "Copy setup links" and send them yourself.`,
+        { duration: 15000 },
+      );
+    } else {
+      toast.success(`${invited} invited, ${created} created, ${out.filter((o) => o.state === "duplicate").length} skipped`);
+    }
     onDone?.();
+  };
+
+  const copySetupLinks = () => {
+    const lines = (results ?? [])
+      .filter((r) => r.setupUrl)
+      .map((r) => `${r.email}: ${r.setupUrl}`);
+    if (lines.length === 0) return;
+    navigator.clipboard?.writeText(lines.join("\n")).then(
+      () => toast.success(`${lines.length} setup link${lines.length === 1 ? "" : "s"} copied`),
+      () => toast.error("Couldn't copy to the clipboard"),
+    );
   };
 
   return (
@@ -128,7 +156,10 @@ export default function BulkInviteWorkers({ onDone }: { onDone?: () => void }) {
             {results.map((r, i) => (
               <div key={i} className="flex items-center justify-between px-3 py-1.5 text-xs">
                 <span className="truncate">{r.email}</span>
-                <Badge variant={r.state === "invited" ? "default" : r.state === "duplicate" ? "secondary" : r.state === "error" ? "destructive" : "outline"} className="text-[10px]">
+                <Badge
+                  variant={r.state === "invited" ? "default" : r.state === "duplicate" ? "secondary" : r.state === "error" ? "destructive" : "outline"}
+                  className={r.state === "link" ? "text-[10px] border-warning text-warning-emphasis" : "text-[10px]"}
+                >
                   {r.state}{r.detail ? ` · ${r.detail}` : ""}
                 </Badge>
               </div>
@@ -137,6 +168,11 @@ export default function BulkInviteWorkers({ onDone }: { onDone?: () => void }) {
         )}
 
         <DialogFooter>
+          {results?.some((r) => r.setupUrl) && (
+            <Button variant="outline" onClick={copySetupLinks}>
+              Copy setup links
+            </Button>
+          )}
           <Button onClick={run} disabled={running || valid.length === 0}>
             {running ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <UserPlus className="h-4 w-4 mr-1" />}
             {results ? "Re-run" : `Invite ${valid.length} worker${valid.length === 1 ? "" : "s"}`}

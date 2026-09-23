@@ -53,7 +53,29 @@ export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm
         toast.error(userMessage);
         return;
       }
-      toast.success(`Invite sent to ${employeeEmail}`);
+      // The invite exists either way. Only claim "emailed" when the platform can actually deliver;
+      // otherwise hand the admin the setup link so the worker can still be onboarded today.
+      const r = res as { email_queued?: boolean; delivery_configured?: boolean; setup_url?: string } | null;
+      const setupUrl = r?.setup_url;
+      const copyLink = setupUrl
+        ? {
+            label: "Copy link",
+            onClick: () => {
+              navigator.clipboard?.writeText(setupUrl).then(
+                () => toast.success("Setup link copied"),
+                () => toast.error("Couldn't copy — select the link from the console instead"),
+              );
+            },
+          }
+        : undefined;
+      if (r?.delivery_configured === false || r?.email_queued === false) {
+        toast.warning(
+          `Invite created for ${employeeEmail}, but email delivery isn't set up yet. Copy the setup link and send it to them yourself.`,
+          { duration: 15000, action: copyLink },
+        );
+      } else {
+        toast.success(`Invite emailed to ${employeeEmail}`, { action: copyLink });
+      }
       qc.invalidateQueries({ queryKey: ["worker-mobile-status", employeeId] });
     } catch (e: any) {
       console.error("Worker mobile invite failed:", e);

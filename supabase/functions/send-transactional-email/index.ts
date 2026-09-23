@@ -6,7 +6,11 @@ import { TEMPLATES } from '../_shared/transactional-email-templates/registry.ts'
 
 // Configuration baked in at scaffold time — do NOT change these manually.
 // To update, re-run the email domain setup flow.
-const SITE_NAME = "Unified Business Hub"
+const SITE_NAME = "ProtectorCare"
+// Outbound delivery only happens once process-email-queue has SES credentials; until then every
+// message sits in the queue. Callers get this flag back so the UI never claims "sent" for mail
+// that cannot leave (worker invites fall back to a copyable setup link).
+const DELIVERY_CONFIGURED = !!(Deno.env.get('SES_AWS_ACCESS_KEY_ID') && Deno.env.get('SES_AWS_SECRET_ACCESS_KEY'))
 // SENDER_DOMAIN is the verified sender subdomain FQDN (e.g., "notify.example.com").
 // It MUST be a domain/identity verified in AWS SES (DKIM CNAMEs added to DNS) in
 // region ap-southeast-2, or SES rejects the send with "Email address not verified".
@@ -432,10 +436,13 @@ serveWithSentry("send-transactional-email", async (req) => {
     })
   }
 
-  console.log('Transactional email enqueued', { templateName, effectiveRecipient })
+  console.log('Transactional email enqueued', { templateName, effectiveRecipient, deliveryConfigured: DELIVERY_CONFIGURED })
+  if (!DELIVERY_CONFIGURED) {
+    console.warn('Email queued but SES is not configured — it will not be delivered until SES_AWS_ACCESS_KEY_ID / SES_AWS_SECRET_ACCESS_KEY are set', { templateName })
+  }
 
   return new Response(
-    JSON.stringify({ success: true, queued: true }),
+    JSON.stringify({ success: true, queued: true, delivery_configured: DELIVERY_CONFIGURED }),
     {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
