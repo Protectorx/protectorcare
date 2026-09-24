@@ -29,6 +29,7 @@ import {
   summarizeBuckets, hasBudget, groupByCategory, resolvePeriod, buildBurnDown,
   computePace, computeRunway, topVariances,
 } from "@/lib/budget-report-data";
+import { ellipsise } from "@/lib/display-format";
 
 // Modernist mono-accent: the series are neutral ink steps; the accent is reserved for
 // "needs attention" (an over-committed category). Tokens only — see --chart-* in index.css.
@@ -225,7 +226,7 @@ export default function BudgetReports() {
                       <BarChart data={categories} layout="vertical" barSize={12} barGap={2} barCategoryGap={18} margin={{ top: 4, right: 20, left: 4, bottom: 4 }}>
                         <CartesianGrid horizontal={false} stroke={GRID} />
                         <XAxis type="number" tickFormatter={formatAudCompact} tick={TICK} tickLine={false} axisLine={false} />
-                        <YAxis type="category" dataKey="name" width={150} tick={TICK} tickLine={false} axisLine={false} />
+                        <YAxis type="category" dataKey="name" width={150} tick={<CategoryTick />} tickLine={false} axisLine={false} interval={0} />
                         <Tooltip content={<AudTooltip />} cursor={{ fill: "hsl(var(--foreground) / 0.04)" }} />
                         <Bar dataKey="allocated" name="Allocated" fill={SERIES.allocated} isAnimationActive={false} />
                         <Bar dataKey="committed" name="Committed" fill={SERIES.committed} isAnimationActive={false} />
@@ -371,6 +372,20 @@ function Tile({ kicker, value, note, attention }: { kicker: string; value: strin
       <p className={cn("text-2xl font-bold tracking-tight mt-1", attention && "text-primary")}>{value}</p>
       {note && <p className="text-xs text-muted-foreground mt-1 truncate" title={note}>{note}</p>}
     </div>
+  );
+}
+
+// Category axis labels sit in a 150px gutter; at 11px that is ~24 characters. Recharts renders
+// them as plain SVG text, so anything longer was sliced mid-word by the chart edge with no
+// indication (QA 2026-09-24). Truncate deliberately and keep the full name in a tooltip.
+const Y_AXIS_LABEL_CHARS = 24;
+function CategoryTick({ x, y, payload }: { x?: number; y?: number; payload?: { value?: string | number } }) {
+  const full = String(payload?.value ?? "");
+  return (
+    <text x={x} y={y} dy={4} textAnchor="end" fontSize={TICK.fontSize} fill={TICK.fill}>
+      <title>{full}</title>
+      {ellipsise(full, Y_AXIS_LABEL_CHARS)}
+    </text>
   );
 }
 

@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
-import { getModulesByCategory, type ModuleCategory } from "@/lib/modules";
+import { getModulesByCategory, MODULE_REGISTRY, type ModuleCategory } from "@/lib/modules";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
@@ -50,6 +50,24 @@ const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations"]);
 // 2026-09-24: all "not enabled" gates pointed at a page they could not open). It is now a
 // tenant-admin destination; entitlement is enforced server-side on tenant_modules.
 const PLATFORM_ONLY_QUICK_LINKS = new Set<string>([]);
+
+// Fixed (non-module) destinations this sidebar renders. Kept next to SIDEBAR_ROUTES so a new
+// hardcoded link is added in one place.
+const FIXED_SIDEBAR_ROUTES = [
+  "/entity", "/provider-portal", "/ops-inbox", "/api-integrations", "/prtcas-approvals",
+  "/knowledge-admin", "/requests", "/admin/timesheet-approvals", "/admin/profile-change-approvals",
+  "/admin/submissions", "/admin/billing-ops", "/admin/subcontractor-claims", "/audit-reports",
+  "/regulatory-notifications", "/admin/ndis-providers",
+];
+
+// Every destination the sidebar can link to. NavLink matches the LONGEST route covering the
+// current path, so only one item is ever highlighted — plain prefix matching lit up "Settings &
+// Admin" alongside "Integrations" on /settings/integrations (QA 2026-09-24).
+const SIDEBAR_ROUTES: string[] = Array.from(new Set([
+  ...MODULE_REGISTRY.map((m) => m.route),
+  ...TENANT_QUICK_LINKS.map((l) => l.route),
+  ...FIXED_SIDEBAR_ROUTES,
+]));
 
 // Modules that are real features but NOT top-level sidebar destinations. Family portal access is
 // managed inside a client's record (Client Management → Family Portal tab), so the standalone tile
@@ -249,9 +267,9 @@ export function AppSidebar() {
                       <SidebarMenuButton asChild tooltip={item.name}>
                         <NavLink
                           to={to}
-                          end={item.route === "/dashboard"}
                           className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                           activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                          siblingRoutes={SIDEBAR_ROUTES}
                         >
                           <item.icon className="h-3.5 w-3.5 shrink-0" />
                           {!collapsed && <span>{item.name}</span>}
@@ -284,6 +302,7 @@ export function AppSidebar() {
                       to={devBypass ? `${engagedRoute}?dev_bypass=true` : engagedRoute}
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Engaged participants</span>}
@@ -297,6 +316,7 @@ export function AppSidebar() {
                         to="/admin/timesheet-approvals"
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                         activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                        siblingRoutes={SIDEBAR_ROUTES}
                       >
                         <Timer className="h-3.5 w-3.5 shrink-0" />
                         {!collapsed && <span>Timesheet Approvals</span>}
@@ -324,6 +344,7 @@ export function AppSidebar() {
                         to={devBypass ? "/ops-inbox?dev_bypass=true" : "/ops-inbox"}
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                         activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                        siblingRoutes={SIDEBAR_ROUTES}
                       >
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                         {!collapsed && <span>Ops Inbox</span>}
@@ -338,6 +359,7 @@ export function AppSidebar() {
                         to="/api-integrations"
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                         activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                        siblingRoutes={SIDEBAR_ROUTES}
                       >
                         <Webhook className="h-3.5 w-3.5 shrink-0" />
                         {!collapsed && <span>API & Integrations</span>}
@@ -352,6 +374,7 @@ export function AppSidebar() {
                         to={devBypass ? "/prtcas-approvals?dev_bypass=true" : "/prtcas-approvals"}
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                         activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                        siblingRoutes={SIDEBAR_ROUTES}
                       >
                         <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
                         {!collapsed && <span>PRTCAS Approvals</span>}
@@ -366,6 +389,7 @@ export function AppSidebar() {
                         to={devBypass ? "/knowledge-admin?dev_bypass=true" : "/knowledge-admin"}
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                         activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                        siblingRoutes={SIDEBAR_ROUTES}
                       >
                         <BookOpenText className="h-3.5 w-3.5 shrink-0" />
                         {!collapsed && <span>Knowledge Hub (SEO)</span>}
@@ -379,6 +403,7 @@ export function AppSidebar() {
                       to={devBypass ? "/requests?dev_bypass=true" : "/requests"}
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <Inbox className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Portal Requests</span>}
@@ -391,6 +416,7 @@ export function AppSidebar() {
                       to="/admin/timesheet-approvals"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <Timer className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Timesheet Approvals</span>}
@@ -404,6 +430,7 @@ export function AppSidebar() {
                         to="/admin/profile-change-approvals"
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                         activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                        siblingRoutes={SIDEBAR_ROUTES}
                       >
                         <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
                         {!collapsed && <span>Profile Change Approvals</span>}
@@ -417,6 +444,7 @@ export function AppSidebar() {
                       to="/admin/submissions"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Form Submissions</span>}
@@ -429,6 +457,7 @@ export function AppSidebar() {
                       to="/admin/billing-ops"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <Banknote className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Billing Ops</span>}
@@ -441,6 +470,7 @@ export function AppSidebar() {
                       to="/admin/subcontractor-claims"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <HandCoins className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Subcontractor Claims</span>}
@@ -454,6 +484,7 @@ export function AppSidebar() {
                       to="/audit-reports"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <FileSearch className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Audit Reports</span>}
@@ -466,6 +497,7 @@ export function AppSidebar() {
                       to="/regulatory-notifications"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <Landmark className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>Regulatory Notices</span>}
@@ -486,6 +518,7 @@ export function AppSidebar() {
                       to="/admin/ndis-providers"
                       className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                       activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                      siblingRoutes={SIDEBAR_ROUTES}
                     >
                       <Building2 className="h-3.5 w-3.5 shrink-0" />
                       {!collapsed && <span>NDIS Providers</span>}
@@ -534,6 +567,7 @@ export function AppSidebar() {
                             to={to}
                             className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
                             activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
+                            siblingRoutes={SIDEBAR_ROUTES}
                             onClick={() => setTenantMenuOpen(false)}
                           >
                             <item.icon className="h-3.5 w-3.5 shrink-0" />

@@ -1,6 +1,8 @@
 import { useState, useRef } from "react";
+import { Link } from "react-router-dom";
 import { AIDataAssistants } from "@/components/admin/AIDataAssistants";
 import { useAuth } from "@/contexts/AuthContext";
+import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { EXCHANGE_MODULES, type ExchangeModule, type ExportFormat, exportData, triggerDownload, parseImportFile, importData } from "@/lib/data-exchange";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -20,19 +22,35 @@ const FORMAT_OPTIONS: { value: ExportFormat; label: string; icon: typeof FileTex
 ];
 
 export default function DataExchange() {
-  const { tenant } = useAuth();
+  const { tenant, roles } = useAuth();
+  const { isModuleEnabled } = useTenantModules();
   const [selectedModule, setSelectedModule] = useState<string>(EXCHANGE_MODULES[0].id);
   const [format, setFormat] = useState<ExportFormat>("csv");
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
+  // Parsed rows live in state, not on `window` — the import button's enabled state has to react
+  // to them (QA 2026-09-24: the global left the button's reason invisible and stale).
+  const [importRecords, setImportRecords] = useState<Record<string, unknown>[]>([]);
   const [importPreview, setImportPreview] = useState<Record<string, unknown>[] | null>(null);
   const [importResult, setImportResult] = useState<{ inserted: number; errors: string[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const mod = EXCHANGE_MODULES.find((m) => m.id === selectedModule)!;
 
+  // "Start Migration" (inside the AI assistants above) opens /data-migration — an Enterprise
+  // add-on gated to company/platform admins. Say so here rather than letting the click bounce
+  // off a route guard.
+  const isAdmin = roles.includes("company_admin") || roles.includes("platform_admin");
+  const migrationLocked = !isAdmin || !isModuleEnabled("data-migration");
+  const migrationLockReason = !isAdmin
+    ? "it is limited to company administrators"
+    : "the Data Migration add-on isn't switched on for your organisation";
+
   const handleExport = async () => {
-    if (!tenant?.id) return;
+    if (!tenant?.id) {
+      toast.error("No organisation loaded", { description: "Reload the page or sign in again before exporting." });
+      return;
+    }
     setExporting(true);
     try {
       const { content, filename, mimeType } = await exportData(mod, tenant.id, format);
@@ -59,14 +77,13 @@ export default function DataExchange() {
     try {
       const text = await file.text();
       const records = parseImportFile(text, detectedFormat);
+      setImportRecords(records);
       setImportPreview(records.slice(0, 10));
       setFormat(detectedFormat);
       toast.info(`Parsed ${records.length} records from ${file.name}. Review preview then confirm import.`);
-
-      // Store full records for import
-      (window as any).__importRecords = records;
     } catch (err: any) {
       toast.error(`Parse error: ${err.message}`);
+      setImportRecords([]);
       setImportPreview(null);
     }
 
@@ -74,16 +91,18 @@ export default function DataExchange() {
   };
 
   const handleImport = async () => {
-    if (!tenant?.id) return;
-    const records = (window as any).__importRecords as Record<string, unknown>[] | undefined;
-    if (!records?.length) {
-      toast.error("No data to import — select a file first");
+    if (!tenant?.id) {
+      toast.error("No organisation loaded", { description: "Reload the page or sign in again before importing." });
+      return;
+    }
+    if (importRecords.length === 0) {
+      toast.error("Nothing to import", { description: "Choose a file first — its rows are previewed before anything is written." });
       return;
     }
 
     setImporting(true);
     try {
-      const result = await importData(mod, tenant.id, records);
+      const result = await importData(mod, tenant.id, importRecords);
       setImportResult(result);
       if (result.errors.length === 0) {
         toast.success(`Successfully imported ${result.inserted} records into ${mod.label}`);
@@ -94,7 +113,8 @@ export default function DataExchange() {
       toast.error(e.message);
     } finally {
       setImporting(false);
-      delete (window as any).__importRecords;
+      setImportRecords([]);
+      setImportPreview(null);
     }
   };
 
@@ -110,6 +130,21 @@ export default function DataExchange() {
 
       {/* AI Data Assistants */}
       <AIDataAssistants />
+
+      {migrationLocked && (
+        <div className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            <strong className="text-foreground">Guided migration is locked.</strong>{" "}
+            “Start Migration” (Migration tab above) opens the Data Migration module, but {migrationLockReason}.
+            {isAdmin && (
+              <> Switch it on in the <Link to="/app-store" className="underline underline-offset-2">App Store</Link>, or check your plan under{" "}
+                <Link to="/settings/subscription" className="underline underline-offset-2">Settings → Subscription</Link>.</>
+            )}{" "}
+            The import and export below work without it.
+          </span>
+        </div>
+      )}
 
       {/* Module & Format Selection */}
       <div className="flex flex-wrap items-end gap-4">
@@ -165,10 +200,12 @@ export default function DataExchange() {
                   ))}
                 </div>
               </div>
-              <Button onClick={handleExport} disabled={exporting || !tenant}>
-                {exporting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Download className="h-4 w-4 mr-2" />}
-                Export {format.toUpperCase()}
-              </Button>
+              <span title={!tenant ? "Still loading your organisation — try again in a moment." : `Download every ${mod.label.toLowerCase()} record as ${format.toUpperCase()}`} className="inline-flex">
+                <Button onClick={handleExport} disabled={exporting || !tenant}>
+                  {exporting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Download className="h-4 w-4 mr-2" />}
+                  Export {format.toUpperCase()}
+                </Button>
+              </span>
             </CardContent>
           </Card>
         </TabsContent>
@@ -194,8 +231,10 @@ export default function DataExchange() {
                 <Button variant="outline" onClick={() => fileRef.current?.click()}>
                   <Upload className="h-4 w-4 mr-2" /> Select File
                 </Button>
-                {importPreview && (
-                  <Badge variant="secondary">{(window as any).__importRecords?.length ?? 0} records parsed</Badge>
+                {importPreview ? (
+                  <Badge variant="secondary">{importRecords.length} records parsed</Badge>
+                ) : (
+                  <span className="text-xs text-muted-foreground">No file chosen yet — nothing is written until you confirm.</span>
                 )}
               </div>
 
@@ -222,20 +261,34 @@ export default function DataExchange() {
                       ))}
                     </TableBody>
                   </Table>
-                  {((window as any).__importRecords?.length ?? 0) > 10 && (
+                  {importRecords.length > 10 && (
                     <p className="text-xs text-muted-foreground p-2">
-                      Showing 10 of {(window as any).__importRecords?.length} records
+                      Showing 10 of {importRecords.length} records
                     </p>
                   )}
                 </div>
               )}
 
-              {importPreview && (
-                <Button onClick={handleImport} disabled={importing}>
-                  {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
-                  Confirm Import
-                </Button>
-              )}
+              {/* Always rendered: a button that only appears once a file is chosen leaves the user
+                  hunting for the step. Disabled + a reason is clearer than a hidden control. */}
+              <div className="space-y-1.5">
+                <span
+                  title={importRecords.length === 0
+                    ? "Choose a file first — Select File above parses it and previews the rows."
+                    : `Write ${importRecords.length} record${importRecords.length === 1 ? "" : "s"} into ${mod.label}`}
+                  className="inline-flex"
+                >
+                  <Button onClick={handleImport} disabled={importing || importRecords.length === 0}>
+                    {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
+                    Confirm Import
+                  </Button>
+                </span>
+                {importRecords.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Select a file above to preview its rows before importing.
+                  </p>
+                )}
+              </div>
 
               {/* Results */}
               {importResult && (

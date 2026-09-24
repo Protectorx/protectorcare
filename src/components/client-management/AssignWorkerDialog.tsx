@@ -21,7 +21,7 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
   const qc = useQueryClient();
   const [selectedEmployee, setSelectedEmployee] = useState("");
 
-  const { data: employees = [] } = useQuery({
+  const { data: employees = [], isPending: loadingEmployees } = useQuery({
     queryKey: ["employees_active", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("employees").select("id, full_name").eq("is_active", true);
@@ -73,21 +73,54 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
   const assignedIds = currentAssignments.map((a: any) => a.employee_id);
   const availableEmployees = employees.filter((e: any) => !assignedIds.includes(e.id));
 
+  // Say why Assign is unavailable instead of a dead button (QA 2026-09-24: clicking it with
+  // nothing chosen was a silent no-op). The reason also drives the tooltip on the wrapper — a
+  // disabled <button> swallows hover, so the title has to sit on an enabled element around it.
+  const noWorkersLeft = !loadingEmployees && availableEmployees.length === 0;
+  const assignBlockedReason = loadingEmployees
+    ? "Loading workers…"
+    : employees.length === 0
+      ? "No active workers on file — add one under Employees first."
+      : availableEmployees.length === 0
+        ? "Every active worker is already assigned to this client."
+        : !selectedEmployee
+          ? "Choose a worker from the list first."
+          : null;
+
+  const handleAssign = () => {
+    if (assignBlockedReason) {
+      toast.error(noWorkersLeft ? "No workers available" : "Choose a worker", { description: assignBlockedReason });
+      return;
+    }
+    assign.mutate();
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader><DialogTitle>Assign Workers</DialogTitle></DialogHeader>
         <div className="space-y-4">
-          <div className="flex gap-2">
-            <Select value={selectedEmployee} onValueChange={setSelectedEmployee}>
-              <SelectTrigger className="flex-1"><SelectValue placeholder="Select worker" /></SelectTrigger>
-              <SelectContent>
-                {availableEmployees.map((e: any) => (
-                  <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button onClick={() => assign.mutate()} disabled={!selectedEmployee || assign.isPending}>Assign</Button>
+          <div className="space-y-1.5">
+            <div className="flex gap-2">
+              <Select value={selectedEmployee} onValueChange={setSelectedEmployee} disabled={noWorkersLeft}>
+                <SelectTrigger className="flex-1" aria-label="Worker to assign">
+                  <SelectValue placeholder={noWorkersLeft ? "No workers available" : "Select worker"} />
+                </SelectTrigger>
+                <SelectContent emptyText="No active workers left to assign">
+                  {availableEmployees.map((e: any) => (
+                    <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span title={assignBlockedReason ?? "Assign this worker to the client"} className="inline-flex">
+                <Button onClick={handleAssign} disabled={!!assignBlockedReason || assign.isPending}>
+                  {assign.isPending ? "Assigning…" : "Assign"}
+                </Button>
+              </span>
+            </div>
+            {assignBlockedReason && (
+              <p className="text-xs text-muted-foreground">{assignBlockedReason}</p>
+            )}
           </div>
 
           {currentAssignments.length > 0 && (

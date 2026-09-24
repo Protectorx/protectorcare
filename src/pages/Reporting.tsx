@@ -248,11 +248,20 @@ export default function Reporting() {
                 ) : (
                 <ResponsiveContainer width="100%" height={280}>
                   <PieChart>
-                    {/* recharts' `percent` is NaN when every slice is 0 — formatPercent renders "—", not "NaN%". */}
-                    <Pie data={invoiceAgg.byStatus} cx="50%" cy="50%" innerRadius={60} outerRadius={90} dataKey="value" label={({ name, percent }) => `${name} ${formatPercent(percent, { ratio: true })}`}>
+                    {/* In-slice labels clipped and overlapped at this size ("maining 100%" — QA 2026-09-24);
+                        the share lives in the legend instead. recharts' `percent` is NaN when every slice
+                        is 0 — formatPercent renders "—", not "NaN%". */}
+                    <Pie data={invoiceAgg.byStatus} cx="50%" cy="50%" innerRadius={60} outerRadius={90} dataKey="value" labelLine={false}>
                       {invoiceAgg.byStatus.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                     </Pie>
                     <Tooltip formatter={(v: number) => `$${v.toLocaleString()}`} />
+                    <Legend
+                      formatter={(value: string, entry) => {
+                        const total = invoiceAgg.byStatus.reduce((s, d) => s + (Number(d.value) || 0), 0);
+                        const v = Number((entry?.payload as { value?: number } | undefined)?.value ?? 0);
+                        return `${value} ${formatPercent(total > 0 ? v / total : null, { ratio: true })}`;
+                      }}
+                    />
                   </PieChart>
                 </ResponsiveContainer>
                 )}
@@ -304,11 +313,12 @@ export default function Reporting() {
               ) : (
               <ResponsiveContainer width="100%" height={300}>
                 <PieChart>
-                  <Pie data={taskData} cx="50%" cy="50%" innerRadius={60} outerRadius={100} dataKey="value" label={({ name, value }) => `${name}: ${value}`}>
+                  <Pie data={taskData} cx="50%" cy="50%" innerRadius={60} outerRadius={100} dataKey="value" labelLine={false}>
                     {taskData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                   </Pie>
                   <Tooltip />
-                  <Legend />
+                  {/* Counts in the legend, not in-slice labels that clip at small sizes. */}
+                  <Legend formatter={(value: string, entry) => `${value}: ${Number((entry?.payload as { value?: number } | undefined)?.value ?? 0)}`} />
                 </PieChart>
               </ResponsiveContainer>
               )}

@@ -44,7 +44,7 @@ export default function ClientContactsTab() {
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<ContactForm>(emptyForm);
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [filterClient, setFilterClient] = useState("");
+  const [search, setSearch] = useState("");
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients", tenantId],
@@ -134,10 +134,15 @@ export default function ClientContactsTab() {
   const getClientName = (clientId: string) =>
     clients.find((c: any) => c.id === clientId)?.name || "Unknown";
 
-  const filtered = contacts.filter((c: any) =>
-    !filterClient || getClientName(c.client_id).toLowerCase().includes(filterClient.toLowerCase()) ||
-    c.name.toLowerCase().includes(filterClient.toLowerCase())
-  );
+  // Search every column the table actually shows — searching "Daughter" (a Relationship value)
+  // used to return nothing because only the name and client were matched (QA 2026-09-24).
+  const query = search.trim().toLowerCase();
+  const filtered = !query
+    ? contacts
+    : contacts.filter((c: any) =>
+        [getClientName(c.client_id), c.name, c.relationship, c.phone, c.email]
+          .some((v) => String(v ?? "").toLowerCase().includes(query))
+      );
 
   const set = (key: keyof ContactForm, val: any) => {
     setForm((f) => ({ ...f, [key]: val }));
@@ -159,7 +164,13 @@ export default function ClientContactsTab() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
-        <Input placeholder="Search contacts…" value={filterClient} onChange={(e) => setFilterClient(e.target.value)} className="max-w-sm" />
+        <Input
+          placeholder="Search name, client, relationship, phone or email…"
+          aria-label="Search contacts"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="max-w-sm"
+        />
         <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(emptyForm); setErrors({}); } }}>
           <DialogTrigger asChild>
             <Button><Plus className="h-4 w-4 mr-2" />Add Contact</Button>
@@ -228,7 +239,18 @@ export default function ClientContactsTab() {
             {isLoading ? (
               <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
             ) : filtered.length === 0 ? (
-              <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">No contacts yet.</TableCell></TableRow>
+              <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                {contacts.length === 0 ? (
+                  "No contacts yet — add a family or guardian contact to get started."
+                ) : (
+                  <>
+                    No contacts match “{search.trim()}”.{" "}
+                    <Button variant="link" className="h-auto p-0 align-baseline" onClick={() => setSearch("")}>
+                      Clear search
+                    </Button>
+                  </>
+                )}
+              </TableCell></TableRow>
             ) : filtered.map((c: any) => (
               <TableRow key={c.id}>
                 <TableCell className="font-medium">{getClientName(c.client_id)}</TableCell>

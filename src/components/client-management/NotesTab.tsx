@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -11,6 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import { Plus, CheckCircle2, RotateCcw, AlertTriangle } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
+import { formatDateTime, humanise } from "@/lib/display-format";
 import { enqueueWrite, retryFailedItem } from "@/lib/offline/sync-queue";
 import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
@@ -28,19 +29,21 @@ export default function NotesTab() {
   const [queuedItems, setQueuedItems] = useState<SyncQueueItem[]>([]);
   const [conflictItem, setConflictItem] = useState<SyncQueueItem | null>(null);
 
-  // Load queued note items
-  useEffect(() => {
-    const load = async () => {
-      const items = await offlineDb.syncQueue
-        .where("table").equals("client_notes")
-        .and(item => item.status !== "synced")
-        .toArray();
-      setQueuedItems(items);
-    };
-    load();
-    const interval = setInterval(load, 5000);
-    return () => clearInterval(interval);
+  // Load queued note items. Exposed as a callback so a just-written note can be shown immediately
+  // instead of waiting for the 5s poll (QA 2026-09-24: the list didn't move after "Add").
+  const loadQueue = useCallback(async () => {
+    const items = await offlineDb.syncQueue
+      .where("table").equals("client_notes")
+      .and(item => item.status !== "synced")
+      .toArray();
+    setQueuedItems(items);
   }, []);
+
+  useEffect(() => {
+    loadQueue();
+    const interval = setInterval(loadQueue, 5000);
+    return () => clearInterval(interval);
+  }, [loadQueue]);
 
   const getQueueStatus = (noteId: string): SyncQueueItem | undefined => {
     return queuedItems.find(q => q.payload?.id === noteId);
@@ -88,9 +91,16 @@ export default function NotesTab() {
       const tempId = crypto.randomUUID();
       const payload = { id: tempId, tenant_id: tenantId!, client_id: clientId, author_id: user?.id, content: content.trim(), is_task: isTask, note_type: noteType };
       await enqueueWrite({ table: "client_notes", action: "insert", payload, tempId, userId: user?.id, tenantId: tenantId! });
-      if (navigator.onLine) setTimeout(() => processSyncQueue(), 300);
+      // Await the flush instead of firing it into a timer: the cache invalidation below then
+      // refetches AFTER the row exists on the server, so the new note is in the first response.
+      if (navigator.onLine) {
+        try { await processSyncQueue(); } catch { /* the note stays queued and retries */ }
+      }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
+      // Two sources feed the list: the offline queue (unsynced) and the server query. Refresh both
+      // — refreshing only the query left a just-added note invisible until the 5s poll caught up.
+      await loadQueue();
       qc.invalidateQueries({ queryKey: ["client_notes"] });
       logAuditAction(tenantId, user?.id, "created", "client_note", undefined, null, { client_id: clientId });
       toast.success(navigator.onLine ? "Note added" : "Note queued — will sync when connected");
@@ -104,9 +114,12 @@ export default function NotesTab() {
     mutationFn: async (noteId: string) => {
       const tempId = crypto.randomUUID();
       await enqueueWrite({ table: "client_notes", action: "update", payload: { id: noteId, task_completed: true, task_completed_at: new Date().toISOString() }, tempId, userId: user?.id, tenantId: tenantId! });
-      if (navigator.onLine) setTimeout(() => processSyncQueue(), 300);
+      if (navigator.onLine) {
+        try { await processSyncQueue(); } catch { /* stays queued and retries */ }
+      }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
+      await loadQueue();
       qc.invalidateQueries({ queryKey: ["client_notes"] });
       toast.success("Task completed");
     },
@@ -154,8 +167,8 @@ export default function NotesTab() {
               <Checkbox checked={isTask} onCheckedChange={(v) => setIsTask(!!v)} />
               Mark as task
             </label>
-            <Button onClick={() => create.mutate()} disabled={!clientId || !content.trim()}>
-              <Plus className="h-4 w-4 mr-1" />Add
+            <Button onClick={() => create.mutate()} disabled={!clientId || !content.trim() || create.isPending}>
+              <Plus className="h-4 w-4 mr-1" />{create.isPending ? "Adding…" : "Add"}
             </Button>
           </div>
         </CardContent>
@@ -173,7 +186,7 @@ export default function NotesTab() {
                   <div className="flex-1">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <span className="text-xs font-medium text-muted-foreground">{clientName(n.client_id)}</span>
-                      <Badge variant="outline" className="text-[10px]">{n.note_type}</Badge>
+                      <Badge variant="outline" className="text-[10px]">{humanise(n.note_type)}</Badge>
                       {n.is_task && (
                         <Badge variant={n.task_completed ? "default" : "secondary"} className="text-[10px]">
                           {n.task_completed ? "Done" : "Task"}
@@ -190,7 +203,7 @@ export default function NotesTab() {
                       )}
                     </div>
                     <p className="text-sm">{n.content}</p>
-                    <p className="text-xs text-muted-foreground mt-1">{new Date(n.created_at).toLocaleString()}</p>
+                    <p className="text-xs text-muted-foreground mt-1">{formatDateTime(n.created_at)}</p>
                   </div>
                   <div className="flex items-center gap-1">
                     {n.is_task && !n.task_completed && (

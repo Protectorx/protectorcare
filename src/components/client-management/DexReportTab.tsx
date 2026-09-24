@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
@@ -9,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { Loader2, Database, Download, Send, Info, AlertCircle } from "lucide-react";
 import { recentQuarters, buildDexSnapshot, buildDexCsv, type DexSnapshot, type RawServiceRecord, type RawDexClient } from "@/lib/dex";
+import { humanise } from "@/lib/display-format";
 
 // DEX (DSS Data Exchange) report builder for aged-care / CHSP / Support at Home. Aggregates the
 // period's service delivery into DEX's client / case / session shape from REAL data
@@ -52,6 +54,12 @@ export function DexReportTab() {
     enabled: !!tenantId,
   });
   const existing = reports.find((r) => r.period_label === period.label);
+  // A DEX period with no sessions has nothing to lodge — the actions are disabled, and the UI has
+  // to say why (and why QFR, a financial return, happily generates a zero snapshot).
+  const isEmptyPeriod = (snapshot?.sessionCount ?? 0) === 0;
+  const emptyReasonShort = isEmptyPeriod
+    ? `No sessions recorded in ${period.label} — a DEX extract with no sessions can't be lodged.`
+    : null;
 
   const logEvent = async (reportId: string | null, from: string | null, to: string, type: string) => {
     await dbUntyped.from("dex_report_events").insert({ tenant_id: tenantId!, report_id: reportId, from_status: from, to_status: to, event_type: type });
@@ -101,7 +109,7 @@ export function DexReportTab() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2"><Database className="h-5 w-5 text-primary" /> DEX Reporting (Data Exchange)</h2>
-          <p className="text-sm text-muted-foreground">Client / case / session extract for the DSS Data Exchange. {existing && <Badge variant="secondary" className="ml-1 capitalize">{existing.status}</Badge>}</p>
+          <p className="text-sm text-muted-foreground">Client / case / session extract for the DSS Data Exchange. {existing && <Badge variant="secondary" className="ml-1">{humanise(existing.status)}</Badge>}</p>
         </div>
         <Select value={periodKey} onValueChange={setPeriodKey}>
           <SelectTrigger className="w-48"><SelectValue /></SelectTrigger>
@@ -147,10 +155,34 @@ export function DexReportTab() {
           )}
 
           {isAdmin && (
-            <div className="flex flex-wrap gap-2">
-              <Button onClick={() => generate.mutate()} disabled={generate.isPending || snapshot.sessionCount === 0}>{generate.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Database className="h-4 w-4 mr-1.5" />}{existing ? "Regenerate snapshot" : "Generate snapshot"}</Button>
-              <Button variant="outline" onClick={exportCsv} disabled={snapshot.sessionCount === 0}><Download className="h-4 w-4 mr-1.5" /> Export draft CSV</Button>
-              <Button variant="outline" onClick={() => markSubmitted.mutate()} disabled={!existing || markSubmitted.isPending || existing?.status === "submitted"}><Send className="h-4 w-4 mr-1.5" /> Mark submitted (staged)</Button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2">
+                {/* Disabled buttons swallow hover, so the reason sits on the wrapper (and in full
+                    below). QA 2026-09-24: "Generate snapshot" was dead with nothing said. */}
+                <span title={emptyReasonShort ?? (existing ? "Rebuild the snapshot from current data" : "Snapshot this period's client / case / session rows")} className="inline-flex">
+                  <Button onClick={() => generate.mutate()} disabled={generate.isPending || isEmptyPeriod}>{generate.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Database className="h-4 w-4 mr-1.5" />}{existing ? "Regenerate snapshot" : "Generate snapshot"}</Button>
+                </span>
+                <span title={emptyReasonShort ?? "Download the draft flat file for this period"} className="inline-flex">
+                  <Button variant="outline" onClick={exportCsv} disabled={isEmptyPeriod}><Download className="h-4 w-4 mr-1.5" /> Export draft CSV</Button>
+                </span>
+                <span title={!existing ? "Generate the snapshot first — there is nothing to mark as lodged." : existing.status === "submitted" ? "Already marked as lodged." : "Record that you lodged this period in the DEX portal"} className="inline-flex">
+                  <Button variant="outline" onClick={() => markSubmitted.mutate()} disabled={!existing || markSubmitted.isPending || existing?.status === "submitted"}><Send className="h-4 w-4 mr-1.5" /> Mark submitted (staged)</Button>
+                </span>
+              </div>
+              {isEmptyPeriod && (
+                <p className="text-sm text-muted-foreground">
+                  <strong className="text-foreground">Nothing to snapshot for {period.label}.</strong>{" "}
+                  A DEX return is a list of client, case and session rows, and this period has no sessions —
+                  an empty file would be a false nil return. Sessions come from aged-care service records,
+                  which are created when an aged-care shift is completed.{" "}
+                  (QFR is different: it's a financial return, so a zero quarter is still a legitimate submission —
+                  that's why it lets you generate one.)
+                  {" "}Pick another quarter above, or{" "}
+                  <Link to="/client-management?tab=shifts" reloadDocument className="underline underline-offset-2">
+                    check this period's shifts
+                  </Link>.
+                </p>
+              )}
             </div>
           )}
         </>

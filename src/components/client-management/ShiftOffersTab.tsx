@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Megaphone, Loader2, Send, Info } from "lucide-react";
 import { toast } from "sonner";
+import { humanise } from "@/lib/display-format";
 
 type OpenShift = { id: string; client_id: string; shift_date: string; start_time: string; end_time: string; schads_level: number | null; clients: { name: string; latitude: number | null; longitude: number | null } | null };
 type Offer = { id: string; status: string; offered_at: string; responded_at: string | null; shift_id: string; client_shifts: { shift_date: string; start_time: string; end_time: string; clients: { name: string } | null } | null; employees: { full_name: string } | null };
@@ -94,7 +95,7 @@ export default function ShiftOffersTab() {
                 <p className="text-sm font-medium truncate">{o.client_shifts?.clients?.name ?? "Client"} <span className="text-muted-foreground font-normal">→ {o.employees?.full_name ?? "Worker"}</span></p>
                 <p className="text-[11px] text-muted-foreground">{o.client_shifts ? `${fmtDate(o.client_shifts.shift_date)} · ${hhmm(o.client_shifts.start_time)}–${hhmm(o.client_shifts.end_time)}` : "—"}</p>
               </div>
-              <Badge variant={statusVariant[o.status] ?? "secondary"}>{o.status}</Badge>
+              <Badge variant={statusVariant[o.status] ?? "secondary"}>{humanise(o.status)}</Badge>
             </div>
           ))}
         </CardContent>
@@ -195,9 +196,18 @@ function BroadcastDialog({ shift, tenantId, onClose, onDone }: { shift: OpenShif
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={broadcast.isPending || selected.size === 0} onClick={() => broadcast.mutate()}>
-            {broadcast.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Send className="h-4 w-4 mr-1" />} Broadcast to {selected.size}
-          </Button>
+          {/* A disabled button swallows hover, so the explanation lives on the wrapper. */}
+          <span
+            title={selected.size === 0
+              ? "Tick at least one worker above — an offer with no recipients can't be sent."
+              : `Send this shift to ${selected.size} worker${selected.size === 1 ? "" : "s"}; the first to accept gets it.`}
+            className="inline-flex"
+          >
+            <Button disabled={broadcast.isPending || selected.size === 0} onClick={() => broadcast.mutate()}>
+              {broadcast.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Send className="h-4 w-4 mr-1" />}
+              {selected.size === 0 ? "Broadcast" : `Broadcast to ${selected.size}`}
+            </Button>
+          </span>
         </DialogFooter>
       </DialogContent>
     </Dialog>

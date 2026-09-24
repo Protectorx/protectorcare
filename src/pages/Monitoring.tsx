@@ -6,7 +6,7 @@ import { MetricKpiCard, MetricValue } from "@/components/dashboard/MetricValue";
 import { safePercent, formatPercent, NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
 import { Badge } from "@/components/ui/badge";
 import { Activity, Users, Database, Zap, Server, Shield, Loader2 } from "lucide-react";
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from "recharts";
 import { isDemo, DEMO_MONITORING } from "@/lib/demo-data";
 import { SystemHealthCard } from "@/components/SystemHealthCard";
 
@@ -145,12 +145,14 @@ export default function Monitoring() {
             {(stats?.entityData || []).length > 0 ? (
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
-                  <Pie data={stats?.entityData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80} label={({ name, value }) => `${name} (${value})`}>
+                  {/* Counts in the legend — in-slice labels clipped at this size (QA 2026-09-24). */}
+                  <Pie data={stats?.entityData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80} labelLine={false}>
                     {(stats?.entityData || []).map((_: any, i: number) => (
                       <Cell key={i} fill={COLORS[i % COLORS.length]} />
                     ))}
                   </Pie>
                   <Tooltip />
+                  <Legend formatter={(value: string, entry) => `${value} (${Number((entry?.payload as { value?: number } | undefined)?.value ?? 0)})`} />
                 </PieChart>
               </ResponsiveContainer>
             ) : (

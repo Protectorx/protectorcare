@@ -19,6 +19,7 @@ import {
   typeLabel, relationshipLabel, money, summariseGates, isOpen,
   type ChangeRequest, type GateResult,
 } from "@/lib/change-requests";
+import { humanise } from "@/lib/display-format";
 
 /**
  * Change and upgrade requests.
@@ -196,7 +197,7 @@ export default function ChangeRequestsTab() {
                         <Badge variant={
                           r.status === "approved" ? "secondary"
                           : r.status === "declined" ? "outline" : "default"
-                        }>{r.status.replace(/_/g, " ")}</Badge>
+                        }>{humanise(r.status)}</Badge>
                         {r.override_reason && (
                           <div className="mt-0.5 flex items-center gap-1 text-xs text-warning-emphasis">
                             <ShieldAlert className="h-3 w-3" /> approved past a failed check

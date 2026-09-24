@@ -15,6 +15,7 @@ import { Loader2, ShieldCheck, X, Sparkles, FileText, Inbox } from "lucide-react
 import { toast } from "sonner";
 import { OnboardingAssistant } from "@/components/onboarding/OnboardingAssistant";
 import { recordAiFeedback, getAiStats, type AiFlowStats } from "@/lib/ai-learning";
+import { formatDate, humanise } from "@/lib/display-format";
 
 // Shape that comes out of ai_extracted_data when CarePlanUpload extracted
 // from a PDF/DOCX. Keep this loose; the source is AI output.
@@ -202,12 +203,12 @@ export default function ClientReviewQueue() {
                 <CardTitle className="text-base flex items-center gap-2">
                   <FileText className="h-4 w-4" />
                   {plan.client?.name ?? "Unknown client"}
-                  <Badge variant="outline" className="ml-1 capitalize">
-                    {plan.segment}
+                  <Badge variant="outline" className="ml-1">
+                    {humanise(plan.segment)}
                   </Badge>
                 </CardTitle>
                 <CardDescription>
-                  Drafted {new Date(plan.created_at).toLocaleDateString("en-AU")}
+                  Drafted {formatDate(plan.created_at)}
                   {plan.extraction_confidence != null && (
                     <span className="ml-2">
                       · Confidence {Math.round((plan.extraction_confidence ?? 0) * 100)}%
@@ -232,7 +233,7 @@ export default function ClientReviewQueue() {
                     </DialogTitle>
                     <DialogDescription>
                       {plan.client?.name ?? "Unknown client"} ·{" "}
-                      {plan.plan_start_date} → {plan.plan_end_date}
+                      {formatDate(plan.plan_start_date)} → {formatDate(plan.plan_end_date)}
                     </DialogDescription>
                   </DialogHeader>
 

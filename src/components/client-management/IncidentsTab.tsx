@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +21,7 @@ import { format } from "date-fns";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { startApproval } from "@/lib/approval-engine";
+import { humanise } from "@/lib/display-format";
 
 // Shared across NDIS + aged care. Includes the reportable types that drive regulator routing
 // (NDIS Commission / SIRS via route_incident_to_regulator) — SIRS aged-care types are the last row.
@@ -51,6 +54,7 @@ const statusIcon: Record<string, React.ReactNode> = {
 
 export default function IncidentsTab() {
   const { tenantId, user } = useAuth();
+  const { isModuleEnabled } = useTenantModules();
   const qc = useQueryClient();
   const { print, isPrinting } = usePrintDocument();
   const [open, setOpen] = useState(false);
@@ -209,6 +213,26 @@ export default function IncidentsTab() {
 
   const triageCount = (incidents ?? []).filter((i: any) => i.triage_status === "needs_triage").length;
 
+  // "Send for approval" used to fail AFTER the click with a toast ("no workflow configured").
+  // Work out up front whether it can do anything: the Approvals module has to be on, and an
+  // ACTIVE workflow for entity_type 'incident' has to exist (QA 2026-09-24).
+  const approvalsEnabled = isModuleEnabled("approvals");
+  const { data: incidentWorkflows = 0 } = useQuery({
+    queryKey: ["approval_workflows_count", "incident", tenantId],
+    enabled: !!tenantId && approvalsEnabled,
+    queryFn: async () => {
+      const { count } = await dbUntyped.from("approval_workflows")
+        .select("id", { count: "exact", head: true })
+        .eq("tenant_id", tenantId!).eq("entity_type", "incident").eq("active", true);
+      return count ?? 0;
+    },
+  });
+  const approvalBlockedReason = !approvalsEnabled
+    ? "the Approvals module isn't switched on for your organisation"
+    : incidentWorkflows === 0
+      ? "no active incident approval workflow has been set up yet"
+      : null;
+
   return (
     <div className="space-y-4">
       {triageCount > 0 && !triageOnly && (
@@ -233,14 +257,14 @@ export default function IncidentsTab() {
           <SelectTrigger className="w-[140px]"><SelectValue placeholder="Severity" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Severity</SelectItem>
-            {SEVERITIES.map(s => <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>)}
+            {SEVERITIES.map(s => <SelectItem key={s} value={s}>{humanise(s)}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={filterStatus} onValueChange={setFilterStatus}>
           <SelectTrigger className="w-[140px]"><SelectValue placeholder="Status" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Status</SelectItem>
-            {STATUSES.map(s => <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>)}
+            {STATUSES.map(s => <SelectItem key={s} value={s}>{humanise(s)}</SelectItem>)}
           </SelectContent>
         </Select>
         <Button
@@ -291,7 +315,7 @@ export default function IncidentsTab() {
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {LOCAL_INCIDENT_TYPES.map(t => (
-                          <SelectItem key={t} value={t} className="capitalize">{t.replace(/_/g, " ")}</SelectItem>
+                          <SelectItem key={t} value={t}>{humanise(t)}</SelectItem>
                         ))}
                         {categories
                           .filter(c => !form.program || c.program === form.program)
@@ -307,7 +331,7 @@ export default function IncidentsTab() {
                     <Label>Severity</Label>
                     <Select value={form.severity} onValueChange={v => setForm(p => ({ ...p, severity: v }))}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>{SEVERITIES.map(s => <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>)}</SelectContent>
+                      <SelectContent>{SEVERITIES.map(s => <SelectItem key={s} value={s}>{humanise(s)}</SelectItem>)}</SelectContent>
                     </Select>
                   </div>
                 </div>
@@ -357,6 +381,18 @@ export default function IncidentsTab() {
         </div>
       </div>
 
+      {approvalBlockedReason && (
+        <p className="text-xs text-muted-foreground">
+          <strong className="font-medium text-foreground">“Send for approval” is unavailable</strong> — {approvalBlockedReason}.{" "}
+          {approvalsEnabled ? (
+            <>Set one up under <Link to="/approvals" className="underline underline-offset-2">Approvals</Link> → Workflows.</>
+          ) : (
+            <>Turn it on in the <Link to="/app-store" className="underline underline-offset-2">App Store</Link>, or check your plan under <Link to="/settings/subscription" className="underline underline-offset-2">Settings → Subscription</Link>.</>
+          )}{" "}
+          Recording, investigating and closing incidents are unaffected.
+        </p>
+      )}
+
       {isLoading ? (
         <p className="text-muted-foreground text-sm">Loading…</p>
       ) : !incidents?.length ? (
@@ -371,11 +407,11 @@ export default function IncidentsTab() {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <CardTitle className="text-base flex items-center gap-2">
                       {statusIcon[inc.status]}
-                      <span className="capitalize">{inc.incident_type.replace(/_/g, " ")}</span>
+                      <span>{humanise(inc.incident_type)}</span>
                       <span className="text-muted-foreground font-normal">— {inc.clients?.name || "Unknown"}</span>
                     </CardTitle>
                     <div className="flex items-center gap-2">
-                      <Badge className={severityColor[inc.severity]}>{inc.severity}</Badge>
+                      <Badge className={severityColor[inc.severity]}>{humanise(inc.severity)}</Badge>
                       {inc.triage_status && triageBadge[inc.triage_status] && (
                         <Badge className={triageBadge[inc.triage_status].cls}>
                           {triageBadge[inc.triage_status].label}
@@ -401,7 +437,7 @@ export default function IncidentsTab() {
                           </Select>
                         </span>
                       )}
-                      <Badge variant="outline" className="capitalize">{inc.status}</Badge>
+                      <Badge variant="outline">{humanise(inc.status)}</Badge>
                       {inc.assigned_to && <Badge variant="secondary" className="text-xs"><UserCheck className="h-3 w-3 mr-1" />Assigned</Badge>}
                     </div>
                   </div>
@@ -488,13 +524,22 @@ export default function IncidentsTab() {
                         Print
                       </Button>
                       {(inc.status === "open" || inc.status === "investigating") && (
-                        <Button size="sm" variant="outline" title="Route this incident through the approval workflow" onClick={async () => {
-                          const id = await startApproval("incident", inc.id, `Incident: ${inc.incident_type || "report"}${inc.description ? " — " + String(inc.description).slice(0, 60) : ""}`);
-                          if (id) toast.success("Sent for approval — track it in Approvals → My approvals");
-                          else toast.info("No incident approval workflow configured — set one in Approvals → Workflows");
-                        }}>
-                          <Shield className="h-3.5 w-3.5 mr-1" /> Send for approval
-                        </Button>
+                        <span
+                          title={approvalBlockedReason
+                            ? `Unavailable — ${approvalBlockedReason}. See the note above the list.`
+                            : "Route this incident through the approval workflow"}
+                          className="inline-flex"
+                        >
+                          <Button size="sm" variant="outline" disabled={!!approvalBlockedReason} onClick={async () => {
+                            const id = await startApproval("incident", inc.id, `Incident: ${humanise(inc.incident_type, "report")}${inc.description ? " — " + String(inc.description).slice(0, 60) : ""}`);
+                            if (id) toast.success("Sent for approval — track it in Approvals → My approvals");
+                            // The pre-flight check above normally prevents this; it can still fire if
+                            // the workflow was switched off in another tab.
+                            else toast.info("No incident approval workflow configured — set one in Approvals → Workflows");
+                          }}>
+                            <Shield className="h-3.5 w-3.5 mr-1" /> Send for approval
+                          </Button>
+                        </span>
                       )}
                       {inc.status === "open" && (
                         <Button size="sm" variant="outline" onClick={() => updateStatus.mutate({ id: inc.id, status: "investigating" })}>
