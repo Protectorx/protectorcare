@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { TrendingUp, FileDown, DollarSign, ShoppingCart, Briefcase, CalendarIcon, Wrench } from "lucide-react";
 import { KpiCard } from "@/components/KpiCard";
+import { MetricKpiCard, MetricValue } from "@/components/dashboard/MetricValue";
+import { formatMetric, formatPercent } from "@/lib/metric-format";
 import { ReportBuilder, type ReportConfig } from "@/components/ReportBuilder";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -22,6 +24,8 @@ const COLORS = [
   "hsl(var(--chart-1))", "hsl(var(--chart-2))", "hsl(var(--chart-3))",
   "hsl(var(--chart-4))", "hsl(var(--chart-5))", "hsl(var(--muted-foreground))",
 ];
+
+const money = (n: number) => formatMetric(n, { prefix: "$" });
 
 const PRESETS = [
   { label: "Last 7 days", days: 7 },
@@ -190,9 +194,10 @@ export default function Reporting() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title="Pipeline Value" value={`$${pipelineTotal.toLocaleString()}`} icon={TrendingUp} />
-        <KpiCard title="Total Invoiced" value={`$${invoiceAgg.total.toLocaleString()}`} icon={DollarSign} />
-        <KpiCard title="Inventory Value" value={`$${inventoryAgg.totalValue.toLocaleString()}`} icon={ShoppingCart} />
+        {/* A sum over an EMPTY set is not "$0" — there is nothing to sum, so the tile reads "—". */}
+        <MetricKpiCard title="Pipeline Value" value={deals.length > 0 ? pipelineTotal : null} format={money} reason="Not computable — no deals in this range" icon={TrendingUp} />
+        <MetricKpiCard title="Total Invoiced" value={invoices.length > 0 ? invoiceAgg.total : null} format={money} reason="Not computable — no invoices in this range" icon={DollarSign} />
+        <MetricKpiCard title="Inventory Value" value={rawProducts.length > 0 ? inventoryAgg.totalValue : null} format={money} reason="Not computable — no products recorded yet" icon={ShoppingCart} />
         <KpiCard title="Tasks Tracked" value={String(totalTasks)} icon={Briefcase} />
       </div>
 
@@ -213,6 +218,9 @@ export default function Reporting() {
               <Button variant="outline" size="sm" onClick={() => handleExport("pipeline", pipelineData)}><FileDown className="h-4 w-4 mr-1" /> Export</Button>
             </CardHeader>
             <CardContent>
+              {pipelineData.length === 0 ? (
+                <p className="flex items-center justify-center h-[300px] text-sm text-muted-foreground">No deals in this range</p>
+              ) : (
               <ResponsiveContainer width="100%" height={300}>
                 <BarChart data={pipelineData}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border) / 0.35)" />
@@ -222,6 +230,7 @@ export default function Reporting() {
                   <Bar dataKey="value" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -234,21 +243,26 @@ export default function Reporting() {
                 <Button variant="outline" size="sm" onClick={() => handleExport("invoices", invoiceAgg.byStatus)}><FileDown className="h-4 w-4 mr-1" /> Export</Button>
               </CardHeader>
               <CardContent className="flex items-center justify-center">
+                {invoices.length === 0 ? (
+                  <p className="flex items-center justify-center h-[280px] text-sm text-muted-foreground">No invoices in this range</p>
+                ) : (
                 <ResponsiveContainer width="100%" height={280}>
                   <PieChart>
-                    <Pie data={invoiceAgg.byStatus} cx="50%" cy="50%" innerRadius={60} outerRadius={90} dataKey="value" label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}>
+                    {/* recharts' `percent` is NaN when every slice is 0 — formatPercent renders "—", not "NaN%". */}
+                    <Pie data={invoiceAgg.byStatus} cx="50%" cy="50%" innerRadius={60} outerRadius={90} dataKey="value" label={({ name, percent }) => `${name} ${formatPercent(percent, { ratio: true })}`}>
                       {invoiceAgg.byStatus.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                     </Pie>
                     <Tooltip formatter={(v: number) => `$${v.toLocaleString()}`} />
                   </PieChart>
                 </ResponsiveContainer>
+                )}
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-6 space-y-4">
-                <div className="flex justify-between items-center py-3 border-b"><span className="text-sm text-muted-foreground">Total Invoiced</span><span className="text-lg font-bold">${invoiceAgg.total.toLocaleString()}</span></div>
-                <div className="flex justify-between items-center py-3 border-b"><span className="text-sm text-muted-foreground">Paid</span><span className="text-lg font-bold text-success">${invoiceAgg.paid.toLocaleString()}</span></div>
-                <div className="flex justify-between items-center py-3"><span className="text-sm text-muted-foreground">Overdue</span><span className="text-lg font-bold text-destructive">${invoiceAgg.overdue.toLocaleString()}</span></div>
+                <div className="flex justify-between items-center py-3 border-b"><span className="text-sm text-muted-foreground">Total Invoiced</span><MetricValue value={invoices.length > 0 ? invoiceAgg.total : null} format={money} reason="Not computable — no invoices in this range" className="text-lg font-bold" /></div>
+                <div className="flex justify-between items-center py-3 border-b"><span className="text-sm text-muted-foreground">Paid</span><MetricValue value={invoices.length > 0 ? invoiceAgg.paid : null} format={money} reason="Not computable — no invoices in this range" className="text-lg font-bold text-success" /></div>
+                <div className="flex justify-between items-center py-3"><span className="text-sm text-muted-foreground">Overdue</span><MetricValue value={invoices.length > 0 ? invoiceAgg.overdue : null} format={money} reason="Not computable — no invoices in this range" className="text-lg font-bold text-destructive" /></div>
               </CardContent>
             </Card>
           </div>
@@ -261,6 +275,9 @@ export default function Reporting() {
               <Button variant="outline" size="sm" onClick={() => handleExport("inventory", inventoryAgg.byCategory)}><FileDown className="h-4 w-4 mr-1" /> Export</Button>
             </CardHeader>
             <CardContent>
+              {inventoryAgg.byCategory.length === 0 ? (
+                <p className="flex items-center justify-center h-[300px] text-sm text-muted-foreground">No products recorded yet</p>
+              ) : (
               <ResponsiveContainer width="100%" height={300}>
                 <BarChart data={inventoryAgg.byCategory} layout="vertical">
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border) / 0.35)" />
@@ -270,6 +287,7 @@ export default function Reporting() {
                   <Bar dataKey="value" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -281,6 +299,9 @@ export default function Reporting() {
               <Button variant="outline" size="sm" onClick={() => handleExport("tasks", taskData)}><FileDown className="h-4 w-4 mr-1" /> Export</Button>
             </CardHeader>
             <CardContent className="flex items-center justify-center">
+              {taskData.length === 0 ? (
+                <p className="flex items-center justify-center h-[300px] text-sm text-muted-foreground">No tasks in this range</p>
+              ) : (
               <ResponsiveContainer width="100%" height={300}>
                 <PieChart>
                   <Pie data={taskData} cx="50%" cy="50%" innerRadius={60} outerRadius={100} dataKey="value" label={({ name, value }) => `${name}: ${value}`}>
@@ -290,6 +311,7 @@ export default function Reporting() {
                   <Legend />
                 </PieChart>
               </ResponsiveContainer>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

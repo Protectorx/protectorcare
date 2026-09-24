@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { QUALIFICATION_LABELS, type QualificationType } from "@/hooks/use-employee-qualifications";
 import { QualificationStatusBadge } from "@/components/employees/QualificationStatusBadge";
+import { NOT_COMPUTABLE, NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
 
 interface ExpiringRow {
   id: string;
@@ -21,7 +22,7 @@ function fmt(d: string) {
 
 export function ExpiringQualificationsCard() {
   const { tenant } = useAuth();
-  const { data } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["dashboard-expiring-quals", tenant?.id],
     queryFn: async (): Promise<ExpiringRow[]> => {
       const today = new Date().toISOString().split("T")[0];
@@ -50,13 +51,22 @@ export function ExpiringQualificationsCard() {
           <ShieldAlert className="h-4 w-4 text-warning-emphasis" /> Expiring this month
         </CardTitle>
         <CardDescription className="text-xs">
-          {rows.length === 0
-            ? "No qualifications expiring in the next 30 days"
-            : `${rows.length} qualification${rows.length === 1 ? "" : "s"} expiring soon`}
+          {isLoading
+            ? "Loading…"
+            : isError
+              ? "Qualifications could not be loaded"
+              : rows.length === 0
+                ? "No qualifications expiring in the next 30 days"
+                : `${rows.length} qualification${rows.length === 1 ? "" : "s"} expiring soon`}
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {rows.length === 0 ? (
+        {isLoading || isError ? (
+          // Not "All up to date" — we do not know yet (still loading) or the query failed.
+          <p className="text-xs text-muted-foreground py-4 text-center" title={NOT_COMPUTABLE_TITLE}>
+            {isError ? "Not computable — qualifications failed to load." : NOT_COMPUTABLE}
+          </p>
+        ) : rows.length === 0 ? (
           <p className="text-xs text-muted-foreground py-4 text-center">All up to date.</p>
         ) : (
           <ul className="space-y-2">

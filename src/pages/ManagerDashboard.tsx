@@ -13,6 +13,8 @@ import { AlertTriangle, Clock, WifiOff, Shield, FileWarning, RefreshCw, Eye } fr
 import { format } from "date-fns";
 import ComplianceOverrideDialog from "@/components/compliance/ComplianceOverrideDialog";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { MetricValue } from "@/components/dashboard/MetricValue";
+import { formatMetric } from "@/lib/metric-format";
 
 const severityColor: Record<string, string> = {
   low: "bg-info/15 text-info",
@@ -108,12 +110,15 @@ export default function ManagerDashboard() {
     return () => { supabase.removeChannel(channel); };
   }, [tenantId, refetchShifts, refetchEscalations]);
 
+  // A count whose query FAILED is unknown, not 0 — null renders as "—" with a tooltip, and the
+  // matching table says so instead of "No SLA breaches".
   const stats = {
-    nonCompliant: nonCompliantShifts.length,
-    slaBreaches: slaBreaches.length,
-    failedSyncs: failedSyncs.length,
-    escalations: escalations.length,
+    nonCompliant: shiftsError ? null : nonCompliantShifts.length,
+    slaBreaches: slaError ? null : slaBreaches.length,
+    failedSyncs: syncsError ? null : failedSyncs.length,
+    escalations: escalationsError ? null : escalations.length,
   };
+  const failedReason = "Not computable — this query failed to load";
 
   const hasLoadError = shiftsError || slaError || syncsError || escalationsError;
 
@@ -138,25 +143,25 @@ export default function ManagerDashboard() {
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2 mb-1"><AlertTriangle className="h-4 w-4 text-destructive" /><span className="text-sm text-muted-foreground">Non-Compliant</span></div>
-            <p className="text-2xl font-bold">{stats.nonCompliant}</p>
+            <MetricValue as="p" value={stats.nonCompliant} format={(n) => String(n)} reason={failedReason} className="text-2xl font-bold" />
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2 mb-1"><Clock className="h-4 w-4 text-warning-emphasis" /><span className="text-sm text-muted-foreground">SLA Breaches</span></div>
-            <p className="text-2xl font-bold">{stats.slaBreaches}</p>
+            <MetricValue as="p" value={stats.slaBreaches} format={(n) => String(n)} reason={failedReason} className="text-2xl font-bold" />
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2 mb-1"><WifiOff className="h-4 w-4 text-muted-foreground" /><span className="text-sm text-muted-foreground">Failed Syncs</span></div>
-            <p className="text-2xl font-bold">{stats.failedSyncs}</p>
+            <MetricValue as="p" value={stats.failedSyncs} format={(n) => String(n)} reason={failedReason} className="text-2xl font-bold" />
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2 mb-1"><Shield className="h-4 w-4 text-primary" /><span className="text-sm text-muted-foreground">Open Escalations</span></div>
-            <p className="text-2xl font-bold">{stats.escalations}</p>
+            <MetricValue as="p" value={stats.escalations} format={(n) => String(n)} reason={failedReason} className="text-2xl font-bold" />
           </CardContent>
         </Card>
       </div>
@@ -173,10 +178,10 @@ export default function ManagerDashboard() {
 
       <Tabs defaultValue="noncompliant">
         <TabsList>
-          <TabsTrigger value="noncompliant">Non-Compliant ({stats.nonCompliant})</TabsTrigger>
-          <TabsTrigger value="sla">SLA Breaches ({stats.slaBreaches})</TabsTrigger>
-          <TabsTrigger value="sync">Failed Syncs ({stats.failedSyncs})</TabsTrigger>
-          <TabsTrigger value="escalations">Escalations ({stats.escalations})</TabsTrigger>
+          <TabsTrigger value="noncompliant">Non-Compliant ({formatMetric(stats.nonCompliant)})</TabsTrigger>
+          <TabsTrigger value="sla">SLA Breaches ({formatMetric(stats.slaBreaches)})</TabsTrigger>
+          <TabsTrigger value="sync">Failed Syncs ({formatMetric(stats.failedSyncs)})</TabsTrigger>
+          <TabsTrigger value="escalations">Escalations ({formatMetric(stats.escalations)})</TabsTrigger>
         </TabsList>
 
         <TabsContent value="noncompliant">
@@ -194,7 +199,9 @@ export default function ManagerDashboard() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {nonCompliantShifts.length === 0 ? (
+                  {shiftsError ? (
+                    <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8" title={failedReason}>Non-compliant shifts could not be loaded — not an all-clear.</TableCell></TableRow>
+                  ) : nonCompliantShifts.length === 0 ? (
                     <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No non-compliant shifts</TableCell></TableRow>
                   ) : nonCompliantShifts.map((s: any) => (
                     <TableRow key={s.id}>
@@ -229,7 +236,9 @@ export default function ManagerDashboard() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {slaBreaches.length === 0 ? (
+                  {slaError ? (
+                    <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground py-8" title={failedReason}>SLA breaches could not be loaded — not an all-clear.</TableCell></TableRow>
+                  ) : slaBreaches.length === 0 ? (
                     <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground py-8">No SLA breaches</TableCell></TableRow>
                   ) : slaBreaches.map((s: any) => (
                     <TableRow key={s.id}>
@@ -259,7 +268,9 @@ export default function ManagerDashboard() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {failedSyncs.length === 0 ? (
+                  {syncsError ? (
+                    <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8" title={failedReason}>Sync records could not be loaded — not an all-clear.</TableCell></TableRow>
+                  ) : failedSyncs.length === 0 ? (
                     <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8">No failed syncs</TableCell></TableRow>
                   ) : failedSyncs.map((s: any) => (
                     <TableRow key={s.id}>
@@ -290,7 +301,9 @@ export default function ManagerDashboard() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {escalations.length === 0 ? (
+                  {escalationsError ? (
+                    <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8" title={failedReason}>Escalations could not be loaded — not an all-clear.</TableCell></TableRow>
+                  ) : escalations.length === 0 ? (
                     <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8">No open escalations</TableCell></TableRow>
                   ) : escalations.map((e: any) => (
                     <TableRow key={e.id}>

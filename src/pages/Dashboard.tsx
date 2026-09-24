@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { KpiCard } from "@/components/KpiCard";
+import { MetricKpiCard, MetricValue } from "@/components/dashboard/MetricValue";
+import { safePercent, formatPercent, isComputable, NOT_COMPUTABLE_CLASS, NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
 import { EmptyState } from "@/components/EmptyState";
 import { TimeSavedCard } from "@/components/TimeSavedCard";
 import { RiskPreventedCard } from "@/components/RiskPreventedCard";
@@ -58,7 +60,8 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
   });
 
   // Compliance risk — expired certs + unreviewed incidents
-  const { data: expiredCerts = 0 } = useQuery({
+  // No `= 0` default: an unloaded / failed count is unknown, not zero (renders "—").
+  const { data: expiredCerts } = useQuery({
     queryKey: ["dashboard_expired_certs", tenantId],
     queryFn: async () => {
       const today = new Date().toISOString().split("T")[0];
@@ -74,7 +77,7 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
     staleTime: 60_000,
   });
 
-  const { data: unreviewedIncidents = 0 } = useQuery({
+  const { data: unreviewedIncidents } = useQuery({
     queryKey: ["dashboard_unreviewed_incidents", tenantId],
     queryFn: async () => {
       const { count, error } = await dbUntyped
@@ -99,10 +102,14 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
   ];
 
   const displayBudgets = isDemo ? demoBudgets : budgetData;
-  const displayExpiredCerts = isDemo ? demoExpiredCerts : expiredCerts;
-  const displayUnreviewed = isDemo ? demoUnreviewed : unreviewedIncidents;
+  const displayExpiredCerts: number | undefined = isDemo ? demoExpiredCerts : expiredCerts;
+  const displayUnreviewed: number | undefined = isDemo ? demoUnreviewed : unreviewedIncidents;
 
-  const riskScore = displayExpiredCerts + displayUnreviewed;
+  // The risk score is a SUM of two counts — only computable once BOTH have loaded. A "Low (0)"
+  // over a query that has not returned (or failed) is a fake all-clear.
+  const riskScore = isComputable(displayExpiredCerts) && isComputable(displayUnreviewed)
+    ? displayExpiredCerts + displayUnreviewed
+    : null;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -119,15 +126,18 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
           ) : (
             <div className="space-y-3">
               {displayBudgets.slice(0, 5).map((b: any) => {
-                const pct = b.totalBudget > 0 ? Math.round((b.spent / b.totalBudget) * 100) : 0;
-                const color = pct >= 95 ? "text-destructive" : pct >= 80 ? "text-warning-emphasis" : "text-success";
+                // null when the plan has no total budget — spend over $0 is not "0% used".
+                const pct = safePercent(b.spent, b.totalBudget);
+                const color = pct == null ? NOT_COMPUTABLE_CLASS : pct >= 95 ? "text-destructive" : pct >= 80 ? "text-warning-emphasis" : "text-success";
                 return (
                   <div key={b.id} className="space-y-1">
                     <div className="flex items-center justify-between text-sm">
                       <span className="font-medium">{formatSegment(b.segment)} Plan</span>
-                      <span className={`font-mono text-xs ${color}`}>{fmt(b.spent)} / {fmt(b.totalBudget)} ({pct}%)</span>
+                      <span className={`font-mono text-xs ${color}`} title={pct == null ? "Not computable — this plan has no total budget" : undefined}>
+                        {fmt(b.spent)} / {fmt(b.totalBudget)} ({formatPercent(pct)})
+                      </span>
                     </div>
-                    <Progress value={pct} className="h-2" />
+                    {pct != null && <Progress value={Math.min(100, pct)} className="h-2" />}
                   </div>
                 );
               })}
@@ -147,21 +157,25 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-sm text-muted-foreground">Risk Score</span>
-              <Badge variant={riskScore === 0 ? "outline" : "destructive"} className={riskScore === 0 ? "bg-success/10 text-success border-success/20" : ""}>
-                {riskScore === 0 ? "Low" : riskScore <= 3 ? "Medium" : "High"} ({riskScore})
-              </Badge>
+              {riskScore == null ? (
+                <Badge variant="outline" className={NOT_COMPUTABLE_CLASS} title={NOT_COMPUTABLE_TITLE}>—</Badge>
+              ) : (
+                <Badge variant={riskScore === 0 ? "outline" : "destructive"} className={riskScore === 0 ? "bg-success/10 text-success border-success/20" : ""}>
+                  {riskScore === 0 ? "Low" : riskScore <= 3 ? "Medium" : "High"} ({riskScore})
+                </Badge>
+              )}
             </div>
             <div className="space-y-2">
               <div className="flex items-center justify-between text-sm">
                 <span>Expired worker certifications</span>
-                <Badge variant={displayExpiredCerts > 0 ? "destructive" : "outline"} className="text-xs">
-                  {displayExpiredCerts}
+                <Badge variant={isComputable(displayExpiredCerts) && displayExpiredCerts > 0 ? "destructive" : "outline"} className="text-xs">
+                  <MetricValue value={displayExpiredCerts} format={(n) => String(n)} />
                 </Badge>
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span>Unreviewed critical incidents</span>
-                <Badge variant={displayUnreviewed > 0 ? "destructive" : "outline"} className="text-xs">
-                  {displayUnreviewed}
+                <Badge variant={isComputable(displayUnreviewed) && displayUnreviewed > 0 ? "destructive" : "outline"} className="text-xs">
+                  <MetricValue value={displayUnreviewed} format={(n) => String(n)} />
                 </Badge>
               </div>
             </div>
@@ -231,7 +245,8 @@ export default function Dashboard() {
   });
 
   // Employees count
-  const { data: employeeCount = 0 } = useQuery({
+  // No `= 0` defaults on the counts below: unloaded / failed → undefined → "—", never a fake 0.
+  const { data: employeeCount } = useQuery({
     queryKey: ["dashboard_employees", tenantId],
     queryFn: async () => {
       const { count, error } = await supabase
@@ -247,7 +262,7 @@ export default function Dashboard() {
   });
 
   // Clients count
-  const { data: clientCount = 0 } = useQuery({
+  const { data: clientCount } = useQuery({
     queryKey: ["dashboard_clients", tenantId],
     queryFn: async () => {
       const { count, error } = await supabase
@@ -263,7 +278,7 @@ export default function Dashboard() {
   });
 
   // Overdue invoices
-  const { data: overdueInvoices = 0 } = useQuery({
+  const { data: overdueInvoices } = useQuery({
     queryKey: ["dashboard_overdue_invoices", tenantId],
     queryFn: async () => {
       const { count, error } = await supabase
@@ -311,7 +326,8 @@ export default function Dashboard() {
       return {
         total,
         completed,
-        rate: total > 0 ? Math.round((completed / total) * 100) : 0,
+        // null until the tenant has at least one shift — never a fake 0% (or 100%).
+        rate: safePercent(completed, total),
       };
     },
     enabled: !!tenantId && !isDemo,
@@ -368,9 +384,9 @@ export default function Dashboard() {
   const demoComplianceRate = (() => {
     const compliant = demoShifts.filter((s) => s.compliance_status === "compliant").length;
     const completedDemo = demoShifts.filter((s) => s.status === "completed").length;
-    return completedDemo > 0 ? Math.round((compliant / completedDemo) * 100) : 0;
+    return safePercent(compliant, completedDemo);
   })();
-  const complianceRate = isDemo ? demoComplianceRate : (complianceStats?.rate ?? 0);
+  const complianceRate: number | null = isDemo ? demoComplianceRate : (complianceStats?.rate ?? null);
 
   // Chart data
   const shiftStatusData = [
@@ -389,7 +405,7 @@ export default function Dashboard() {
     return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
   }
 
-  const hasAnyData = isDemo || totalShifts > 0 || displayIncidents.length > 0 || displayEmployees > 0;
+  const hasAnyData = isDemo || totalShifts > 0 || displayIncidents.length > 0 || (displayEmployees ?? 0) > 0;
 
   if (!hasAnyData) {
     return (
@@ -494,11 +510,13 @@ export default function Dashboard() {
       {/* KPI Cards Row 1 — Care-specific */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="cursor-pointer" onClick={() => navigate("/client-management")}>
-          <KpiCard
+          <MetricKpiCard
             title="Compliance Rate"
-            value={!isDemo && complianceLoading ? "—" : `${complianceRate}%`}
+            value={!isDemo && complianceLoading ? null : complianceRate}
+            format={(n) => formatPercent(n)}
+            reason={!isDemo && complianceLoading ? "Loading…" : "Not computable — no shifts recorded yet"}
             icon={Shield}
-            trend={complianceRate >= 95 ? "up" : complianceRate >= 80 ? undefined : "down"}
+            trend={complianceRate == null ? undefined : complianceRate >= 95 ? "up" : complianceRate >= 80 ? undefined : "down"}
           />
         </div>
         <div className="cursor-pointer" onClick={() => navigate("/client-management")}>
@@ -515,13 +533,13 @@ export default function Dashboard() {
       {/* KPI Cards Row 2 */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="cursor-pointer" onClick={() => navigate("/hr")}>
-          <KpiCard title="Active Workers" value={String(displayEmployees)} icon={Users} />
+          <MetricKpiCard title="Active Workers" value={displayEmployees} format={(n) => String(n)} icon={Users} />
         </div>
         <div className="cursor-pointer" onClick={() => navigate("/client-management")}>
-          <KpiCard title="Active Clients" value={String(displayClients)} icon={Users} />
+          <MetricKpiCard title="Active Clients" value={displayClients} format={(n) => String(n)} icon={Users} />
         </div>
         <div className="cursor-pointer" onClick={() => navigate("/finance")}>
-          <KpiCard title="Overdue Invoices" value={String(displayOverdue)} icon={FileText} />
+          <MetricKpiCard title="Overdue Invoices" value={displayOverdue} format={(n) => String(n)} icon={FileText} />
         </div>
         <KpiCard title="Completed Today" value={`${completedShifts} / ${totalShifts}`} icon={TrendingUp} />
       </div>

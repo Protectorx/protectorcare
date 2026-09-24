@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { KpiCard } from "@/components/KpiCard";
+import { MetricKpiCard, MetricValue } from "@/components/dashboard/MetricValue";
+import { safePercent, formatPercent, NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
 import { Badge } from "@/components/ui/badge";
 import { Activity, Users, Database, Zap, Server, Shield, Loader2 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
@@ -15,7 +16,7 @@ export default function Monitoring() {
   const { tenant } = useAuth();
   const demo = isDemo();
 
-  const { data: dbStats, isLoading } = useQuery({
+  const { data: dbStats, isLoading, isError } = useQuery({
     queryKey: ["monitoring-stats", tenant?.id],
     queryFn: async () => {
       if (!tenant) return null;
@@ -88,6 +89,11 @@ export default function Monitoring() {
   });
 
   const stats = demo ? DEMO_MONITORING : dbStats;
+  // A failed stats query leaves `stats` undefined — every tile then reads "—", never a fake 0.
+  const loadReason = !demo && isError ? "Not computable — monitoring stats failed to load" : NOT_COMPUTABLE_TITLE;
+  // Success rate only exists once at least one workflow run exists — an empty log is not "100%".
+  const wfSuccessRate = stats ? safePercent(stats.wfSuccess, stats.wfSuccess + stats.wfFail) : null;
+  const wfRateReason = stats ? "Not computable — no workflow runs recorded yet" : loadReason;
 
   if (!demo && isLoading) {
     return <div className="flex justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>;
@@ -108,10 +114,10 @@ export default function Monitoring() {
       <SystemHealthCard />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title="Active Users" value={String(stats?.userCount || 0)} icon={Users} />
-        <KpiCard title="Total Records" value={String((stats?.dealCount || 0) + (stats?.invoiceCount || 0) + (stats?.taskCount || 0))} icon={Database} />
-        <KpiCard title="Workflows" value={String(stats?.workflowCount || 0)} icon={Zap} />
-        <KpiCard title="Audit Events" value={String(stats?.auditCount || 0)} icon={Shield} />
+        <MetricKpiCard title="Active Users" value={stats?.userCount} format={(n) => String(n)} reason={loadReason} icon={Users} />
+        <MetricKpiCard title="Total Records" value={stats ? stats.dealCount + stats.invoiceCount + stats.taskCount : null} format={(n) => String(n)} reason={loadReason} icon={Database} />
+        <MetricKpiCard title="Workflows" value={stats?.workflowCount} format={(n) => String(n)} reason={loadReason} icon={Zap} />
+        <MetricKpiCard title="Audit Events" value={stats?.auditCount} format={(n) => String(n)} reason={loadReason} icon={Shield} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -161,19 +167,16 @@ export default function Monitoring() {
         <CardContent>
           <div className="flex items-center gap-6">
             <div className="text-center">
-              <p className="text-3xl font-bold text-success">{stats?.wfSuccess || 0}</p>
+              <MetricValue as="p" value={stats?.wfSuccess} format={(n) => String(n)} reason={loadReason} className="text-3xl font-bold text-success" />
               <p className="text-xs text-muted-foreground mt-1">Successful</p>
             </div>
             <div className="text-center">
-              <p className="text-3xl font-bold text-destructive">{stats?.wfFail || 0}</p>
+              <MetricValue as="p" value={stats?.wfFail} format={(n) => String(n)} reason={loadReason} className="text-3xl font-bold text-destructive" />
               <p className="text-xs text-muted-foreground mt-1">Failed</p>
             </div>
             <div className="text-center">
-              <p className="text-3xl font-bold text-foreground">
-                {(stats?.wfSuccess || 0) + (stats?.wfFail || 0) > 0
-                  ? Math.round(((stats?.wfSuccess || 0) / ((stats?.wfSuccess || 0) + (stats?.wfFail || 0))) * 100)
-                  : 100}%
-              </p>
+              {/* Was a hardcoded 100% when there were no runs at all. */}
+              <MetricValue as="p" value={wfSuccessRate} format={(n) => formatPercent(n)} reason={wfRateReason} className="text-3xl font-bold text-foreground" />
               <p className="text-xs text-muted-foreground mt-1">Success Rate</p>
             </div>
           </div>

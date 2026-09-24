@@ -6,6 +6,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Star, Users, ShieldCheck, HeartPulse, MessageSquareText, AlertCircle, Info } from "lucide-react";
+import { MetricValue } from "@/components/dashboard/MetricValue";
+import { NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
 
 // Indicative residential aged-care Quality Indicators ("Star Ratings"). ACQSC computes the OFFICIAL
 // Star Rating quarterly from four sub-categories (Compliance, Quality Measures, Residents'
@@ -22,11 +24,12 @@ function starsFromPct(pct: number): number {
 }
 
 function StarRow({ value }: { value: number | null }) {
-  if (value == null) return <span className="text-xs text-muted-foreground">Not computable</span>;
+  if (value == null) return <span className="text-xs text-muted-foreground" title={NOT_COMPUTABLE_TITLE}>Not computable</span>;
   return (
-    <div className="flex gap-0.5">
+    <div className="flex gap-0.5" title={`${value} of 5 (indicative)`}>
       {[1, 2, 3, 4, 5].map((i) => (
-        <Star key={i} className={`h-4 w-4 ${i <= value ? "fill-amber-400 text-warning-emphasis" : "text-muted-foreground/30"}`} />
+        // fill-current: no raw palette classes (Modernist) — the fill follows the semantic text token.
+        <Star key={i} className={`h-4 w-4 ${i <= value ? "fill-current text-warning-emphasis" : "text-muted-foreground/30"}`} />
       ))}
     </div>
   );
@@ -64,6 +67,8 @@ export function StarRatingsTab() {
       const { data, error } = await dbUntyped.from("regulatory_notifications").select("status, due_at, submitted_at").eq("tenant_id", tenantId!);
       if (error) throw error;
       const rows = (data ?? []) as any[];
+      // An EMPTY register is not evidence of compliance — it used to score five stars. Fail closed.
+      if (rows.length === 0) return { stars: null, label: "Compliance (SIRS)", detail: "No regulatory notifications recorded yet — not computable." };
       const open = rows.filter((r) => !r.submitted_at && r.status !== "submitted" && r.status !== "resolved" && r.status !== "closed");
       const overdue = open.filter((r) => r.due_at && r.due_at < nowIso);
       const stars = overdue.length > 0 ? (overdue.length >= 3 ? 1 : 2) : open.length === 0 ? 5 : 4;
@@ -73,7 +78,8 @@ export function StarRatingsTab() {
   });
 
   // Quality Measures — incident-derived indicators (partial; official set has 5 clinical measures).
-  const { data: quality = { falls: 0, meds: 0, restraint: 0, total: 0 } } = useQuery({
+  // No zero-filled default: while loading (or on error) the counts are unknown and render "—".
+  const { data: quality } = useQuery({
     queryKey: ["star_quality", tenantId, since],
     queryFn: async () => {
       const { data, error } = await supabase.from("incidents").select("incident_type").eq("tenant_id", tenantId!).gte("created_at", since);
@@ -122,9 +128,9 @@ export function StarRatingsTab() {
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><HeartPulse className="h-4 w-4 text-primary" /> Quality Measures</CardTitle></CardHeader>
           <CardContent className="space-y-2">
             <div className="flex flex-wrap gap-2 text-xs">
-              <Badge variant="secondary">Falls: {quality.falls}</Badge>
-              <Badge variant="secondary">Medication errors: {quality.meds}</Badge>
-              <Badge variant="secondary">Restrictive practice: {quality.restraint}</Badge>
+              <Badge variant="secondary">Falls: <MetricValue value={quality?.falls} format={(n) => String(n)} reason="Not computable — incidents have not loaded" className="ml-1" /></Badge>
+              <Badge variant="secondary">Medication errors: <MetricValue value={quality?.meds} format={(n) => String(n)} reason="Not computable — incidents have not loaded" className="ml-1" /></Badge>
+              <Badge variant="secondary">Restrictive practice: <MetricValue value={quality?.restraint} format={(n) => String(n)} reason="Not computable — incidents have not loaded" className="ml-1" /></Badge>
             </div>
             <p className="text-xs text-muted-foreground">Incident-derived (last 90d). Pressure injuries &amp; unplanned weight loss aren't tracked yet, so this isn't a full 5-measure score.</p>
           </CardContent></Card>
