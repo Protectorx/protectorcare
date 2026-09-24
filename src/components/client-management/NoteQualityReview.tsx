@@ -10,8 +10,64 @@ import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Brain, Inbox, Sparkles, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { getAiStats, buildCorrectionHint, recordAiFeedback, type AiFlowStats } from "@/lib/ai-learning";
+import { formatDate } from "@/lib/display-format";
 
 const FLOW = "note_quality";
+
+/**
+ * Best-effort human reason out of a supabase.functions.invoke error. FunctionsHttpError
+ * puts the real failure in `context` (the Response body); `message` is only ever the
+ * generic "Edge Function returned a non-2xx status code".
+ */
+async function describeFunctionError(error: unknown, fallback: string): Promise<string> {
+  const err = error as { message?: string; context?: { text?: () => Promise<string> } } | null;
+  let detail = err?.message || fallback;
+  const ctx = err?.context;
+  if (ctx && typeof ctx.text === "function") {
+    try {
+      const body = await ctx.text();
+      if (body) {
+        try {
+          const parsed = JSON.parse(body);
+          detail = parsed?.error || parsed?.message || body;
+        } catch {
+          detail = body;
+        }
+      }
+    } catch { /* keep the message we already have */ }
+  }
+  return String(detail).slice(0, 300);
+}
+
+/**
+ * Pull {score, feedback} out of whatever the scorer returned. The model is asked for raw
+ * JSON but may still fence it in ```json, so: strip a fence, JSON.parse, and only then fall
+ * back to a regex scrape.
+ */
+function parseScorerReply(text: string): { score: number; feedback: string } | null {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidates = [fenced ? fenced[1] : null, text, text.match(/\{[\s\S]*\}/)?.[0] ?? null]
+    .filter((c): c is string => !!c)
+    .map((c) => c.trim());
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      const raw = Number(parsed?.score);
+      if (Number.isFinite(raw)) {
+        return {
+          score: raw,
+          feedback: typeof parsed?.feedback === "string" ? parsed.feedback : "",
+        };
+      }
+    } catch { /* try the next candidate, then the regex */ }
+  }
+
+  const scoreMatch = text.match(/"score"\s*:\s*(\d+)/);
+  if (!scoreMatch) return null;
+  const fbMatch = text.match(/"feedback"\s*:\s*"([^"]*)"/);
+  return { score: parseInt(scoreMatch[1], 10), feedback: fbMatch ? fbMatch[1] : "" };
+}
 
 interface NoteRow {
   id: string;
@@ -78,16 +134,21 @@ export default function NoteQualityReview() {
           message: `${note.content}\n\n${hint}`.slice(0, 7900),
         },
       });
-      if (error) throw error;
-      const text = typeof data === "string" ? data : JSON.stringify(data?.reply ?? data);
-      const scoreMatch = text.match(/"score"\s*:\s*(\d+)/);
-      const fbMatch = text.match(/"feedback"\s*:\s*"([^"]*)"/);
-      if (!scoreMatch) throw new Error("The scorer returned no score");
-      const score = Math.min(100, Math.max(0, parseInt(scoreMatch[1], 10)));
-      const feedback = fbMatch ? fbMatch[1] : "";
-      setScores((s) => ({ ...s, [note.id]: { score, feedback } }));
-    } catch {
-      toast.error("Couldn't score this note — try again.");
+      if (error) throw new Error(await describeFunctionError(error, "The scorer could not be reached"));
+      // data.reply is ALREADY a string. JSON.stringify'ing it wrapped the JSON in quotes and
+      // escaped every inner quote, so `"score":` never matched and every note failed to score.
+      const payload = data as { reply?: unknown } | string | null;
+      const text = typeof payload === "string"
+        ? payload
+        : typeof payload?.reply === "string"
+          ? payload.reply
+          : JSON.stringify(payload?.reply ?? payload ?? "");
+      const parsed = parseScorerReply(text);
+      if (!parsed) throw new Error("The scorer returned no score");
+      const score = Math.min(100, Math.max(0, Math.round(parsed.score)));
+      setScores((s) => ({ ...s, [note.id]: { score, feedback: parsed.feedback } }));
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : "Couldn't score this note — try again.");
     } finally {
       setScoring((s) => ({ ...s, [note.id]: false }));
     }
@@ -151,7 +212,7 @@ export default function NoteQualityReview() {
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm flex items-center justify-between gap-2">
                     <span>{note.client?.name ?? "Client"} · <span className="text-muted-foreground capitalize">{note.note_type ?? "note"}</span></span>
-                    <span className="text-xs font-normal text-muted-foreground">{new Date(note.created_at).toLocaleDateString("en-AU")}</span>
+                    <span className="text-xs font-normal text-muted-foreground">{formatDate(note.created_at)}</span>
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">

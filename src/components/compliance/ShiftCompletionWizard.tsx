@@ -33,6 +33,9 @@ import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import { SyncStatusBadge } from "@/components/OfflineIndicator";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { formatDate, formatDateTime } from "@/lib/display-format";
+import { todayIso } from "@/lib/rn-coverage-week";
+import { isNoteTooVague } from "@/lib/shift-note-validation";
 
 // Static fallback templates for offline mode
 const NOTE_TEMPLATES: Record<string, string> = {
@@ -43,7 +46,40 @@ const NOTE_TEMPLATES: Record<string, string> = {
   general: "Shift completed as planned. All support goals addressed.",
 };
 
-const VAGUE_NOTE_REGEX = /\b(all good|fine|ok|okay|nothing|no issues|good|all fine|nothing happened|n\/a|na|nil|none|went well|nothing to report|no problems)\b/i;
+/** Minimum characters a progress note must carry, on top of the vagueness rules. */
+const MIN_NOTE_LENGTH = 50;
+
+/**
+ * A note is acceptable when it clears the length floor AND isn't vague. Vagueness lives in
+ * src/lib/shift-note-validation.ts — the old inline regex was unanchored and rejected any
+ * note containing "good"/"fine"/"none" inside an ordinary sentence.
+ */
+const noteIsValid = (content: string) =>
+  content.trim().length >= MIN_NOTE_LENGTH && !isNoteTooVague(content).vague;
+
+/**
+ * Best-effort human reason out of a supabase.functions.invoke error. FunctionsHttpError
+ * carries the real failure in `context` (the Response body), not in `message`.
+ */
+async function describeFunctionError(error: unknown, fallback: string): Promise<string> {
+  const err = error as { message?: string; context?: { text?: () => Promise<string> } } | null;
+  let detail = err?.message || fallback;
+  const ctx = err?.context;
+  if (ctx && typeof ctx.text === "function") {
+    try {
+      const body = await ctx.text();
+      if (body) {
+        try {
+          const parsed = JSON.parse(body);
+          detail = parsed?.error || parsed?.message || body;
+        } catch {
+          detail = body;
+        }
+      }
+    } catch { /* keep the message we already have */ }
+  }
+  return String(detail).slice(0, 300);
+}
 
 const SERVICE_TYPES = [
   { value: "social_support", label: "Individual Social Support" },
@@ -63,12 +99,42 @@ const CONDITION_OPTIONS = ["Good", "Fair", "Poor"] as const;
 const ENGAGEMENT_OPTIONS = ["Highly engaged", "Moderately engaged", "Minimally engaged", "Refused"] as const;
 
 /* ─── Signature Pad Component ─── */
-function SignaturePad({ onSave }: { onSave: (data: string) => void }) {
+/**
+ * Controlled by `value` (a PNG data URL held by the parent). The pad unmounts whenever the
+ * worker steps away from Sign-Off, so a purely local canvas looked blank on return even
+ * though the parent still held a valid signature — workers re-signed, or assumed the
+ * signature was lost. The saved image is redrawn on mount and the "Signed" badge is read
+ * from `value`, not from local canvas state.
+ */
+function SignaturePad({ value, onSave }: { value?: string; onSave: (data: string) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [drawing, setDrawing] = useState(false);
-  const [hasContent, setHasContent] = useState(false);
+  const [hasContent, setHasContent] = useState(!!value);
+  // The data URL this pad last emitted — so the value echoing back doesn't trigger a
+  // clear-and-redraw flicker mid-signature.
+  const lastEmitted = useRef<string | null>(value ?? null);
 
   const getCtx = () => canvasRef.current?.getContext("2d");
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    if (value === lastEmitted.current) return;
+    lastEmitted.current = value ?? null;
+    if (!value) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      setHasContent(false);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      setHasContent(true);
+    };
+    img.src = value;
+  }, [value]);
 
   const getPos = (e: React.MouseEvent | React.TouchEvent) => {
     const canvas = canvasRef.current!;
@@ -104,7 +170,9 @@ function SignaturePad({ onSave }: { onSave: (data: string) => void }) {
   const endDraw = () => {
     setDrawing(false);
     if (hasContent && canvasRef.current) {
-      onSave(canvasRef.current.toDataURL("image/png"));
+      const data = canvasRef.current.toDataURL("image/png");
+      lastEmitted.current = data;
+      onSave(data);
     }
   };
 
@@ -113,6 +181,7 @@ function SignaturePad({ onSave }: { onSave: (data: string) => void }) {
     if (!ctx || !canvasRef.current) return;
     ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
     setHasContent(false);
+    lastEmitted.current = "";
     onSave("");
   };
 
@@ -132,7 +201,7 @@ function SignaturePad({ onSave }: { onSave: (data: string) => void }) {
           onTouchMove={draw}
           onTouchEnd={endDraw}
         />
-        {!hasContent && (
+        {!hasContent && !value && (
           <p className="absolute inset-0 flex items-center justify-center text-muted-foreground text-sm pointer-events-none">
             Sign here
           </p>
@@ -140,7 +209,7 @@ function SignaturePad({ onSave }: { onSave: (data: string) => void }) {
       </div>
       <div className="flex gap-2">
         <Button variant="outline" size="sm" onClick={clear} type="button">Clear</Button>
-        {hasContent && <Badge variant="default" className="text-[10px]">✓ Signed</Badge>}
+        {!!value && <Badge variant="default" className="text-[10px]">✓ Signed</Badge>}
       </div>
     </div>
   );
@@ -362,21 +431,44 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
     retry: navigator.onLine ? 2 : 0,
   });
 
-  // Fetch attendance for this shift
+  // Fetch attendance for this shift.
+  //
+  // Matching on shift_id ALONE made every shift look un-attended: the Attendance tab's
+  // check-in writes employee_id + client_id + check_in but never shift_id, so only the
+  // in-wizard check-in path ever produced a linkable row. Arrival then blocked ("no
+  // check-in record found") and Exit blocked ("must check out") for a worker who had
+  // genuinely done both. Fall back to the same employee+client+date match the completion
+  // path already uses (see the actualWorkedHours lookup below), preferring an explicit
+  // shift_id link when one exists.
   const { data: attendance } = useQuery({
-    queryKey: ["shift_attendance", shiftId],
+    queryKey: ["shift_attendance", shiftId, shift?.employee_id, shift?.client_id, shift?.shift_date],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data: byShift, error: byShiftError } = await supabase
         .from("client_attendance")
         .select("*")
         .eq("shift_id", shiftId)
         .order("check_in", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (error) throw error;
-      return data;
+      if (byShiftError) throw byShiftError;
+      if (byShift) return byShift;
+
+      if (!shift?.employee_id || !shift?.client_id || !shift?.shift_date) return null;
+      const shiftDay = shift.shift_date;
+      const { data: byMatch, error: byMatchError } = await supabase
+        .from("client_attendance")
+        .select("*")
+        .eq("employee_id", shift.employee_id)
+        .eq("client_id", shift.client_id)
+        .gte("check_in", shiftDay + "T00:00:00")
+        .lte("check_in", shiftDay + "T23:59:59")
+        .order("check_in", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (byMatchError) throw byMatchError;
+      return byMatch;
     },
-    enabled: !!shiftId && open && navigator.onLine,
+    enabled: !!shiftId && !!shift && open && navigator.onLine,
   });
 
   // Fetch compliance checklist
@@ -394,14 +486,18 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
       }
       let checklistId = shift?.checklist_id;
       if (!checklistId) {
-        const { data: defaultChecklist } = await supabase
+        // maybeSingle, not single: with no default checklist configured, .single() throws
+        // PGRST116 and the discarded error made "no checklist" indistinguishable from a
+        // failed lookup — both surfaced as an empty list treated as 100% complete.
+        const { data: defaultChecklist, error: defaultError } = await supabase
           .from("compliance_checklists")
           .select("id")
           .eq("tenant_id", tenantId!)
           .eq("is_default", true)
           .eq("is_active", true)
           .limit(1)
-          .single();
+          .maybeSingle();
+        if (defaultError) throw defaultError;
         checklistId = defaultChecklist?.id;
       }
       if (!checklistId) return [];
@@ -426,8 +522,17 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
   const mandatoryItems = activeItems.filter((i: any) => i.is_mandatory);
 
-  const completionPct = useMemo(() => {
-    if (mandatoryItems.length === 0) return 100;
+  /** Is a checklist actually configured for this shift/tenant? */
+  const checklistConfigured = activeItems.length > 0;
+
+  /**
+   * Percentage of MANDATORY items completed, or null when there are none to complete.
+   * Never 100 — reporting "100% complete" for a checklist that does not exist put a green
+   * ✓ against "Compliance Checklist" on an audit-facing sign-off summary and wrote a
+   * fabricated checklist_completion: 100 into the audit log.
+   */
+  const completionPct = useMemo<number | null>(() => {
+    if (mandatoryItems.length === 0) return null;
     const completed = mandatoryItems.filter((item: any) => {
       const r = responses[item.id];
       if (!r) return false;
@@ -482,8 +587,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   // ─── Validation (partial — variationValid deferred until after durationVariance) ───
   const arrivalValid = !!attendance && !!clientConditionStart && (!immediateRisks || immediateRisksNotes.trim().length >= 10);
   const servicesValid = selectedServices.length > 0 && serviceDataValid;
-  const notesValid = shiftNotes.some(n => n.content.trim().length >= 50 && !VAGUE_NOTE_REGEX.test(n.content.trim()));
-  const checklistValid = completionPct === 100;
+  const notesValid = shiftNotes.some(n => noteIsValid(n.content));
+  // An unconfigured checklist cannot be "incomplete" — it just isn't a gate (existing
+  // policy). completionPct === null means there is nothing mandatory to satisfy.
+  const checklistValid = completionPct === null || completionPct === 100;
 
   const incidentSubValid = (
     (!incidentBehavioural || incidentBehaviouralDesc.trim().length >= 20) &&
@@ -491,7 +598,11 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
     (!incidentEnvironmental || incidentEnvironmentalDesc.trim().length >= 20)
   );
   const anyIncidentTicked = incidentBehavioural || incidentMedication || incidentEnvironmental || hasIncident;
-  const incidentValid = !anyIncidentTicked || (incidentDescription.trim().length >= 20 && incidentSubValid);
+  // incidentDescription is the "Other incident" free-text box and is only rendered under
+  // that tick. Requiring it for ANY ticked category dead-ended the step: a worker who
+  // ticked only "Behavioural" and wrote a full description was blocked by a field the UI
+  // never showed them. Each category now satisfies its OWN description check.
+  const incidentValid = incidentSubValid && (!hasIncident || incidentDescription.trim().length >= 20);
 
   const handoverRequired = !!hasFollowingShift;
   const exitValid = !!clientConditionEnd && !!attendance?.check_out && (!handoverRequired || handoverNotes.trim().length >= 20);
@@ -531,8 +642,15 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
       ].filter(Boolean).join(". ");
 
       const { data, error } = await supabase.functions.invoke("ai-assistant", {
-        body: { message: `Generate a professional, objective NDIS-compliant shift note (min 80 words) for: ${context}. Use factual language, no opinions. Link to care plan goals where relevant.`, mode: "care_notes" },
+        body: {
+          message: `Generate a professional, objective NDIS-compliant shift note for: ${context}. Use factual language, no opinions. Use ONLY the facts supplied above — do not invent activities, events, observations or outcomes. Write as long as the supplied facts warrant, typically 3–6 sentences; never pad. Link to care plan goals where relevant.`,
+          mode: "care_notes",
+        },
       });
+      // A failed invoke used to fall through to a canned template AND a success toast, so a
+      // broken/unbilled AI key silently produced a generic note the worker signed as their
+      // own clinical record. Surface the real failure instead.
+      if (error) throw new Error(await describeFunctionError(error, "AI note generation failed"));
       let noteText = "";
       if (data instanceof Blob) {
         const text = await data.text();
@@ -562,18 +680,14 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         noteText = data;
       }
 
-      if (noteText.trim()) {
-        setShiftNotes(prev => prev.map((n, i) => i === idx ? { ...n, content: noteText.trim(), is_ai_generated: true } : n));
-      } else {
-        const template = NOTE_TEMPLATES[note.type] || NOTE_TEMPLATES.general;
-        updateNote(idx, "content", template.replace("Support provided", `Support provided for ${shift?.clients?.name || "client"}`));
+      if (!noteText.trim()) {
+        throw new Error("The assistant returned an empty note — write the note manually.");
       }
-      toast.success("Note suggestion generated");
+      setShiftNotes(prev => prev.map((n, i) => i === idx ? { ...n, content: noteText.trim(), is_ai_generated: true } : n));
+      toast.success("Note suggestion generated — check it against what actually happened");
     } catch (e) {
       console.error("AI note suggest failed:", e);
-      const template = NOTE_TEMPLATES[note.type] || NOTE_TEMPLATES.general;
-      updateNote(idx, "content", template);
-      toast.info("Used template — AI unavailable");
+      toast.error(e instanceof Error ? e.message : "AI note generation failed");
     } finally {
       setSuggestingNote(false);
     }
@@ -593,25 +707,69 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   const variationRequired = durationVariance !== null && Math.abs(durationVariance) > 15;
   const variationValid = !variationRequired || shiftVariation.trim().length >= 20;
 
-  const canComplete = arrivalValid && servicesValid && notesValid && checklistValid && incidentValid && exitValid && signoffValid && variationValid && !isPendingCompletion;
+  // ─── Future-dated shift ───
+  // A shift dated after today has not happened yet: completing it books hours, pay and an
+  // invoice for work that cannot have been delivered. Tenant-local, never the UTC date.
+  const shiftIsFutureDated = !!shift?.shift_date && String(shift.shift_date).slice(0, 10) > todayIso();
 
-  const blockReasons = useMemo(() => {
-    const reasons: string[] = [];
-    if (isPendingCompletion) reasons.push("Shift completion already queued — awaiting sync");
-    if (!attendance) reasons.push("Arrival: no check-in record found — check in before completing");
-    if (!arrivalValid) reasons.push("Arrival: client condition & risk assessment required");
-    if (!servicesValid && selectedServices.length === 0) reasons.push("At least one service type must be documented");
-    if (!servicesValid && selectedServices.length > 0) reasons.push("Service delivery: all mandatory fields must be filled");
-    if (!notesValid) reasons.push("Progress notes must be at least 50 characters and not vague");
-    if (!checklistValid) reasons.push("Mandatory checklist items incomplete");
-    if (!incidentValid) reasons.push("Incident descriptions required (min 20 chars each)");
-    if (!exitValid && !attendance?.check_out) reasons.push("Exit: worker must check out before completing shift");
-    if (!exitValid && !!attendance?.check_out && !clientConditionEnd) reasons.push("Exit: client condition at end required");
-    if (!exitValid && handoverRequired && handoverNotes.trim().length < 20) reasons.push("Exit: handover notes required (min 20 chars) — consecutive shift detected");
-    if (!variationValid) reasons.push("Duration variance >15 min — shift variation explanation required (min 20 chars)");
-    if (!signoffValid) reasons.push("Digital signature required");
+  const canComplete = arrivalValid && servicesValid && notesValid && checklistValid && incidentValid && exitValid && signoffValid && variationValid && !shiftIsFutureDated && !isPendingCompletion;
+
+  // Each reason is tagged with the step that can FIX it, so the step itself can say why its
+  // Next button refused — the full list used to appear only on Sign-Off, six steps away
+  // from the field at fault.
+  const blockReasons = useMemo<{ step: Step; text: string }[]>(() => {
+    const reasons: { step: Step; text: string }[] = [];
+    if (isPendingCompletion) reasons.push({ step: "signoff", text: "Shift completion already queued — awaiting sync" });
+    if (shiftIsFutureDated) reasons.push({ step: "signoff", text: "Shift is dated in the future" });
+    if (!attendance) reasons.push({ step: "arrival", text: "Arrival: no check-in record found — check in before completing" });
+    // Only blame the fields that are actually missing. This used to fire "client condition
+    // & risk assessment required" whenever attendance was null, even with both fields filled.
+    if (!clientConditionStart) reasons.push({ step: "arrival", text: "Arrival: client condition at arrival required" });
+    if (immediateRisks && immediateRisksNotes.trim().length < 10) reasons.push({ step: "arrival", text: "Arrival: describe the immediate risks identified (min 10 chars)" });
+    if (!servicesValid && selectedServices.length === 0) reasons.push({ step: "services", text: "At least one service type must be documented" });
+    if (!servicesValid && selectedServices.length > 0) reasons.push({ step: "services", text: "Service delivery: all mandatory fields must be filled" });
+    if (!notesValid) reasons.push({ step: "notes", text: `Progress notes must be at least ${MIN_NOTE_LENGTH} characters and describe what actually happened` });
+    if (!checklistValid) reasons.push({ step: "checklist", text: "Mandatory checklist items incomplete" });
+    if (!incidentValid) reasons.push({ step: "incident", text: "Incident descriptions required (min 20 chars each)" });
+    if (!variationValid) reasons.push({ step: "incident", text: "Duration variance >15 min — shift variation explanation required (min 20 chars)" });
+    if (!attendance?.check_out) reasons.push({ step: "exit", text: "Exit: worker must check out before completing shift" });
+    if (!clientConditionEnd) reasons.push({ step: "exit", text: "Exit: client condition at end required" });
+    if (handoverRequired && handoverNotes.trim().length < 20) reasons.push({ step: "exit", text: "Exit: handover notes required (min 20 chars) — consecutive shift detected" });
+    if (!signoffValid) reasons.push({ step: "signoff", text: "Digital signature required" });
     return reasons;
-  }, [arrivalValid, servicesValid, notesValid, checklistValid, incidentValid, exitValid, signoffValid, variationValid, isPendingCompletion, attendance, handoverRequired, handoverNotes, clientConditionEnd, selectedServices]);
+  }, [servicesValid, notesValid, checklistValid, incidentValid, signoffValid, variationValid, isPendingCompletion, shiftIsFutureDated, attendance, handoverRequired, handoverNotes, clientConditionStart, clientConditionEnd, immediateRisks, immediateRisksNotes, selectedServices]);
+
+  const reasonsFor = useCallback(
+    (s: Step) => blockReasons.filter(r => r.step === s),
+    [blockReasons],
+  );
+
+  /**
+   * Advance only when the current step validates; otherwise say exactly what's missing.
+   * These buttons used to be `disabled`, which left the worker facing a dead control with
+   * no explanation of what it wanted.
+   */
+  const goToStep = (from: Step, to: Step) => {
+    const reasons = reasonsFor(from);
+    if (reasons.length > 0) {
+      toast.error(reasons[0].text, reasons.length > 1
+        ? { description: reasons.slice(1).map(r => r.text).join(" · ") }
+        : undefined);
+      return;
+    }
+    setStep(to);
+  };
+
+  /** Destructive list of everything blocking the given step, shown above its Next button. */
+  const StepBlockers = ({ forStep }: { forStep: Step }) => {
+    const reasons = reasonsFor(forStep);
+    if (reasons.length === 0) return null;
+    return (
+      <ul className="text-xs text-destructive space-y-0.5" role="alert">
+        {reasons.map((r, i) => <li key={i}>• {r.text}</li>)}
+      </ul>
+    );
+  };
 
   // ─── Complete Shift ───
   const completeShift = useMutation({
@@ -623,7 +781,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
       let checklistId = shift?.checklist_id;
       if (!checklistId && navigator.onLine) {
-        const { data } = await supabase.from("compliance_checklists").select("id").eq("tenant_id", tenantId!).eq("is_default", true).eq("is_active", true).limit(1).single();
+        const { data } = await supabase.from("compliance_checklists").select("id").eq("tenant_id", tenantId!).eq("is_default", true).eq("is_active", true).limit(1).maybeSingle();
         checklistId = data?.id;
       } else if (!checklistId) {
         const cached = await offlineDb.checklists.where("is_default").equals(1).first();
@@ -645,7 +803,9 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
           started_at: now,
           completed_at: now,
           has_incident: anyIncidentTicked,
-          incident_description: anyIncidentTicked ? incidentDescription : null,
+          // The "Other incident" box only — a behavioural-only incident has its detail in
+          // incident_behavioural_desc, not here.
+          incident_description: hasIncident ? incidentDescription : null,
           overall_notes: overallNotes || null,
           client_condition_start: clientConditionStart,
           client_condition_start_notes: clientConditionStartNotes || null,
@@ -852,7 +1012,9 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
       logAuditAction(tenantId, user?.id, "completed_shift", "client_shift", shiftId, null, {
         has_incident: anyIncidentTicked,
+        // null when no mandatory checklist item exists — never a fabricated 100.
         checklist_completion: completionPct,
+        checklist_configured: checklistConfigured,
         notes_count: shiftNotes.filter(n => n.content.trim()).length,
         services: selectedServices,
         signed: !!workerSignature,
@@ -990,14 +1152,20 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
   const stepIdx = steps.findIndex(s => s.key === step);
 
   const noteVagueWarning = (content: string) => {
-    if (content.trim() && VAGUE_NOTE_REGEX.test(content.trim())) {
-      return "⚠ Note is too vague. Please provide specific, objective details.";
-    }
-    if (content.trim().length > 0 && content.trim().length < 50) {
-      return `${content.trim().length}/50 minimum characters`;
-    }
-    return null;
+    const trimmed = content.trim();
+    if (trimmed.length === 0) return null;
+    if (trimmed.length < MIN_NOTE_LENGTH) return `${trimmed.length}/${MIN_NOTE_LENGTH} minimum characters`;
+    const vagueness = isNoteTooVague(trimmed);
+    return vagueness.vague ? `⚠ ${vagueness.reason}` : null;
   };
+
+  // Header line — join only the parts that actually resolved, so a still-loading shift
+  // doesn't render " •  • " or a raw ISO date.
+  const headerParts = [
+    shift?.clients?.name,
+    shift?.employees?.full_name,
+    shift?.shift_date ? formatDate(shift.shift_date) : null,
+  ].filter(Boolean) as string[];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1008,7 +1176,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
             Complete Shift — Audit-Ready Compliance
           </DialogTitle>
           <DialogDescription>
-            {shift?.clients?.name} • {shift?.employees?.full_name} • {shift?.shift_date}
+            {headerParts.length > 0 ? headerParts.join(" • ") : "Loading shift…"}
           </DialogDescription>
         </DialogHeader>
 
@@ -1058,7 +1226,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                   <div className="flex items-center gap-3 p-3 rounded-md bg-primary/5 border">
                     <CheckCircle2 className="h-4 w-4 text-primary" />
                     <div className="text-sm">
-                      <p className="font-medium">Checked in: {new Date(attendance.check_in).toLocaleString()}</p>
+                      <p className="font-medium">Checked in: {formatDateTime(attendance.check_in)}</p>
                       {attendance.check_in_lat && <p className="text-xs text-muted-foreground">📍 {attendance.check_in_lat.toFixed(4)}, {attendance.check_in_lng?.toFixed(4)}</p>}
                     </div>
                   </div>
@@ -1094,8 +1262,9 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 </div>
               </CardContent>
             </Card>
+            <StepBlockers forStep="arrival" />
             <div className="flex justify-end">
-              <Button onClick={() => setStep("services")} disabled={!arrivalValid}>Next: Services →</Button>
+              <Button onClick={() => goToStep("arrival", "services")}>Next: Services →</Button>
             </div>
           </div>
         )}
@@ -1144,9 +1313,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 ))}
               </CardContent>
             </Card>
+            <StepBlockers forStep="services" />
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => setStep("arrival")}>← Back</Button>
-              <Button onClick={() => setStep("notes")} disabled={!servicesValid}>Next: Notes →</Button>
+              <Button onClick={() => goToStep("services", "notes")}>Next: Notes →</Button>
             </div>
           </div>
         )}
@@ -1160,7 +1330,8 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                   <Lock className="h-4 w-4 text-destructive" /> Mandatory Progress Notes
                 </CardTitle>
                 <CardDescription>
-                  Professional, objective notes required. Minimum 50 characters. Vague entries will be rejected.
+                  Professional, objective notes required. Minimum {MIN_NOTE_LENGTH} characters.
+                  A note that is only a stock phrase ("all good", "nothing to report") will be rejected.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -1185,7 +1356,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                           {suggestingNote ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
                           AI Suggest
                         </Button>
-                        {note.content.trim().length >= 50 && !VAGUE_NOTE_REGEX.test(note.content.trim()) ? (
+                        {noteIsValid(note.content) ? (
                           <Badge variant="default" className="text-[10px]">✓ Valid</Badge>
                         ) : (
                           <Badge variant="destructive" className="text-[10px]">Required</Badge>
@@ -1196,7 +1367,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                         value={note.content}
                         onChange={e => updateNote(idx, "content", e.target.value)}
                         rows={4}
-                        className={note.content.trim().length >= 50 && !VAGUE_NOTE_REGEX.test(note.content.trim()) ? "border-primary/50" : "border-destructive/50"}
+                        className={noteIsValid(note.content) ? "border-primary/50" : "border-destructive/50"}
                       />
                       {warning && <p className="text-xs text-destructive">{warning}</p>}
                     </div>
@@ -1205,9 +1376,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 <Button variant="outline" size="sm" onClick={addNote}>+ Add Another Note</Button>
               </CardContent>
             </Card>
+            <StepBlockers forStep="notes" />
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => setStep("services")}>← Back</Button>
-              <Button onClick={() => setStep("checklist")} disabled={!notesValid}>Next: Checklist →</Button>
+              <Button onClick={() => goToStep("notes", "checklist")}>Next: Checklist →</Button>
             </div>
           </div>
         )}
@@ -1215,20 +1387,28 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         {/* ════ Step 4: Compliance Checklist ════ */}
         {step === "checklist" && (
           <div className="space-y-4">
-            {activeItems.length === 0 ? (
+            {!checklistConfigured ? (
               <Card>
                 <CardContent className="py-8 text-center text-muted-foreground">
-                  <p>No compliance checklist configured.</p>
-                  <p className="text-sm mt-1">Contact your administrator to set up a compliance checklist.</p>
+                  <p className="font-medium">No checklist configured</p>
+                  <p className="text-sm mt-1">
+                    This tenant has no active compliance checklist, so there is nothing to complete
+                    on this step. Contact your administrator to set one up.
+                  </p>
                 </CardContent>
               </Card>
             ) : (
               <Card className="border-destructive/30">
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm flex items-center gap-2">
-                    <Shield className="h-4 w-4 text-destructive" /> Compliance Checklist ({completionPct}%)
+                    <Shield className="h-4 w-4 text-destructive" /> Compliance Checklist
+                    {completionPct !== null && <span>({completionPct}%)</span>}
                   </CardTitle>
-                  <CardDescription>All mandatory items must be completed.</CardDescription>
+                  <CardDescription>
+                    {completionPct === null
+                      ? "No mandatory items on this checklist — the items below are optional."
+                      : "All mandatory items must be completed."}
+                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {activeItems.map((item: any) => (
@@ -1287,9 +1467,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 </CardContent>
               </Card>
             )}
+            <StepBlockers forStep="checklist" />
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => setStep("notes")}>← Back</Button>
-              <Button onClick={() => setStep("incident")}>Next: Incidents →</Button>
+              <Button onClick={() => goToStep("checklist", "incident")}>Next: Incidents →</Button>
             </div>
           </div>
         )}
@@ -1351,7 +1532,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                   )}
                 </div>
 
-                {anyIncidentTicked && (
+                {!incidentValid && (
                   <p className="text-xs text-destructive font-medium">
                     🚨 Shift cannot be completed without full incident documentation.
                   </p>
@@ -1363,9 +1544,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 </div>
               </CardContent>
             </Card>
+            <StepBlockers forStep="incident" />
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => setStep("checklist")}>← Back</Button>
-              <Button onClick={() => setStep("exit")} disabled={anyIncidentTicked && !incidentValid}>Next: Exit →</Button>
+              <Button onClick={() => goToStep("incident", "exit")}>Next: Exit →</Button>
             </div>
           </div>
         )}
@@ -1412,7 +1594,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 {attendance?.check_out ? (
                   <div className="flex items-center gap-2 p-3 rounded-md bg-primary/5 border text-sm">
                     <CheckCircle2 className="h-4 w-4 text-primary" />
-                    Checked out: {new Date(attendance.check_out).toLocaleString()}
+                    Checked out: {formatDateTime(attendance.check_out)}
                     {attendance.worked_hours && <span className="ml-auto font-medium">{attendance.worked_hours}h worked</span>}
                   </div>
                 ) : (
@@ -1428,9 +1610,10 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 )}
               </CardContent>
             </Card>
+            <StepBlockers forStep="exit" />
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => setStep("incident")}>← Back</Button>
-              <Button onClick={() => setStep("signoff")} disabled={!exitValid}>Next: Sign-Off →</Button>
+              <Button onClick={() => goToStep("exit", "signoff")}>Next: Sign-Off →</Button>
             </div>
           </div>
         )}
@@ -1449,27 +1632,33 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                 {/* Compliance summary */}
                 <div className="grid gap-2">
                   {[
-                    { label: "Arrival Verification", valid: arrivalValid },
-                    { label: "Service Delivery", valid: servicesValid },
-                    { label: "Progress Notes", valid: notesValid },
-                    { label: "Compliance Checklist", valid: checklistValid || activeItems.length === 0 },
-                    { label: "Incident Report", valid: incidentValid },
-                    { label: "Exit Documentation", valid: exitValid },
+                    { label: "Arrival Verification", state: arrivalValid ? "ok" : "bad" },
+                    { label: "Service Delivery", state: servicesValid ? "ok" : "bad" },
+                    { label: "Progress Notes", state: notesValid ? "ok" : "bad" },
+                    // A checklist that doesn't exist was NOT completed — it reads as neutral
+                    // "Not configured", never a green ✓ on an audit-facing summary.
+                    { label: "Compliance Checklist", state: !checklistConfigured ? "n/a" : checklistValid ? "ok" : "bad" },
+                    { label: "Incident Report", state: incidentValid ? "ok" : "bad" },
+                    { label: "Exit Documentation", state: exitValid ? "ok" : "bad" },
                   ].map(item => (
                     <div key={item.label} className="flex items-center justify-between text-sm">
                       <span>{item.label}</span>
-                      <Badge variant={item.valid ? "default" : "destructive"}>{item.valid ? "✓ Complete" : "✗ Incomplete"}</Badge>
+                      <Badge variant={item.state === "ok" ? "default" : item.state === "n/a" ? "secondary" : "destructive"}>
+                        {item.state === "ok" ? "✓ Complete" : item.state === "n/a" ? "Not configured" : "✗ Incomplete"}
+                      </Badge>
                     </div>
                   ))}
                 </div>
 
                 {/* Timestamps */}
                 <div className="p-3 rounded-md bg-muted text-xs space-y-1">
-                  <p><strong>Shift Date:</strong> {shift?.shift_date}</p>
-                  <p><strong>Scheduled:</strong> {shift?.start_time} – {shift?.end_time}</p>
-                  {attendance?.check_in && <p><strong>Check-in:</strong> {new Date(attendance.check_in).toLocaleString()}</p>}
-                  {attendance?.check_out && <p><strong>Check-out:</strong> {new Date(attendance.check_out).toLocaleString()}</p>}
-                  <p><strong>Submission:</strong> {new Date().toLocaleString()}</p>
+                  <p><strong>Shift Date:</strong> {formatDate(shift?.shift_date)}</p>
+                  {/* start_time/end_time are DB time values (HH:MM:SS), not timestamps —
+                      formatTime would reject them, so trim the seconds for display. */}
+                  <p><strong>Scheduled:</strong> {String(shift?.start_time ?? "").slice(0, 5) || "—"} – {String(shift?.end_time ?? "").slice(0, 5) || "—"}</p>
+                  {attendance?.check_in && <p><strong>Check-in:</strong> {formatDateTime(attendance.check_in)}</p>}
+                  {attendance?.check_out && <p><strong>Check-out:</strong> {formatDateTime(attendance.check_out)}</p>}
+                  <p><strong>Submission:</strong> {formatDateTime(new Date())}</p>
                 </div>
 
                 {/* Digital signature */}
@@ -1478,7 +1667,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                   <p className="text-xs text-muted-foreground mb-2">
                     I confirm that all information provided is accurate and complete.
                   </p>
-                  <SignaturePad onSave={setWorkerSignature} />
+                  <SignaturePad value={workerSignature} onSave={setWorkerSignature} />
                 </div>
 
                 {/* Optional: Guardian acknowledgment */}
@@ -1493,7 +1682,20 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
                       <Lock className="h-4 w-4" /> SHIFT COMPLETION BLOCKED
                     </p>
                     <ul className="text-xs text-destructive/80 mt-1 space-y-0.5">
-                      {blockReasons.map((r, i) => <li key={i}>• {r}</li>)}
+                      {blockReasons.map((r, i) => (
+                        <li key={i}>
+                          • {r.text}
+                          {r.step !== "signoff" && (
+                            <button
+                              type="button"
+                              onClick={() => setStep(r.step)}
+                              className="ml-1 underline underline-offset-2"
+                            >
+                              fix on {steps.find(s => s.key === r.step)?.label}
+                            </button>
+                          )}
+                        </li>
+                      ))}
                     </ul>
                   </div>
                 )}
