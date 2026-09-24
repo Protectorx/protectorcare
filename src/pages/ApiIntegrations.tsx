@@ -172,7 +172,7 @@ export default function ApiIntegrations() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const apiBase = useMemo(() => "https://vdvjthiuabourrnhmgjr.supabase.co/functions/v1/public-api", []);
+  const apiBase = useMemo(() => `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/public-api`, []);
   const copy = (text: string, what: string) => {
     navigator.clipboard.writeText(text).then(() => toast.success(`${what} copied`));
   };

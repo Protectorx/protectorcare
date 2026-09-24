@@ -221,8 +221,8 @@ export default function ClinicalBookingsTab({ segment }: { segment?: string } = 
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2"><CalendarClock className="h-5 w-5" /> Clinic bookings</h2>
           <p className="text-sm text-muted-foreground">
-            Tier-C handoff: deep-link into the clinic's booking page, hold a provisional record, and
-            never assume a handoff became a booking. Confirming with escort creates the linked shift.
+            Specialist clinic appointments: open the clinic's own booking page, keep a provisional record
+            here, and confirm only once the clinic has. Confirming with an escort creates the linked shift.
           </p>
         </div>
         <Button size="sm" onClick={() => setOpen(true)}><Plus className="h-4 w-4 mr-1" /> Book</Button>

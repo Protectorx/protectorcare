@@ -19,6 +19,7 @@ import { emitEvent } from "@/lib/event-bus";
 import { validateClientForm } from "@/lib/validation/client-schema";
 import { fieldErrorsFromZod, firstError, reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { usePrintDocument } from "@/hooks/use-print-document";
+import { edgeFunctionFailed, edgeFunctionMessage } from "@/lib/edge-function-error";
 import AssignWorkerDialog from "./AssignWorkerDialog";
 import { ParticipantSubmissionsPanel } from "./ParticipantSubmissionsPanel";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -237,7 +238,9 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const invite = useMutation({
     mutationFn: async (clientId: string) => {
       const { data, error } = await supabase.functions.invoke("portal-invite", { body: { kind: "client", record_id: clientId } });
-      if (error || (data as any)?.error) throw new Error((data as any)?.error || error?.message || "Invite failed");
+      // The function answers a failure with { error, detail } on a 4xx; supabase-js hides that
+      // body behind "Edge Function returned a non-2xx status code" (QA 2026-09-24).
+      if (edgeFunctionFailed(error, data)) throw new Error(await edgeFunctionMessage(error, data, "The portal invite could not be sent"));
       return data;
     },
     onSuccess: () => {

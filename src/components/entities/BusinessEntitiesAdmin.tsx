@@ -14,6 +14,7 @@ import { Loader2, Plus, Building2, Check, Pause, Play, UserPlus, AlertTriangle }
 import { toast } from "sonner";
 import { describeAbnProblem, isValidAbn, normalizeAbn, formatAbn } from "@/lib/abn";
 import { errorId, reportFieldErrors, reportSaveError } from "@/lib/form-feedback";
+import { edgeFunctionFailed, edgeFunctionMessage } from "@/lib/edge-function-error";
 
 const TYPE_LABEL: Record<string, string> = { provider: "Provider", plan_management: "Plan Management", support_coordination: "Support Coordination" };
 const statusColor: Record<string, string> = { invited: "bg-muted text-muted-foreground", pending: "bg-warning/15 text-warning-emphasis", active: "bg-success/15 text-success", suspended: "bg-destructive/10 text-destructive" };
@@ -124,7 +125,9 @@ export default function BusinessEntitiesAdmin() {
       const { data, error } = await supabase.functions.invoke("invite-entity-member", {
         body: { entity_id: memberFor.id, email: memberForm.email.trim(), full_name: memberForm.full_name.trim() || undefined },
       });
-      if (error || (data as { error?: string })?.error) throw new Error((data as { error?: string })?.error || error?.message || "Invite failed");
+      // A 4xx carries { error: "invite_failed", detail } — read it instead of the generic
+      // "Edge Function returned a non-2xx status code" (QA 2026-09-24).
+      if (edgeFunctionFailed(error, data)) throw new Error(await edgeFunctionMessage(error, data, "The member invite could not be sent"));
     },
     onSuccess: () => { setMemberFor(null); setMemberForm({ email: "", full_name: "" }); toast.success("Member invited — they'll receive a set-password email and land on their scoped portal."); },
     onError: (e: Error) => toast.error(e.message),
@@ -221,7 +224,7 @@ export default function BusinessEntitiesAdmin() {
           return (
           <Card key={e.id}><CardContent className="p-3 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="font-medium text-sm truncate">{e.trading_name || e.legal_name} <Badge variant="outline" className="ml-1 text-[10px]">{TYPE_LABEL[e.entity_type] ?? e.entity_type}</Badge></p>
+              <div className="font-medium text-sm truncate">{e.trading_name || e.legal_name} <Badge variant="outline" className="ml-1 text-[10px]">{TYPE_LABEL[e.entity_type] ?? e.entity_type}</Badge></div>
               <p className="text-[11px] text-muted-foreground truncate">{e.abn ? `ABN ${formatAbn(e.abn)} · ` : ""}{e.ndis_registration_id ? `NDIS ${e.ndis_registration_id} · ` : ""}{e.contact_email || ""}</p>
               {blocker && e.status !== "suspended" && (
                 <p className="mt-1 flex items-start gap-1 text-[11px] text-destructive">

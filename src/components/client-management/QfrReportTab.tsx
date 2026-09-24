@@ -122,7 +122,7 @@ export function QfrReportTab() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2"><FileSpreadsheet className="h-5 w-5 text-primary" /> Quarterly Financial Report (QFR)</h2>
-          <p className="text-sm text-muted-foreground">Aggregated for GPMS lodgement. {existing && <Badge variant="secondary" className="ml-1 capitalize">{existing.status}</Badge>}</p>
+          <div className="text-sm text-muted-foreground">Aggregated for GPMS lodgement. {existing && <Badge variant="secondary" className="ml-1 capitalize">{existing.status}</Badge>}</div>
         </div>
         <Select value={quarterKey} onValueChange={setQuarterKey}>
           <SelectTrigger className="w-48"><SelectValue /></SelectTrigger>

@@ -14,6 +14,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
+import { edgeFunctionMessage } from "@/lib/edge-function-error";
 import { Loader2, Upload, FileText, ShieldCheck, X, Sparkles } from "lucide-react";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 
@@ -138,7 +139,8 @@ export default function HcpPriceUploader() {
             default_effective_from: defaultFrom,
           },
         });
-        if (error) throw new Error(error.message ?? "extract-hcp-prices failed");
+        // supabase-js hides the function's { error, detail } body behind a generic message.
+        if (error) throw new Error(await edgeFunctionMessage(error, data, "The price schedule could not be extracted"));
         if (!data?.inserted) throw new Error("AI returned no usable rows. Try a clearer schedule or use manual entry.");
         return data;
       } finally {

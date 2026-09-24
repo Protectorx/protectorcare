@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { edgeFunctionMessage } from "@/lib/edge-function-error";
 
 export type PrintableDocumentType =
   // Server-rendered HTML branches (DB rows → A4 HTML)
@@ -51,8 +52,10 @@ export function usePrintDocument() {
           "print-document",
           { body: { type, id } },
         );
-        if (error) throw error;
-        if (!data) throw new Error("Empty response");
+        // Read the function's own error body rather than surfacing supabase-js's
+        // "Failed to send a request to the Edge Function" (QA 2026-09-24).
+        if (error) throw new Error(await edgeFunctionMessage(error, data, "Could not render the document"));
+        if (!data) throw new Error("The print service returned an empty response");
 
         // Branch on response shape.
         if (typeof data.url === "string" && data.url) {
