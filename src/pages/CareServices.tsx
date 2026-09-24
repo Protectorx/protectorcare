@@ -34,7 +34,15 @@ import { useNavigate } from "react-router-dom";
 import { CAPABILITY_LIMITS, type PlanCode } from "@/lib/plan-schemas";
 import { ModuleHeader } from "@/components/ModuleHeader";
 
-type Capability = "care.ndis" | "care.aged_care" | "care.childcare";
+type Capability =
+  | "care.ndis"
+  | "care.aged_care"
+  | "care.aged_care_residential"
+  | "care.childcare";
+
+/** A MODE of aged care, not a segment: it never counts toward the plan's segment
+ *  limit and can never be the "last remaining" capability. */
+const RESIDENTIAL_CAP: Capability = "care.aged_care_residential";
 
 interface CapabilityRow {
   capability: Capability;
@@ -48,6 +56,9 @@ interface CapabilityMeta {
   title: string;
   description: string;
   icon: typeof Layers;
+  /** Sub-capabilities are exempt from the segment count, the plan limit and the
+   *  last-segment guard — they add obligations inside a segment already enabled. */
+  subCapability?: boolean;
 }
 
 const CAPABILITY_META: CapabilityMeta[] = [
@@ -60,12 +71,21 @@ const CAPABILITY_META: CapabilityMeta[] = [
   {
     key: "care.aged_care",
     title: "Aged Care",
-    description: "Support at Home & residential (AN-ACC) funding, care minutes, SIRS, and service records.",
+    description: "Support at Home (in-home) funding, claims, SIRS, and service records.",
     icon: Heart,
   },
   // Childcare / Early Learning is dropped from the active product (2026-07) — not offered as an
   // enableable capability. Re-add this entry to bring the segment back.
 ];
+
+const RESIDENTIAL_META: CapabilityMeta = {
+  key: RESIDENTIAL_CAP,
+  title: "Residential aged care",
+  description:
+    "Turn on only if you run a residential aged care service: adds 24/7 RN coverage, AN-ACC funding, care minutes and the Quality Indicators (Star Ratings) — none of which apply to Support at Home.",
+  icon: Heart,
+  subCapability: true,
+};
 
 export default function CareServices() {
   const { tenant, user, hasRole } = useAuth();
@@ -133,7 +153,12 @@ export default function CareServices() {
   });
 
   const rowMap = new Map(rows.map((r) => [r.capability, r]));
-  const enabledCount = rows.filter((r) => r.enabled).length;
+  // SEGMENT count — the residential sub-capability is excluded so it neither
+  // consumes a plan segment nor counts as the "last remaining" one.
+  const enabledCount = rows.filter((r) => r.enabled && r.capability !== RESIDENTIAL_CAP).length;
+  const agedCareEnabled = rowMap.get("care.aged_care")?.enabled ?? false;
+  const residentialRow = rowMap.get(RESIDENTIAL_CAP);
+  const residentialEnabled = agedCareEnabled && (residentialRow?.enabled ?? false);
 
   const toggleMutation = useMutation({
     mutationFn: async ({ row, nextEnabled }: { row: CapabilityMeta; nextEnabled: boolean }) => {
@@ -190,6 +215,12 @@ export default function CareServices() {
 
   const onToggleRequest = (row: CapabilityMeta, currentEnabled: boolean) => {
     const nextEnabled = !currentEnabled;
+    // A sub-capability adds obligations inside a segment that is already on — it is
+    // not a segment, so neither the plan limit nor the last-segment guard applies.
+    if (row.subCapability) {
+      setPending({ row, nextEnabled });
+      return;
+    }
     // Block disabling the last remaining capability
     if (!nextEnabled && enabledCount <= 1) {
       toast.error("At least one care segment must remain active.");
@@ -225,7 +256,7 @@ export default function CareServices() {
         <title>Care Services | Settings</title>
         <meta
           name="description"
-          content="Enable or disable NDIS, Aged Care, and Childcare capabilities for your workspace."
+          content="Enable or disable NDIS and Aged Care capabilities — including residential aged care — for your workspace."
         />
       </Helmet>
 
@@ -317,7 +348,35 @@ export default function CareServices() {
                   )}
                 </div>
               </CardHeader>
-              <CardContent />
+              <CardContent>
+                {/* Residential is a MODE of aged care, so it lives inside this card rather
+                    than as a fourth segment — and only once Aged Care itself is on. */}
+                {meta.key === "care.aged_care" && enabled && (
+                  <div className="flex items-start justify-between gap-4 rounded-md border border-border p-3">
+                    <div>
+                      <p className="text-sm font-medium">{RESIDENTIAL_META.title}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {RESIDENTIAL_META.description}
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-end gap-2">
+                      <Switch
+                        checked={residentialEnabled}
+                        disabled={!isAdmin || isLoading || toggleMutation.isPending}
+                        onCheckedChange={() => onToggleRequest(RESIDENTIAL_META, residentialEnabled)}
+                        aria-label="Toggle Residential aged care"
+                      />
+                      {isLoading ? (
+                        <Skeleton className="h-4 w-20" />
+                      ) : (
+                        <Badge variant={residentialEnabled ? "default" : "outline"} className="text-xs">
+                          {formatStatus(residentialRow)}
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
             </Card>
           );
         })}

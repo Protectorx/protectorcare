@@ -24,6 +24,7 @@ import { ParticipantSubmissionsPanel } from "./ParticipantSubmissionsPanel";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { getClientPii } from "@/lib/client-pii";
 import { Checkbox } from "@/components/ui/checkbox";
+import { segmentOf, terminologyFor, type Segment } from "@/lib/segment-config";
 
 interface ClientForm {
   name: string;
@@ -38,6 +39,10 @@ interface ClientForm {
   notes: string;
   status: string;
   ndis_number: string;
+  /** My Aged Care ID. Same encrypted-at-rest treatment as ndis_number: the plaintext
+   *  column is written, the DB trigger encrypts it into aged_care_number_enc, writes
+   *  aged_care_number_mask and NULLs the plaintext. Never write _enc/_mask from here. */
+  aged_care_number: string;
   date_of_birth: string;
   primary_disability: string;
   support_level: string;
@@ -53,7 +58,7 @@ interface ClientForm {
 const emptyForm: ClientForm = {
   name: "", company: "", email: "", phone: "", address: "",
   city: "", state: "", zip_code: "", country: "", notes: "", status: "active",
-  ndis_number: "", date_of_birth: "", primary_disability: "", support_level: "",
+  ndis_number: "", aged_care_number: "", date_of_birth: "", primary_disability: "", support_level: "",
   plan_manager_name: "", plan_manager_email: "", plan_manager_phone: "",
   support_coordinator_name: "", support_coordinator_email: "", support_coordinator_phone: "",
   is_complex: false,
@@ -61,6 +66,13 @@ const emptyForm: ClientForm = {
 
 export default function ClientsTab({ segment }: { segment?: string }) {
   const { tenantId, user, hasRole } = useAuth();
+  // The segment this tab is operating in drives every label. A record being EDITED
+  // keeps its own segment (see openEdit) — editing must never relabel, or re-file, a
+  // client into the other programme.
+  const viewSegment = segmentOf(segment ?? null);
+  const [formSegment, setFormSegment] = useState<Segment>(viewSegment);
+  const t = terminologyFor(viewSegment);
+  const ft = terminologyFor(formSegment);
   const canDelete = hasRole("platform_admin") || hasRole("company_admin");
   const qc = useQueryClient();
   const { print, isPrinting } = usePrintDocument();
@@ -78,6 +90,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
     if (searchParams.get("create") !== "1") return;
     setEditId(null);
     setForm(emptyForm);
+    setFormSegment(viewSegment);
     setOpen(true);
     const next = new URLSearchParams(searchParams);
     next.delete("create");
@@ -151,7 +164,12 @@ export default function ClientsTab({ segment }: { segment?: string }) {
         country: form.country || null,
         notes: v.notes || null,
         status: form.status,
+        // Both scheme identifiers travel as PLAINTEXT into their own column; the
+        // clients encrypt trigger writes the _enc + _mask columns and NULLs these.
+        // An empty string must stay null so the trigger no-ops instead of wiping
+        // ciphertext that is already on file.
         ndis_number: v.ndis_number || null,
+        aged_care_number: form.aged_care_number.trim() || null,
         date_of_birth: v.date_of_birth || null,
         primary_disability: v.primary_disability || null,
         support_level: form.support_level || null,
@@ -173,7 +191,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
         // clients.segment default ('ndis'), so an aged-care participant added from the Aged Care
         // tab was silently filed — and later claimed — as NDIS. Set only on create; editing must
         // never silently flip an existing client's programme.
-        payload.segment = segment === "aged_care" ? "aged_care" : "ndis";
+        payload.segment = formSegment;
         const created = await insertMutation<{ id: string }>("clients", payload, {
           tenantId: tenantId!, userId: user?.id, select: "id", single: true,
         });
@@ -231,15 +249,19 @@ export default function ClientsTab({ segment }: { segment?: string }) {
 
   const openEdit = async (c: any) => {
     setEditId(c.id);
-    // NDIS number is encrypted at rest — decrypt (staff-gated, audit-logged) to pre-fill the edit
-    // form with the real value, so a save can't silently blank it.
+    // The record keeps its own programme while being edited, whichever tab you came from.
+    setFormSegment(segmentOf(c));
+    // Both scheme numbers are encrypted at rest — decrypt (staff-gated, audit-logged) to
+    // pre-fill the edit form with the real values, so a save can't silently blank them.
     const pii = await getClientPii(c.id);
     setForm({
       name: c.name, company: c.company || "", email: c.email || "",
       phone: c.phone || "", address: c.address || "", city: c.city || "",
       state: c.state || "", zip_code: c.zip_code || "", country: c.country || "",
       notes: c.notes || "", status: c.status,
-      ndis_number: pii.ndis_number || "", date_of_birth: c.date_of_birth || "",
+      ndis_number: pii.ndis_number || "",
+      aged_care_number: pii.aged_care_number || "",
+      date_of_birth: c.date_of_birth || "",
       primary_disability: c.primary_disability || "", support_level: c.support_level || "",
       plan_manager_name: c.plan_manager_name || "", plan_manager_email: c.plan_manager_email || "",
       plan_manager_phone: c.plan_manager_phone || "",
@@ -254,8 +276,13 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const filtered = clients.filter((c: any) =>
     c.name.toLowerCase().includes(search.toLowerCase()) ||
     (c.company || "").toLowerCase().includes(search.toLowerCase()) ||
-    (c.ndis_number_mask || "").toLowerCase().includes(search.toLowerCase())
+    (c.ndis_number_mask || "").toLowerCase().includes(search.toLowerCase()) ||
+    (c.aged_care_number_mask || "").toLowerCase().includes(search.toLowerCase())
   );
+
+  /** The masked scheme identifier for a row, chosen by the ROW's programme. */
+  const identifierMask = (c: any) =>
+    (segmentOf(c) === "aged_care" ? c.aged_care_number_mask : c.ndis_number_mask) || "—";
 
   const getAssignedWorkers = (clientId: string) =>
     assignments.filter((a: any) => a.client_id === clientId)
@@ -267,8 +294,8 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
-        <Input placeholder="Search clients or NDIS #…" value={search} onChange={e => setSearch(e.target.value)} className="max-w-sm" />
-        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(emptyForm); } }}>
+        <Input placeholder={`Search clients or ${t.identifierShort}…`} value={search} onChange={e => setSearch(e.target.value)} className="max-w-sm" />
+        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(emptyForm); setFormSegment(viewSegment); } }}>
           <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Client</Button></DialogTrigger>
           <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
             <DialogHeader><DialogTitle>{editId ? "Edit Client" : "New Client"}</DialogTitle></DialogHeader>
@@ -301,11 +328,19 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                 </div>
               </div>
 
-              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">NDIS & Disability Details</h4>
+              {/* One section per programme — an aged-care record has no NDIS number, and
+                  asking for one is how NDIS constructs bled onto Support at Home files. */}
+              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">
+                {formSegment === "aged_care" ? "Aged Care Details" : "NDIS & Disability Details"}
+              </h4>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <Input placeholder="NDIS Number (9 digits, starts with 43)" inputMode="numeric" maxLength={9} value={form.ndis_number} onChange={e => set("ndis_number", e.target.value)} {...fieldA11y(errors, "ndis_number", "client-ndis")} />
-                  {errors.ndis_number && <p id={errorId("client-ndis")} className="text-xs text-destructive mt-1">{errors.ndis_number}</p>}
+                  {formSegment === "aged_care" ? (
+                    <Input placeholder="My Aged Care ID" value={form.aged_care_number} onChange={e => set("aged_care_number", e.target.value)} {...fieldA11y(errors, "aged_care_number", "client-mac")} />
+                  ) : (
+                    <Input placeholder="NDIS Number (9 digits, starts with 43)" inputMode="numeric" maxLength={9} value={form.ndis_number} onChange={e => set("ndis_number", e.target.value)} {...fieldA11y(errors, "ndis_number", "client-ndis")} />
+                  )}
+                  {errors.ndis_number && formSegment !== "aged_care" && <p id={errorId("client-ndis")} className="text-xs text-destructive mt-1">{errors.ndis_number}</p>}
                 </div>
                 <div>
                   <label htmlFor="client-dob" className="text-xs text-muted-foreground">Date of Birth</label>
@@ -314,9 +349,16 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <Input placeholder="Primary Disability" value={form.primary_disability} onChange={e => set("primary_disability", e.target.value)} />
+                <Input
+                  placeholder={formSegment === "aged_care" ? "Primary Condition / Diagnosis" : "Primary Disability"}
+                  value={form.primary_disability}
+                  onChange={e => set("primary_disability", e.target.value)}
+                />
+                {/* clients.support_level is a programme-neutral ACUITY triage (low→complex).
+                    It is NOT a Support at Home classification and NOT an NDIS support-coordination
+                    level — the SaH class 1–8 lives on engagement_classifications.sah_classification. */}
                 <Select value={form.support_level} onValueChange={v => set("support_level", v)}>
-                  <SelectTrigger><SelectValue placeholder="Support Level" /></SelectTrigger>
+                  <SelectTrigger><SelectValue placeholder="Support Level (acuity)" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="low">Low</SelectItem>
                     <SelectItem value="medium">Medium</SelectItem>
@@ -332,21 +374,23 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                   className="mt-0.5"
                 />
                 <span className="text-sm">
-                  <span className="font-medium">Complex / restrictive-practice participant</span>
+                  <span className="font-medium">Complex / restrictive-practice {ft.person}</span>
                   <span className="block text-xs text-muted-foreground">
-                    Flags behaviour-support oversight and enhanced reporting for this participant. Auto-suggested from the care plan when detected. Does not change the umbrella fee — that is a flat 18%.
+                    Flags behaviour-support oversight and enhanced reporting for this {ft.person}. Auto-suggested from the care plan when detected. Does not change the umbrella fee — that is a flat 18%.
                   </span>
                 </span>
               </label>
 
-              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">Plan Manager</h4>
+              {/* plan_manager_* / support_coordinator_* are shared COLUMNS; the aged-care
+                  programme calls the same two contacts the care manager and care partner. */}
+              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">{ft.fundingManagerTitle}</h4>
               <div className="grid grid-cols-3 gap-3">
                 <Input placeholder="Name" value={form.plan_manager_name} onChange={e => set("plan_manager_name", e.target.value)} />
                 <Input placeholder="Email" value={form.plan_manager_email} onChange={e => set("plan_manager_email", e.target.value)} />
                 <Input placeholder="Phone" value={form.plan_manager_phone} onChange={e => set("plan_manager_phone", e.target.value)} />
               </div>
 
-              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">Support Coordinator</h4>
+              <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">{ft.coordinatorTitle}</h4>
               <div className="grid grid-cols-3 gap-3">
                 <Input placeholder="Name" value={form.support_coordinator_name} onChange={e => set("support_coordinator_name", e.target.value)} />
                 <Input placeholder="Email" value={form.support_coordinator_email} onChange={e => set("support_coordinator_email", e.target.value)} />
@@ -375,7 +419,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead>NDIS #</TableHead>
+              <TableHead>{t.identifierShort}</TableHead>
               <TableHead className="hidden md:table-cell">Contact</TableHead>
               <TableHead className="hidden lg:table-cell">Workers</TableHead>
               <TableHead>Status</TableHead>
@@ -398,7 +442,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                     {c.primary_disability && <span className="block text-xs text-muted-foreground">{c.primary_disability}</span>}
                   </div>
                 </TableCell>
-                <TableCell className="text-sm">{c.ndis_number_mask || "—"}</TableCell>
+                <TableCell className="text-sm" title={terminologyFor(segmentOf(c)).identifier}>{identifierMask(c)}</TableCell>
                 <TableCell className="text-sm hidden md:table-cell">
                   {c.email && <div>{c.email}</div>}
                   {c.phone && <div className="text-muted-foreground">{c.phone}</div>}
@@ -483,7 +527,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
 
       <Dialog open={!!submissionsClientId} onOpenChange={(o) => { if (!o) setSubmissionsClientId(null); }}>
         <DialogContent className="max-w-lg">
-          <DialogHeader><DialogTitle>Participant claims &amp; plan reviews</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t.personTitle} claims &amp; {t.plan} reviews</DialogTitle></DialogHeader>
           {submissionsClientId && <ParticipantSubmissionsPanel clientId={submissionsClientId} />}
         </DialogContent>
       </Dialog>

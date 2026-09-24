@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { toast } from "sonner";
 import { Loader2, ShieldCheck, ShieldAlert, AlertCircle, ChevronLeft, ChevronRight, ChevronDown, UserCog, Plus, CheckCircle2 } from "lucide-react";
 import { addDays, formatDayEnAu, formatWeekRange, mondayOf, todayIso, weekDays } from "@/lib/rn-coverage-week";
+import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 
 // Residential aged-care 24/7 Registered Nurse coverage — reuses the existing rostering (client_shifts
 // of RN-flagged employees). For each day it reconstructs the hour-by-hour RN presence (handling
@@ -51,6 +52,10 @@ function dayCoverage(intervals: [number, number][]): { covered: number; gaps: [n
 
 export function RnCoverageTab() {
   const { tenant, hasRole } = useAuth();
+  // 24/7 on-site RN coverage is a RESIDENTIAL obligation. A Support at Home provider
+  // has no such duty, so reaching this tab directly must say so rather than show an
+  // all-red coverage grid the provider is not required to meet.
+  const { residentialAgedCare, isLoading: capsLoading } = useTenantCapabilities();
   const tenantId = tenant?.id;
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
@@ -158,6 +163,19 @@ export function RnCoverageTab() {
   });
 
   const rnCount = rnIds.size;
+
+  // Placed after every hook so the guard can never change the hook order.
+  if (!capsLoading && !residentialAgedCare) {
+    return (
+      <div className="rounded-md border border-border p-6 text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">Residential aged care is not enabled</p>
+        <p className="mt-1">
+          24/7 Registered Nurse coverage is a residential aged-care obligation and does not apply to
+          Support at Home. Switch it on in Settings → Care Services if you run a residential service.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

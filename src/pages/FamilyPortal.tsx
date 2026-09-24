@@ -22,6 +22,7 @@ import FamilyVerificationForm from "@/components/client-management/FamilyVerific
 import ChildcarePortalSection from "@/components/family-portal/ChildcarePortalSection";
 import FamilyChatWidget from "@/components/family-portal/FamilyChatWidget";
 import { format, parseISO } from "date-fns";
+import { segmentOf, terminologyFor } from "@/lib/segment-config";
 
 const TOKEN_KEY = "protectorcare_family_token";
 
@@ -415,7 +416,9 @@ export default function FamilyPortal() {
                       <h2 className="font-semibold text-lg">{c.name}</h2>
                       <p className="text-sm text-muted-foreground">
                         {familyUser?.relationship && <span className="capitalize">{familyUser.relationship} • </span>}
-                        {c.segment === "ndis" ? "NDIS Participant" : "Aged Care (HCP)"}
+                        {/* "HCP" named a scheme that closed to new entrants on 2025-11-01 —
+                            the programme is Support at Home. */}
+                        {`${terminologyFor(segmentOf(c)).program} ${terminologyFor(segmentOf(c)).personTitle}`}
                       </p>
                     </div>
                     <Badge variant={c.status === "active" ? "default" : "secondary"} className="capitalize">{c.status || "active"}</Badge>

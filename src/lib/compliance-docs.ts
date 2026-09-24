@@ -7,9 +7,18 @@
 // worker's role (employees.position) and whether they're a subcontractor, compute exactly which
 // documents they need and which are missing / expired / expiring.
 //
-// REGULATORY NOTE: the per-role required-doc sets are DEFAULTS seeded from common NDIS practice.
-// The precise mandatory set is a policy/regulatory decision — treat these as tenant-configurable
-// starting points and confirm against current NDIS Practice Standards before relying on them.
+// REGULATORY NOTE: the per-role required-doc sets are DEFAULTS, seeded per SEGMENT from common
+// practice. The precise mandatory set is a policy/regulatory decision — treat these as
+// tenant-configurable starting points and confirm against the current NDIS Practice Standards
+// (NDIS) or the Aged Care Quality Standards (aged care) before relying on them.
+//
+// SEGMENT NOTE (2026-09): an NDIS Worker Screening Check is an NDIS requirement. Under the Aged
+// Care Quality and Safety Commission an aged-care worker needs a National Police Certificate — an
+// NDIS Worker Screening clearance is ACCEPTED in its place. So aged-care role defaults require
+// `police_check` (not `worker_screening`), and a held `worker_screening` satisfies it. Doc CODES
+// are unchanged; only the defaults, labels and the equivalence rule are segment-aware.
+
+import type { Segment } from "@/lib/segment-config";
 
 export interface ComplianceDocType {
   code: string;
@@ -56,9 +65,34 @@ export const DOC_CATALOG: Record<string, string> = {
 
 export const docLabel = (code: string): string => DOC_CATALOG[code] ?? code;
 
+/** Per-segment label overrides. Only where the scheme genuinely names the thing differently. */
+const SEGMENT_DOC_LABELS: Record<Segment, Record<string, string>> = {
+  ndis: {},
+  aged_care: {
+    // Either evidence satisfies the aged-care requirement, so the label names both.
+    police_check: "Police check or NDIS Worker Screening clearance",
+    worker_screening: "NDIS Worker Screening clearance",
+  },
+};
+
+/** The label for a doc code in a given segment. Defaults to the NDIS catalogue. */
+export function docLabelFor(code: string, segment: Segment = "ndis"): string {
+  return SEGMENT_DOC_LABELS[segment]?.[code] ?? docLabel(code);
+}
+
+/**
+ * Doc codes that may stand in for a required code, per segment.
+ * Aged care: an NDIS Worker Screening clearance is accepted in place of a police check.
+ * NDIS: no substitutions — the NDIS Worker Screening Check is not optional.
+ */
+export const SEGMENT_DOC_ALTERNATIVES: Record<Segment, Record<string, string[]>> = {
+  ndis: {},
+  aged_care: { police_check: ["worker_screening"] },
+};
+
 export type RoleKey = "support_worker" | "coordinator" | "registered_nurse" | "team_leader" | "default";
 
-// Per-role required documents (DEFAULTS — see REGULATORY NOTE above).
+// Per-role required documents — NDIS DEFAULTS (see REGULATORY NOTE above).
 export const ROLE_TEMPLATES: Record<RoleKey, { label: string; required: string[] }> = {
   support_worker: {
     label: "Support Worker",
@@ -82,6 +116,40 @@ export const ROLE_TEMPLATES: Record<RoleKey, { label: string; required: string[]
   },
 };
 
+/**
+ * Aged-care role defaults. Same roles, same doc codes — the NDIS Worker Screening Check is
+ * dropped because the ACQSC requirement is a National Police Certificate (which an NDIS Worker
+ * Screening clearance also satisfies; see SEGMENT_DOC_ALTERNATIVES). Requiring both made every
+ * aged-care worker permanently non-compliant against a check their scheme never asks for.
+ */
+export const ROLE_TEMPLATES_AGED_CARE: Record<RoleKey, { label: string; required: string[] }> = {
+  support_worker: {
+    label: "Care Worker",
+    required: ["police_check", "first_aid_cpr", "manual_handling"],
+  },
+  coordinator: {
+    label: "Care Manager",
+    required: ["police_check", "cert_iv"],
+  },
+  registered_nurse: {
+    label: "Registered Nurse",
+    required: ["police_check", "ahpra_registration", "first_aid_cpr", "manual_handling"],
+  },
+  team_leader: {
+    label: "Team Leader",
+    required: ["police_check", "first_aid_cpr", "cert_iv", "manual_handling"],
+  },
+  default: {
+    label: "Worker",
+    required: ["police_check", "first_aid_cpr"],
+  },
+};
+
+export const ROLE_TEMPLATES_BY_SEGMENT: Record<Segment, Record<RoleKey, { label: string; required: string[] }>> = {
+  ndis: ROLE_TEMPLATES,
+  aged_care: ROLE_TEMPLATES_AGED_CARE,
+};
+
 // Subcontractor (umbrella) workers additionally carry these — PRTCAS's registration depends on it.
 export const SUBCONTRACTOR_INSURANCES = ["public_liability", "professional_indemnity", "workcover"];
 
@@ -92,10 +160,14 @@ export type RoleRequiredOverrides = Partial<Record<RoleKey, string[]>>;
  * Merge a tenant's overrides onto the code defaults. Only valid doc codes (in DOC_CATALOG) are
  * kept; an override array replaces that role's required set. Invalid input falls back to defaults.
  */
-export function effectiveRoleTemplates(overrides?: RoleRequiredOverrides | null): Record<RoleKey, { label: string; required: string[] }> {
+export function effectiveRoleTemplates(
+  overrides?: RoleRequiredOverrides | null,
+  segment: Segment = "ndis",
+): Record<RoleKey, { label: string; required: string[] }> {
+  const defaults = ROLE_TEMPLATES_BY_SEGMENT[segment] ?? ROLE_TEMPLATES;
   const out = {} as Record<RoleKey, { label: string; required: string[] }>;
-  for (const key of Object.keys(ROLE_TEMPLATES) as RoleKey[]) {
-    const base = ROLE_TEMPLATES[key];
+  for (const key of Object.keys(defaults) as RoleKey[]) {
+    const base = defaults[key];
     const ov = overrides?.[key];
     const required = Array.isArray(ov)
       ? [...new Set(ov.filter((c) => typeof c === "string" && c in DOC_CATALOG))]
@@ -121,6 +193,8 @@ export interface WorkerComplianceContext {
   isSubcontractor?: boolean;      // employees.provider_id is set
   transportsParticipants?: boolean; // needs drivers_licence + car_insurance
   worksWithChildren?: boolean;      // needs working_with_children
+  /** Which scheme's defaults apply. Omitted → 'ndis' (the historical behaviour). */
+  segment?: Segment;
 }
 
 /**
@@ -129,7 +203,7 @@ export interface WorkerComplianceContext {
  * omit for the code defaults.
  */
 export function requiredDocCodesForWorker(ctx: WorkerComplianceContext, overrides?: RoleRequiredOverrides | null): string[] {
-  const templates = effectiveRoleTemplates(overrides);
+  const templates = effectiveRoleTemplates(overrides, ctx.segment ?? "ndis");
   const role = templates[normalizeRole(ctx.position)] ?? templates.default;
   const codes = new Set<string>(role.required);
   if (ctx.isSubcontractor) SUBCONTRACTOR_INSURANCES.forEach((c) => codes.add(c));
@@ -171,11 +245,18 @@ interface UploadedDoc {
 export function workerComplianceStatus(
   requiredCodes: string[],
   uploaded: UploadedDoc[],
-  opts: { todayISO?: string; expiringWithinDays?: number } = {},
+  opts: {
+    todayISO?: string;
+    expiringWithinDays?: number;
+    /** Which scheme's substitutions apply (aged care accepts an NDIS Worker Screening
+     *  clearance in place of a police check). Omitted → no substitutions. */
+    segment?: Segment;
+  } = {},
 ): WorkerComplianceResult {
   const today = opts.todayISO ? new Date(opts.todayISO) : new Date();
   today.setHours(0, 0, 0, 0);
   const window = opts.expiringWithinDays ?? 90;
+  const alternatives = opts.segment ? SEGMENT_DOC_ALTERNATIVES[opts.segment] ?? {} : {};
 
   // Latest-expiry doc per type (a worker may have re-uploaded a renewed cert).
   const byType = new Map<string, UploadedDoc>();
@@ -187,21 +268,26 @@ export function workerComplianceStatus(
     if (a > b) byType.set(d.document_type, d);
   }
 
+  const label = (code: string) => docLabelFor(code, opts.segment ?? "ndis");
+
   const docs: DocStatus[] = requiredCodes.map((code) => {
-    const rec = byType.get(code);
+    // An accepted substitute counts only when the required doc itself is absent —
+    // never to mask an expired primary with a stale alternative.
+    const rec = byType.get(code)
+      ?? (alternatives[code] ?? []).map((alt) => byType.get(alt)).find(Boolean);
     if (!rec) {
-      return { code, label: docLabel(code), state: "missing", expiryDate: null, daysUntil: null, blocksShifts: true };
+      return { code, label: label(code), state: "missing", expiryDate: null, daysUntil: null, blocksShifts: true };
     }
     const blocksShifts = rec.blocks_shifts !== false; // default to blocking unless explicitly false
     if (!rec.expiry_date) {
       // No expiry (e.g. a lifetime cert) — valid if present.
-      return { code, label: docLabel(code), state: "valid", expiryDate: null, daysUntil: null, blocksShifts };
+      return { code, label: label(code), state: "valid", expiryDate: null, daysUntil: null, blocksShifts };
     }
     const exp = new Date(rec.expiry_date);
     exp.setHours(0, 0, 0, 0);
     const daysUntil = Math.round((exp.getTime() - today.getTime()) / 86400000);
     const state: DocState = daysUntil < 0 ? "expired" : daysUntil <= window ? "expiring" : "valid";
-    return { code, label: docLabel(code), state, expiryDate: rec.expiry_date, daysUntil, blocksShifts };
+    return { code, label: label(code), state, expiryDate: rec.expiry_date, daysUntil, blocksShifts };
   });
 
   const missing = docs.filter((d) => d.state === "missing").length;

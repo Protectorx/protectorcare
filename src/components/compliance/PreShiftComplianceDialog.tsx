@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Shield, AlertTriangle, CheckCircle2, FileText, User, Clock, MapPin } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { segmentOf, shiftBillingCode, terminologyFor } from "@/lib/segment-config";
 import { toast } from "sonner";
 
 interface PreShiftComplianceDialogProps {
@@ -122,8 +123,8 @@ export default function PreShiftComplianceDialog({
               <p className="flex items-center gap-2"><User className="h-3.5 w-3.5" /> <strong>Client:</strong> {shift?.clients?.name || "Unknown"}</p>
               <p className="flex items-center gap-2"><Clock className="h-3.5 w-3.5" /> <strong>Time:</strong> {shift?.start_time} – {shift?.end_time}</p>
               <p className="flex items-center gap-2"><MapPin className="h-3.5 w-3.5" /> <strong>Date:</strong> {shift?.shift_date}</p>
-              {shift?.ndis_support_item_number && (
-                <p className="flex items-center gap-2"><FileText className="h-3.5 w-3.5" /> <strong>Support Item:</strong> {shift.ndis_support_item_number}</p>
+              {shiftBillingCode(shift ?? {}) && (
+                <p className="flex items-center gap-2"><FileText className="h-3.5 w-3.5" /> <strong>{terminologyFor(segmentOf(shift ?? null)).billingItemTitle}:</strong> {shiftBillingCode(shift ?? {})}</p>
               )}
             </CardContent>
           </Card>

@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { Loader2, Clock, Plus, AlertCircle, CheckCircle2 } from "lucide-react";
+import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 
 // Residential aged-care Care Minutes: log actual RN/EN/PCW minutes per resident/day and compare
 // against the mandated targets. FAIL-CLOSED — if no official targets are loaded, we show a clear
@@ -29,6 +30,9 @@ const num = (v: string) => { const n = parseFloat(v); return Number.isFinite(n) 
 
 export function CareMinutesTab() {
   const { tenant, hasRole } = useAuth();
+  // Mandatory care minutes are a RESIDENTIAL target (per resident, per day). Support at
+  // Home has no care-minutes obligation.
+  const { residentialAgedCare, isLoading: capsLoading } = useTenantCapabilities();
   const tenantId = tenant?.id;
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
   const qc = useQueryClient();
@@ -114,6 +118,19 @@ export function CareMinutesTab() {
     const totalMet = target ? total >= target.total_minutes_target : null;
     return { ...e, total, rnMet, totalMet };
   }), [entries, target]);
+
+  // Placed after every hook so the guard can never change the hook order.
+  if (!capsLoading && !residentialAgedCare) {
+    return (
+      <div className="rounded-md border border-border p-6 text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">Residential aged care is not enabled</p>
+        <p className="mt-1">
+          Mandatory care minutes are a residential aged-care target and do not apply to Support at
+          Home. Switch it on in Settings → Care Services if you run a residential service.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

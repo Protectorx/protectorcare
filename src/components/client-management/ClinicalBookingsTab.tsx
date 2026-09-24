@@ -23,6 +23,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { CalendarClock, Plus, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { segmentOf, terminologyFor } from "@/lib/segment-config";
 
 interface Appt {
   id: string;
@@ -51,8 +52,10 @@ const STATE_BADGE: Record<string, "default" | "secondary" | "destructive" | "out
 const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-export default function ClinicalBookingsTab() {
+export default function ClinicalBookingsTab({ segment }: { segment?: string } = {}) {
   const { tenant, user } = useAuth();
+  // Labels follow the view; the escort SHIFT follows the client's own segment (below).
+  const t = terminologyFor(segmentOf(segment ?? null));
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [cancellingShiftId, setCancellingShiftId] = useState<string | null>(null);
@@ -66,13 +69,16 @@ export default function ClinicalBookingsTab() {
   const { data: clients = [] } = useQuery({
     queryKey: ["cb-clients", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("clients").select("id, name")
+      const { data } = await dbUntyped.from("clients").select("id, name, segment")
         .eq("tenant_id", tenant!.id).is("deleted_at", null).order("name");
       return data ?? [];
     },
     enabled: !!tenant,
   });
   const clientName = (id: string) => clients.find((c: { id: string }) => c.id === id)?.name ?? "—";
+  /** The escort shift must be filed under the CLIENT's programme, not the view's. */
+  const clientSegment = (id: string) =>
+    segmentOf(clients.find((c: { id: string }) => c.id === id) as { segment?: string } | undefined ?? null);
 
   const { data: appts = [] } = useQuery({
     queryKey: ["clinical-appointments", tenant?.id],
@@ -88,7 +94,7 @@ export default function ClinicalBookingsTab() {
 
   const create = useMutation({
     mutationFn: async (handOff: boolean) => {
-      if (!form.client_id || !form.clinic_name) throw new Error("Participant and clinic are required");
+      if (!form.client_id || !form.clinic_name) throw new Error(`${t.personTitle} and clinic are required`);
       const start = new Date(`${form.date}T${form.start}:00`);
       const end = new Date(start.getTime() + Math.max(15, Number(form.duration) || 60) * 60000);
       const { error } = await dbUntyped.from("clinical_appointments").insert({
@@ -128,18 +134,35 @@ export default function ClinicalBookingsTab() {
       if (a.escort_requested) {
         const start = new Date(Date.parse(a.appointment_start) - a.travel_lead_minutes * 60000);
         const end = new Date(Date.parse(a.appointment_end) + a.return_travel_minutes * 60000);
+        // Was hardcoded 'ndis': every escort shift for an aged-care client was filed
+        // under the wrong programme, so it billed and claimed down the NDIS chain.
+        const escortSegment = clientSegment(a.client_id);
+        const shiftDate = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
         const { data: shift, error: shiftErr } = await dbUntyped.from("client_shifts").insert({
           tenant_id: tenant!.id, client_id: a.client_id,
-          shift_date: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`,
+          shift_date: shiftDate,
           start_time: hhmm(start), end_time: hhmm(end),
-          status: "scheduled", segment: "ndis",
+          status: "scheduled", segment: escortSegment,
           notes: `ESCORT: ${a.clinic_name}${a.practitioner ? ` (${a.practitioner})` : ""}${a.clinic_address ? `, ${a.clinic_address}` : ""}. Appointment ${format(new Date(a.appointment_start), "HH:mm")}–${format(new Date(a.appointment_end), "HH:mm")} inside the shift window (travel ${a.travel_lead_minutes}+${a.return_travel_minutes} min).`,
         }).select("id").single();
         if (shiftErr) throw new Error(`Appointment not confirmed — the escort shift failed: ${shiftErr.message}`);
         escortShiftId = shift.id;
         // Roster-time cost snapshot: min-engagement floor + broken-shift
         // detection priced honestly before anyone commits a worker.
-        estimateAndStoreShiftCost(shift.id).catch(() => { /* best-effort */ });
+        // This was called with the bare shift id (the untyped client hid the mismatch),
+        // so every field the estimator needs arrived undefined and nothing was ever
+        // stored for an escort shift. Pass the real input.
+        void estimateAndStoreShiftCost({
+          tenantId: tenant!.id,
+          shiftId: shift.id,
+          userId: user?.id ?? null,
+          employeeId: null,           // no worker yet — rostering assigns one
+          shiftDate,
+          startTime: hhmm(start),
+          endTime: hhmm(end),
+          unitPrice: null,            // escort shifts are unpriced until an item is set
+          segment: escortSegment,
+        });
       }
       const { error } = await dbUntyped.from("clinical_appointments")
         .update({ state: "confirmed", confirmation_source: "user_tap", escort_shift_id: escortShiftId })
@@ -259,9 +282,9 @@ export default function ClinicalBookingsTab() {
           <DialogHeader><DialogTitle>Book a clinical appointment</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label>Participant *</Label>
+              <Label>{t.personTitle} *</Label>
               <Select value={form.client_id} onValueChange={(v) => setForm((p) => ({ ...p, client_id: v }))}>
-                <SelectTrigger><SelectValue placeholder="Choose participant" /></SelectTrigger>
+                <SelectTrigger><SelectValue placeholder={`Choose ${t.person}`} /></SelectTrigger>
                 <SelectContent>{clients.map((c: { id: string; name: string }) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
@@ -293,7 +316,7 @@ export default function ClinicalBookingsTab() {
               </div>
             )}
             <p className="text-xs text-muted-foreground">
-              The escort window is travel WITH the participant — claimable support delivery, distinct
+              The escort window is travel WITH the {t.person} — claimable support delivery, distinct
               from the worker's own provider-travel. A short escort still pays the SCHADS 2h minimum
               engagement; the roster-time estimate prices the paid hours, not the rostered hours.
             </p>

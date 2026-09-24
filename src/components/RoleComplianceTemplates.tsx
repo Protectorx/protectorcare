@@ -8,13 +8,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Loader2, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import {
-  ROLE_TEMPLATES,
+  ROLE_TEMPLATES_BY_SEGMENT,
   DOC_CATALOG,
   effectiveRoleTemplates,
-  docLabel,
+  docLabelFor,
   type RoleKey,
   type RoleRequiredOverrides,
 } from "@/lib/compliance-docs";
+import { segmentOf, terminologyFor } from "@/lib/segment-config";
 
 const ROLE_ORDER: RoleKey[] = ["support_worker", "coordinator", "registered_nurse", "team_leader", "default"];
 const ALL_CODES = Object.keys(DOC_CATALOG);
@@ -24,8 +25,12 @@ const ALL_CODES = Object.keys(DOC_CATALOG);
  * Defaults come from code; a contractor tunes which documents each role must hold. Saving writes
  * the override map and refreshes the Worker Compliance Hub so gaps recompute against the new policy.
  */
-export default function RoleComplianceTemplates({ onSaved }: { onSaved?: () => void }) {
+export default function RoleComplianceTemplates({ onSaved, segment }: { onSaved?: () => void; segment?: string }) {
   const { tenant } = useAuth();
+  // The DEFAULTS this editor starts from — and the doc labels — follow the segment.
+  const seg = segmentOf(segment ?? null);
+  const defaults = ROLE_TEMPLATES_BY_SEGMENT[seg];
+  const t = terminologyFor(seg);
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -42,13 +47,13 @@ export default function RoleComplianceTemplates({ onSaved }: { onSaved?: () => v
     dbUntyped.from("tenants").select("role_compliance_templates").eq("id", tenant.id).single()
       .then(({ data }) => {
         const overrides = (data as { role_compliance_templates?: RoleRequiredOverrides } | null)?.role_compliance_templates ?? null;
-        const eff = effectiveRoleTemplates(overrides);
+        const eff = effectiveRoleTemplates(overrides, seg);
         const next = blank();
         for (const r of ROLE_ORDER) next[r] = new Set(eff[r].required);
         setRequired(next);
       })
       .finally(() => setLoading(false));
-  }, [open, tenant]);
+  }, [open, tenant, seg]);
 
   const toggle = (role: RoleKey, code: string, on: boolean) => {
     setRequired((prev) => {
@@ -76,7 +81,7 @@ export default function RoleComplianceTemplates({ onSaved }: { onSaved?: () => v
 
   const resetToDefaults = () => {
     const next = blank();
-    for (const r of ROLE_ORDER) next[r] = new Set(ROLE_TEMPLATES[r].required);
+    for (const r of ROLE_ORDER) next[r] = new Set(defaults[r].required);
     setRequired(next);
   };
 
@@ -88,8 +93,15 @@ export default function RoleComplianceTemplates({ onSaved }: { onSaved?: () => v
       <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Role compliance requirements</DialogTitle></DialogHeader>
         <p className="text-xs text-muted-foreground">
-          Choose which documents each role must hold. These start from NDIS-practice defaults — tune them to your
-          policy. Subcontractor insurances and transport/WWCC docs are added automatically on top of these.
+          Choose which documents each role must hold. These start from {t.segmentName}-practice defaults — tune them
+          to your policy. Subcontractor insurances and transport/WWCC docs are added automatically on top of these.
+          {seg === "aged_care" && (
+            <>
+              {" "}Under the Aged Care Quality and Safety Commission a worker needs a National Police Certificate;
+              an NDIS Worker Screening clearance is accepted in its place, so holding either satisfies the
+              police-check requirement.
+            </>
+          )}
         </p>
 
         {loading ? (
@@ -98,7 +110,7 @@ export default function RoleComplianceTemplates({ onSaved }: { onSaved?: () => v
           <div className="space-y-4">
             {ROLE_ORDER.map((role) => (
               <div key={role} className="rounded-md border border-border p-3">
-                <p className="text-sm font-medium mb-2">{ROLE_TEMPLATES[role].label}</p>
+                <p className="text-sm font-medium mb-2">{defaults[role].label}</p>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
                   {ALL_CODES.map((code) => (
                     <label key={code} className="flex items-center gap-2 text-xs cursor-pointer">
@@ -106,7 +118,7 @@ export default function RoleComplianceTemplates({ onSaved }: { onSaved?: () => v
                         checked={required[role].has(code)}
                         onCheckedChange={(v) => toggle(role, code, v === true)}
                       />
-                      {docLabel(code)}
+                      {docLabelFor(code, seg)}
                     </label>
                   ))}
                 </div>

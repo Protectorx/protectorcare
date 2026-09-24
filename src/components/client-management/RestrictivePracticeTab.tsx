@@ -16,6 +16,7 @@ import { startApproval } from "@/lib/approval-engine";
 import { getClientPii } from "@/lib/client-pii";
 import { printRpAuthorisationForm, printRpUseRecord, practiceLabel } from "@/lib/sil-forms";
 import RpComplianceSection from "@/components/client-management/RpComplianceSection";
+import { segmentOf, terminologyFor } from "@/lib/segment-config";
 
 const PRACTICE_TYPES = ["seclusion", "chemical", "mechanical", "physical", "environmental", "psychosocial"];
 const statusColor: Record<string, string> = { draft: "bg-muted text-muted-foreground", pending: "bg-warning/15 text-warning-emphasis", authorised: "bg-success/15 text-success", rejected: "bg-destructive/10 text-destructive", expired: "bg-muted text-muted-foreground" };
@@ -24,8 +25,13 @@ interface Rpa { id: string; client_id: string | null; practice_type: string; des
 
 /** Restrictive practice authorisations (SIL). Create → submit through the approval engine
  *  (BSP → clinical → guardian → filed) → download the authorisation form + use-record log. */
-export default function RestrictivePracticeTab() {
+export default function RestrictivePracticeTab({ segment }: { segment?: string } = {}) {
   const { tenant, user } = useAuth();
+  // "SIL" (Supported Independent Living) is an NDIS accommodation type — it means
+  // nothing in aged care, where restrictive practices sit under the Aged Care Quality
+  // Standards. Label follows the segment; the records and forms are unchanged.
+  const seg = segmentOf(segment ?? null);
+  const t = terminologyFor(seg);
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ client_id: "", practice_type: "physical", description: "", bsp_reference: "", risk_level: "medium", frequency: "", authoriser: "", review_date: "" });
@@ -67,7 +73,7 @@ export default function RestrictivePracticeTab() {
 
   const submit = useMutation({
     mutationFn: async (r: Rpa) => {
-      const id = await startApproval("restrictive_practice", r.id, `Restrictive practice: ${practiceLabel(r.practice_type)} — ${cinfo(r.client_id)?.name || "participant"}`);
+      const id = await startApproval("restrictive_practice", r.id, `Restrictive practice: ${practiceLabel(r.practice_type)} — ${cinfo(r.client_id)?.name || t.person}`);
       await dbUntyped.from("restrictive_practice_authorisations").update({ status: "pending", updated_at: new Date().toISOString() }).eq("id", r.id);
       return id;
     },
@@ -89,7 +95,11 @@ export default function RestrictivePracticeTab() {
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2"><ShieldAlert className="h-5 w-5" /> Restrictive practices</h2>
-          <p className="text-sm text-muted-foreground">Record and authorise regulated restrictive practices (SIL). Submit routes through the approval engine; download the forms for sign-off and daily use records.</p>
+          <p className="text-sm text-muted-foreground">
+            Record and authorise regulated restrictive practices{" "}
+            {seg === "aged_care" ? "under the Aged Care Quality Standards" : "(SIL)"}. Submit routes
+            through the approval engine; download the forms for sign-off and daily use records.
+          </p>
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => printRpUseRecord(undefined, tenant?.name)}><FileText className="h-4 w-4 mr-1" /> Blank use record</Button>
@@ -99,7 +109,7 @@ export default function RestrictivePracticeTab() {
               <DialogHeader><DialogTitle>Record a restrictive practice</DialogTitle></DialogHeader>
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1"><Label className="text-xs">Participant</Label>
+                  <div className="space-y-1"><Label className="text-xs">{t.personTitle}</Label>
                     <Select value={form.client_id} onValueChange={(v) => setForm((f) => ({ ...f, client_id: v }))}>
                       <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
                       <SelectContent>{clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
@@ -148,7 +158,7 @@ export default function RestrictivePracticeTab() {
               <Badge className={statusColor[r.status] || ""}>{r.status}</Badge>
               <div className="flex gap-1">
                 <Button size="sm" variant="ghost" className="h-7 text-xs" title="Download authorisation form" onClick={() => printForm(r)}><FileDown className="h-3.5 w-3.5 mr-1" /> Form</Button>
-                <Button size="sm" variant="ghost" className="h-7 text-xs" title="Download blank use record for this participant" onClick={() => printRpUseRecord(cinfo(r.client_id)?.name ?? undefined, tenant?.name)}><FileText className="h-3.5 w-3.5" /></Button>
+                <Button size="sm" variant="ghost" className="h-7 text-xs" title={`Download blank use record for this ${t.person}`} onClick={() => printRpUseRecord(cinfo(r.client_id)?.name ?? undefined, tenant?.name)}><FileText className="h-3.5 w-3.5" /></Button>
                 {r.status === "draft" && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => submit.mutate(r)} disabled={submit.isPending}><Send className="h-3.5 w-3.5 mr-1" /> Submit</Button>}
               </div>
             </div>

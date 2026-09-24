@@ -10,6 +10,7 @@
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { calculateShiftSchadsPayForEmployee } from "@/lib/schads-engine";
 import { shiftSpanHours } from "@/lib/profitability";
+import { segmentOf, type Segment } from "@/lib/segment-config";
 
 export interface ShiftCostEstimateInput {
   tenantId: string;
@@ -19,15 +20,48 @@ export interface ShiftCostEstimateInput {
   startTime: string;
   endTime: string;
   unitPrice: number | null;
+  /** NDIS shifts only. An aged-care shift must pass null here and use serviceType. */
   supportItemNumber?: string | null;
+  /** Aged-care shifts only — the Support at Home service code (client_shifts.service_type). */
+  serviceType?: string | null;
+  /** Which price catalogue the unit is resolved from. Defaults to the DB default, 'ndis'. */
+  segment?: string | null;
   isSleepover?: boolean;
   isBrokenShift?: boolean;
   userId?: string | null;
 }
 
-/** Resolve the catalogue unit for an item ('H' when unknown — hourly billing). */
-async function billingUnitFor(item: string | null | undefined, onDate: string): Promise<string> {
+/**
+ * Resolve the catalogue unit for the shift's billing item ('H' when unknown —
+ * hourly billing). NDIS reads the price guide through ndis_item_unit; aged care
+ * reads the tenant's Support at Home price caps by service_code. Reading the NDIS
+ * catalogue for an aged-care service code silently returned 'H' for per-occurrence
+ * services, so an Each service was revenued as hours x price.
+ */
+async function billingUnitFor(
+  segment: Segment,
+  item: string | null | undefined,
+  onDate: string,
+  tenantId: string,
+): Promise<string> {
   if (!item) return "H";
+  if (segment === "aged_care") {
+    try {
+      const { data } = await dbUntyped
+        .from("sah_price_guide")
+        .select("unit")
+        .eq("tenant_id", tenantId)
+        .eq("service_code", item)
+        .eq("is_active", true)
+        .lte("effective_from", onDate)
+        .order("effective_from", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const unit = (data as { unit?: string | null } | null)?.unit;
+      if (unit) return String(unit);
+    } catch { /* fall through */ }
+    return "H";
+  }
   try {
     const { data } = await dbRpc("ndis_item_unit", { _item: item, _on: onDate });
     if (data) return String(data);
@@ -87,7 +121,9 @@ export async function estimateAndStoreShiftCost(input: ShiftCostEstimateInput): 
       shiftId: input.shiftId,
     });
 
-    const unit = await billingUnitFor(input.supportItemNumber, input.shiftDate);
+    const seg = segmentOf(input.segment ?? null);
+    const billingCode = seg === "aged_care" ? input.serviceType : input.supportItemNumber;
+    const unit = await billingUnitFor(seg, billingCode, input.shiftDate, input.tenantId);
     const hourly = unit === "H" || unit === "Hour";
     const unitPrice = Math.max(Number(input.unitPrice ?? 0), 0);
     const revenue = Math.round((hourly ? hours * unitPrice : unitPrice) * 100) / 100;

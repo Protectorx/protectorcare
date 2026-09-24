@@ -74,9 +74,12 @@ export function TenantRegistrationPanel() {
       qc.invalidateQueries({ queryKey: ["tenant_registrations"] });
       qc.invalidateQueries({ queryKey: ["claiming_context"] });
       setDrafts((d) => { const n = { ...d }; delete n[v.program]; return n; });
+      // Name the PROGRAM that was declared. A generic (or NDIS-shaped) message on an
+      // Aged Care declaration told the operator the wrong regulator had been notified.
+      const programLabel = PROGRAM_LABEL[v.program] ?? v.program;
       toast.success(v.status === "registered" && !isPlatform
-        ? "Submitted — pending Protector & Care verification before you can claim directly"
-        : "Registration updated");
+        ? `${programLabel} registration submitted — pending Protector & Care verification before you can claim ${programLabel} directly`
+        : `${programLabel} registration updated`);
     },
     onError: (e: any) => toast.error(e.message),
   });

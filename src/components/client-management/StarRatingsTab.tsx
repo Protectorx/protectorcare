@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Star, Users, ShieldCheck, HeartPulse, MessageSquareText, AlertCircle, Info } from "lucide-react";
 import { MetricValue } from "@/components/dashboard/MetricValue";
 import { NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
+import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 
 // Indicative residential aged-care Quality Indicators ("Star Ratings"). ACQSC computes the OFFICIAL
 // Star Rating quarterly from four sub-categories (Compliance, Quality Measures, Residents'
@@ -37,6 +38,9 @@ function StarRow({ value }: { value: number | null }) {
 
 export function StarRatingsTab() {
   const { tenant } = useAuth();
+  // Star Ratings / Quality Indicators are published for RESIDENTIAL services only —
+  // a Support at Home provider is never rated on them.
+  const { residentialAgedCare, isLoading: capsLoading } = useTenantCapabilities();
   const tenantId = tenant?.id;
   const since = useMemo(() => { const d = new Date(); d.setDate(d.getDate() - PERIOD_DAYS); return d.toISOString().split("T")[0]; }, []);
   const nowIso = new Date().toISOString();
@@ -93,6 +97,20 @@ export function StarRatingsTab() {
 
   const computed = [staffing.stars, compliance.stars].filter((s): s is number => s != null);
   const overall = computed.length ? Math.round(computed.reduce((a, b) => a + b, 0) / computed.length) : null;
+
+  // Placed after every hook so the guard can never change the hook order.
+  if (!capsLoading && !residentialAgedCare) {
+    return (
+      <div className="rounded-md border border-border p-6 text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">Residential aged care is not enabled</p>
+        <p className="mt-1">
+          Quality Indicators and Star Ratings are published for residential aged-care services only —
+          they do not apply to Support at Home. Switch it on in Settings → Care Services if you run a
+          residential service.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

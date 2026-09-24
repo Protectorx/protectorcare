@@ -114,7 +114,15 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     } = await req.json();
 
     // Validate selected_capabilities (optional). Default = NDIS + Aged Care for backward compat.
-    const ALL_CAPS = ["care.ndis", "care.aged_care", "care.childcare"] as const;
+    // care.aged_care_residential is a SUB-capability of care.aged_care (24/7 RN
+    // coverage, AN-ACC funding, care minutes, Quality Indicators). It seeds
+    // DISABLED for every new tenant — a Support at Home provider must never be
+    // handed residential obligations at signup; the operator turns it on in
+    // Settings → Care Services.
+    const ALL_CAPS = [
+      "care.ndis", "care.aged_care", "care.aged_care_residential", "care.childcare",
+    ] as const;
+    const DEFAULT_DISABLED_CAPS: readonly string[] = ["care.aged_care_residential"];
     type Cap = typeof ALL_CAPS[number];
     let selectedCaps: Cap[];
     if (Array.isArray(selected_capabilities) && selected_capabilities.length > 0) {
@@ -287,9 +295,9 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     const capRows = ALL_CAPS.map((cap) => ({
       tenant_id: tenant.id,
       capability: cap,
-      enabled: enabledCaps.includes(cap),
-      enabled_at: enabledCaps.includes(cap) ? new Date().toISOString() : null,
-      enabled_by: enabledCaps.includes(cap) ? userId : null,
+      enabled: enabledCaps.includes(cap) && !DEFAULT_DISABLED_CAPS.includes(cap),
+      enabled_at: enabledCaps.includes(cap) && !DEFAULT_DISABLED_CAPS.includes(cap) ? new Date().toISOString() : null,
+      enabled_by: enabledCaps.includes(cap) && !DEFAULT_DISABLED_CAPS.includes(cap) ? userId : null,
     }));
     const { error: capsError } = await supabase
       .from("tenant_capabilities")

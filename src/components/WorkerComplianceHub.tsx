@@ -19,6 +19,7 @@ import { safePercent, formatPercent } from "@/lib/metric-format";
 import BulkInviteWorkers from "@/components/BulkInviteWorkers";
 import RoleComplianceTemplates from "@/components/RoleComplianceTemplates";
 import ScreeningRecordsPanel from "@/components/ScreeningRecordsPanel";
+import { segmentOf } from "@/lib/segment-config";
 
 interface EmployeeRow {
   id: string;
@@ -53,12 +54,17 @@ const stateBadge = (d: DocStatus) => {
 };
 
 /**
- * NDIS Worker Compliance Hub — per-worker roll-up. For every worker, derives the required docs
+ * Worker Compliance Hub — per-worker roll-up. For every worker, derives the required docs
  * from their role (+ subcontractor status) and reconciles against document_compliance, so an
  * admin sees at a glance who is blocked, who is at risk, and exactly what's missing/expired.
+ *
+ * The required set is SEGMENT-dependent: an NDIS worker needs an NDIS Worker Screening Check,
+ * an aged-care worker needs a National Police Certificate (an NDIS Worker Screening clearance
+ * is accepted in its place). The hub follows the segment it is opened in.
  */
-export default function WorkerComplianceHub() {
+export default function WorkerComplianceHub({ segment }: { segment?: string } = {}) {
   const { tenant } = useAuth();
+  const seg = segmentOf(segment ?? null);
   const [filter, setFilter] = useState<"all" | "blocked" | "at_risk" | "ok">("all");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -97,7 +103,7 @@ export default function WorkerComplianceHub() {
   });
 
   const workers: WorkerStatus[] = useMemo(() => {
-    const templates = effectiveRoleTemplates(roleOverrides);
+    const templates = effectiveRoleTemplates(roleOverrides, seg);
     const byEmp = new Map<string, DocRow[]>();
     for (const d of docs) {
       const arr = byEmp.get(d.employee_id) ?? [];
@@ -106,7 +112,10 @@ export default function WorkerComplianceHub() {
     }
     return employees
       .map((emp) => {
-        const required = requiredDocCodesForWorker({ position: emp.position, isSubcontractor: !!emp.provider_id }, roleOverrides);
+        const required = requiredDocCodesForWorker(
+          { position: emp.position, isSubcontractor: !!emp.provider_id, segment: seg },
+          roleOverrides,
+        );
         const result = workerComplianceStatus(
           required,
           (byEmp.get(emp.id) ?? []).map((d) => ({
@@ -115,6 +124,7 @@ export default function WorkerComplianceHub() {
             status: d.status,
             blocks_shifts: d.blocks_shifts,
           })),
+          { segment: seg },
         );
         const blocked = result.docs.some((d) => (d.state === "missing" || d.state === "expired") && d.blocksShifts);
         const band: WorkerStatus["band"] = blocked ? "blocked" : result.expiring > 0 ? "at_risk" : "ok";
@@ -124,7 +134,7 @@ export default function WorkerComplianceHub() {
         const rank = { blocked: 0, at_risk: 1, ok: 2 };
         return rank[a.band] - rank[b.band] || (a.employee.full_name ?? "").localeCompare(b.employee.full_name ?? "");
       });
-  }, [employees, docs, roleOverrides]);
+  }, [employees, docs, roleOverrides, seg]);
 
   const stats = useMemo(() => ({
     total: workers.length,
@@ -153,7 +163,7 @@ export default function WorkerComplianceHub() {
           </p>
         </div>
         <div className="flex gap-2">
-          <RoleComplianceTemplates />
+          <RoleComplianceTemplates segment={seg} />
           <BulkInviteWorkers />
         </div>
       </div>
@@ -210,7 +220,7 @@ export default function WorkerComplianceHub() {
 
       {/* The screening STATE MACHINE — registry-derived states that block
           rostering immediately (no manual override to cleared). */}
-      <ScreeningRecordsPanel />
+      <ScreeningRecordsPanel segment={seg} />
     </div>
   );
 }

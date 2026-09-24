@@ -13,6 +13,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { terminologyFor } from "@/lib/segment-config";
 
 interface GuidedOnboardingWizardProps {
   onComplete: () => void;
@@ -410,15 +411,18 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
                 <Select value={planType} onValueChange={setPlanType}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
+                    {/* Values are the stored vocabulary ('hcp' normalises to aged_care in
+                        segment-config); only the labels follow the live programme, which has
+                        been Support at Home since 2025-11-01. */}
                     <SelectItem value="ndis">NDIS</SelectItem>
-                    <SelectItem value="hcp">Home Care Package (HCP)</SelectItem>
+                    <SelectItem value="hcp">Aged Care ({terminologyFor("aged_care").program})</SelectItem>
                     <SelectItem value="private">Private</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               {planType === "ndis" && (
                 <div className="space-y-2">
-                  <Label>NDIS Number</Label>
+                  <Label>{terminologyFor("ndis").identifier}</Label>
                   <Input value={ndisNumber} onChange={(e) => setNdisNumber(e.target.value)} placeholder="43XXXXXXXX" />
                 </div>
               )}
@@ -435,7 +439,7 @@ export function GuidedOnboardingWizard({ onComplete }: GuidedOnboardingWizardPro
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ndis">NDIS (National Disability Insurance Scheme)</SelectItem>
-                    <SelectItem value="hcp">HCP (Home Care Packages)</SelectItem>
+                    <SelectItem value="hcp">Aged Care — {terminologyFor("aged_care").program}</SelectItem>
                     <SelectItem value="chsp">CHSP (Commonwealth Home Support)</SelectItem>
                     <SelectItem value="private">Private / Self-funded</SelectItem>
                     <SelectItem value="mixed">Mixed Funding</SelectItem>

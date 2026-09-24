@@ -46,6 +46,7 @@ import { hasBlockingExpiredDocuments } from "@/lib/document-compliance";
 import WorkerSupportTickets from "@/components/WorkerSupportTickets";
 import { format, isToday, isTomorrow, parseISO, differenceInMinutes } from "date-fns";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { segmentOf, shiftBillingCode, terminologyFor } from "@/lib/segment-config";
 
 /* ─── SLA Countdown ─── */
 function SlaCountdown({ shiftDate, endTime }: { shiftDate: string; endTime: string }) {
@@ -917,11 +918,16 @@ export default function WorkerPortal() {
     onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
   });
 
-  const segmentBadge = (segment: string) => (
-    <Badge variant={segment === "ndis" ? "default" : "secondary"} className="text-[10px]">
-      {segment === "ndis" ? "NDIS" : "HCP"}
-    </Badge>
-  );
+  // "HCP" was the old Home Care Packages brand — the program is Support at Home
+  // since 2025-11-01, so the badge follows the segment layer, not a hardcoded acronym.
+  const segmentBadge = (segment: string) => {
+    const seg = segmentOf(segment);
+    return (
+      <Badge variant={seg === "ndis" ? "default" : "secondary"} className="text-[10px]">
+        {terminologyFor(seg).segmentName}
+      </Badge>
+    );
+  };
 
   const formatShiftDate = (dateStr: string) => {
     try {
@@ -1163,8 +1169,10 @@ export default function WorkerPortal() {
                         </div>
                         <p className="text-sm text-muted-foreground">
                           🕐 {s.start_time} – {s.end_time}
-                          {s.ndis_support_item_number && (
-                            <span className="ml-2 font-mono text-xs">• {s.ndis_support_item_number}</span>
+                          {shiftBillingCode(s) && (
+                            <span className="ml-2 font-mono text-xs" title={terminologyFor(segmentOf(s)).billingItemTitle}>
+                              • {shiftBillingCode(s)}
+                            </span>
                           )}
                         </p>
                         {s.compliance_status !== "completed" && s.end_time && (

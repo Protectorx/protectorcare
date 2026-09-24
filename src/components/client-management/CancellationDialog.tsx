@@ -10,6 +10,9 @@ import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { evaluateCancellation, type CancellationConditions } from "@/lib/cancellation-engine";
 import { calculateShiftSchadsPayForEmployee } from "@/lib/schads-engine";
 import { RATES } from "@/lib/rates-engine";
+import {
+  segmentOf, terminologyFor, billingItemSourceFor, shiftBillingCode, claimRouteFor,
+} from "@/lib/segment-config";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -28,6 +31,9 @@ interface ShiftRow {
   end_time: string;
   unit_price: number | null;
   ndis_support_item_number: string | null;
+  /** Aged care bills a Support at Home service code, never an NDIS support item. */
+  service_type: string | null;
+  segment: string | null;
   is_sleepover: boolean | null;
 }
 
@@ -65,7 +71,7 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
     queryKey: ["cancel-shift", shiftId],
     queryFn: async (): Promise<ShiftRow> => {
       const { data, error } = await dbUntyped.from("client_shifts")
-        .select("id, client_id, employee_id, shift_date, start_time, end_time, unit_price, ndis_support_item_number, is_sleepover")
+        .select("id, client_id, employee_id, shift_date, start_time, end_time, unit_price, ndis_support_item_number, service_type, segment, is_sleepover")
         .eq("id", shiftId).single();
       if (error) throw new Error(error.message);
       return data as ShiftRow;
@@ -73,24 +79,39 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
     enabled: open,
   });
 
+  // Which scheme this shift belongs to decides the wording, the price table the
+  // unit is read from, and whether a claim can be drafted at all. An aged-care
+  // shift must never reach ndis_price_guide or ndis_claims.
+  const seg = segmentOf(shift ?? null);
+  const term = terminologyFor(seg);
+  const claimRoute = claimRouteFor(seg);
+  const billingSource = billingItemSourceFor(seg);
+  const billingCode = shift ? shiftBillingCode(shift) : null;
+  const isNdis = seg === "ndis";
+
   // Unit of measure — hours × price is only right for HOURLY items. A cancelled
   // sleepover ($311.79 EACH) must claim ONE occurrence, never 8 × 311.79.
-  // Same resolution seam as the billing door (ndis_item_unit + guide fallback).
+  // Same resolution seam as the billing door (ndis_item_unit + guide fallback)
+  // for NDIS; the SaH price caps for aged care.
   const { data: itemUnit = null } = useQuery({
-    queryKey: ["cancel-shift-unit", shift?.ndis_support_item_number, shift?.shift_date],
+    queryKey: ["cancel-shift-unit", seg, billingCode, shift?.shift_date],
     queryFn: async (): Promise<string | null> => {
-      const item = shift!.ndis_support_item_number!;
-      try {
-        const { data: u } = await dbRpc<string>("ndis_item_unit", { _item: item, _on: shift!.shift_date });
-        if (u) return u;
-      } catch { /* fall through */ }
-      const { data: pg } = await dbUntyped.from("ndis_price_guide")
-        .select("unit").eq("tenant_id", tenant!.id).eq("support_item_number", item)
-        .lte("effective_from", shift!.shift_date)
+      const item = billingCode!;
+      if (isNdis) {
+        try {
+          const { data: u } = await dbRpc<string>("ndis_item_unit", { _item: item, _on: shift!.shift_date });
+          if (u) return u;
+        } catch { /* fall through */ }
+      }
+      let q = dbUntyped.from(billingSource.table)
+        .select("unit").eq("tenant_id", tenant!.id).eq(billingSource.idColumn, item)
+        .lte("effective_from", shift!.shift_date);
+      if (billingSource.filters.activeFlagColumn) q = q.eq(billingSource.filters.activeFlagColumn, true);
+      const { data: pg } = await q
         .order("effective_from", { ascending: false }).limit(1).maybeSingle();
       return (pg as { unit?: string | null } | null)?.unit ?? null;
     },
-    enabled: open && !!shift?.ndis_support_item_number && !!tenant,
+    enabled: open && !!billingCode && !!tenant,
   });
   const isHourlyItem = !itemUnit || itemUnit === "H" || itemUnit === "Hour";
 
@@ -105,7 +126,8 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
   });
 
   // NDIA fraud-signal awareness at the decision moment: this participant's
-  // short-notice cancellation claiming over the last 90 days.
+  // short-notice cancellation claiming over the last 90 days. NDIS only —
+  // ndis_claims holds no aged-care rows, so querying it there is meaningless.
   const { data: pattern } = useQuery({
     queryKey: ["canc-pattern", shift?.client_id],
     queryFn: async () => {
@@ -115,14 +137,16 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
       const rows = data ?? [];
       return { count: rows.length, total: rows.reduce((a: number, r: { total: number }) => a + Number(r.total), 0) };
     },
-    enabled: !!shift?.client_id && open,
+    enabled: !!shift?.client_id && open && isNdis,
   });
 
   // Worker paid ⇒ the attestation is implied; keep the checkbox honest by
   // syncing it to the pay outcome (the operator can still untick).
   const windowHours = Number(rule?.params?.worker_pay_window_hours ?? 48);
   const rosteredHours = shift ? hoursBetween(shift.start_time, shift.end_time) : 0;
-  const deliveredByDsw = (shift?.ndis_support_item_number ?? "").startsWith("01_");
+  // "Delivered by a disability support worker" is an NDIS PAPL concept keyed off
+  // the 01_ support-item prefix — it has no aged-care equivalent.
+  const deliveredByDsw = isNdis && (shift?.ndis_support_item_number ?? "").startsWith("01_");
 
   const evaln = useMemo(() => {
     if (!shift) return null;
@@ -221,7 +245,10 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
       }
 
       // 3. The CANC claim, when short notice + all three conditions attested.
-      if (evaln.claim.claimable && Number(shift.unit_price ?? 0) > 0 && shift.ndis_support_item_number) {
+      //    NDIS ONLY: ndis_claims is the NDIA claim ledger. A Support at Home
+      //    cancellation is recorded above but never drafted as an NDIS claim —
+      //    aged care claims per invoice through the Aged Care Provider Portal.
+      if (isNdis && evaln.claim.claimable && Number(shift.unit_price ?? 0) > 0 && shift.ndis_support_item_number) {
         const { data: claim, error: claimErr } = await dbUntyped.from("ndis_claims").insert({
           tenant_id: tenant.id, client_id: shift.client_id,
           support_item_number: shift.ndis_support_item_number,
@@ -271,15 +298,21 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
       qc.invalidateQueries({ queryKey: ["shifts"] });
       qc.invalidateQueries({ queryKey: ["ops-exceptions"] });
       const hasWorker = Boolean(shift?.employee_id);
+      // Only NDIS drafts a CANC claim; aged care is recorded and invoiced to
+      // Services Australia through the provider portal, so say that instead of
+      // promising a claim that was never written.
+      const drafted = isNdis
+        ? "CANC claim drafted"
+        : `no claim drafted (${claimRoute.funder} is claimed per invoice)`;
       toast.success(
         outcome === "payable_and_claimable"
-          ? (hasWorker ? "Cancelled — worker pay item queued and CANC claim drafted."
-                       : "Cancelled — CANC claim drafted (no worker was assigned, so nothing to pay).")
+          ? (hasWorker ? `Cancelled — worker pay item queued and ${drafted}.`
+                       : `Cancelled — ${drafted} (no worker was assigned, so nothing to pay).`)
         : outcome === "payable_not_claimable"
           ? (hasWorker ? "Cancelled — worker pay item queued; not claimable."
                        : "Cancelled — not claimable; no worker was assigned, nothing to pay.")
         : outcome === "gap_absorbed" ? "Cancelled — the claimable slot was absorbed (see the recorded forgone revenue)."
-        : outcome === "claimable_not_payable" ? "Cancelled — CANC claim drafted; the worker is not payable under the notice policy."
+        : outcome === "claimable_not_payable" ? `Cancelled — ${drafted}; the worker is not payable under the notice policy.`
         : "Cancelled — outside both windows; nothing payable, nothing claimable.",
       );
       onOpenChange(false);
@@ -314,7 +347,11 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
                 <Label>Cancelled by</Label>
                 <Select value={byKind} onValueChange={setByKind}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{BY_KINDS.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent>
+                  {/* Stored values are stable ('participant' is the column vocabulary);
+                      only the label follows the segment. */}
+                  <SelectContent>{BY_KINDS.map((k) => (
+                    <SelectItem key={k} value={k}>{k === "participant" ? term.person : k}</SelectItem>
+                  ))}</SelectContent>
                 </Select>
               </div>
               <div><Label>Reason</Label><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="optional" /></div>
@@ -337,8 +374,15 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
             {/* Rule set 2: claimability */}
             <div className="rounded-md border p-2.5 space-y-1.5">
               <p className="text-xs font-medium">
-                NDIS claimability — {evaln.claim.rule === "7_clear_days" ? "7 clear days (DSW)" : "2 clear business days"}
+                {term.segmentName} claimability — {evaln.claim.rule === "7_clear_days" ? "7 clear days (DSW)" : "2 clear business days"}
               </p>
+              {!isNdis && (
+                <p className="text-xs text-muted-foreground">
+                  The short-notice test below is the NDIS PAPL rule. {term.program} cancellations are not
+                  claimed as an NDIS CANC line — the cancellation is recorded here and any charge is raised on
+                  the {claimRoute.funder} invoice. No claim will be drafted.
+                </p>
+              )}
               {evaln.claim.shortNotice ? (
                 <>
                   <p className="text-sm">Short notice. Claimable up to 100% ONLY if all three hold:</p>
@@ -353,11 +397,17 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
                     !shift.employee_id)}
                   {attest("termInServiceAgreement", "Short-notice cancellation is a term of the service agreement")}
                   {evaln.claim.claimable ? (
-                    <p className="text-sm"><Badge>claimable</Badge> a CANC claim for ${claimBasis.toFixed(2)}{!isHourlyItem ? " (one occurrence)" : ""} will be drafted.</p>
+                    <p className="text-sm">
+                      <Badge>claimable</Badge>{" "}
+                      {isNdis
+                        ? <>a CANC claim for ${claimBasis.toFixed(2)}{!isHourlyItem ? " (one occurrence)" : ""} will be drafted.</>
+                        : <>${claimBasis.toFixed(2)}{!isHourlyItem ? " (one occurrence)" : ""} is chargeable — raise it on the next {claimRoute.funder} invoice. Nothing is drafted here.</>}
+                    </p>
                   ) : (
                     <p className="text-sm"><Badge variant="secondary">not claimable</Badge> missing: {evaln.claim.missingConditions.join(", ")}</p>
                   )}
-                  {evaln.claim.claimable && (
+                  {/* NSD* reason codes are an NDIS claim vocabulary — not asked for aged care. */}
+                  {evaln.claim.claimable && isNdis && (
                     <div>
                       <Label className="text-xs">Cancellation reason code</Label>
                       <Select value={nsdCode} onValueChange={setNsdCode}>

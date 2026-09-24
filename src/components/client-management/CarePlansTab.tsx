@@ -17,6 +17,7 @@ import GoalsTracker from "./GoalsTracker";
 import FundsManagement from "./FundsManagement";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { segmentOf, terminologyFor } from "@/lib/segment-config";
 
 interface CarePlanForm {
   plan_type: string;
@@ -46,8 +47,12 @@ const emptyForm: CarePlanForm = {
 
 const AUD = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 2 });
 
-export default function CarePlansTab() {
+export default function CarePlansTab({ segment }: { segment?: string } = {}) {
   const { tenantId, user } = useAuth();
+  // The programme this tab is opened in drives the labels and the default plan type.
+  // A plan being EDITED keeps the type stored on the row.
+  const viewSegment = segmentOf(segment ?? null);
+  const t = terminologyFor(viewSegment);
   const qc = useQueryClient();
   // Server-rendered print: writes a print_jobs audit row, escapes HTML,
   // tenant-guarded — preferable to a client-only render for documents
@@ -55,7 +60,10 @@ export default function CarePlansTab() {
   const { print, isPrinting } = usePrintDocument();
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
-  const [form, setForm] = useState<CarePlanForm>(emptyForm);
+  const [form, setForm] = useState<CarePlanForm>({ ...emptyForm, plan_type: viewSegment });
+  // Labels follow the plan TYPE being edited, not the tab, so an aged-care plan
+  // opened from the NDIS view still reads "Care Manager", never "Plan Manager".
+  const ft = terminologyFor(segmentOf(form.plan_type));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "goals" | "funds">("list");
@@ -132,7 +140,7 @@ export default function CarePlansTab() {
       reportSaveSuccess("Care plan", editId ? "updated" : "created");
       setOpen(false);
       setEditId(null);
-      setForm(emptyForm);
+      setForm({ ...emptyForm, plan_type: viewSegment });
       setErrors({});
       setSelectedClientId("");
     },
@@ -214,7 +222,7 @@ export default function CarePlansTab() {
           onChange={(e) => setFilterClient(e.target.value)}
           className="max-w-sm"
         />
-        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(emptyForm); setErrors({}); setSelectedClientId(""); } }}>
+        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm({ ...emptyForm, plan_type: viewSegment }); setErrors({}); setSelectedClientId(""); } }}>
           <DialogTrigger asChild>
             <Button><Plus className="h-4 w-4 mr-2" />New Care Plan</Button>
           </DialogTrigger>
@@ -260,8 +268,10 @@ export default function CarePlansTab() {
                   {errors.plan_end_date && <p id={errorId("care-plan-end")} className="text-xs text-destructive mt-1">{errors.plan_end_date}</p>}
                 </div>
               </div>
-              <Input placeholder="Plan Manager" value={form.plan_manager} onChange={(e) => set("plan_manager", e.target.value)} />
-              <Input placeholder="Support Coordinator" value={form.support_coordinator} onChange={(e) => set("support_coordinator", e.target.value)} />
+              {/* care_plans.plan_manager / .support_coordinator are shared columns — the
+                  aged-care programme calls the same two contacts care manager / care partner. */}
+              <Input placeholder={ft.fundingManagerTitle} value={form.plan_manager} onChange={(e) => set("plan_manager", e.target.value)} />
+              <Input placeholder={ft.coordinatorTitle} value={form.support_coordinator} onChange={(e) => set("support_coordinator", e.target.value)} />
               <div>
                 <label htmlFor="care-plan-budget" className="text-sm text-muted-foreground">Total Budget ($)</label>
                 <Input
@@ -313,7 +323,7 @@ export default function CarePlansTab() {
               <TableRow>
                 <TableHead>Client</TableHead>
                 <TableHead>Type</TableHead>
-                <TableHead>NDIS #</TableHead>
+                <TableHead>{t.identifierShort}</TableHead>
                 <TableHead>Period</TableHead>
                 <TableHead>Budget</TableHead>
                 <TableHead>Status</TableHead>
@@ -331,7 +341,14 @@ export default function CarePlansTab() {
                   <TableCell>
                     <Badge variant="outline" className="capitalize">{p.plan_type.replace("_", " ")}</Badge>
                   </TableCell>
-                  <TableCell className="text-sm">{p.ndis_number_mask || "—"}</TableCell>
+                  {/* care_plans carries an NDIS number only. An aged-care package has no
+                      equivalent on the plan — the My Aged Care ID lives on the client record. */}
+                  <TableCell className="text-sm"
+                    title={segmentOf({ plan_type: p.plan_type, segment: p.segment }) === "aged_care"
+                      ? "My Aged Care ID is held on the client record"
+                      : terminologyFor("ndis").identifier}>
+                    {p.ndis_number_mask || "—"}
+                  </TableCell>
                   <TableCell className="text-sm">
                     {new Date(p.plan_start_date).toLocaleDateString()} – {new Date(p.plan_end_date).toLocaleDateString()}
                   </TableCell>

@@ -13,6 +13,7 @@ import { RATES, type RateWindow } from "@/lib/rates-engine";
 import { computeSleepoverActiveBandsByDate, getDayType } from "@/lib/schads-engine";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { deriveGstCode } from "@/lib/claim-rejection-map";
+import { segmentOf, billingItemSourceFor, shiftBillingCode } from "@/lib/segment-config";
 
 // Helper: lock shift + notify on invoice creation
 async function lockShiftAndNotify(tenantId: string, userId: string, shiftId: string, invoiceId: string, clientName: string) {
@@ -410,12 +411,18 @@ export async function onClientShiftCompleted(
     }
   }
 
+  // The audit trail must name the price table the rate ACTUALLY came from. An
+  // aged-care shift is priced from sah_price_guide, so stamping "ndis_price_guide"
+  // on every priced shift made the audit log lie about the source of the money.
+  const auditSegment = segmentOf(shiftRecord as { segment?: string | null } | null);
   logAuditAction(tenantId, userId, "created", "invoice", invoice.id, null, {
     invoice_number: invoiceNumber,
     source: "client_shift",
     shift_id: shift.id,
+    segment: auditSegment,
+    billing_item: shiftRecord ? shiftBillingCode(shiftRecord) : null,
     ndis_support_item: shiftRecord?.ndis_support_item_number || null,
-    rate_source: Number(shiftRecord?.unit_price) > 0 ? "ndis_price_guide" : "manual",
+    rate_source: Number(shiftRecord?.unit_price) > 0 ? billingItemSourceFor(auditSegment).table : "manual",
     ndis_claim_created: ndisClaimCreated,
   });
 

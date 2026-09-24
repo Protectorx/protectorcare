@@ -1,7 +1,12 @@
-// NDIS worker-screening state machine surface. State derives from a RECORDED
-// verification against the Worker Screening Database — there is no manual
+// Worker-screening state machine surface. State derives from a RECORDED
+// verification against the screening register — there is no manual
 // override to "cleared" (the RPC demands the check number + expiry as
 // evidence, and blocking states bite on every assignment path immediately).
+//
+// SEGMENT: the register differs by scheme. NDIS = the NDIS Worker Screening
+// Database (NDISWSD). Aged care = a National Police Certificate, with an NDIS
+// Worker Screening clearance accepted in its place. The table, the states and the
+// RPC are unchanged; only the labels name the right register.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
@@ -17,6 +22,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { BadgeCheck } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { segmentOf } from "@/lib/segment-config";
 
 const STATES = [
   { value: "cleared", label: "Cleared", tone: "secondary" },
@@ -38,8 +44,14 @@ interface Rec {
   source: string;
 }
 
-export default function ScreeningRecordsPanel() {
+export default function ScreeningRecordsPanel({ segment }: { segment?: string } = {}) {
   const { tenant } = useAuth();
+  const seg = segmentOf(segment ?? null);
+  // What the operator is actually looking at when they record a verification.
+  const registerName = seg === "aged_care"
+    ? "police check or NDIS Worker Screening register"
+    : "NDIS Worker Screening Database";
+  const recordLabel = seg === "aged_care" ? "Record a screening verification" : "Record NDISWSD verification";
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
@@ -74,7 +86,11 @@ export default function ScreeningRecordsPanel() {
     mutationFn: async () => {
       if (!form.employee_id) throw new Error("Choose the worker");
       if (form.state === "cleared" && (!form.check_number.trim() || !form.expiry)) {
-        throw new Error("A CLEARED verification needs the NDISWSD check number and expiry date");
+        throw new Error(
+          seg === "aged_care"
+            ? "A CLEARED verification needs the certificate/clearance number and its expiry date"
+            : "A CLEARED verification needs the NDISWSD check number and expiry date",
+        );
       }
       const { error } = await dbRpc("record_screening_verification", {
         _employee: form.employee_id,
@@ -115,11 +131,11 @@ export default function ScreeningRecordsPanel() {
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-base flex items-center justify-between">
-          <span className="flex items-center gap-2"><BadgeCheck className="h-4 w-4" /> NDIS worker screening</span>
-          <Button size="sm" onClick={() => setOpen(true)}>Record NDISWSD verification</Button>
+          <span className="flex items-center gap-2"><BadgeCheck className="h-4 w-4" /> Worker screening</span>
+          <Button size="sm" onClick={() => setOpen(true)}>{recordLabel}</Button>
         </CardTitle>
         <p className="text-xs text-muted-foreground">
-          State comes from a recorded Worker Screening Database check — barred, suspended, excluded
+          State comes from a recorded check against the {registerName} — barred, suspended, excluded
           and expired states block rostering immediately on every path; there is no manual override
           to cleared.
         </p>
@@ -136,7 +152,7 @@ export default function ScreeningRecordsPanel() {
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Record an NDISWSD verification</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{recordLabel}</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div>
               <Label>Worker *</Label>
@@ -154,8 +170,8 @@ export default function ScreeningRecordsPanel() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>Check number {form.state === "cleared" ? "*" : ""}</Label>
-                <Input value={form.check_number} onChange={(e) => setForm((p) => ({ ...p, check_number: e.target.value }))} placeholder="WSC-…" />
+                <Label>{seg === "aged_care" ? "Certificate / clearance number" : "Check number"} {form.state === "cleared" ? "*" : ""}</Label>
+                <Input value={form.check_number} onChange={(e) => setForm((p) => ({ ...p, check_number: e.target.value }))} placeholder={seg === "aged_care" ? "Police certificate or WSC-…" : "WSC-…"} />
               </div>
               <div>
                 <Label>Expiry {form.state === "cleared" ? "*" : ""}</Label>

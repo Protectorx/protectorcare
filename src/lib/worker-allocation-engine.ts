@@ -3,6 +3,7 @@ import { haversineDistance } from "@/lib/geofence-engine";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { gateShiftFunding, commitShiftFunding, hoursBetween } from "@/lib/budget-consumption";
 import { logAuditAction } from "@/lib/audit-log";
+import { segmentOf } from "@/lib/segment-config";
 
 export interface AllocationCandidate {
   employeeId: string;
@@ -235,19 +236,31 @@ export async function autoAssignShift(
   // dbUntyped: is_sleepover/is_broken_shift postdate the generated client types.
   const { data: shift } = await dbUntyped
     .from("client_shifts")
-    .select("client_id, shift_date, start_time, end_time, schads_level, unit_price, segment, ndis_support_item_number, notes, is_sleepover, is_broken_shift")
+    .select("client_id, shift_date, start_time, end_time, schads_level, unit_price, segment, ndis_support_item_number, service_type, notes, is_sleepover, is_broken_shift")
     .eq("id", shiftId)
     .single();
 
   if (!shift) return { assigned: false };
+
+  // Which scheme this shift belongs to decides which billing column carries the
+  // item. Passing ndis_support_item_number regardless of segment sent an aged-care
+  // shift's (usually null, occasionally stale) NDIS item into the funding gate and
+  // into the roster-time cost estimate.
+  const shiftSegment = segmentOf(shift as { segment?: string | null });
+  const shiftItemNumber = shiftSegment === "ndis"
+    ? (shift as { ndis_support_item_number?: string | null }).ndis_support_item_number ?? null
+    : null;
+  const shiftServiceType = shiftSegment === "aged_care"
+    ? (shift as { service_type?: string | null }).service_type ?? null
+    : null;
 
   // Funding gate (commit-at-roster). Per operator rule: if the category budget can't
   // cover this shift — or an NDIS item can't be resolved to a category — the AI must NOT
   // auto-allocate. Leave the shift unassigned and flag it for support-coordinator review.
   const gate = await gateShiftFunding({
     clientId: (shift as { client_id: string }).client_id,
-    segment: (shift as { segment?: string }).segment || "ndis",
-    itemNumber: (shift as { ndis_support_item_number?: string | null }).ndis_support_item_number,
+    segment: shiftSegment,
+    itemNumber: shiftItemNumber,
     supportCategory: null,
     unitPrice: (shift as { unit_price?: number | null }).unit_price,
     hours: hoursBetween((shift as { start_time?: string }).start_time, (shift as { end_time?: string }).end_time),
@@ -286,7 +299,7 @@ export async function autoAssignShift(
   if (!best) return { assigned: false };
 
   // #1 HARD BLOCK: a worker with an expired/invalid shift-blocking compliance document
-  // (NDIS worker screening, police check, Cert III/IV, car/public-liability/professional-
+  // (worker screening / police check, Cert III/IV, car/public-liability/professional-
   // indemnity/WorkCover insurance) cannot be rostered. For a subcontractor worker this is a
   // two-strike compliance fault.
   const today = new Date().toISOString().slice(0, 10);
@@ -333,7 +346,9 @@ export async function autoAssignShift(
     startTime: shift.start_time || "09:00",
     endTime: shift.end_time || "17:00",
     unitPrice: (shift as { unit_price?: number | null }).unit_price ?? null,
-    supportItemNumber: (shift as { ndis_support_item_number?: string | null }).ndis_support_item_number,
+    segment: shiftSegment,
+    supportItemNumber: shiftItemNumber,
+    serviceType: shiftServiceType,
     isSleepover: !!(shift as { is_sleepover?: boolean }).is_sleepover,
     isBrokenShift: !!(shift as { is_broken_shift?: boolean }).is_broken_shift,
   });

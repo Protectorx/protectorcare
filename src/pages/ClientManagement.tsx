@@ -56,6 +56,7 @@ import Childcare from "@/pages/Childcare";
 import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { terminologyFor } from "@/lib/segment-config";
 
 type Segment = "ndis" | "aged_care" | "early_learning";
 
@@ -65,6 +66,11 @@ interface NavItem {
   icon: React.ElementType;
   ndisOnly?: boolean;
   agedCareOnly?: boolean;
+  /** RESIDENTIAL aged care only. RN 24/7 on-site coverage, AN-ACC funding, care minutes
+   *  and the Quality Indicators (Star Ratings) are residential obligations — they do not
+   *  apply to a Support at Home (in-home) provider, so they hang off the
+   *  `care.aged_care_residential` capability rather than `care.aged_care`. */
+  residentialOnly?: boolean;
 }
 
 interface NavGroup {
@@ -84,7 +90,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "rostering", label: "Rostering", icon: Calendar },
       { id: "shift_offers", label: "Vacant Shifts", icon: Megaphone },
       { id: "attendance", label: "Attendance", icon: Clock },
-      { id: "rn_coverage", label: "RN Coverage", icon: Shield, agedCareOnly: true },
+      { id: "rn_coverage", label: "RN Coverage", icon: Shield, agedCareOnly: true, residentialOnly: true },
       { id: "doc_compliance", label: "Worker Docs", icon: FileWarning },
     ],
   },
@@ -101,8 +107,8 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
       { id: "emar", label: "eMAR", icon: Pill },
-      { id: "care_minutes", label: "Care Minutes", icon: Clock, agedCareOnly: true },
-      { id: "star_ratings", label: "Quality Indicators", icon: Award, agedCareOnly: true },
+      { id: "care_minutes", label: "Care Minutes", icon: Clock, agedCareOnly: true, residentialOnly: true },
+      { id: "star_ratings", label: "Quality Indicators", icon: Award, agedCareOnly: true, residentialOnly: true },
       { id: "notes", label: "Notes", icon: FileText },
       { id: "note_review", label: "Note Review", icon: Sparkles },
       { id: "skills", label: "Carer Skills", icon: Award },
@@ -113,7 +119,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Settings,
     items: [
       { id: "pricing", label: "Price Guide", icon: BookOpen },
-      { id: "residential_funding", label: "Residential Funding", icon: DollarSign, agedCareOnly: true },
+      { id: "residential_funding", label: "Residential Funding", icon: DollarSign, agedCareOnly: true, residentialOnly: true },
       { id: "aged_care_claims", label: "SaH Claims", icon: Receipt, agedCareOnly: true },
       { id: "qfr", label: "QFR (GPMS)", icon: FileText, agedCareOnly: true },
       { id: "dex", label: "DEX Reporting", icon: BarChart3, agedCareOnly: true },
@@ -142,7 +148,10 @@ const UMBRELLA_ONLY_TABS = new Set([
 ]);
 
 export default function ClientManagement() {
-  const { childcare } = useTenantCapabilities();
+  // `residentialAgedCare` gates the four residential-only surfaces (RN coverage, AN-ACC
+  // funding, care minutes, Quality Indicators). A Support at Home provider has none of
+  // those obligations, so they stay hidden until the capability is switched on.
+  const { childcare, residentialAgedCare } = useTenantCapabilities();
   // Subcontractors (business_entity members) work engaged participants but never claim against the
   // participant's plan — that's PRTCAS's. Hide the claiming/umbrella-only tabs from them.
   const { data: myEntities, isLoading: entitiesLoading, isError: entitiesError } = useQuery({
@@ -226,22 +235,22 @@ export default function ClientManagement() {
       case "attendance": return <AttendanceTab />;
       case "doc_compliance": return (
         <div className="space-y-6">
-          <WorkerComplianceHub />
+          <WorkerComplianceHub segment={legacySegment} />
           <DocumentComplianceManager />
         </div>
       );
       case "clients": return <ClientsTab segment={legacySegment} />;
-      case "care_plans": return <CarePlansTab />;
+      case "care_plans": return <CarePlansTab segment={legacySegment} />;
       case "review_queue": return <ClientReviewQueue />;
       case "note_review": return <NoteQualityReview />;
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;
       case "consent": return <ConsentTab />;
       case "clinical": return <ClinicalTab />;
-      case "clinical_bookings": return <ClinicalBookingsTab />;
+      case "clinical_bookings": return <ClinicalBookingsTab segment={legacySegment} />;
       case "change_requests": return <ChangeRequestsTab />;
       case "incidents": return <IncidentsTab />;
-      case "restrictive_practices": return <RestrictivePracticeTab />;
+      case "restrictive_practices": return <RestrictivePracticeTab segment={legacySegment} />;
       case "emar": return <EMARTab />;
       case "care_minutes": return <CareMinutesTab />;
       case "rn_coverage": return <RnCoverageTab />;
@@ -277,7 +286,9 @@ export default function ClientManagement() {
           segment === "ndis"
             ? "Zero-tolerance documentation enforcement for every NDIS shift"
             : segment === "aged_care"
-            ? "Home Care Package management and aged care service delivery"
+            // Home Care Packages closed to new entrants on 2025-11-01 — the programme is
+            // Support at Home. Naming the retired scheme here misdescribed the whole module.
+            ? `${terminologyFor("aged_care").program} management and aged care service delivery`
             : "Centre, room, enrolment and CCS-ready management for Early Learning"
         }
         actions={<>
@@ -295,7 +306,7 @@ export default function ClientManagement() {
               </SelectItem>
               <SelectItem value="aged_care">
                 <div className="flex items-center gap-2">
-                  <Badge variant="secondary" className="text-xs">HCP</Badge>
+                  <Badge variant="secondary" className="text-xs">SaH</Badge>
                   Aged Care
                 </div>
               </SelectItem>
@@ -324,6 +335,7 @@ export default function ClientManagement() {
               const visibleItems = group.items.filter(
                 (item) => (!item.ndisOnly || segment === "ndis")
                   && (!item.agedCareOnly || segment === "aged_care")
+                  && (!item.residentialOnly || residentialAgedCare)
                   && !(isSubcontractor && UMBRELLA_ONLY_TABS.has(item.id))
               );
               if (visibleItems.length === 0) return null;
@@ -372,7 +384,7 @@ export default function ClientManagement() {
               <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-3">
                 <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Coordinating</span>
                 <Select value={coordClientId ?? ""} onValueChange={(v) => setCoordClientId(v || null)}>
-                  <SelectTrigger className="h-8 w-56"><SelectValue placeholder="Select participant…" /></SelectTrigger>
+                  <SelectTrigger className="h-8 w-56"><SelectValue placeholder={`Select ${terminologyFor(legacySegment).person}…`} /></SelectTrigger>
                   <SelectContent>
                     {coordClients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
                   </SelectContent>
@@ -390,7 +402,7 @@ export default function ClientManagement() {
                     </button>
                   )
                 ) : (
-                  <span className="text-xs text-muted-foreground">Select a participant to log billable coordination time + calls.</span>
+                  <span className="text-xs text-muted-foreground">Select a {terminologyFor(legacySegment).person} to log billable coordination time + calls.</span>
                 )}
               </div>
             )}

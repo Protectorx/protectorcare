@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { format, parseISO } from "date-fns";
 import { Link } from "react-router-dom";
 import MessagingLauncher from "@/components/MessagingLauncher";
+import { segmentOf, terminologyFor } from "@/lib/segment-config";
 
 const kindLabel = (k: string) => (k === "pm" ? "Plan manager" : k === "sc" ? "Support coordinator" : "Provider");
 
@@ -61,7 +62,7 @@ export default function ClientPortal() {
       await (supabase as any).rpc("claim_client_access");
       const { data: clientRows } = await supabase
         .from("clients")
-        .select("id, name, segment, status, ndis_number_mask, tenant_id")
+        .select("id, name, segment, status, ndis_number_mask, aged_care_number_mask, tenant_id")
         .limit(1);
       const client = (clientRows as any)?.[0];
       if (!client) throw new Error("No client record is linked to your account yet. Please contact your provider.");
@@ -217,8 +218,14 @@ export default function ClientPortal() {
                 <div>
                   <h2 className="font-semibold text-lg">{client?.name}</h2>
                   <p className="text-sm text-muted-foreground">
-                    {client?.segment === "ndis" ? "NDIS Participant" : client?.segment === "aged_care" ? "Aged Care (HCP)" : "Client"}
-                    {client?.ndis_number_mask && <> · {client.ndis_number_mask}</>}
+                    {/* "HCP" named a scheme that closed to new entrants on 2025-11-01.
+                        The programme is Support at Home — read it from the segment layer. */}
+                    {client?.segment
+                      ? `${terminologyFor(segmentOf(client)).program} ${terminologyFor(segmentOf(client)).personTitle}`
+                      : "Client"}
+                    {segmentOf(client ?? null) === "aged_care"
+                      ? client?.aged_care_number_mask && <> · {client.aged_care_number_mask}</>
+                      : client?.ndis_number_mask && <> · {client.ndis_number_mask}</>}
                   </p>
                 </div>
                 <Badge variant={client?.status === "active" ? "default" : "secondary"} className="capitalize">{client?.status || "active"}</Badge>

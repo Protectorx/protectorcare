@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { Loader2, Calculator, AlertCircle, Save, Info } from "lucide-react";
 import { calculateDailySubsidy, type AnaccRates } from "@/lib/anacc-funding";
 import { reseedWeightDraft, seedResidentClass } from "@/lib/anacc-funding-draft";
+import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 
 // Residential aged-care AN-ACC funding surface. Two jobs:
 //   (1) a DATA-ENTRY surface for the official AN-ACC class NWAU weights (classes 1-13) — the
@@ -66,6 +67,9 @@ const parsePos = (v: string) => {
 
 export function AnaccFundingTab() {
   const { tenantId, hasRole } = useAuth();
+  // AN-ACC subsidises RESIDENTIAL care. Support at Home is funded by quarterly
+  // budgets through Services Australia, not AN-ACC.
+  const { residentialAgedCare, isLoading: capsLoading } = useTenantCapabilities();
   const qc = useQueryClient();
   const today = new Date().toISOString().split("T")[0];
 
@@ -202,6 +206,20 @@ export function AnaccFundingTab() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["anacc_rate", today] }); toast.success("Base Care Tariff NWAU saved"); },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't save Base Care Tariff"),
   });
+
+  // Placed after every hook so the guard can never change the hook order.
+  if (!capsLoading && !residentialAgedCare) {
+    return (
+      <div className="rounded-md border border-border p-6 text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">Residential aged care is not enabled</p>
+        <p className="mt-1">
+          AN-ACC subsidises residential aged care. Support at Home is funded through quarterly
+          budgets, not AN-ACC. Switch it on in Settings → Care Services if you run a residential
+          service.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

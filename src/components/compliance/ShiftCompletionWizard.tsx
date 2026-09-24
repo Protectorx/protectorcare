@@ -36,6 +36,7 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { formatDate, formatDateTime } from "@/lib/display-format";
 import { todayIso } from "@/lib/rn-coverage-week";
 import { isNoteTooVague } from "@/lib/shift-note-validation";
+import { segmentOf, shiftBillingCode, terminologyFor } from "@/lib/segment-config";
 
 // Static fallback templates for offline mode
 const NOTE_TEMPLATES: Record<string, string> = {
@@ -638,7 +639,9 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         `Shift date: ${shift?.shift_date}`,
         `Duration: ${shift?.start_time} to ${shift?.end_time}`,
         `Client condition: ${clientConditionStart}`,
-        shift?.ndis_support_item_number ? `Support item: ${shift.ndis_support_item_number}` : "",
+        shiftBillingCode(shift ?? {})
+          ? `${terminologyFor(segmentOf(shift ?? null)).billingItemTitle}: ${shiftBillingCode(shift ?? {})}`
+          : "",
       ].filter(Boolean).join(". ");
 
       const { data, error } = await supabase.functions.invoke("ai-assistant", {
