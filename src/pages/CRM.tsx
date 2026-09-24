@@ -24,8 +24,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { toast } from "sonner";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const stages = [
   { name: "New", value: "new", color: "bg-info/10 border-info/30" },
@@ -37,12 +39,12 @@ const stages = [
 ];
 
 const dealSchema = z.object({
-  title: z.string().min(2),
-  contactName: z.string().min(2),
-  contactEmail: z.string().email().optional().or(z.literal("")),
+  title: z.string().trim().min(2, "Deal title is required"),
+  contactName: z.string().trim().min(2, "Contact name is required"),
+  contactEmail: z.string().trim().email("Enter a valid email address").optional().or(z.literal("")),
   contactCompany: z.string().optional(),
-  value: z.coerce.number().min(0),
-  probability: z.coerce.number().min(0).max(100),
+  value: z.coerce.number().min(0, "Deal value cannot be negative"),
+  probability: z.coerce.number().min(0, "Probability must be between 0 and 100").max(100, "Probability must be between 0 and 100"),
   stage: z.enum(["new", "qualified", "proposal", "negotiation", "won", "lost"]),
 });
 type DealFormData = z.infer<typeof dealSchema>;
@@ -152,8 +154,8 @@ export default function CRM() {
       }
       await insertMutation("crm_deals", { tenant_id: tenant.id, partner_id: partnerId, title: data.title, value: data.value, probability: data.probability, stage: data.stage, assigned_to: user.id }, { select: "id, title", single: true, tenantId: tenant.id, userId: user.id });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["crm_deals"] }); setIsDialogOpen(false); reset(); toast.success("Deal created"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["crm_deals"] }); setIsDialogOpen(false); reset(); reportSaveSuccess("Deal", "created"); },
+    onError: (e) => reportSaveError(e, { entity: "deal", verb: "create" }),
   });
 
   const updateDealMutation = useMutation({
@@ -163,8 +165,8 @@ export default function CRM() {
         title: data.title, value: data.value, probability: data.probability, stage: data.stage,
       }, { tenantId: tenant.id, userId: user.id });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["crm_deals"] }); setIsDialogOpen(false); setEditingDeal(null); reset(); toast.success("Deal updated"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["crm_deals"] }); setIsDialogOpen(false); setEditingDeal(null); reset(); reportSaveSuccess("Deal", "updated"); },
+    onError: (e) => reportSaveError(e, { entity: "deal", verb: "update" }),
   });
 
   const deleteDealMutation = useMutation({
@@ -172,8 +174,8 @@ export default function CRM() {
       if (!tenant || !user) throw new Error("Not authenticated");
       await softDeleteMutation("crm_deals", id, { tenantId: tenant.id, userId: user.id });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["crm_deals"] }); setDeletingId(null); toast.success("Deal deleted"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["crm_deals"] }); setDeletingId(null); reportSaveSuccess("Deal", "deleted"); },
+    onError: (e) => reportSaveError(e, { entity: "deal", verb: "delete" }),
   });
 
   const updateStageMutation = useMutation({
@@ -196,7 +198,7 @@ export default function CRM() {
       const stageName = stages.find((s) => s.value === variables.newStage)?.name ?? variables.newStage;
       toast.success(`Moved to ${stageName}`);
     },
-    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
+    onError: (e) => reportSaveError(e, { entity: "deal", verb: "move" }),
   });
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -249,34 +251,31 @@ export default function CRM() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">CRM</h1>
-          <p className="text-muted-foreground text-sm mt-1">Manage your sales pipeline and relationships</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" /> New Deal</Button>
-        </div>
-      </div>
+      <ModuleHeader
+        moduleId="crm"
+        title="CRM"
+        description="Manage your sales pipeline and relationships"
+        actions={<Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" /> New Deal</Button>}
+      />
 
       {/* Create / Edit Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) setEditingDeal(null); }}>
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle>{editingDeal ? "Edit Deal" : "Create New Deal"}</DialogTitle></DialogHeader>
           <form onSubmit={handleSubmit((d) => editingDeal ? updateDealMutation.mutate({ id: editingDeal.id, data: d }) : createDealMutation.mutate(d))} className="space-y-4">
-            <div className="space-y-2"><Label>Deal Title</Label><Input placeholder="e.g., Website Redesign" {...register("title")} />{errors.title && <p className="text-sm text-destructive">{errors.title.message}</p>}</div>
+            <div className="space-y-2"><Label htmlFor="deal-title">Deal Title *</Label><Input placeholder="e.g., Website Redesign" {...register("title")} {...fieldA11y(errors, "title", "deal-title")} />{errors.title && <p id={errorId("deal-title")} className="text-xs text-destructive">{errors.title.message}</p>}</div>
             {!editingDeal && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2"><Label>Contact Name</Label><Input placeholder="John Doe" {...register("contactName")} /></div>
+                  <div className="space-y-2"><Label htmlFor="deal-contact">Contact Name *</Label><Input placeholder="John Doe" {...register("contactName")} {...fieldA11y(errors, "contactName", "deal-contact")} />{errors.contactName && <p id={errorId("deal-contact")} className="text-xs text-destructive">{errors.contactName.message}</p>}</div>
                   <div className="space-y-2"><Label>Company</Label><Input placeholder="Acme Inc" {...register("contactCompany")} /></div>
                 </div>
-                <div className="space-y-2"><Label>Contact Email</Label><Input type="email" placeholder="john@acme.com" {...register("contactEmail")} /></div>
+                <div className="space-y-2"><Label htmlFor="deal-email">Contact Email</Label><Input type="email" placeholder="john@acme.com" {...register("contactEmail")} {...fieldA11y(errors, "contactEmail", "deal-email")} />{errors.contactEmail && <p id={errorId("deal-email")} className="text-xs text-destructive">{errors.contactEmail.message}</p>}</div>
               </>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2"><Label>Deal Value ($)</Label><Input type="number" min="0" step="100" {...register("value")} /></div>
-              <div className="space-y-2"><Label>Probability (%)</Label><Input type="number" min="0" max="100" {...register("probability")} /></div>
+              <div className="space-y-2"><Label htmlFor="deal-value">Deal Value ($)</Label><Input type="number" min="0" step="100" {...register("value")} {...fieldA11y(errors, "value", "deal-value")} />{errors.value && <p id={errorId("deal-value")} className="text-xs text-destructive">{errors.value.message}</p>}</div>
+              <div className="space-y-2"><Label htmlFor="deal-probability">Probability (%)</Label><Input type="number" min="0" max="100" {...register("probability")} {...fieldA11y(errors, "probability", "deal-probability")} />{errors.probability && <p id={errorId("deal-probability")} className="text-xs text-destructive">{errors.probability.message}</p>}</div>
             </div>
             <div className="space-y-2">
               <Label>Stage</Label>
@@ -354,8 +353,8 @@ export default function CRM() {
 
 /* ─── Leads Tab ─── */
 const leadSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email().optional().or(z.literal("")),
+  name: z.string().trim().min(2, "Name is required"),
+  email: z.string().trim().email("Enter a valid email address").optional().or(z.literal("")),
   phone: z.string().optional(),
   company: z.string().optional(),
   source: z.string().optional(),
@@ -394,8 +393,8 @@ function LeadsTab() {
         phone: data.phone || null, company: data.company || null, source: data.source || null, created_by: user.id,
       });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["leads"] }); setIsOpen(false); reset(); toast.success("Lead created"); },
-    onError: (e: any) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["leads"] }); setIsOpen(false); reset(); reportSaveSuccess("Lead", "created"); },
+    onError: (e) => reportSaveError(e, { entity: "lead", verb: "create" }),
   });
 
   const convertMutation = useMutation({
@@ -413,7 +412,7 @@ function LeadsTab() {
       queryClient.invalidateQueries({ queryKey: ["crm_deals"] });
       toast.success("Lead converted to deal");
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "lead", verb: "convert" }),
   });
 
   if (isLoading) return <div className="flex items-center justify-center h-32"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>;
@@ -428,9 +427,9 @@ function LeadsTab() {
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>Create Lead</DialogTitle></DialogHeader>
           <form onSubmit={handleSubmit((d) => createMutation.mutate(d))} className="space-y-4">
-            <div className="space-y-2"><Label>Name</Label><Input {...register("name")} />{errors.name && <p className="text-sm text-destructive">{errors.name.message}</p>}</div>
+            <div className="space-y-2"><Label htmlFor="lead-name">Name *</Label><Input {...register("name")} {...fieldA11y(errors, "name", "lead-name")} />{errors.name && <p id={errorId("lead-name")} className="text-xs text-destructive">{errors.name.message}</p>}</div>
             <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2"><Label>Email</Label><Input type="email" {...register("email")} /></div>
+              <div className="space-y-2"><Label htmlFor="lead-email">Email</Label><Input type="email" {...register("email")} {...fieldA11y(errors, "email", "lead-email")} />{errors.email && <p id={errorId("lead-email")} className="text-xs text-destructive">{errors.email.message}</p>}</div>
               <div className="space-y-2"><Label>Phone</Label><Input {...register("phone")} /></div>
             </div>
             <div className="grid grid-cols-2 gap-4">

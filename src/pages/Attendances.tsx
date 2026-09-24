@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { exportToCsv } from "@/lib/export-csv";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { formatDateTime } from "@/lib/display-format";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function Attendances() {
   const [selectedEmployee, setSelectedEmployee] = useState<string>("");
@@ -61,9 +62,11 @@ export default function Attendances() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div><h1 className="text-2xl font-bold">Attendances</h1><p className="text-muted-foreground text-sm mt-1">Track employee check-in & check-out</p></div>
-        <div className="flex gap-2 items-center">
+      <ModuleHeader
+        moduleId="attendances"
+        title="Attendances"
+        description="Track employee check-in & check-out"
+        actions={<>
           <Select value={selectedEmployee} onValueChange={setSelectedEmployee}>
             <SelectTrigger className="w-48"><SelectValue placeholder="Select employee" /></SelectTrigger>
             <SelectContent>{employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
@@ -74,8 +77,8 @@ export default function Attendances() {
           <Button variant="outline" size="sm" onClick={() => exportToCsv("attendances", ["Employee","Check In","Check Out","Hours"], attendances.map((a: any) => [(a as any).employees?.full_name || "", (a as any).check_in, (a as any).check_out || "", (a as any).worked_hours || 0]))}>
             <Download className="h-4 w-4 mr-1" /> Export
           </Button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[{ label: "Today", value: todayAttendances.length }, { label: "Open Check-ins", value: openCheckins.length }, { label: "Total Records", value: attendances.length }, { label: "Total Hours", value: Math.round(totalHours) }].map(k => (

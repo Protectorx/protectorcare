@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { Plus, Mail, Send, Eye } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function EmailMarketing() {
   const { tenantId } = useAuth();
@@ -42,11 +43,11 @@ export default function EmailMarketing() {
   return (
     <div className="space-y-6">
       <StubBanner title="Not sending yet" message="Email campaign sending isn't wired up — campaigns are saved as drafts only. No emails are delivered." />
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Email Marketing</h1>
-          <p className="text-muted-foreground">Design, send & track email campaigns</p>
-        </div>
+      <ModuleHeader
+        moduleId="email-marketing"
+        title="Email Marketing"
+        description="Design, send & track email campaigns"
+        actions={
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Campaign</Button></DialogTrigger>
           <DialogContent>
@@ -59,7 +60,8 @@ export default function EmailMarketing() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
+        }
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Total Campaigns</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{campaigns.length}</p></CardContent></Card>

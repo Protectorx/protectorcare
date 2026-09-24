@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "sonner";
 import { exportToCsv } from "@/lib/export-csv";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const vehicleSchema = z.object({ name: z.string().min(2), license_plate: z.string().optional(), brand: z.string().optional(), model: z.string().optional(), year: z.coerce.number().optional(), fuel_type: z.string().default("gasoline"), driver_id: z.string().optional() });
 type VehicleForm = z.infer<typeof vehicleSchema>;
@@ -106,13 +107,15 @@ export default function Fleet() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div><h1 className="text-2xl font-bold">Fleet</h1><p className="text-muted-foreground text-sm mt-1">Manage vehicles & track costs</p></div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="fleet"
+        title="Fleet"
+        description="Manage vehicles & track costs"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => setCostOpen(true)}><Plus className="h-4 w-4 mr-1" /> Add Cost</Button>
           <Button size="sm" onClick={() => { vehForm.reset(); setVehOpen(true); }}><Plus className="h-4 w-4 mr-1" /> Add Vehicle</Button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[{ label: "Vehicles", value: vehicles.length }, { label: "Available", value: vehicles.filter((v: any) => (v as any).status === "available").length }, { label: "Total Costs", value: `$${totalCosts.toLocaleString()}` }, { label: "Cost Records", value: costs.length }].map(k => (

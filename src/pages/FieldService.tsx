@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { Plus, MapPin } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function FieldService() {
   const { tenantId, user } = useAuth();
@@ -34,8 +35,11 @@ export default function FieldService() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Field Service</h1><p className="text-muted-foreground">Schedule & track onsite operations</p></div>
+      <ModuleHeader
+        moduleId="field-service"
+        title="Field Service"
+        description="Schedule & track onsite operations"
+        actions={
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Task</Button></DialogTrigger>
           <DialogContent>
@@ -53,7 +57,8 @@ export default function FieldService() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
+        }
+      />
       <Card><CardContent className="p-0">
         <Table>
           <TableHeader><TableRow><TableHead>Title</TableHead><TableHead>Location</TableHead><TableHead>Priority</TableHead><TableHead>Status</TableHead><TableHead>Date</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>

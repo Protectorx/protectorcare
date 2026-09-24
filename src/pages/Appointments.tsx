@@ -10,9 +10,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { toast } from "sonner";
+import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, parseDateValue, type FieldErrors } from "@/lib/form-feedback";
 import { Plus, CalendarDays } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function Appointments() {
   const { tenantId, user } = useAuth();
@@ -20,7 +21,9 @@ export default function Appointments() {
   const [typeOpen, setTypeOpen] = useState(false);
   const [bookingOpen, setBookingOpen] = useState(false);
   const [typeForm, setTypeForm] = useState({ name: "", duration_minutes: "30" });
+  const [typeErrors, setTypeErrors] = useState<FieldErrors>({});
   const [bookingForm, setBookingForm] = useState({ booker_name: "", booker_email: "", start_time: "", end_time: "" });
+  const [bookingErrors, setBookingErrors] = useState<FieldErrors>({});
 
   const { data: types = [] } = useQuery({
     queryKey: ["appointment_types", tenantId],
@@ -35,9 +38,38 @@ export default function Appointments() {
   });
 
   const createType = useMutation({
-    mutationFn: async () => { await insertMutation("appointment_types", { name: typeForm.name, duration_minutes: parseInt(typeForm.duration_minutes), tenant_id: tenantId! }); },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["appointment_types"] }); setTypeOpen(false); toast.success("Type created"); },
+    mutationFn: async () => { await insertMutation("appointment_types", { name: typeForm.name.trim(), duration_minutes: parseInt(typeForm.duration_minutes), tenant_id: tenantId! }); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["appointment_types"] }); setTypeOpen(false); setTypeForm({ name: "", duration_minutes: "30" }); setTypeErrors({}); reportSaveSuccess("Appointment type", "created"); },
+    onError: (e) => reportSaveError(e, { entity: "appointment type", verb: "create" }),
   });
+
+  const submitType = () => {
+    const errs = validateRequired(typeForm, {
+      name: { required: true, minLength: 2 },
+      duration_minutes: { required: true, kind: "integer", min: 5, max: 1440, label: "Duration" },
+    });
+    setTypeErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    createType.mutate();
+  };
+
+  const submitBooking = () => {
+    const errs = validateRequired(bookingForm, {
+      booker_name: { required: true, label: "Name", minLength: 2 },
+      booker_email: { kind: "email", label: "Email" },
+      start_time: { required: true, kind: "datetime", label: "Start" },
+      end_time: {
+        required: true, kind: "datetime", label: "End",
+        validate: (v, all) => {
+          const s = parseDateValue(all.start_time), e = parseDateValue(v);
+          return s !== null && e !== null && e <= s ? "End must be after start" : null;
+        },
+      },
+    });
+    setBookingErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    createBooking.mutate();
+  };
 
   const createBooking = useMutation({
     mutationFn: async () => {
@@ -47,7 +79,9 @@ export default function Appointments() {
     onSuccess: async (booking) => {
       qc.invalidateQueries({ queryKey: ["bookings"] });
       setBookingOpen(false);
-      toast.success("Booking created");
+      setBookingForm({ booker_name: "", booker_email: "", start_time: "", end_time: "" });
+      setBookingErrors({});
+      reportSaveSuccess("Booking", "created");
 
       // Appointments → CRM: auto-create lead from booking. Best-effort side
       // effect — must not break booking creation, and onSuccess does not catch
@@ -61,12 +95,12 @@ export default function Appointments() {
         }).catch((err) => console.warn("booking→CRM automation failed:", err));
       }
     },
-    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
+    onError: (e) => reportSaveError(e, { entity: "booking", verb: "create" }),
   });
 
   return (
     <div className="space-y-6">
-      <div><h1 className="text-2xl font-bold">Appointments</h1><p className="text-muted-foreground">Book meetings & manage schedules</p></div>
+      <ModuleHeader moduleId="appointments" title="Appointments" description="Book meetings & manage schedules" />
       <Tabs defaultValue="bookings">
         <TabsList><TabsTrigger value="bookings">Bookings</TabsTrigger><TabsTrigger value="types">Appointment Types</TabsTrigger></TabsList>
         <TabsContent value="bookings" className="space-y-4">
@@ -76,11 +110,25 @@ export default function Appointments() {
               <DialogContent>
                 <DialogHeader><DialogTitle>New Booking</DialogTitle></DialogHeader>
                 <div className="space-y-4">
-                  <Input placeholder="Name" value={bookingForm.booker_name} onChange={e => setBookingForm(f => ({ ...f, booker_name: e.target.value }))} />
-                  <Input placeholder="Email" value={bookingForm.booker_email} onChange={e => setBookingForm(f => ({ ...f, booker_email: e.target.value }))} />
-                  <div><label className="text-sm text-muted-foreground">Start</label><Input type="datetime-local" value={bookingForm.start_time} onChange={e => setBookingForm(f => ({ ...f, start_time: e.target.value }))} /></div>
-                  <div><label className="text-sm text-muted-foreground">End</label><Input type="datetime-local" value={bookingForm.end_time} onChange={e => setBookingForm(f => ({ ...f, end_time: e.target.value }))} /></div>
-                  <Button onClick={() => createBooking.mutate()} disabled={!bookingForm.booker_name || !bookingForm.start_time || !bookingForm.end_time} className="w-full">Book</Button>
+                  <div>
+                    <Input placeholder="Name *" aria-label="Name" value={bookingForm.booker_name} onChange={e => setBookingForm(f => ({ ...f, booker_name: e.target.value }))} {...fieldA11y(bookingErrors, "booker_name", "booking-name")} />
+                    {bookingErrors.booker_name && <p id={errorId("booking-name")} className="text-xs text-destructive mt-1">{bookingErrors.booker_name}</p>}
+                  </div>
+                  <div>
+                    <Input placeholder="Email" type="email" aria-label="Email" value={bookingForm.booker_email} onChange={e => setBookingForm(f => ({ ...f, booker_email: e.target.value }))} {...fieldA11y(bookingErrors, "booker_email", "booking-email")} />
+                    {bookingErrors.booker_email && <p id={errorId("booking-email")} className="text-xs text-destructive mt-1">{bookingErrors.booker_email}</p>}
+                  </div>
+                  <div>
+                    <label htmlFor="booking-start" className="text-sm text-muted-foreground">Start *</label>
+                    <Input type="datetime-local" value={bookingForm.start_time} onChange={e => setBookingForm(f => ({ ...f, start_time: e.target.value }))} {...fieldA11y(bookingErrors, "start_time", "booking-start")} />
+                    {bookingErrors.start_time && <p id={errorId("booking-start")} className="text-xs text-destructive mt-1">{bookingErrors.start_time}</p>}
+                  </div>
+                  <div>
+                    <label htmlFor="booking-end" className="text-sm text-muted-foreground">End *</label>
+                    <Input type="datetime-local" value={bookingForm.end_time} min={bookingForm.start_time || undefined} onChange={e => setBookingForm(f => ({ ...f, end_time: e.target.value }))} {...fieldA11y(bookingErrors, "end_time", "booking-end")} />
+                    {bookingErrors.end_time && <p id={errorId("booking-end")} className="text-xs text-destructive mt-1">{bookingErrors.end_time}</p>}
+                  </div>
+                  <Button onClick={submitBooking} disabled={createBooking.isPending} className="w-full">{createBooking.isPending ? "Booking…" : "Book"}</Button>
                 </div>
               </DialogContent>
             </Dialog>
@@ -104,9 +152,15 @@ export default function Appointments() {
               <DialogContent>
                 <DialogHeader><DialogTitle>Appointment Type</DialogTitle></DialogHeader>
                 <div className="space-y-4">
-                  <Input placeholder="Name" value={typeForm.name} onChange={e => setTypeForm(f => ({ ...f, name: e.target.value }))} />
-                  <Input type="number" placeholder="Duration (minutes)" value={typeForm.duration_minutes} onChange={e => setTypeForm(f => ({ ...f, duration_minutes: e.target.value }))} />
-                  <Button onClick={() => createType.mutate()} disabled={!typeForm.name} className="w-full">Create</Button>
+                  <div>
+                    <Input placeholder="Name *" aria-label="Name" value={typeForm.name} onChange={e => setTypeForm(f => ({ ...f, name: e.target.value }))} {...fieldA11y(typeErrors, "name", "apt-type-name")} />
+                    {typeErrors.name && <p id={errorId("apt-type-name")} className="text-xs text-destructive mt-1">{typeErrors.name}</p>}
+                  </div>
+                  <div>
+                    <Input type="number" min="5" step="5" placeholder="Duration (minutes)" aria-label="Duration (minutes)" value={typeForm.duration_minutes} onChange={e => setTypeForm(f => ({ ...f, duration_minutes: e.target.value }))} {...fieldA11y(typeErrors, "duration_minutes", "apt-type-duration")} />
+                    {typeErrors.duration_minutes && <p id={errorId("apt-type-duration")} className="text-xs text-destructive mt-1">{typeErrors.duration_minutes}</p>}
+                  </div>
+                  <Button onClick={submitType} disabled={createType.isPending} className="w-full">{createType.isPending ? "Creating…" : "Create"}</Button>
                 </div>
               </DialogContent>
             </Dialog>

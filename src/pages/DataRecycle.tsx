@@ -10,6 +10,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Recycle, Trash2, RotateCcw, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const SOFT_DELETE_TABLES = [
   { table: "crm_contacts", label: "Contact", nameCol: "name" },
@@ -107,10 +108,7 @@ export default function DataRecycle() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Data Recycle Bin</h1>
-        <p className="text-muted-foreground">View, restore, or permanently delete soft-deleted records</p>
-      </div>
+      <ModuleHeader title="Data Recycle Bin" description="View, restore, or permanently delete soft-deleted records" />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card>

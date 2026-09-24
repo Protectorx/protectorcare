@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { KpiCard } from "@/components/KpiCard";
 import { Shield, Archive, FileCheck, Users, Loader2 } from "lucide-react";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const MODULE_PERMISSIONS = [
   { module: "CRM", fields: ["contact.email", "contact.phone", "deal.value"], roles: ["company_admin", "manager"] },
@@ -54,13 +55,12 @@ export default function Enterprise() {
 
   return (
     <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold">Enterprise</h1>
-          <p className="text-muted-foreground text-sm mt-1">Compliance, archival policies & field-level permissions</p>
-        </div>
-        <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20">Enterprise Plan</Badge>
-      </div>
+      <ModuleHeader
+        moduleId="enterprise"
+        title="Enterprise"
+        description="Compliance, archival policies & field-level permissions"
+        actions={<Badge variant="outline" className="bg-primary/10 text-primary border-primary/20">Enterprise Plan</Badge>}
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard title="Archived Records" value={String(totalArchived)} icon={Archive} />

@@ -22,17 +22,18 @@ import { DataTable, Column } from "@/components/DataTable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess, fieldA11y, errorId, isValidAuPhone } from "@/lib/form-feedback";
 import { isDemo, DEMO_EMPLOYEES, DEMO_LEAVES } from "@/lib/demo-data";
 import { WorkerMobileInviteButton } from "@/components/employees/WorkerMobileInviteButton";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const employeeSchema = z.object({
-  fullName: z.string().min(2),
-  email: z.string().email().optional().or(z.literal("")),
-  phone: z.string().optional(),
+  fullName: z.string().trim().min(2, "Full name is required"),
+  email: z.string().trim().email("Enter a valid email address").optional().or(z.literal("")),
+  phone: z.string().trim().refine((v) => !v || isValidAuPhone(v), "Enter a valid Australian phone number (e.g. 0412 345 678)").optional(),
   department: z.string().optional(),
   position: z.string().optional(),
-  salary: z.coerce.number().min(0).optional(),
+  salary: z.coerce.number().min(0, "Salary cannot be negative").optional(),
 });
 type EmployeeFormData = z.infer<typeof employeeSchema>;
 
@@ -78,8 +79,8 @@ export default function HR() {
       }, { select: "id", single: true, tenantId: tenant.id, userId: user.id });
       triggerWorkflow("employee_added", tenant.id, { id: emp.id, full_name: data.fullName }, user.id);
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["employees"] }); closeDialog(); toast.success("Employee added"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["employees"] }); closeDialog(); reportSaveSuccess("Employee", "added"); },
+    onError: (e) => reportSaveError(e, { entity: "employee", verb: "add" }),
   });
 
   const updateMutation = useMutation({
@@ -90,8 +91,8 @@ export default function HR() {
         department: data.department || null, position: data.position || null, salary: data.salary || null,
       }, { tenantId: tenant.id, userId: user.id });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["employees"] }); closeDialog(); toast.success("Employee updated"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["employees"] }); closeDialog(); reportSaveSuccess("Employee", "updated"); },
+    onError: (e) => reportSaveError(e, { entity: "employee", verb: "update" }),
   });
 
   const deleteMutation = useMutation({
@@ -99,8 +100,8 @@ export default function HR() {
       if (!tenant || !user) throw new Error("Not authenticated");
       await softDeleteMutation("employees", id, { tenantId: tenant.id, userId: user.id });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["employees"] }); setDeletingId(null); toast.success("Employee removed"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["employees"] }); setDeletingId(null); reportSaveSuccess("Employee", "removed"); },
+    onError: (e) => reportSaveError(e, { entity: "employee", verb: "remove" }),
   });
 
   const updateLeaveMutation = useMutation({
@@ -108,8 +109,8 @@ export default function HR() {
       if (!tenant || !user) throw new Error("Not authenticated");
       await updateMut("leave_requests", id, { status: status as any, reviewed_by: user.id }, { tenantId: tenant.id, userId: user.id });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["leave_requests"] }); toast.success("Leave request updated"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["leave_requests"] }); reportSaveSuccess("Leave request", "updated"); },
+    onError: (e) => reportSaveError(e, { entity: "leave request", verb: "update" }),
   });
 
   const closeDialog = () => { setIsOpen(false); setEditing(null); reset(); };
@@ -132,36 +133,35 @@ export default function HR() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">HR</h1>
-          <p className="text-muted-foreground text-sm mt-1">Employees, leaves & payroll</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <ModuleHeader
+        moduleId="hr"
+        title="HR"
+        description="Employees, leaves & payroll"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => {
             if (employees.length === 0) return;
             exportToCsv("employees", ["Name", "Department", "Position", "Email", "Status"],
               employees.map((e: any) => [e.full_name, e.department || "", e.position || "", e.email || "", e.is_active ? "Active" : "Inactive"]));
           }}><Download className="h-4 w-4 mr-1" /> Export</Button>
           {!demo && <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" /> Add Employee</Button>}
-        </div>
-      </div>
+        </>}
+      />
 
       <Dialog open={isOpen} onOpenChange={(open) => { if (!open) closeDialog(); else setIsOpen(true); }}>
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle>{editing ? "Edit Employee" : "Add Employee"}</DialogTitle></DialogHeader>
           <form onSubmit={handleSubmit((d) => editing ? updateMutation.mutate({ id: editing.id, data: d }) : createMutation.mutate(d))} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2"><Label>Full Name</Label><Input {...register("fullName")} />{errors.fullName && <p className="text-sm text-destructive">{errors.fullName.message}</p>}</div>
-              <div className="space-y-2"><Label>Email</Label><Input type="email" {...register("email")} /></div>
+              <div className="space-y-2"><Label htmlFor="emp-fullName">Full Name *</Label><Input {...register("fullName")} {...fieldA11y(errors, "fullName", "emp-fullName")} />{errors.fullName && <p id={errorId("emp-fullName")} className="text-xs text-destructive">{errors.fullName.message}</p>}</div>
+              <div className="space-y-2"><Label htmlFor="emp-email">Email</Label><Input type="email" {...register("email")} {...fieldA11y(errors, "email", "emp-email")} />{errors.email && <p id={errorId("emp-email")} className="text-xs text-destructive">{errors.email.message}</p>}</div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2"><Label>Department</Label><Input placeholder="Engineering" {...register("department")} /></div>
               <div className="space-y-2"><Label>Position</Label><Input placeholder="Software Engineer" {...register("position")} /></div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2"><Label>Phone</Label><Input {...register("phone")} /></div>
-              <div className="space-y-2"><Label>Salary ($)</Label><Input type="number" min="0" step="100" {...register("salary")} /></div>
+              <div className="space-y-2"><Label htmlFor="emp-phone">Phone</Label><Input placeholder="0412 345 678" {...register("phone")} {...fieldA11y(errors, "phone", "emp-phone")} />{errors.phone && <p id={errorId("emp-phone")} className="text-xs text-destructive">{errors.phone.message}</p>}</div>
+              <div className="space-y-2"><Label htmlFor="emp-salary">Salary ($)</Label><Input type="number" min="0" step="100" {...register("salary")} {...fieldA11y(errors, "salary", "emp-salary")} />{errors.salary && <p id={errorId("emp-salary")} className="text-xs text-destructive">{errors.salary.message}</p>}</div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={closeDialog}>Cancel</Button>

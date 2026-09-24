@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { Plus, Wrench } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function Maintenance() {
   const { tenantId, user } = useAuth();
@@ -62,7 +63,7 @@ export default function Maintenance() {
 
   return (
     <div className="space-y-6">
-      <div><h1 className="text-2xl font-bold">Maintenance</h1><p className="text-muted-foreground">Equipment & maintenance requests</p></div>
+      <ModuleHeader title="Maintenance" description="Equipment & maintenance requests" />
       <Tabs defaultValue="requests">
         <TabsList><TabsTrigger value="requests">Requests</TabsTrigger><TabsTrigger value="equipment">Equipment</TabsTrigger></TabsList>
         <TabsContent value="requests" className="space-y-4">

@@ -42,6 +42,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { toast } from "sonner";
 import { isDemo, DEMO_INVOICES, DEMO_PAYMENTS } from "@/lib/demo-data";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const paymentSchema = z.object({
   invoiceId: z.string().min(1, "Select an invoice"),
@@ -207,12 +208,11 @@ export default function Finance() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Finance</h1>
-          <p className="text-muted-foreground text-sm mt-1">Invoicing, payments & accounting</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <ModuleHeader
+        moduleId="finance"
+        title="Finance"
+        description="Invoicing, payments & accounting"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => {
             if (invoices.length === 0) return;
             exportToCsv("invoices", ["Invoice #", "Customer", "Status", "Due Date", "Total"],
@@ -247,8 +247,8 @@ export default function Finance() {
           {!demo && <Button variant="outline" size="sm" onClick={() => setIsCatalogOpen(true)}><Package className="h-4 w-4 mr-1" /> Catalog</Button>}
           {!demo && <Button variant="outline" size="sm" onClick={() => setIsSettingsOpen(true)}><Settings2 className="h-4 w-4 mr-1" /> Invoice Settings</Button>}
           {!demo && <Button size="sm" onClick={() => setIsOpen(true)}><Plus className="h-4 w-4 mr-1" /> New Invoice</Button>}
-        </div>
-      </div>
+        </>}
+      />
 
       <CreateInvoiceDialog open={isOpen} onOpenChange={setIsOpen} invoiceCount={invoices.length} />
       <AccountingIntegrationDialog open={isXeroOpen} onOpenChange={setIsXeroOpen} />

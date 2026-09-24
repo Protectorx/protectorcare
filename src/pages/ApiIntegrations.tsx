@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { KeyRound, Webhook, ScrollText, Copy, Plus, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const ALL_SCOPES = ["roster:read", "claims:read", "participants:read", "bookings:write", "provider:read"];
 const ALL_EVENTS = ["shift.completed", "timesheet.approved", "claim.rejected", "booking.confirmed", "screening.expiring", "incident.reported"];
@@ -179,13 +180,13 @@ export default function ApiIntegrations() {
   return (
     <div className="space-y-4">
       <Helmet><title>API & integrations — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">API &amp; integrations</h1>
-        <p className="text-sm text-muted-foreground">
+      <ModuleHeader
+        title="API & integrations"
+        description={<>
           OAuth2 client-credentials at <code className="text-xs">{apiBase}/v1</code> · idempotent
           POSTs · HMAC-signed webhooks · the ADM register behind the privacy policy.
-        </p>
-      </div>
+        </>}
+      />
 
       {/* ── API clients ─────────────────────────────────────────────────── */}
       <Card>

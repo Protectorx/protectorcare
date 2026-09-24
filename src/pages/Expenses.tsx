@@ -26,7 +26,9 @@ import { DataTable, Column } from "@/components/DataTable";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { format } from "date-fns";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const CATEGORIES = ["km_reimbursement", "participant_activity", "travel", "meals", "supplies", "phone_data", "equipment", "software", "training", "other"] as const;
 const catLabel = (c: string) => ({ km_reimbursement: "KM reimbursement", participant_activity: "Participant activity", phone_data: "Phone / data" } as Record<string, string>)[c] || c.replace(/_/g, " ").replace(/^\w/, (m) => m.toUpperCase());
@@ -50,7 +52,7 @@ const schema = z.object({
   description: z.string().min(1, "Description is required"),
   amount: z.coerce.number().min(0.01, "Amount must be positive"),
   category: z.enum(CATEGORIES).default("other"),
-  expenseDate: z.string().min(1),
+  expenseDate: z.string().min(1, "Date is required"),
   employeeId: z.string().optional(),
   notes: z.string().optional(),
 });
@@ -188,7 +190,7 @@ export default function Expenses() {
       setExtracted(null);
       toast.success(res.status === "approved" ? "Expense auto-approved (under $50)" : `Expense submitted for ${res.tier} approval`);
     },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "expense", verb: "submit" }),
   });
 
   const updateStatus = useMutation({
@@ -224,7 +226,7 @@ export default function Expenses() {
         }
       }
     },
-    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
+    onError: (e) => reportSaveError(e, { entity: "expense", verb: "update" }),
   });
 
   const deleteMutation = useMutation({
@@ -235,8 +237,9 @@ export default function Expenses() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["expenses"] });
       setDeletingId(null);
-      toast.success("Expense deleted");
+      reportSaveSuccess("Expense", "deleted");
     },
+    onError: (e) => reportSaveError(e, { entity: "expense", verb: "delete" }),
   });
 
   const totalAmount = expenses.reduce((s: number, e: any) => s + Number(e.amount), 0);
@@ -311,12 +314,11 @@ export default function Expenses() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Expenses</h1>
-          <p className="text-muted-foreground">Submit, validate & track employee expenses</p>
-        </div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="expenses"
+        title="Expenses"
+        description="Submit, validate & track employee expenses"
+        actions={<>
           <Button variant="outline" size="sm" onClick={handleExport}>
             <Download className="mr-2 h-4 w-4" /> Export
           </Button>
@@ -326,8 +328,8 @@ export default function Expenses() {
           <Button onClick={() => { reset(); setIsOpen(true); }}>
             <Plus className="mr-2 h-4 w-4" /> New Expense
           </Button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="rounded-lg border bg-card p-4">
@@ -365,19 +367,20 @@ export default function Expenses() {
               {receiptFile && !scanning && <p className="text-[11px] text-muted-foreground">Attached: {receiptFile.name}</p>}
             </div>
             <div>
-              <Label>Description *</Label>
-              <Input {...register("description")} />
-              {errors.description && <p className="text-sm text-destructive">{errors.description.message}</p>}
+              <Label htmlFor="expense-description">Description *</Label>
+              <Input {...register("description")} {...fieldA11y(errors, "description", "expense-description")} />
+              {errors.description && <p id={errorId("expense-description")} className="text-xs text-destructive">{errors.description.message}</p>}
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Amount *</Label>
-                <Input type="number" step="0.01" {...register("amount")} />
-                {errors.amount && <p className="text-sm text-destructive">{errors.amount.message}</p>}
+                <Label htmlFor="expense-amount">Amount *</Label>
+                <Input type="number" min="0" step="0.01" {...register("amount")} {...fieldA11y(errors, "amount", "expense-amount")} />
+                {errors.amount && <p id={errorId("expense-amount")} className="text-xs text-destructive">{errors.amount.message}</p>}
               </div>
               <div>
-                <Label>Date *</Label>
-                <Input type="date" {...register("expenseDate")} />
+                <Label htmlFor="expense-date">Date *</Label>
+                <Input type="date" {...register("expenseDate")} {...fieldA11y(errors, "expenseDate", "expense-date")} />
+                {errors.expenseDate && <p id={errorId("expense-date")} className="text-xs text-destructive">{errors.expenseDate.message}</p>}
               </div>
             </div>
             <div>
@@ -393,7 +396,7 @@ export default function Expenses() {
               <Label>Employee</Label>
               <Select onValueChange={(v) => setValue("employeeId", v)}>
                 <SelectTrigger><SelectValue placeholder="Select employee" /></SelectTrigger>
-                <SelectContent>
+                <SelectContent emptyText="No active employees yet — add one in HR first">
                   {employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}
                 </SelectContent>
               </Select>

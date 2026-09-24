@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Sparkles, AlertTriangle, ShieldAlert, Check, Info } from "lucide-react";
 import { validateFormSchema, clinicalFields, type FormSchema } from "@/lib/form-schema";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const KINDS = ["intake", "assessment", "checklist", "feedback", "survey"] as const;
 
@@ -104,13 +105,11 @@ export default function FormBuilder() {
   return (
     <div className="space-y-4">
       <Helmet><title>Form builder — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">AI form generation</h1>
-        <p className="text-sm text-muted-foreground">
-          Describe the form you need. The model drafts it, you review every field, and only then can it
-          be published.
-        </p>
-      </div>
+      <ModuleHeader
+        moduleId="ai-forms"
+        title="AI form generation"
+        description="Describe the form you need. The model drafts it, you review every field, and only then can it be published."
+      />
 
       <Card>
         <CardHeader className="pb-3">

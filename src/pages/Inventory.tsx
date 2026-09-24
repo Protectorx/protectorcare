@@ -23,6 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { dbRpc } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const productSchema = z.object({
   name: z.string().min(2),
@@ -166,12 +167,11 @@ export default function Inventory() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Inventory</h1>
-          <p className="text-muted-foreground text-sm mt-1">Products, warehouses & stock</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <ModuleHeader
+        moduleId="inventory"
+        title="Inventory"
+        description="Products, warehouses & stock"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => {
             if (products.length === 0) return;
             exportToCsv("products", ["Name", "SKU", "Category", "Price", "Stock"],
@@ -180,8 +180,8 @@ export default function Inventory() {
           <Button variant="outline" size="sm" onClick={() => setIsWhOpen(true)}><Plus className="h-4 w-4 mr-1" /> Warehouse</Button>
           <Button variant="outline" size="sm" onClick={() => setIsMoveOpen(true)}><ArrowDownUp className="h-4 w-4 mr-1" /> Stock Move</Button>
           <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" /> Add Product</Button>
-        </div>
-      </div>
+        </>}
+      />
 
       {/* Product dialog */}
       <Dialog open={isOpen} onOpenChange={(open) => { if (!open) closeProductDialog(); else setIsOpen(true); }}>

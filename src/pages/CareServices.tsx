@@ -32,6 +32,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { useNavigate } from "react-router-dom";
 import { CAPABILITY_LIMITS, type PlanCode } from "@/lib/plan-schemas";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Capability = "care.ndis" | "care.aged_care" | "care.childcare";
 
@@ -228,16 +229,11 @@ export default function CareServices() {
         />
       </Helmet>
 
-      <div className="flex items-center gap-3">
-        <Layers className="h-6 w-6 text-primary" />
-        <div>
-          <h1 className="text-2xl font-bold">Care Services</h1>
-          <p className="text-muted-foreground text-sm">
-            Switch care segments on or off for your workspace. Disabling a segment hides its UI and
-            data; nothing is deleted.
-          </p>
-        </div>
-      </div>
+      <ModuleHeader
+        icon={Layers}
+        title="Care Services"
+        description="Switch care segments on or off for your workspace. Disabling a segment hides its UI and data; nothing is deleted."
+      />
 
       {!isAdmin && (
         <Alert>

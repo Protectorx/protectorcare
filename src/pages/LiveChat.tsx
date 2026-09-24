@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; variant: "default" | "secondary" | "outline" }> = {
   active:  { label: "Active",   color: "text-success",  variant: "default" },
@@ -98,14 +99,11 @@ export default function LiveChat() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
-          <MessageCircle className="h-6 w-6 text-primary" /> Live Chat
-        </h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          Real-time support for participants, families, and referral partners
-        </p>
-      </div>
+      <ModuleHeader
+        icon={MessageCircle}
+        title="Live Chat"
+        description="Real-time support for participants, families, and referral partners"
+      />
 
       {/* KPIs */}
       <div className="grid grid-cols-3 gap-4">

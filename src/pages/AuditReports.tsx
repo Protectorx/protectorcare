@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
 import { AuditNotesPanel } from "@/components/audit/AuditNotesPanel";
 import { ClipboardCheck, CheckCircle2, AlertTriangle, ChevronRight, FileText } from "lucide-react";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const STATUS_LABEL: Record<string, string> = {
   compliant: "Compliant",
@@ -57,14 +58,11 @@ export default function AuditReports() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
-          <ClipboardCheck className="h-6 w-6 text-primary" /> Audit Reports
-        </h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          Compliance audits submitted by auditors. Non-compliant items and follow-ups are flagged.
-        </p>
-      </div>
+      <ModuleHeader
+        icon={ClipboardCheck}
+        title="Audit Reports"
+        description="Compliance audits submitted by auditors. Non-compliant items and follow-ups are flagged."
+      />
 
       {/* External auditor's section + record notes for this provider to action or reflect on. */}
       <AuditNotesPanel />

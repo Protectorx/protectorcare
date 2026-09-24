@@ -11,6 +11,7 @@ import { SendEmailDialog } from "@/components/communications/SendEmailDialog";
 import { fetchCommunications } from "@/lib/communication-service";
 import { Mail, Send, ArrowUpRight, ArrowDownLeft, Search, Inbox, SendHorizonal, RefreshCw, Bot, Bell, Filter } from "lucide-react";
 import { format } from "date-fns";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const STATUS_COLORS: Record<string, string> = {
   sent: "bg-success/15 text-success",
@@ -71,16 +72,16 @@ export default function Communications() {
     <>
       <Helmet><title>Communications | ERP</title></Helmet>
       <div className="space-y-4">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Communications</h1>
-            <p className="text-sm text-muted-foreground">Email, notifications & messages linked to your entities</p>
-          </div>
-          <Button onClick={() => setSendOpen(true)}>
-            <Mail className="h-4 w-4 mr-2" /> Compose
-          </Button>
-        </div>
+        <ModuleHeader
+          moduleId="communications"
+          title="Communications"
+          description="Email, notifications & messages linked to your entities"
+          actions={
+            <Button onClick={() => setSendOpen(true)}>
+              <Mail className="h-4 w-4 mr-2" /> Compose
+            </Button>
+          }
+        />
 
         {/* Stats */}
         <div className="grid grid-cols-4 gap-3">

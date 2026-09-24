@@ -17,6 +17,7 @@ import { Separator } from "@/components/ui/separator";
 import { Search, Download, Trash2, Crown, Loader2, Package, Info, Check, ShieldCheck, Zap, Lock, Boxes, GitBranch } from "lucide-react";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const ALL_CATEGORIES = Object.keys(CATEGORY_LABELS) as ModuleCategory[];
 
@@ -239,23 +240,22 @@ export default function AppStore() {
 
   return (
     <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold">App Store</h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            {MODULE_REGISTRY.length} apps available — browse, install, and configure business modules
-          </p>
-        </div>
-        <div className="relative w-72">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search modules..."
-            className="pl-9 h-9"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-      </div>
+      <ModuleHeader
+        moduleId="app-store"
+        title="App Store"
+        description={`${MODULE_REGISTRY.length} apps available — browse, install, and configure business modules`}
+        actions={
+          <div className="relative w-72">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search modules..."
+              className="pl-9 h-9"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        }
+      />
 
       <div className="flex items-center gap-4 text-sm text-muted-foreground flex-wrap">
         <div className="flex items-center gap-1.5">

@@ -7,6 +7,7 @@ import { approveCoordinationBilling } from "@/lib/coordination-billing";
 import { Button } from "@/components/ui/button";
 import { Loader2, RefreshCw, ClipboardCheck, Banknote } from "lucide-react";
 import { toast } from "sonner";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 /**
  * Staff billing operations (manager+):
@@ -97,15 +98,16 @@ export default function BillingOps() {
     <div className="mx-auto max-w-5xl p-4 sm:p-6 space-y-10">
       {/* F3.2 — coordination drafts */}
       <section>
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><ClipboardCheck className="h-6 w-6 text-primary" /> Coordination billing</h1>
-            <p className="mt-1 text-sm text-muted-foreground">Draft 0106 "Coordination of Supports" time. Approve to invoice + debit the participant's Coordination budget.</p>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => coord.refetch()} disabled={coord.isFetching}>
-            <RefreshCw className={`h-4 w-4 ${coord.isFetching ? "animate-spin" : ""}`} /> Refresh
-          </Button>
-        </div>
+        <ModuleHeader
+          icon={ClipboardCheck}
+          title="Coordination billing"
+          description={`Draft 0106 "Coordination of Supports" time. Approve to invoice + debit the participant's Coordination budget.`}
+          actions={
+            <Button variant="outline" size="sm" onClick={() => coord.refetch()} disabled={coord.isFetching}>
+              <RefreshCw className={`h-4 w-4 ${coord.isFetching ? "animate-spin" : ""}`} /> Refresh
+            </Button>
+          }
+        />
         {coord.isLoading ? <div className="mt-8 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
           : (coord.data ?? []).length === 0 ? <p className="mt-6 rounded-lg border border-border bg-secondary/30 p-8 text-center text-sm text-muted-foreground">No draft coordination time to bill.</p>
           : (

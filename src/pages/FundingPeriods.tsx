@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, AlertTriangle, TrendingUp, Info, CalendarPlus, ArrowRightCircle } from "lucide-react";
 import { toast } from "sonner";
+import { reportSaveError } from "@/lib/form-feedback";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Status = {
   has_period: boolean; reason?: string; care_plan_id?: string; client_id?: string | null;
@@ -81,7 +83,7 @@ export default function FundingPeriods() {
       if (res.created === 0) toast.info(res.reason === "periods_already_exist" ? "This plan already has periods." : "Nothing generated.");
       else toast.success(`${res.created} ${res.cadence} period(s) generated`);
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "funding periods", verb: "generate" }),
   });
 
   const rollover = useMutation({
@@ -97,7 +99,7 @@ export default function FundingPeriods() {
       if (res.reason === "nothing_remaining") toast.info("Nothing remained to roll over.");
       else toast.success(`$${Number(res.rolled).toFixed(2)} rolled into period #${res.into_sequence}`);
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "funding period", verb: "roll over" }),
   });
 
   if (isLoading) {
@@ -114,13 +116,11 @@ export default function FundingPeriods() {
   return (
     <div className="space-y-4">
       <Helmet><title>NDIS funding periods — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">NDIS funding periods</h1>
-        <p className="text-sm text-muted-foreground">
-          Plans release money in tranches. Overspending the current tranche matters even when the plan
-          total still looks healthy.
-        </p>
-      </div>
+      <ModuleHeader
+        moduleId="funding-periods"
+        title="NDIS funding periods"
+        description="Plans release money in tranches. Overspending the current tranche matters even when the plan total still looks healthy."
+      />
 
       <Card>
         <CardHeader className="pb-3">

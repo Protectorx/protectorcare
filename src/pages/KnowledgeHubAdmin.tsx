@@ -14,6 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Loader2, Plus, Sparkles, ExternalLink, BookOpenText } from "lucide-react";
 import { toast } from "sonner";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Row = { id: string; title: string; slug: string | null; category: string | null; is_published: boolean; seo_mode: string | null; enriched_at: string | null; url_path: string | null };
 
@@ -75,11 +76,11 @@ export default function KnowledgeHubAdmin() {
 
   return (
     <div className="container mx-auto p-4 md:p-6 space-y-4 max-w-5xl">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold flex items-center gap-2"><BookOpenText className="h-6 w-6" /> Knowledge Hub (SEO)</h1>
-          <p className="text-sm text-muted-foreground mt-1">AI-enrich NDIS articles into schema-rich, sitemap-ready pages. Drafts stay unpublished until you review them — YMYL content.</p>
-        </div>
+      <ModuleHeader
+        icon={BookOpenText}
+        title="Knowledge Hub (SEO)"
+        description="AI-enrich NDIS articles into schema-rich, sitemap-ready pages. Drafts stay unpublished until you review them — YMYL content."
+        actions={
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-1" /> Enrich article</Button></DialogTrigger>
           <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
@@ -134,7 +135,8 @@ export default function KnowledgeHubAdmin() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-      </div>
+        }
+      />
 
       {isLoading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       : rows.length === 0 ? <Card><CardContent className="py-10 text-center text-muted-foreground text-sm">No SEO articles yet. Enrich one to start building the hub.</CardContent></Card>

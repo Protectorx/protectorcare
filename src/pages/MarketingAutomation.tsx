@@ -14,6 +14,7 @@ import { Plus, Zap } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { StubBanner } from "@/components/StubBanner";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function MarketingAutomation() {
   const { tenantId } = useAuth();
@@ -48,8 +49,11 @@ export default function MarketingAutomation() {
   return (
     <div className="space-y-6">
       <StubBanner title="Not yet wired" message="Automation rules can be created and toggled, but no engine executes them yet — rules won't fire. Use the Workflows module for automations that run today." />
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Marketing Automation</h1><p className="text-muted-foreground">Build automated campaign workflows</p></div>
+      <ModuleHeader
+        moduleId="marketing-automation"
+        title="Marketing Automation"
+        description="Build automated campaign workflows"
+        actions={
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Rule</Button></DialogTrigger>
           <DialogContent>
@@ -77,7 +81,8 @@ export default function MarketingAutomation() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
+        }
+      />
       <Card><CardContent className="p-0">
         <Table>
           <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Trigger</TableHead><TableHead>Action</TableHead><TableHead>Runs</TableHead><TableHead>Active</TableHead></TableRow></TableHeader>

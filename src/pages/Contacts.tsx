@@ -21,14 +21,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable, Column } from "@/components/DataTable";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { isDemo, DEMO_CONTACTS } from "@/lib/demo-data";
 import { insertMutation, updateMutation as pipelineUpdate, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const contactSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email().optional().or(z.literal("")),
+  name: z.string().trim().min(2, "Name is required"),
+  email: z.string().trim().email("Enter a valid email address").optional().or(z.literal("")),
   phone: z.string().optional(),
   company: z.string().optional(),
   partner_type: z.enum(["customer", "vendor", "both"]).default("customer"),
@@ -82,8 +83,8 @@ export default function Contacts() {
       } as any, { select: "id", single: true });
       logAuditAction(tenant.id, user.id, "created", "partner", (c as any).id, null, { name: data.name });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["partners"] }); closeDialog(); toast.success("Partner created"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["partners"] }); closeDialog(); reportSaveSuccess("Partner", "created"); },
+    onError: (e) => reportSaveError(e, { entity: "partner", verb: "create" }),
   });
 
   const updateMutation = useMutation({
@@ -98,8 +99,8 @@ export default function Contacts() {
       });
       logAuditAction(tenant.id, user.id, "updated", "partner", id, null, { name: data.name });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["partners"] }); closeDialog(); toast.success("Partner updated"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["partners"] }); closeDialog(); reportSaveSuccess("Partner", "updated"); },
+    onError: (e) => reportSaveError(e, { entity: "partner", verb: "update" }),
   });
 
   const deleteMutation = useMutation({
@@ -108,8 +109,8 @@ export default function Contacts() {
       await softDeleteMutation("partners", id);
       logAuditAction(tenant.id, user.id, "deleted", "partner", id);
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["partners"] }); setDeletingId(null); toast.success("Partner deleted"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["partners"] }); setDeletingId(null); reportSaveSuccess("Partner", "deleted"); },
+    onError: (e) => reportSaveError(e, { entity: "partner", verb: "delete" }),
   });
 
   const closeDialog = () => { setIsOpen(false); setEditing(null); reset(); };
@@ -140,17 +141,19 @@ export default function Contacts() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div><h1 className="text-2xl font-bold">Partners</h1><p className="text-muted-foreground text-sm mt-1">Manage customers, vendors, and contacts</p></div>
-        <div className="flex items-center gap-2">
+      <ModuleHeader
+        moduleId="contacts"
+        title="Partners"
+        description="Manage customers, vendors, and contacts"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => {
             if (contacts.length === 0) return;
             exportToCsv("partners", ["Name", "Email", "Phone", "Company", "Type"],
               contacts.map((c: any) => [c.name, c.email || "", c.phone || "", c.company || "", c.partner_type || "customer"]));
           }}><Download className="h-4 w-4 mr-1" /> Export</Button>
           {!demo && <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" /> Add Partner</Button>}
-        </div>
-      </div>
+        </>}
+      />
 
       {/* Create/Edit Dialog */}
       <Dialog open={isOpen} onOpenChange={(open) => { if (!open) closeDialog(); else setIsOpen(true); }}>
@@ -158,7 +161,7 @@ export default function Contacts() {
           <DialogHeader><DialogTitle>{editing ? "Edit Partner" : "Add Partner"}</DialogTitle></DialogHeader>
           <form onSubmit={handleSubmit((d) => editing ? updateMutation.mutate({ id: editing.id, data: d }) : createMutation.mutate(d))} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2"><Label>Name</Label><Input {...register("name")} />{errors.name && <p className="text-sm text-destructive">{errors.name.message}</p>}</div>
+              <div className="space-y-2"><Label htmlFor="partner-name">Name *</Label><Input {...register("name")} {...fieldA11y(errors, "name", "partner-name")} />{errors.name && <p id={errorId("partner-name")} className="text-xs text-destructive">{errors.name.message}</p>}</div>
               <div className="space-y-2">
                 <Label>Type</Label>
                 <Select defaultValue={editing?.partner_type || "customer"} onValueChange={(v) => setValue("partner_type", v as any)}>
@@ -173,7 +176,7 @@ export default function Contacts() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2"><Label>Company</Label><Input {...register("company")} /></div>
-              <div className="space-y-2"><Label>Email</Label><Input type="email" {...register("email")} /></div>
+              <div className="space-y-2"><Label htmlFor="partner-email">Email</Label><Input type="email" {...register("email")} {...fieldA11y(errors, "email", "partner-email")} />{errors.email && <p id={errorId("partner-email")} className="text-xs text-destructive">{errors.email.message}</p>}</div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2"><Label>Phone</Label><Input {...register("phone")} /></div>

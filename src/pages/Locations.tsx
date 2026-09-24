@@ -3,7 +3,7 @@ import { Helmet } from "react-helmet-async";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
-import { toast } from "sonner";
+import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, MapPin, Plus, Info } from "lucide-react";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const AU_STATES = ["NSW", "VIC", "QLD", "WA", "SA", "TAS", "ACT", "NT"] as const;
 
@@ -32,6 +33,7 @@ export default function Locations() {
   const qc = useQueryClient();
   const canManage = hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin");
   const [draft, setDraft] = useState({ name: "", code: "", suburb: "", state: "", postcode: "" });
+  const [errors, setErrors] = useState<FieldErrors>({});
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["location-rollup", tenant?.id],
@@ -54,24 +56,38 @@ export default function Locations() {
         state: draft.state || null,
         postcode: draft.postcode.trim() || null,
       });
-      if (error) throw new Error(error.message);
+      // Throw the PostgrestError itself so the code (23505 duplicate code, 42501) survives to the toast mapping.
+      if (error) throw error;
     },
     onSuccess: () => {
       setDraft({ name: "", code: "", suburb: "", state: "", postcode: "" });
-      toast.success("Site added");
+      setErrors({});
+      reportSaveSuccess("Site", "added");
       qc.invalidateQueries({ queryKey: ["location-rollup"] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "site", verb: "add" }),
   });
+
+  const submitSite = () => {
+    const errs = validateRequired(draft, {
+      name: { required: true, minLength: 2 },
+      code: { maxLength: 16 },
+      postcode: { kind: "postcode" },
+    });
+    setErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    create.mutate();
+  };
 
   const toggleActive = useMutation({
     mutationFn: async (v: { id: string; next: boolean }) => {
       const { error } = await dbUntyped.from("locations")
         .update({ is_active: v.next, updated_at: new Date().toISOString() }).eq("id", v.id);
-      if (error) throw new Error(error.message);
+      // Throw the PostgrestError itself so the code (e.g. 42501) survives to the toast mapping.
+      if (error) throw error;
     },
-    onSuccess: () => { toast.success("Site updated"); qc.invalidateQueries({ queryKey: ["location-rollup"] }); },
-    onError: (e: Error) => toast.error(e.message),
+    onSuccess: () => { reportSaveSuccess("Site", "updated"); qc.invalidateQueries({ queryKey: ["location-rollup"] }); },
+    onError: (e) => reportSaveError(e, { entity: "site", verb: "update" }),
   });
 
   const locs = data?.locations ?? [];
@@ -81,13 +97,11 @@ export default function Locations() {
   return (
     <div className="space-y-4">
       <Helmet><title>Locations & Multi-site — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Locations &amp; Multi-site</h1>
-        <p className="text-sm text-muted-foreground">
-          Operating sites within your organisation. Attribution is optional — a single-site provider
-          can leave this empty and nothing changes.
-        </p>
-      </div>
+      <ModuleHeader
+        moduleId="locations"
+        title="Locations & Multi-site"
+        description="Operating sites within your organisation. Attribution is optional — a single-site provider can leave this empty and nothing changes."
+      />
 
       {isLoading && (
         <Card><CardContent className="py-10 flex items-center gap-2 text-sm text-muted-foreground">
@@ -173,12 +187,16 @@ export default function Locations() {
               </CardHeader>
               <CardContent>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                  <div><Label className="text-xs">Name *</Label>
+                  <div><Label htmlFor="site-name" className="text-xs">Name *</Label>
                     <Input className="h-8 text-sm" value={draft.name}
-                      onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Sydney North" /></div>
-                  <div><Label className="text-xs">Code</Label>
+                      onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Sydney North"
+                      {...fieldA11y(errors, "name", "site-name")} />
+                    {errors.name && <p id={errorId("site-name")} className="text-xs text-destructive mt-1">{errors.name}</p>}</div>
+                  <div><Label htmlFor="site-code" className="text-xs">Code</Label>
                     <Input className="h-8 text-sm" value={draft.code}
-                      onChange={(e) => setDraft({ ...draft, code: e.target.value })} placeholder="SYD-N" /></div>
+                      onChange={(e) => setDraft({ ...draft, code: e.target.value })} placeholder="SYD-N"
+                      {...fieldA11y(errors, "code", "site-code")} />
+                    {errors.code && <p id={errorId("site-code")} className="text-xs text-destructive mt-1">{errors.code}</p>}</div>
                   <div><Label className="text-xs">Suburb</Label>
                     <Input className="h-8 text-sm" value={draft.suburb}
                       onChange={(e) => setDraft({ ...draft, suburb: e.target.value })} /></div>
@@ -187,16 +205,18 @@ export default function Locations() {
                       <SelectTrigger className="h-8 text-sm"><SelectValue placeholder="—" /></SelectTrigger>
                       <SelectContent>{AU_STATES.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
                     </Select></div>
-                  <div><Label className="text-xs">Postcode</Label>
-                    <Input className="h-8 text-sm" value={draft.postcode}
-                      onChange={(e) => setDraft({ ...draft, postcode: e.target.value })} /></div>
+                  <div><Label htmlFor="site-postcode" className="text-xs">Postcode</Label>
+                    <Input className="h-8 text-sm" value={draft.postcode} inputMode="numeric" maxLength={4}
+                      onChange={(e) => setDraft({ ...draft, postcode: e.target.value })}
+                      {...fieldA11y(errors, "postcode", "site-postcode")} />
+                    {errors.postcode && <p id={errorId("site-postcode")} className="text-xs text-destructive mt-1">{errors.postcode}</p>}</div>
                 </div>
                 <p className="text-xs text-muted-foreground mt-2">
                   State sets the public-holiday jurisdiction for this site. It is not a timezone
                   override — payroll and billing still resolve against the organisation's timezone.
                 </p>
-                <Button className="mt-3" size="sm" disabled={!draft.name.trim() || create.isPending}
-                  onClick={() => create.mutate()}>
+                <Button className="mt-3" size="sm" disabled={create.isPending}
+                  onClick={submitSite}>
                   {create.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Plus className="h-4 w-4 mr-2" />}
                   Add site
                 </Button>

@@ -24,6 +24,7 @@ import {
 } from "@/hooks/use-employee-qualifications";
 import { QualificationDialog } from "@/components/employees/QualificationDialog";
 import { QualificationStatusBadge } from "@/components/employees/QualificationStatusBadge";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const SCHADS_LEVEL_LABELS: Record<number, string> = {
   1: "Level 1 — Entry-level support worker",
@@ -127,22 +128,23 @@ export default function EmployeeProfile() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      <ModuleHeader
+        breadcrumbs={[{ label: "Employees", to: "/hr" }, { label: (employee as any).full_name }]}
+        title={(employee as any).full_name}
+        description={
+          <div className="flex items-center gap-2 mt-1">
+            <Badge variant={(employee as any).is_active ? "secondary" : "outline"}>
+              {(employee as any).is_active ? "Active" : "Inactive"}
+            </Badge>
+            {(employee as any).position && <span className="text-sm text-muted-foreground">{(employee as any).position}</span>}
+          </div>
+        }
+        actions={
           <Button variant="ghost" size="sm" asChild>
             <Link to="/hr"><ArrowLeft className="h-4 w-4 mr-1" /> Employees</Link>
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold">{(employee as any).full_name}</h1>
-            <div className="flex items-center gap-2 mt-1">
-              <Badge variant={(employee as any).is_active ? "secondary" : "outline"}>
-                {(employee as any).is_active ? "Active" : "Inactive"}
-              </Badge>
-              {(employee as any).position && <span className="text-sm text-muted-foreground">{(employee as any).position}</span>}
-            </div>
-          </div>
-        </div>
-      </div>
+        }
+      />
 
       {inGrace && (
         <Alert>

@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Download, Upload, FileSpreadsheet, FileJson, FileCode, FileText, Loader2, CheckCircle2, AlertTriangle, ArrowRightLeft } from "lucide-react";
 import { toast } from "sonner";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const FORMAT_OPTIONS: { value: ExportFormat; label: string; icon: typeof FileText }[] = [
   { value: "csv", label: "CSV", icon: FileText },
@@ -101,17 +102,11 @@ export default function DataExchange() {
 
   return (
     <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <ArrowRightLeft className="h-6 w-6 text-primary" />
-            Data Exchange
-          </h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Import and export data in CSV, Excel, JSON, or XML — compatible with any ERP system
-          </p>
-        </div>
-      </div>
+      <ModuleHeader
+        icon={ArrowRightLeft}
+        title="Data Exchange"
+        description="Import and export data in CSV, Excel, JSON, or XML — compatible with any ERP system"
+      />
 
       {/* AI Data Assistants */}
       <AIDataAssistants />

@@ -20,6 +20,7 @@ import {
   Clock, Award, Send, ChevronRight, Loader2, Shield,
 } from "lucide-react";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const CARE_CATEGORIES = [
   "Manual Handling & Moving",
@@ -161,16 +162,11 @@ export default function Elearning() {
   return (
     <div className="space-y-6">
       <StubBanner title="Attestation-based training" message="Create courses, assign workers, and record completions here. Course content is delivered off-platform (documents, in-person, external LMS); an in-app course player is on the roadmap." />
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <GraduationCap className="h-6 w-6 text-primary" /> Worker Training
-          </h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Assign compliance courses and track your team's training progress
-          </p>
-        </div>
-        {isAdmin && (
+      <ModuleHeader
+        icon={GraduationCap}
+        title="Worker Training"
+        description="Assign compliance courses and track your team's training progress"
+        actions={isAdmin && (
           <Dialog open={courseOpen} onOpenChange={setCourseOpen}>
             <DialogTrigger asChild>
               <Button><Plus className="h-4 w-4 mr-2" />New Course</Button>
@@ -208,7 +204,7 @@ export default function Elearning() {
             </DialogContent>
           </Dialog>
         )}
-      </div>
+      />
 
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

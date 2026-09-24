@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "sonner";
 import { exportToCsv } from "@/lib/export-csv";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const schema = z.object({
   employee_id: z.string().min(1, "Select employee"),
@@ -89,13 +90,15 @@ export default function Appraisals() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div><h1 className="text-2xl font-bold">Appraisals</h1><p className="text-muted-foreground text-sm mt-1">Assess employee performance</p></div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="appraisals"
+        title="Appraisals"
+        description="Assess employee performance"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => exportToCsv("appraisals", ["Employee","Date","Rating","Status"], appraisals.map((a: any) => [(a as any).employees?.full_name || "", (a as any).appraisal_date, (a as any).rating, (a as any).status]))}><Download className="h-4 w-4 mr-1" /> Export</Button>
           <Button size="sm" onClick={() => { reset(); setIsOpen(true); }}><Plus className="h-4 w-4 mr-1" /> New Appraisal</Button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[{ label: "Total", value: appraisals.length }, { label: "Avg Rating", value: `${avgRating}/5` }, { label: "Draft", value: appraisals.filter((a: any) => (a as any).status === "draft").length }, { label: "Completed", value: appraisals.filter((a: any) => (a as any).status === "done").length }].map(k => (

@@ -7,10 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess } from "@/lib/form-feedback";
 import { Plus, Folder, FileText, Upload, FileSignature } from "lucide-react";
 import { Link } from "react-router-dom";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function Documents() {
   const { tenantId, user } = useAuth();
@@ -55,9 +56,11 @@ export default function Documents() {
 
   const createFolder = useMutation({
     mutationFn: async () => {
-      await insertMutation("document_folders", { name: folderName, tenant_id: tenantId!, parent_id: currentFolder, created_by: user?.id });
+      if (!folderName.trim()) throw new Error("Folder name is required");
+      await insertMutation("document_folders", { name: folderName.trim(), tenant_id: tenantId!, parent_id: currentFolder, created_by: user?.id });
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["document_folders"] }); setFolderOpen(false); setFolderName(""); toast.success("Folder created"); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["document_folders"] }); setFolderOpen(false); setFolderName(""); reportSaveSuccess("Folder", "created"); },
+    onError: (e) => reportSaveError(e, { entity: "folder", verb: "create" }),
   });
 
   // Upload a file into the open folder (files live inside a folder). Without this,
@@ -80,9 +83,9 @@ export default function Documents() {
         uploaded_by: user?.id ?? null,
       });
       qc.invalidateQueries({ queryKey: ["file_attachments_docs"] });
-      toast.success("File uploaded");
-    } catch (e: any) {
-      toast.error(e.message || "Upload failed");
+      reportSaveSuccess("File", "uploaded");
+    } catch (e) {
+      reportSaveError(e, { entity: "file", verb: "upload" });
     } finally {
       setUploading(false);
     }
@@ -90,12 +93,11 @@ export default function Documents() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Documents</h1>
-          <p className="text-muted-foreground">Organize & manage your files</p>
-        </div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="documents"
+        title="Documents"
+        description="Organize & manage your files"
+        actions={<>
           <Button variant="outline" asChild><Link to="/esign"><FileSignature className="h-4 w-4 mr-2" />E-Signatures</Link></Button>
           {currentFolder && <Button variant="outline" onClick={() => setCurrentFolder(null)}>← Back</Button>}
           {currentFolder && (
@@ -111,13 +113,13 @@ export default function Documents() {
             <DialogContent>
               <DialogHeader><DialogTitle>Create Folder</DialogTitle></DialogHeader>
               <div className="space-y-4">
-                <Input placeholder="Folder name" value={folderName} onChange={e => setFolderName(e.target.value)} />
-                <Button onClick={() => createFolder.mutate()} disabled={!folderName} className="w-full">Create</Button>
+                <Input placeholder="Folder name" aria-label="Folder name" value={folderName} onChange={e => setFolderName(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && folderName.trim()) createFolder.mutate(); }} />
+                <Button onClick={() => createFolder.mutate()} disabled={!folderName.trim() || createFolder.isPending} className="w-full">{createFolder.isPending ? "Creating…" : "Create"}</Button>
               </div>
             </DialogContent>
           </Dialog>
-        </div>
-      </div>
+        </>}
+      />
       <Card><CardContent className="p-0">
         <Table>
           <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Type</TableHead><TableHead>Created</TableHead></TableRow></TableHeader>

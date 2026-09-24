@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Info,
 } from "lucide-react";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type IntegrationState = "live" | "beta" | "manual" | "planned" | "disabled";
 
@@ -82,13 +83,10 @@ export default function IntegrationStatus() {
         <title>Integrations Status — ProtectorCare</title>
       </Helmet>
 
-      <div>
-        <h1 className="text-2xl font-bold">Integrations Status</h1>
-        <p className="text-muted-foreground mt-1">
-          Honest signposting of what's live, what's beta, and what's done manually
-          during the beta period. Updated as integrations come online.
-        </p>
-      </div>
+      <ModuleHeader
+        title="Integrations Status"
+        description="Honest signposting of what's live, what's beta, and what's done manually during the beta period. Updated as integrations come online."
+      />
 
       <Alert>
         <Info className="h-4 w-4" />

@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Key, Plus, Trash2, Copy, Loader2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 function generateApiKey() {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -83,15 +84,16 @@ export default function ApiKeys() {
 
   return (
     <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold">API Keys</h1>
-          <p className="text-muted-foreground text-sm mt-1">Manage API keys for external integrations</p>
-        </div>
-        <Button onClick={() => setShowCreate(true)}>
-          <Plus className="h-4 w-4 mr-2" /> Create Key
-        </Button>
-      </div>
+      <ModuleHeader
+        moduleId="api-keys"
+        title="API Keys"
+        description="Manage API keys for external integrations"
+        actions={
+          <Button onClick={() => setShowCreate(true)}>
+            <Plus className="h-4 w-4 mr-2" /> Create Key
+          </Button>
+        }
+      />
 
       {revealedKey && (
         <Card className="border-warning/50 bg-warning/5">

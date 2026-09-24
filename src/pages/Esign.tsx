@@ -12,6 +12,7 @@ import { FileSignature, Plus, Send, Loader2, ShieldCheck, ShieldAlert } from "lu
 import { toast } from "sonner";
 import EsignPrepare from "@/components/esign/EsignPrepare";
 import { USIGN_DOC_TYPES } from "@/lib/usign";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const STATUS_VARIANT: Record<string, string> = {
   draft: "secondary", sent: "default", in_progress: "default",
@@ -69,13 +70,12 @@ export default function Esign() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2"><FileSignature className="h-6 w-6 text-primary" /> E-Signatures</h1>
-          <p className="text-muted-foreground text-sm mt-1">Prepare care documents for legally-binding electronic signing.</p>
-        </div>
-        <Button onClick={() => setMode("prepare")}><Plus className="h-4 w-4 mr-1" /> New envelope</Button>
-      </div>
+      <ModuleHeader
+        icon={FileSignature}
+        title="E-Signatures"
+        description="Prepare care documents for legally-binding electronic signing."
+        actions={<Button onClick={() => setMode("prepare")}><Plus className="h-4 w-4 mr-1" /> New envelope</Button>}
+      />
 
       {isLoading ? (
         <div className="py-16 text-center text-muted-foreground">Loading…</div>

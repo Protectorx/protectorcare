@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2, Building2, ShieldCheck, Info, LogOut } from "lucide-react";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Member = {
   tenant_id: string; tenant_name: string; is_self: boolean;
@@ -105,12 +106,11 @@ export default function GroupReporting() {
   return (
     <div className="space-y-4">
       <Helmet><title>Group reporting — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Franchise &amp; group reporting</h1>
-        <p className="text-sm text-muted-foreground">
-          Aggregate figures across organisations in a group. Records never cross the boundary.
-        </p>
-      </div>
+      <ModuleHeader
+        moduleId="franchise"
+        title="Franchise & group reporting"
+        description="Aggregate figures across organisations in a group. Records never cross the boundary."
+      />
 
       <div className="flex gap-2 rounded-md border border-euc/30 bg-muted/40 p-3">
         <ShieldCheck className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />

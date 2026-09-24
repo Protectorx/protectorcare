@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const AGENT_ICONS: Record<AgentType, typeof Bot> = {
   sales: Target, buyer: ShoppingBag, compliance: ShieldCheck, support: Headphones, billing: DollarSign,
@@ -176,16 +177,11 @@ export default function AgentsApp() {
 
   return (
     <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Bot className="h-6 w-6 text-primary" /> AI Agent Orchestrator
-          </h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            {activeCount} active • {allActions.length} actions • {pendingApprovals.length} pending approvals • ${totalCost.toFixed(2)} usage
-          </p>
-        </div>
-      </div>
+      <ModuleHeader
+        icon={Bot}
+        title="AI Agent Orchestrator"
+        description={`${activeCount} active • ${allActions.length} actions • ${pendingApprovals.length} pending approvals • $${totalCost.toFixed(2)} usage`}
+      />
 
       {/* Billing Status Banner */}
       {billingStatus && billingStatus.usage_percent >= 80 && (

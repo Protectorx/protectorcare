@@ -33,6 +33,7 @@ import {
   friendlyDbError,
   validateField,
 } from "@/lib/migration-samples";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type EntityType = "clients" | "workers" | "shifts" | "invoices";
 type DuplicateAction = "skip" | "update";
@@ -372,10 +373,7 @@ export default function DataMigration() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Data Migration</h1>
-        <p className="text-muted-foreground text-sm mt-1">Import clients, workers, shifts, and invoices from CSV files</p>
-      </div>
+      <ModuleHeader moduleId="data-migration" title="Data Migration" description="Import clients, workers, shifts, and invoices from CSV files" />
 
       <Alert>
         <Wrench className="h-4 w-4" />

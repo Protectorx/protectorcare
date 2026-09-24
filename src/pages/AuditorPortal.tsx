@@ -46,6 +46,7 @@ function exportAuditPdf(audits: any[], assignment: any) {
 }
 import { logAuditAction } from "@/lib/audit-log";
 import { AuditorShiftReview } from "@/components/auditor/AuditorShiftReview";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const VAGUE_REGEX = /^(ok|fine|all good|no issue|good|all fine|nothing|no issues|went well|n\/a|na|nil|none)$/i;
 
@@ -293,22 +294,21 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
       </div>
 
       <div className="p-4 md:p-6 space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Shield className="h-6 w-6 text-primary" /> Compliance Audit Portal
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Assignment active since {new Date(assignment.assigned_at).toLocaleDateString()}
-              {locked
-                ? " • Result submitted — awaiting Protector & Care confirmation"
-                : " • Access ends when your result is confirmed"}
-            </p>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => signOut()}>
-            <LogOut className="h-4 w-4 mr-1" />Sign out
-          </Button>
-        </div>
+        <ModuleHeader
+          icon={Shield}
+          title="Compliance Audit Portal"
+          description={<>
+            Assignment active since {new Date(assignment.assigned_at).toLocaleDateString()}
+            {locked
+              ? " • Result submitted — awaiting Protector & Care confirmation"
+              : " • Access ends when your result is confirmed"}
+          </>}
+          actions={
+            <Button variant="outline" size="sm" onClick={() => signOut()}>
+              <LogOut className="h-4 w-4 mr-1" />Sign out
+            </Button>
+          }
+        />
 
         {hasLoadError && (
           <Card className="border-destructive bg-destructive/10">
