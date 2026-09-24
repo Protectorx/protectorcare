@@ -21,12 +21,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DataTable, Column } from "@/components/DataTable";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { format } from "date-fns";
 
 const schema = z.object({
   description: z.string().min(1, "Description is required"),
   hours: z.coerce.number().min(0.1, "Must be at least 0.1h"),
-  date: z.string().min(1),
+  date: z.string().min(1, "Date is required"),
   projectId: z.string().optional(),
   taskId: z.string().optional(),
   employeeId: z.string().optional(),
@@ -97,9 +98,9 @@ export default function Timesheets() {
       queryClient.invalidateQueries({ queryKey: ["timesheets"] });
       setIsOpen(false);
       reset();
-      toast.success("Timesheet entry added");
+      reportSaveSuccess("Timesheet entry", "added");
     },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "timesheet entry", verb: "save" }),
   });
 
   const deleteMutation = useMutation({
@@ -110,8 +111,9 @@ export default function Timesheets() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["timesheets"] });
       setDeletingId(null);
-      toast.success("Entry deleted");
+      reportSaveSuccess("Timesheet entry", "deleted");
     },
+    onError: (e) => reportSaveError(e, { entity: "timesheet entry", verb: "delete" }),
   });
 
   const totalHours = entries.reduce((sum: number, e: any) => sum + Number(e.hours), 0);
@@ -203,26 +205,27 @@ export default function Timesheets() {
           <DialogHeader><DialogTitle>Log Time</DialogTitle></DialogHeader>
           <form onSubmit={handleSubmit((d) => createMutation.mutate(d))} className="space-y-4">
             <div>
-              <Label>Description *</Label>
-              <Input {...register("description")} />
-              {errors.description && <p className="text-sm text-destructive">{errors.description.message}</p>}
+              <Label htmlFor="ts-description">Description *</Label>
+              <Input {...register("description")} {...fieldA11y(errors, "description", "ts-description")} />
+              {errors.description && <p id={errorId("ts-description")} className="text-xs text-destructive">{errors.description.message}</p>}
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Hours *</Label>
-                <Input type="number" step="0.1" {...register("hours")} />
-                {errors.hours && <p className="text-sm text-destructive">{errors.hours.message}</p>}
+                <Label htmlFor="ts-hours">Hours *</Label>
+                <Input type="number" min="0" step="0.1" {...register("hours")} {...fieldA11y(errors, "hours", "ts-hours")} />
+                {errors.hours && <p id={errorId("ts-hours")} className="text-xs text-destructive">{errors.hours.message}</p>}
               </div>
               <div>
-                <Label>Date *</Label>
-                <Input type="date" {...register("date")} />
+                <Label htmlFor="ts-date">Date *</Label>
+                <Input type="date" {...register("date")} {...fieldA11y(errors, "date", "ts-date")} />
+                {errors.date && <p id={errorId("ts-date")} className="text-xs text-destructive">{errors.date.message}</p>}
               </div>
             </div>
             <div>
               <Label>Project</Label>
               <Select onValueChange={(v) => setValue("projectId", v)}>
                 <SelectTrigger><SelectValue placeholder="Select project" /></SelectTrigger>
-                <SelectContent>
+                <SelectContent emptyText="No projects yet — create one in Projects first">
                   {projects.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
                 </SelectContent>
               </Select>
@@ -231,7 +234,7 @@ export default function Timesheets() {
               <Label>Employee</Label>
               <Select onValueChange={(v) => setValue("employeeId", v)}>
                 <SelectTrigger><SelectValue placeholder="Select employee" /></SelectTrigger>
-                <SelectContent>
+                <SelectContent emptyText="No active employees yet — add one in HR first">
                   {employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}
                 </SelectContent>
               </Select>

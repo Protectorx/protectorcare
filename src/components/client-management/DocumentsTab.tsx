@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess } from "@/lib/form-feedback";
 import { Upload, Download, FileText, Printer } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { usePrintDocument } from "@/hooks/use-print-document";
@@ -46,6 +47,8 @@ export default function DocumentsTab() {
       if (!clientId) throw new Error("Select a client first");
       const path = `client-docs/${tenantId}/${clientId}/${Date.now()}-${file.name}`;
       const { error: uploadErr } = await supabase.storage.from("files").upload(path, file);
+      // A failed upload used to fall through and record a document row that pointed at nothing.
+      if (uploadErr) throw uploadErr;
       await insertMutation("client_documents", {
         tenant_id: tenantId!, client_id: clientId, file_name: file.name,
         file_path: path, file_size: file.size, mime_type: file.type,
@@ -55,9 +58,9 @@ export default function DocumentsTab() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["client_documents"] });
       logAuditAction(tenantId, user?.id, "uploaded", "client_document", undefined, null, { client_id: clientId });
-      toast.success("Document uploaded");
+      reportSaveSuccess("Document", "uploaded");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "document", verb: "upload" }),
   });
 
   const requestDoc = useMutation({
@@ -71,9 +74,9 @@ export default function DocumentsTab() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["client_documents"] });
-      toast.success("Document requested");
+      reportSaveSuccess("Document", "requested");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "document request", verb: "send" }),
   });
 
   const downloadDoc = async (path: string, name: string) => {

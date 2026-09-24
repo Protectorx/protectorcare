@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { toast } from "sonner";
+import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 import { Plus, Pencil, Target, DollarSign, Printer } from "lucide-react";
 import GoalsTracker from "./GoalsTracker";
 import FundsManagement from "./FundsManagement";
@@ -52,6 +52,7 @@ export default function CarePlansTab() {
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<CarePlanForm>(emptyForm);
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "goals" | "funds">("list");
   const [filterClient, setFilterClient] = useState("");
@@ -124,13 +125,14 @@ export default function CarePlansTab() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["care_plans"] });
-      toast.success(editId ? "Care plan updated" : "Care plan created");
+      reportSaveSuccess("Care plan", editId ? "updated" : "created");
       setOpen(false);
       setEditId(null);
       setForm(emptyForm);
+      setErrors({});
       setSelectedClientId("");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "care plan", verb: editId ? "update" : "create" }),
   });
 
   const openEdit = async (p: any) => {
@@ -160,7 +162,22 @@ export default function CarePlansTab() {
     !filterClient || getClientName(p.client_id).toLowerCase().includes(filterClient.toLowerCase())
   );
 
-  const set = (key: keyof CarePlanForm, val: string) => setForm((f) => ({ ...f, [key]: val }));
+  const clearError = (key: string) =>
+    setErrors((e) => { if (!e[key]) return e; const next = { ...e }; delete next[key]; return next; });
+  const set = (key: keyof CarePlanForm, val: string) => { setForm((f) => ({ ...f, [key]: val })); clearError(key); };
+
+  const submit = () => {
+    const errs = validateRequired({ ...form, client_id: selectedClientId }, {
+      client_id: { required: true, label: "Client" },
+      plan_start_date: { required: true, kind: "date", label: "Start date" },
+      plan_end_date: { required: true, kind: "date", label: "End date", notBefore: "plan_start_date" },
+      ndis_number: form.plan_type === "ndis" ? { kind: "ndis" } : undefined,
+      total_budget: { kind: "number", label: "Total budget" },
+    });
+    setErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    save.mutate();
+  };
 
   if (view === "goals" && selectedPlanId) {
     return (
@@ -193,7 +210,7 @@ export default function CarePlansTab() {
           onChange={(e) => setFilterClient(e.target.value)}
           className="max-w-sm"
         />
-        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(emptyForm); setSelectedClientId(""); } }}>
+        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(emptyForm); setErrors({}); setSelectedClientId(""); } }}>
           <DialogTrigger asChild>
             <Button><Plus className="h-4 w-4 mr-2" />New Care Plan</Button>
           </DialogTrigger>
@@ -202,14 +219,17 @@ export default function CarePlansTab() {
               <DialogTitle>{editId ? "Edit Care Plan" : "New Care Plan"}</DialogTitle>
             </DialogHeader>
             <div className="grid gap-3">
-              <Select value={selectedClientId} onValueChange={setSelectedClientId}>
-                <SelectTrigger><SelectValue placeholder="Select client *" /></SelectTrigger>
-                <SelectContent>
-                  {clients.map((c: any) => (
-                    <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div>
+                <Select value={selectedClientId} onValueChange={(v) => { setSelectedClientId(v); clearError("client_id"); }}>
+                  <SelectTrigger {...fieldA11y(errors, "client_id", "care-plan-client")}><SelectValue placeholder="Select client *" /></SelectTrigger>
+                  <SelectContent emptyText="No clients yet — add a client in the Clients tab first">
+                    {clients.map((c: any) => (
+                      <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {errors.client_id && <p id={errorId("care-plan-client")} className="text-xs text-destructive mt-1">{errors.client_id}</p>}
+              </div>
               <Select value={form.plan_type} onValueChange={(v) => set("plan_type", v)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -219,21 +239,29 @@ export default function CarePlansTab() {
                 </SelectContent>
               </Select>
               {form.plan_type === "ndis" && (
-                <Input placeholder="NDIS Number" value={form.ndis_number} onChange={(e) => set("ndis_number", e.target.value)} />
+                <div>
+                  <Input placeholder="NDIS Number (9 digits, starts with 43)" inputMode="numeric" maxLength={9} value={form.ndis_number} onChange={(e) => set("ndis_number", e.target.value)} {...fieldA11y(errors, "ndis_number", "care-plan-ndis")} />
+                  {errors.ndis_number && <p id={errorId("care-plan-ndis")} className="text-xs text-destructive mt-1">{errors.ndis_number}</p>}
+                </div>
               )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-sm text-muted-foreground">Start Date *</label>
-                  <Input type="date" value={form.plan_start_date} onChange={(e) => set("plan_start_date", e.target.value)} />
+                  <label htmlFor="care-plan-start" className="text-sm text-muted-foreground">Start Date *</label>
+                  <Input type="date" value={form.plan_start_date} onChange={(e) => set("plan_start_date", e.target.value)} {...fieldA11y(errors, "plan_start_date", "care-plan-start")} />
+                  {errors.plan_start_date && <p id={errorId("care-plan-start")} className="text-xs text-destructive mt-1">{errors.plan_start_date}</p>}
                 </div>
                 <div>
-                  <label className="text-sm text-muted-foreground">End Date *</label>
-                  <Input type="date" value={form.plan_end_date} onChange={(e) => set("plan_end_date", e.target.value)} />
+                  <label htmlFor="care-plan-end" className="text-sm text-muted-foreground">End Date *</label>
+                  <Input type="date" value={form.plan_end_date} onChange={(e) => set("plan_end_date", e.target.value)} {...fieldA11y(errors, "plan_end_date", "care-plan-end")} />
+                  {errors.plan_end_date && <p id={errorId("care-plan-end")} className="text-xs text-destructive mt-1">{errors.plan_end_date}</p>}
                 </div>
               </div>
               <Input placeholder="Plan Manager" value={form.plan_manager} onChange={(e) => set("plan_manager", e.target.value)} />
               <Input placeholder="Support Coordinator" value={form.support_coordinator} onChange={(e) => set("support_coordinator", e.target.value)} />
-              <Input placeholder="Total Budget ($)" type="number" value={form.total_budget} onChange={(e) => set("total_budget", e.target.value)} />
+              <div>
+                <Input placeholder="Total Budget ($)" type="number" min="0" step="0.01" value={form.total_budget} onChange={(e) => set("total_budget", e.target.value)} {...fieldA11y(errors, "total_budget", "care-plan-budget")} />
+                {errors.total_budget && <p id={errorId("care-plan-budget")} className="text-xs text-destructive mt-1">{errors.total_budget}</p>}
+              </div>
               <Select value={form.status} onValueChange={(v) => set("status", v)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -245,8 +273,8 @@ export default function CarePlansTab() {
               </Select>
               <Textarea placeholder="Notes" value={form.notes} onChange={(e) => set("notes", e.target.value)} rows={3} />
               <Button
-                onClick={() => save.mutate()}
-                disabled={!selectedClientId || !form.plan_start_date || !form.plan_end_date || save.isPending}
+                onClick={submit}
+                disabled={save.isPending}
                 className="w-full"
               >
                 {save.isPending ? "Saving…" : editId ? "Update" : "Create"}

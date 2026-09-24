@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCoordinatorSession } from "@/hooks/use-coordinator-session";
@@ -168,7 +169,10 @@ export default function ClientManagement() {
     setActiveSegment(v);
   };
 
-  const [activeTab, setActiveTab] = useState("compliance");
+  // Deep link: /client-management?tab=clients&create=1 (Control Wizard → "Add Clients", search
+  // results). The tab is seeded from the URL once; ClientsTab handles `create=1` itself.
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState(() => searchParams.get("tab") || "compliance");
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     Operations: true,
     Clinical: false,
@@ -216,7 +220,7 @@ export default function ClientManagement() {
       case "compliance": return <ComplianceDashboard />;
       case "shift_alerts": return <ShiftAlertsManager />;
       case "shifts": return <ShiftsTab segment={legacySegment} />;
-      case "rostering": return <RosteringTab />;
+      case "rostering": return <RosteringTab segment={legacySegment} />;
       case "shift_offers": return <ShiftOffersTab />;
       case "attendance": return <AttendanceTab />;
       case "doc_compliance": return (

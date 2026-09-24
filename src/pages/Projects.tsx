@@ -23,10 +23,23 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
-const projectSchema = z.object({ name: z.string().min(2), description: z.string().optional(), startDate: z.string().optional(), deadline: z.string().optional(), budget: z.coerce.number().min(0).optional() });
-const taskSchema = z.object({ title: z.string().min(2), description: z.string().optional(), projectId: z.string().min(1), priority: z.enum(["low", "medium", "high", "urgent"]), dueDate: z.string().optional() });
+const projectSchema = z.object({
+  name: z.string().trim().min(2, "Project name is required"),
+  description: z.string().optional(),
+  startDate: z.string().optional(),
+  deadline: z.string().optional(),
+  budget: z.coerce.number().min(0, "Budget cannot be negative").optional(),
+}).refine((d) => !d.startDate || !d.deadline || d.deadline >= d.startDate, { path: ["deadline"], message: "Deadline must be on or after the start date" });
+const taskSchema = z.object({
+  title: z.string().trim().min(2, "Task title is required"),
+  description: z.string().optional(),
+  projectId: z.string().min(1, "Select a project"),
+  priority: z.enum(["low", "medium", "high", "urgent"]),
+  dueDate: z.string().optional(),
+});
 type ProjectFormData = z.infer<typeof projectSchema>;
 type TaskFormData = z.infer<typeof taskSchema>;
 
@@ -106,8 +119,8 @@ export default function Projects() {
       const proj = await insertMutation("projects", { tenant_id: tenant.id, name: data.name, description: data.description || null, start_date: data.startDate || null, deadline: data.deadline || null, budget: data.budget || null, created_by: user.id }, { select: "id", single: true }); const error = null;
       logAuditAction(tenant.id, user.id, "created", "project", proj.id, null, { name: data.name });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["projects"] }); setIsProjectOpen(false); projectForm.reset(); toast.success("Project created"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["projects"] }); setIsProjectOpen(false); projectForm.reset(); reportSaveSuccess("Project", "created"); },
+    onError: (e) => reportSaveError(e, { entity: "project", verb: "create" }),
   });
 
   const createTaskMutation = useMutation({
@@ -117,8 +130,8 @@ export default function Projects() {
       logAuditAction(tenant.id, user.id, "created", "task", task.id, null, { title: task.title });
       triggerWorkflow("task_created", tenant.id, { id: task.id, title: task.title }, user.id);
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["tasks"] }); setIsTaskOpen(false); taskForm.reset(); toast.success("Task created"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["tasks"] }); setIsTaskOpen(false); taskForm.reset(); reportSaveSuccess("Task", "created"); },
+    onError: (e) => reportSaveError(e, { entity: "task", verb: "create" }),
   });
 
   const updateStatusMutation = useMutation({
@@ -135,7 +148,7 @@ export default function Projects() {
       const stageName = taskStages.find((s) => s.value === variables.newStatus)?.name ?? variables.newStatus;
       toast.success(`Moved to ${stageName}`);
     },
-    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
+    onError: (e) => reportSaveError(e, { entity: "task", verb: "move" }),
   });
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -177,13 +190,13 @@ export default function Projects() {
             <DialogContent className="max-w-lg">
               <DialogHeader><DialogTitle>Create Project</DialogTitle></DialogHeader>
               <form onSubmit={projectForm.handleSubmit((d) => createProjectMutation.mutate(d))} className="space-y-4">
-                <div className="space-y-2"><Label>Name</Label><Input {...projectForm.register("name")} /></div>
+                <div className="space-y-2"><Label htmlFor="project-name">Name *</Label><Input {...projectForm.register("name")} {...fieldA11y(projectForm.formState.errors, "name", "project-name")} />{projectForm.formState.errors.name && <p id={errorId("project-name")} className="text-xs text-destructive">{projectForm.formState.errors.name.message}</p>}</div>
                 <div className="space-y-2"><Label>Description</Label><Textarea {...projectForm.register("description")} /></div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2"><Label>Start Date</Label><Input type="date" {...projectForm.register("startDate")} /></div>
-                  <div className="space-y-2"><Label>Deadline</Label><Input type="date" {...projectForm.register("deadline")} /></div>
+                  <div className="space-y-2"><Label htmlFor="project-start">Start Date</Label><Input type="date" {...projectForm.register("startDate")} {...fieldA11y(projectForm.formState.errors, "startDate", "project-start")} /></div>
+                  <div className="space-y-2"><Label htmlFor="project-deadline">Deadline</Label><Input type="date" {...projectForm.register("deadline")} {...fieldA11y(projectForm.formState.errors, "deadline", "project-deadline")} />{projectForm.formState.errors.deadline && <p id={errorId("project-deadline")} className="text-xs text-destructive">{projectForm.formState.errors.deadline.message}</p>}</div>
                 </div>
-                <div className="space-y-2"><Label>Budget ($)</Label><Input type="number" min="0" {...projectForm.register("budget")} /></div>
+                <div className="space-y-2"><Label htmlFor="project-budget">Budget ($)</Label><Input type="number" min="0" {...projectForm.register("budget")} {...fieldA11y(projectForm.formState.errors, "budget", "project-budget")} />{projectForm.formState.errors.budget && <p id={errorId("project-budget")} className="text-xs text-destructive">{projectForm.formState.errors.budget.message}</p>}</div>
                 <div className="flex justify-end gap-2 pt-2"><Button type="button" variant="outline" onClick={() => setIsProjectOpen(false)}>Cancel</Button><Button type="submit" disabled={createProjectMutation.isPending}>{createProjectMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Create</Button></div>
               </form>
             </DialogContent>
@@ -193,10 +206,10 @@ export default function Projects() {
             <DialogContent className="max-w-lg">
               <DialogHeader><DialogTitle>Create Task</DialogTitle></DialogHeader>
               <form onSubmit={taskForm.handleSubmit((d) => createTaskMutation.mutate(d))} className="space-y-4">
-                <div className="space-y-2"><Label>Title</Label><Input {...taskForm.register("title")} /></div>
+                <div className="space-y-2"><Label htmlFor="task-title">Title *</Label><Input {...taskForm.register("title")} {...fieldA11y(taskForm.formState.errors, "title", "task-title")} />{taskForm.formState.errors.title && <p id={errorId("task-title")} className="text-xs text-destructive">{taskForm.formState.errors.title.message}</p>}</div>
                 <div className="space-y-2"><Label>Description</Label><Textarea {...taskForm.register("description")} /></div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2"><Label>Project</Label><Select onValueChange={(v) => taskForm.setValue("projectId", v)}><SelectTrigger><SelectValue placeholder="Select project" /></SelectTrigger><SelectContent>{projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="space-y-2"><Label htmlFor="task-project">Project *</Label><Select onValueChange={(v) => taskForm.setValue("projectId", v, { shouldValidate: true })}><SelectTrigger {...fieldA11y(taskForm.formState.errors, "projectId", "task-project")}><SelectValue placeholder="Select project" /></SelectTrigger><SelectContent emptyText="No projects yet — create a project first">{projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent></Select>{taskForm.formState.errors.projectId && <p id={errorId("task-project")} className="text-xs text-destructive">{taskForm.formState.errors.projectId.message}</p>}</div>
                   <div className="space-y-2"><Label>Priority</Label><Select defaultValue="medium" onValueChange={(v) => taskForm.setValue("priority", v as any)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="low">Low</SelectItem><SelectItem value="medium">Medium</SelectItem><SelectItem value="high">High</SelectItem><SelectItem value="urgent">Urgent</SelectItem></SelectContent></Select></div>
                 </div>
                 <div className="space-y-2"><Label>Due Date</Label><Input type="date" {...taskForm.register("dueDate")} /></div>

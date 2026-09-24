@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Loader2, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess } from "@/lib/form-feedback";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
 const ALL_ROLES = ["platform_admin", "company_admin", "manager", "employee", "viewer"] as const;
@@ -53,8 +53,11 @@ export function PermissionsMatrix({ tenantId }: { tenantId?: string }) {
         }
       }
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["role_permissions"] }),
-    onError: (e: any) => toast.error(e.message),
+    onSuccess: (_, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["role_permissions"] });
+      reportSaveSuccess("Permission", vars.enabled ? "granted" : "revoked");
+    },
+    onError: (e, vars) => reportSaveError(e, { entity: "permission", verb: vars.enabled ? "grant" : "revoke" }),
   });
 
   const modules = [...new Set(permissions.map(p => p.module))];

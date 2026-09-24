@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
 // ── Types ──────────────────────────────────────────
@@ -30,17 +31,19 @@ interface LineItem {
 }
 
 const schema = z.object({
-  invoiceNumber: z.string().min(1),
+  invoiceNumber: z.string().trim().min(1, "Invoice number is required"),
   partnerId: z.string().optional(),
   contactName: z.string().optional(),
   contactAbn: z.string().optional(),
   contactAddress: z.string().optional(),
   contactPhone: z.string().optional(),
-  contactEmail: z.string().optional(),
-  issuedDate: z.string().min(1),
-  dueDate: z.string().min(1),
+  contactEmail: z.string().trim().email("Enter a valid email address").optional().or(z.literal("")),
+  issuedDate: z.string().min(1, "Issue date is required"),
+  dueDate: z.string().min(1, "Due date is required"),
   reference: z.string().optional(),
   description: z.string().optional(),
+}).refine((d) => !d.issuedDate || !d.dueDate || d.dueDate >= d.issuedDate, {
+  path: ["dueDate"], message: "Due date must be on or after the issue date",
 });
 type FormData = z.infer<typeof schema>;
 
@@ -401,9 +404,9 @@ export default function CreateInvoiceDialog({
       onOpenChange(false);
       reset();
       setLineItems([{ service_date: today, description: "", quantity: 1, unit_price: 0, tax_rate: settings.default_tax_rate }]);
-      toast.success("Invoice created");
+      reportSaveSuccess("Invoice", "created");
     },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "invoice", verb: "create" }),
   });
 
   const selectedPartnerId = watch("partnerId");
@@ -446,7 +449,8 @@ export default function CreateInvoiceDialog({
                     <Input placeholder="ABN" {...register("contactAbn")} className="h-8 text-xs mt-1" />
                     <Input placeholder="Address" {...register("contactAddress")} className="h-8 text-xs mt-1" />
                     <Input placeholder="Phone" {...register("contactPhone")} className="h-8 text-xs mt-1" />
-                    <Input placeholder="Email" {...register("contactEmail")} className="h-8 text-xs mt-1" />
+                    <Input placeholder="Email" type="email" {...register("contactEmail")} className="h-8 text-xs mt-1" {...fieldA11y(errors, "contactEmail", "inv-contact-email")} />
+                    {errors.contactEmail && <p id={errorId("inv-contact-email")} className="text-xs text-destructive">{errors.contactEmail.message}</p>}
                   </>
                 )}
                 {(!selectedPartnerId || selectedPartnerId === "" ) && allContacts.length > 0 && (
@@ -455,27 +459,30 @@ export default function CreateInvoiceDialog({
                     <Input placeholder="ABN" {...register("contactAbn")} className="h-8 text-xs mt-1" />
                     <Input placeholder="Address" {...register("contactAddress")} className="h-8 text-xs mt-1" />
                     <Input placeholder="Phone" {...register("contactPhone")} className="h-8 text-xs mt-1" />
-                    <Input placeholder="Email" {...register("contactEmail")} className="h-8 text-xs mt-1" />
+                    <Input placeholder="Email" type="email" {...register("contactEmail")} className="h-8 text-xs mt-1" {...fieldA11y(errors, "contactEmail", "inv-contact-email")} />
+                    {errors.contactEmail && <p id={errorId("inv-contact-email")} className="text-xs text-destructive">{errors.contactEmail.message}</p>}
                   </>
                 )}
               </div>
             )}
             {vf.issue_date && (
               <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">Issue date</Label>
-                <Input type="date" {...register("issuedDate")} className="h-9" />
+                <Label htmlFor="inv-issued" className="text-xs text-muted-foreground">Issue date</Label>
+                <Input type="date" {...register("issuedDate")} className="h-9" {...fieldA11y(errors, "issuedDate", "inv-issued")} />
+                {errors.issuedDate && <p id={errorId("inv-issued")} className="text-xs text-destructive">{errors.issuedDate.message}</p>}
               </div>
             )}
             {vf.due_date && (
               <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">Due date</Label>
-                <Input type="date" {...register("dueDate")} className="h-9" />
+                <Label htmlFor="inv-due" className="text-xs text-muted-foreground">Due date</Label>
+                <Input type="date" {...register("dueDate")} className="h-9" {...fieldA11y(errors, "dueDate", "inv-due")} />
+                {errors.dueDate && <p id={errorId("inv-due")} className="text-xs text-destructive">{errors.dueDate.message}</p>}
               </div>
             )}
             <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">Invoice number</Label>
-              <Input {...register("invoiceNumber")} className="h-9" />
-              {errors.invoiceNumber && <p className="text-xs text-destructive">{errors.invoiceNumber.message}</p>}
+              <Label htmlFor="inv-number" className="text-xs text-muted-foreground">Invoice number</Label>
+              <Input {...register("invoiceNumber")} className="h-9" {...fieldA11y(errors, "invoiceNumber", "inv-number")} />
+              {errors.invoiceNumber && <p id={errorId("inv-number")} className="text-xs text-destructive">{errors.invoiceNumber.message}</p>}
             </div>
             {vf.reference && (
               <div className="space-y-1">

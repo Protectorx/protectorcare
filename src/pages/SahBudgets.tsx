@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 import { Loader2 } from "lucide-react";
 
 // Support at Home budget console. The classification dollar amounts are national + indexed each July,
@@ -60,17 +61,32 @@ export default function SahBudgets() {
 
   // ── Load a classification budget ──
   const [lf, setLf] = useState({ classification: "1", effective_from: "2026-07-01", quarterly_budget: "", care_mgmt_pct: "10" });
+  const [lfErrors, setLfErrors] = useState<FieldErrors>({});
   const loadBudget = useMutation({
     mutationFn: async () => {
       const { error } = await sb.rpc("load_sah_classification_budget", {
         _classification: Number(lf.classification), _effective_from: lf.effective_from,
         _quarterly_budget: Number(lf.quarterly_budget), _care_management_pct: Number(lf.care_mgmt_pct),
       });
-      if (error) throw new Error(error.message);
+      if (error) throw error;
     },
-    onSuccess: () => { toast.success("Classification budget loaded"); qc.invalidateQueries({ queryKey: ["sah_class_budgets"] }); setLf((f) => ({ ...f, quarterly_budget: "" })); },
-    onError: (e: Error) => toast.error(/authoris/i.test(e.message) ? "Admin only." : e.message),
+    onSuccess: () => { reportSaveSuccess("Classification budget", "loaded"); qc.invalidateQueries({ queryKey: ["sah_class_budgets"] }); setLf((f) => ({ ...f, quarterly_budget: "" })); setLfErrors({}); },
+    onError: (e) => {
+      if (/authoris/i.test(String((e as { message?: unknown })?.message ?? ""))) toast.error("Admin only.");
+      else reportSaveError(e, { entity: "classification budget", verb: "load" });
+    },
   });
+
+  const submitLoadBudget = () => {
+    const errs = validateRequired(lf, {
+      effective_from: { required: true, kind: "date", label: "Effective from" },
+      quarterly_budget: { required: true, kind: "number", min: 0.01, label: "Quarterly budget" },
+      care_mgmt_pct: { required: true, kind: "number", max: 100, label: "Care management %" },
+    });
+    setLfErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    loadBudget.mutate();
+  };
 
   // ── Per-client provisioning / view / carryover ──
   const [clientId, setClientId] = useState("");
@@ -91,21 +107,21 @@ export default function SahBudgets() {
   const provision = useMutation({
     mutationFn: async () => {
       const { error } = await sb.rpc("provision_sah_quarter_budget", { _client_id: clientId, _classification: Number(classification), _quarter_start: qStart });
-      if (error) throw new Error(error.message);
+      if (error) throw error;
     },
     onSuccess: () => { toast.success(`Quarter provisioned (from ${qStart})`); refetchBuckets(); },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "quarter budget", verb: "provision" }),
   });
 
   const carryover = useMutation({
     mutationFn: async () => {
       const from = addMonths(qStart, -3);
       const { data, error } = await sb.rpc("sah_carryover", { _client_id: clientId, _from_quarter_start: from, _to_quarter_start: qStart });
-      if (error) throw new Error(error.message);
+      if (error) throw error;
       return data as { carried_over: number; forfeited: number } | null;
     },
     onSuccess: (d) => { toast.success(`Carried over ${money(d?.carried_over)}${d?.forfeited ? ` (${money(d.forfeited)} forfeited over the cap)` : ""}`); refetchBuckets(); },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "carryover", verb: "apply" }),
   });
 
   return (
@@ -147,10 +163,10 @@ export default function SahBudgets() {
                   <SelectContent>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1"><Label className="text-xs">Effective from</Label><Input type="date" value={lf.effective_from} onChange={(e) => setLf((f) => ({ ...f, effective_from: e.target.value }))} /></div>
-              <div className="space-y-1"><Label className="text-xs">Quarterly budget ($)</Label><Input type="number" min="0" step="0.01" value={lf.quarterly_budget} onChange={(e) => setLf((f) => ({ ...f, quarterly_budget: e.target.value }))} /></div>
-              <div className="space-y-1"><Label className="text-xs">Care mgmt %</Label><Input type="number" min="0" max="100" step="0.1" value={lf.care_mgmt_pct} onChange={(e) => setLf((f) => ({ ...f, care_mgmt_pct: e.target.value }))} /></div>
-              <Button onClick={() => loadBudget.mutate()} disabled={!lf.quarterly_budget || loadBudget.isPending}>{loadBudget.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Load</Button>
+              <div className="space-y-1"><Label htmlFor="sah-effective" className="text-xs">Effective from</Label><Input type="date" value={lf.effective_from} onChange={(e) => setLf((f) => ({ ...f, effective_from: e.target.value }))} {...fieldA11y(lfErrors, "effective_from", "sah-effective")} />{lfErrors.effective_from && <p id={errorId("sah-effective")} className="text-xs text-destructive">{lfErrors.effective_from}</p>}</div>
+              <div className="space-y-1"><Label htmlFor="sah-budget" className="text-xs">Quarterly budget ($)</Label><Input type="number" min="0" step="0.01" value={lf.quarterly_budget} onChange={(e) => setLf((f) => ({ ...f, quarterly_budget: e.target.value }))} {...fieldA11y(lfErrors, "quarterly_budget", "sah-budget")} />{lfErrors.quarterly_budget && <p id={errorId("sah-budget")} className="text-xs text-destructive">{lfErrors.quarterly_budget}</p>}</div>
+              <div className="space-y-1"><Label htmlFor="sah-pct" className="text-xs">Care mgmt %</Label><Input type="number" min="0" max="100" step="0.1" value={lf.care_mgmt_pct} onChange={(e) => setLf((f) => ({ ...f, care_mgmt_pct: e.target.value }))} {...fieldA11y(lfErrors, "care_mgmt_pct", "sah-pct")} />{lfErrors.care_mgmt_pct && <p id={errorId("sah-pct")} className="text-xs text-destructive">{lfErrors.care_mgmt_pct}</p>}</div>
+              <Button onClick={submitLoadBudget} disabled={loadBudget.isPending}>{loadBudget.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Load</Button>
             </div>
           )}
         </CardContent>
@@ -163,7 +179,7 @@ export default function SahBudgets() {
             <div className="space-y-1"><Label className="text-xs">Aged-care participant</Label>
               <Select value={clientId} onValueChange={setClientId}>
                 <SelectTrigger><SelectValue placeholder="Select participant" /></SelectTrigger>
-                <SelectContent>{clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                <SelectContent emptyText="No aged-care participants yet — add a client with the aged-care segment first">{clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="space-y-1"><Label className="text-xs">Classification</Label>

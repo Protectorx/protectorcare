@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Receipt, Send, Camera, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 
 const CATEGORIES: { value: string; label: string }[] = [
   { value: "travel", label: "Travel" }, { value: "meals", label: "Meals" }, { value: "supplies", label: "Supplies" },
@@ -38,6 +38,7 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
   const [amount, setAmount] = useState("");
   const [expenseDate, setExpenseDate] = useState(today());
   const [description, setDescription] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [scanning, setScanning] = useState(false);
   const [ocrNote, setOcrNote] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
         category, amount: amt, expense_date: expenseDate, description: description.trim() || null,
         status: "submitted", approval_tier: tier, receipt_path,
       }).select("id").single();
-      if (error) throw new Error(error.message);
+      if (error) throw error;
       try { await startApproval("expense", (data as any).id, `Expense ${AUD(amt)} — ${description || CAT_LABEL[category]} (${tier})`, amt); } catch { /* non-fatal */ }
       // AI learning loop: record whether the receipt-scan pre-fill was accepted as-is or corrected.
       if (extracted) {
@@ -117,11 +118,22 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["my_expenses", employeeId] });
-      toast.success("Expense submitted for approval.");
-      setAmount(""); setDescription(""); setReceiptFile(null); setOcrNote(null); setExtracted(null); setExpenseDate(today());
+      reportSaveSuccess("Expense claim", "submitted", { description: "Awaiting approval." });
+      setAmount(""); setDescription(""); setReceiptFile(null); setOcrNote(null); setExtracted(null); setExpenseDate(today()); setErrors({});
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "expense claim", verb: "submit" }),
   });
+
+  const submitClaim = () => {
+    const errs = validateRequired({ amount, expenseDate, description }, {
+      amount: { required: true, kind: "number", min: 0.01, label: "Amount" },
+      expenseDate: { required: true, kind: "date", past: true, label: "Date" },
+      description: { maxLength: 200 },
+    });
+    setErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    submit.mutate();
+  };
 
   return (
     <div className="space-y-4">
@@ -139,9 +151,9 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
                 <SelectContent>{CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            <div className="space-y-1"><Label className="text-xs">Amount (AUD)</Label><Input type="number" min="0" step="0.01" className="h-8 w-[130px] text-sm" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" /></div>
-            <div className="space-y-1"><Label className="text-xs">Date</Label><Input type="date" className="h-8 w-[150px] text-sm" value={expenseDate} max={today()} onChange={(e) => setExpenseDate(e.target.value)} /></div>
-            <div className="space-y-1 flex-1 min-w-[160px]"><Label className="text-xs">Description</Label><Input className="h-8 text-sm" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. fuel, client supplies" /></div>
+            <div className="space-y-1"><Label htmlFor="claim-amount" className="text-xs">Amount (AUD) *</Label><Input type="number" min="0" step="0.01" className="h-8 w-[130px] text-sm" value={amount} onChange={(e) => { setAmount(e.target.value); setErrors({}); }} placeholder="0.00" {...fieldA11y(errors, "amount", "claim-amount")} />{errors.amount && <p id={errorId("claim-amount")} className="text-xs text-destructive">{errors.amount}</p>}</div>
+            <div className="space-y-1"><Label htmlFor="claim-date" className="text-xs">Date *</Label><Input type="date" className="h-8 w-[150px] text-sm" value={expenseDate} max={today()} onChange={(e) => { setExpenseDate(e.target.value); setErrors({}); }} {...fieldA11y(errors, "expenseDate", "claim-date")} />{errors.expenseDate && <p id={errorId("claim-date")} className="text-xs text-destructive">{errors.expenseDate}</p>}</div>
+            <div className="space-y-1 flex-1 min-w-[160px]"><Label htmlFor="claim-description" className="text-xs">Description</Label><Input className="h-8 text-sm" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. fuel, client supplies" {...fieldA11y(errors, "description", "claim-description")} />{errors.description && <p id={errorId("claim-description")} className="text-xs text-destructive">{errors.description}</p>}</div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-2 h-8 px-3 rounded-md border text-sm cursor-pointer hover:bg-accent">
@@ -151,7 +163,7 @@ export default function WorkerExpensesTab({ employeeId, tenantId }: { employeeId
             {scanning && <span className="text-xs text-muted-foreground flex items-center gap-1"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Scanning…</span>}
             {receiptFile && !scanning && <span className="text-xs text-muted-foreground truncate max-w-[180px]">{receiptFile.name}</span>}
             {receiptFile && <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground" onClick={() => onReceiptSelect(null)} aria-label="Remove receipt"><Trash2 className="h-4 w-4" /></Button>}
-            <Button size="sm" className="h-8 ml-auto" disabled={!(Number(amount) > 0) || submit.isPending} onClick={() => submit.mutate()}>
+            <Button size="sm" className="h-8 ml-auto" disabled={submit.isPending || scanning} onClick={submitClaim}>
               {submit.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Send className="h-4 w-4 mr-1" />} Submit claim
             </Button>
           </div>

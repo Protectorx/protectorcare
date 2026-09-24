@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -16,6 +17,7 @@ import { Plus, Pencil, Trash2, UserPlus, Printer, KeyRound, Loader2, Receipt } f
 import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
 import { emitEvent } from "@/lib/event-bus";
 import { validateClientForm } from "@/lib/validation/client-schema";
+import { fieldErrorsFromZod, firstError, reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import AssignWorkerDialog from "./AssignWorkerDialog";
 import { ParticipantSubmissionsPanel } from "./ParticipantSubmissionsPanel";
@@ -68,6 +70,20 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const [submissionsClientId, setSubmissionsClientId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<ClientForm>(emptyForm);
+
+  // Deep link: /client-management?tab=clients&create=1 (Control Wizard → "Add Clients") opens the
+  // New Client dialog once, then strips the flag so a refresh doesn't reopen it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get("create") !== "1") return;
+    setEditId(null);
+    setForm(emptyForm);
+    setOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("create");
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
 
@@ -117,13 +133,9 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       // Validate first
       const result = validateClientForm(form as unknown as Record<string, unknown>);
       if (!result.success) {
-        const fieldErrors: Record<string, string> = {};
-        for (const issue of result.error.issues) {
-          const key = issue.path[0]?.toString() ?? "_form";
-          if (!fieldErrors[key]) fieldErrors[key] = issue.message;
-        }
+        const fieldErrors = fieldErrorsFromZod(result.error.issues);
         setErrors(fieldErrors);
-        throw new Error(Object.values(fieldErrors)[0] ?? "Please fix the highlighted fields");
+        throw new Error(firstError(fieldErrors) ?? "Please fix the highlighted fields");
       }
       setErrors({});
       const v = result.data;
@@ -182,13 +194,13 @@ export default function ClientsTab({ segment }: { segment?: string }) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["clients"] });
-      toast.success(editId ? "Client updated" : "Client created");
+      reportSaveSuccess("Client", editId ? "updated" : "created");
       setOpen(false);
       setEditId(null);
       setForm(emptyForm);
       setErrors({});
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "client", verb: editId ? "update" : "create" }),
   });
 
   const remove = useMutation({
@@ -199,7 +211,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       qc.invalidateQueries({ queryKey: ["clients"] });
       toast.success("Client deleted");
     },
-    onError: (e: any) => toast.error(e?.message ?? "Something went wrong"),
+    onError: (e) => reportSaveError(e, { entity: "client", verb: "delete" }),
   });
 
   // Invite a client to the client portal: creates their login (admin API),
@@ -214,7 +226,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
       qc.invalidateQueries({ queryKey: ["clients"] });
       toast.success("Portal invite sent — the client will get an email to set a password");
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "portal invite", verb: "send" }),
   });
 
   const openEdit = async (c: any) => {
@@ -264,19 +276,19 @@ export default function ClientsTab({ segment }: { segment?: string }) {
               <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">Basic Information</h4>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <Input placeholder="Name *" value={form.name} onChange={e => set("name", e.target.value)} aria-invalid={!!errors.name} />
-                  {errors.name && <p className="text-xs text-destructive mt-1">{errors.name}</p>}
+                  <Input placeholder="Name *" value={form.name} onChange={e => set("name", e.target.value)} {...fieldA11y(errors, "name", "client-name")} />
+                  {errors.name && <p id={errorId("client-name")} className="text-xs text-destructive mt-1">{errors.name}</p>}
                 </div>
                 <Input placeholder="Company / Organisation" value={form.company} onChange={e => set("company", e.target.value)} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <Input placeholder="Email" type="email" value={form.email} onChange={e => set("email", e.target.value)} aria-invalid={!!errors.email} />
-                  {errors.email && <p className="text-xs text-destructive mt-1">{errors.email}</p>}
+                  <Input placeholder="Email" type="email" value={form.email} onChange={e => set("email", e.target.value)} {...fieldA11y(errors, "email", "client-email")} />
+                  {errors.email && <p id={errorId("client-email")} className="text-xs text-destructive mt-1">{errors.email}</p>}
                 </div>
                 <div>
-                  <Input placeholder="Phone (e.g. 0412 345 678)" value={form.phone} onChange={e => set("phone", e.target.value)} aria-invalid={!!errors.phone} />
-                  {errors.phone && <p className="text-xs text-destructive mt-1">{errors.phone}</p>}
+                  <Input placeholder="Phone (e.g. 0412 345 678)" value={form.phone} onChange={e => set("phone", e.target.value)} {...fieldA11y(errors, "phone", "client-phone")} />
+                  {errors.phone && <p id={errorId("client-phone")} className="text-xs text-destructive mt-1">{errors.phone}</p>}
                 </div>
               </div>
               <Input placeholder="Address" value={form.address} onChange={e => set("address", e.target.value)} />
@@ -284,21 +296,21 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                 <Input placeholder="City" value={form.city} onChange={e => set("city", e.target.value)} />
                 <Input placeholder="State" value={form.state} onChange={e => set("state", e.target.value)} />
                 <div>
-                  <Input placeholder="Postcode" inputMode="numeric" maxLength={4} value={form.zip_code} onChange={e => set("zip_code", e.target.value)} aria-invalid={!!errors.zip_code} />
-                  {errors.zip_code && <p className="text-xs text-destructive mt-1">{errors.zip_code}</p>}
+                  <Input placeholder="Postcode" inputMode="numeric" maxLength={4} value={form.zip_code} onChange={e => set("zip_code", e.target.value)} {...fieldA11y(errors, "zip_code", "client-postcode")} />
+                  {errors.zip_code && <p id={errorId("client-postcode")} className="text-xs text-destructive mt-1">{errors.zip_code}</p>}
                 </div>
               </div>
 
               <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mt-2">NDIS & Disability Details</h4>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <Input placeholder="NDIS Number (9 digits, starts with 43)" inputMode="numeric" maxLength={9} value={form.ndis_number} onChange={e => set("ndis_number", e.target.value)} aria-invalid={!!errors.ndis_number} />
-                  {errors.ndis_number && <p className="text-xs text-destructive mt-1">{errors.ndis_number}</p>}
+                  <Input placeholder="NDIS Number (9 digits, starts with 43)" inputMode="numeric" maxLength={9} value={form.ndis_number} onChange={e => set("ndis_number", e.target.value)} {...fieldA11y(errors, "ndis_number", "client-ndis")} />
+                  {errors.ndis_number && <p id={errorId("client-ndis")} className="text-xs text-destructive mt-1">{errors.ndis_number}</p>}
                 </div>
                 <div>
-                  <label className="text-xs text-muted-foreground">Date of Birth</label>
-                  <Input type="date" value={form.date_of_birth} onChange={e => set("date_of_birth", e.target.value)} aria-invalid={!!errors.date_of_birth} />
-                  {errors.date_of_birth && <p className="text-xs text-destructive mt-1">{errors.date_of_birth}</p>}
+                  <label htmlFor="client-dob" className="text-xs text-muted-foreground">Date of Birth</label>
+                  <Input type="date" value={form.date_of_birth} onChange={e => set("date_of_birth", e.target.value)} {...fieldA11y(errors, "date_of_birth", "client-dob")} />
+                  {errors.date_of_birth && <p id={errorId("client-dob")} className="text-xs text-destructive mt-1">{errors.date_of_birth}</p>}
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">

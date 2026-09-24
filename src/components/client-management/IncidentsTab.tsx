@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
+import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 import { Plus, AlertTriangle, Shield, Clock, CheckCircle, UserCheck, Printer } from "lucide-react";
 import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
 import { format } from "date-fns";
@@ -57,6 +58,8 @@ export default function IncidentsTab() {
   const [filterStatus, setFilterStatus] = useState("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [triageOnly, setTriageOnly] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const clearError = (key: string) => setErrors((e) => { if (!e[key]) return e; const next = { ...e }; delete next[key]; return next; });
   const [form, setForm] = useState({
     client_id: "",
     program: "",            // "" = let the server resolve it from the participant's engagement
@@ -146,10 +149,22 @@ export default function IncidentsTab() {
       qc.invalidateQueries({ queryKey: ["incidents"] });
       setOpen(false);
       setForm({ client_id: "", program: "", incident_type: "other", severity: "low", description: "", immediate_action_taken: "", reported_to: "", follow_up_required: false, follow_up_notes: "", became_aware_at: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) });
-      toast.success("Incident reported");
+      setErrors({});
+      reportSaveSuccess("Incident", "reported");
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "incident", verb: "report" }),
   });
+
+  const submitIncident = () => {
+    const errs = validateRequired(form, {
+      client_id: { required: true, label: "Client" },
+      became_aware_at: { required: true, kind: "datetime", label: "Awareness time", past: true },
+      description: { required: true, minLength: 10 },
+    });
+    setErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    createMut.mutate();
+  };
 
   const updateStatus = useMutation({
     mutationFn: async ({ id, status, extra }: { id: string; status: string; extra?: Record<string, any> }) => {
@@ -161,7 +176,7 @@ export default function IncidentsTab() {
       qc.invalidateQueries({ queryKey: ["incidents"] });
       toast.success("Status updated");
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "incident", verb: "update" }),
   });
 
   const updateField = useMutation({
@@ -172,7 +187,7 @@ export default function IncidentsTab() {
       qc.invalidateQueries({ queryKey: ["incidents"] });
       toast.success("Updated");
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "incident", verb: "update" }),
   });
 
   // Resolving triage = telling the system which programme the incident belongs to. The database
@@ -185,7 +200,7 @@ export default function IncidentsTab() {
       qc.invalidateQueries({ queryKey: ["incidents"] });
       toast.success("Programme confirmed — the incident has been routed and its deadline calculated.");
     },
-    onError: (e: any) => toast.error(e?.message ?? "Could not classify the incident"),
+    onError: (e) => reportSaveError(e, { entity: "incident", verb: "classify", fallback: "Could not classify the incident" }),
   });
 
   const triageCount = (incidents ?? []).filter((i: any) => i.triage_status === "needs_triage").length;
@@ -234,7 +249,7 @@ export default function IncidentsTab() {
           Needs triage{triageCount > 0 ? ` (${triageCount})` : ""}
         </Button>
         <div className="ml-auto">
-          <Dialog open={open} onOpenChange={setOpen}>
+          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setErrors({}); }}>
             <DialogTrigger asChild>
               <Button><Plus className="h-4 w-4 mr-1" />Report Incident</Button>
             </DialogTrigger>
@@ -242,11 +257,12 @@ export default function IncidentsTab() {
               <DialogHeader><DialogTitle>Report Incident</DialogTitle></DialogHeader>
               <div className="space-y-3">
                 <div>
-                  <Label>Client *</Label>
-                  <Select value={form.client_id} onValueChange={v => setForm(p => ({ ...p, client_id: v }))}>
-                    <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
-                    <SelectContent>{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                  <Label htmlFor="incident-client">Client *</Label>
+                  <Select value={form.client_id} onValueChange={v => { setForm(p => ({ ...p, client_id: v })); clearError("client_id"); }}>
+                    <SelectTrigger {...fieldA11y(errors, "client_id", "incident-client")}><SelectValue placeholder="Select client" /></SelectTrigger>
+                    <SelectContent emptyText="No clients yet — add a client first">{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                   </Select>
+                  {errors.client_id && <p id={errorId("incident-client")} className="text-xs text-destructive mt-1">{errors.client_id}</p>}
                 </div>
                 <div>
                   <Label>Programme</Label>
@@ -292,20 +308,23 @@ export default function IncidentsTab() {
                   </div>
                 </div>
                 <div>
-                  <Label>When did key personnel become aware? *</Label>
+                  <Label htmlFor="incident-aware">When did key personnel become aware? *</Label>
                   <Input
                     type="datetime-local"
                     value={form.became_aware_at}
-                    onChange={e => setForm(p => ({ ...p, became_aware_at: e.target.value }))}
+                    onChange={e => { setForm(p => ({ ...p, became_aware_at: e.target.value })); clearError("became_aware_at"); }}
+                    {...fieldA11y(errors, "became_aware_at", "incident-aware")}
                   />
+                  {errors.became_aware_at && <p id={errorId("incident-aware")} className="text-xs text-destructive mt-1">{errors.became_aware_at}</p>}
                   <p className="text-xs text-muted-foreground mt-1">
                     The statutory notification clock runs from this moment — not from when this
                     record is saved. Correct it if you're recording after the fact.
                   </p>
                 </div>
                 <div>
-                  <Label>Description *</Label>
-                  <Textarea value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} rows={3} />
+                  <Label htmlFor="incident-description">Description *</Label>
+                  <Textarea value={form.description} onChange={e => { setForm(p => ({ ...p, description: e.target.value })); clearError("description"); }} rows={3} {...fieldA11y(errors, "description", "incident-description")} />
+                  {errors.description && <p id={errorId("incident-description")} className="text-xs text-destructive mt-1">{errors.description}</p>}
                 </div>
                 <div>
                   <Label>Immediate Action Taken</Label>
@@ -325,7 +344,7 @@ export default function IncidentsTab() {
                     <Textarea value={form.follow_up_notes} onChange={e => setForm(p => ({ ...p, follow_up_notes: e.target.value }))} rows={2} />
                   </div>
                 )}
-                <Button className="w-full" onClick={() => createMut.mutate()} disabled={!form.client_id || !form.description || createMut.isPending}>
+                <Button className="w-full" onClick={submitIncident} disabled={createMut.isPending}>
                   Submit Incident Report
                 </Button>
               </div>

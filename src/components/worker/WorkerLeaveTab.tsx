@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Plane, Send, ShieldAlert } from "lucide-react";
-import { toast } from "sonner";
+import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 import { computeLeaveBalances, computeFdvBalance } from "@/lib/leave-engine";
 
 const TYPE_LABEL: Record<string, string> = {
@@ -31,6 +31,7 @@ export default function WorkerLeaveTab({ employee, employeeId }: { employee?: an
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [reason, setReason] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
 
   const { data: leaves = [], isLoading } = useQuery({
     queryKey: ["my_leave", employeeId],
@@ -52,9 +53,19 @@ export default function WorkerLeaveTab({ employee, employeeId }: { employee?: an
 
   const request = useMutation({
     mutationFn: async () => { const { error } = await dbRpc("request_leave", { _type: type, _start: start, _end: end || start, _reason: reason.trim() || null }); if (error) throw new Error(error.message); },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["my_leave", employeeId] }); toast.success("Leave requested — pending approval."); setStart(""); setEnd(""); setReason(""); },
-    onError: (e: Error) => toast.error(e.message),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["my_leave", employeeId] }); reportSaveSuccess("Leave", "requested", { description: "Pending approval." }); setStart(""); setEnd(""); setReason(""); setErrors({}); },
+    onError: (e) => reportSaveError(e, { entity: "leave request", verb: "send" }),
   });
+
+  const submit = () => {
+    const errs = validateRequired({ start, end }, {
+      start: { required: true, kind: "date", label: "From" },
+      end: { kind: "date", label: "To", notBefore: "start" },
+    });
+    setErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    request.mutate();
+  };
 
   return (
     <div className="space-y-4">
@@ -90,10 +101,10 @@ export default function WorkerLeaveTab({ employee, employeeId }: { employee?: an
                 <SelectContent>{Object.entries(TYPE_LABEL).map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            <div className="space-y-1"><Label className="text-xs">From</Label><Input type="date" className="h-8 w-[150px] text-sm" value={start} onChange={(e) => setStart(e.target.value)} /></div>
-            <div className="space-y-1"><Label className="text-xs">To</Label><Input type="date" className="h-8 w-[150px] text-sm" value={end} min={start} onChange={(e) => setEnd(e.target.value)} /></div>
+            <div className="space-y-1"><Label htmlFor="leave-from" className="text-xs">From *</Label><Input type="date" className="h-8 w-[150px] text-sm" value={start} onChange={(e) => { setStart(e.target.value); setErrors({}); }} {...fieldA11y(errors, "start", "leave-from")} />{errors.start && <p id={errorId("leave-from")} className="text-xs text-destructive">{errors.start}</p>}</div>
+            <div className="space-y-1"><Label htmlFor="leave-to" className="text-xs">To</Label><Input type="date" className="h-8 w-[150px] text-sm" value={end} min={start} onChange={(e) => { setEnd(e.target.value); setErrors({}); }} {...fieldA11y(errors, "end", "leave-to")} />{errors.end && <p id={errorId("leave-to")} className="text-xs text-destructive">{errors.end}</p>}</div>
             <div className="space-y-1 flex-1 min-w-[160px]"><Label className="text-xs">Reason (optional)</Label><Input className="h-8 text-sm" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
-            <Button size="sm" className="h-8" disabled={!start || request.isPending} onClick={() => request.mutate()}>
+            <Button size="sm" className="h-8" disabled={request.isPending} onClick={submit}>
               {request.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Send className="h-4 w-4 mr-1" />} Request
             </Button>
           </div>

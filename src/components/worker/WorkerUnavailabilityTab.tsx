@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, CalendarOff, Plus, Trash2, RefreshCw } from "lucide-react";
-import { toast } from "sonner";
+import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -39,6 +39,7 @@ export default function WorkerUnavailabilityTab({ employeeId, tenantId }: { empl
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
   const [reason, setReason] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
 
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["my_unavailability", employeeId],
@@ -66,19 +67,32 @@ export default function WorkerUnavailabilityTab({ employeeId, tenantId }: { empl
         end_time: allDay ? null : (endTime || null),
         reason: reason.trim() || null,
       });
-      if (error) throw new Error(error.message);
+      if (error) throw error;
     },
-    onSuccess: () => { invalidate(); toast.success("Unavailability added."); setReason(""); setStartDate(""); setEndDate(""); },
-    onError: (e: Error) => toast.error(e.message),
+    onSuccess: () => { invalidate(); reportSaveSuccess("Unavailability", "added"); setReason(""); setStartDate(""); setEndDate(""); setErrors({}); },
+    onError: (e) => reportSaveError(e, { entity: "unavailability", verb: "add" }),
   });
 
   const remove = useMutation({
-    mutationFn: async (id: string) => { const { error } = await dbUntyped.from("worker_unavailability").delete().eq("id", id); if (error) throw new Error(error.message); },
-    onSuccess: () => { invalidate(); toast.success("Removed."); },
-    onError: (e: Error) => toast.error(e.message),
+    mutationFn: async (id: string) => { const { error } = await dbUntyped.from("worker_unavailability").delete().eq("id", id); if (error) throw error; },
+    onSuccess: () => { invalidate(); reportSaveSuccess("Unavailability", "removed"); },
+    onError: (e) => reportSaveError(e, { entity: "unavailability", verb: "remove" }),
   });
 
-  const canAdd = kind === "recurring" ? true : !!startDate;
+  const submitAdd = () => {
+    const errs = validateRequired({ startDate, endDate, startTime, endTime }, {
+      startDate: kind === "oneoff" ? { required: true, kind: "date", label: "From" } : undefined,
+      endDate: kind === "oneoff" ? { kind: "date", label: "To", notBefore: "startDate" } : undefined,
+      startTime: allDay ? undefined : { required: true, kind: "time", label: "From time" },
+      endTime: allDay ? undefined : {
+        required: true, kind: "time", label: "To time",
+        validate: (v, all) => (all.startTime && String(v) <= String(all.startTime) ? "To time must be after from time" : null),
+      },
+    });
+    setErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    add.mutate();
+  };
 
   return (
     <Card>
@@ -109,8 +123,8 @@ export default function WorkerUnavailabilityTab({ employeeId, tenantId }: { empl
               </div>
             ) : (
               <>
-                <div className="space-y-1"><Label className="text-xs">From</Label><Input type="date" className="h-8 w-[150px] text-sm" value={startDate} onChange={(e) => setStartDate(e.target.value)} /></div>
-                <div className="space-y-1"><Label className="text-xs">To (optional)</Label><Input type="date" className="h-8 w-[150px] text-sm" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} /></div>
+                <div className="space-y-1"><Label htmlFor="unavail-from" className="text-xs">From *</Label><Input type="date" className="h-8 w-[150px] text-sm" value={startDate} onChange={(e) => { setStartDate(e.target.value); setErrors({}); }} {...fieldA11y(errors, "startDate", "unavail-from")} />{errors.startDate && <p id={errorId("unavail-from")} className="text-xs text-destructive">{errors.startDate}</p>}</div>
+                <div className="space-y-1"><Label htmlFor="unavail-to" className="text-xs">To (optional)</Label><Input type="date" className="h-8 w-[150px] text-sm" value={endDate} min={startDate} onChange={(e) => { setEndDate(e.target.value); setErrors({}); }} {...fieldA11y(errors, "endDate", "unavail-to")} />{errors.endDate && <p id={errorId("unavail-to")} className="text-xs text-destructive">{errors.endDate}</p>}</div>
               </>
             )}
           </div>
@@ -118,12 +132,12 @@ export default function WorkerUnavailabilityTab({ employeeId, tenantId }: { empl
             <label className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} /> All day</label>
             {!allDay && (
               <>
-                <div className="space-y-1"><Label className="text-xs">From</Label><Input type="time" className="h-8 w-[120px] text-sm" value={startTime} onChange={(e) => setStartTime(e.target.value)} /></div>
-                <div className="space-y-1"><Label className="text-xs">To</Label><Input type="time" className="h-8 w-[120px] text-sm" value={endTime} onChange={(e) => setEndTime(e.target.value)} /></div>
+                <div className="space-y-1"><Label htmlFor="unavail-from-time" className="text-xs">From *</Label><Input type="time" className="h-8 w-[120px] text-sm" value={startTime} onChange={(e) => { setStartTime(e.target.value); setErrors({}); }} {...fieldA11y(errors, "startTime", "unavail-from-time")} />{errors.startTime && <p id={errorId("unavail-from-time")} className="text-xs text-destructive">{errors.startTime}</p>}</div>
+                <div className="space-y-1"><Label htmlFor="unavail-to-time" className="text-xs">To *</Label><Input type="time" className="h-8 w-[120px] text-sm" value={endTime} onChange={(e) => { setEndTime(e.target.value); setErrors({}); }} {...fieldA11y(errors, "endTime", "unavail-to-time")} />{errors.endTime && <p id={errorId("unavail-to-time")} className="text-xs text-destructive">{errors.endTime}</p>}</div>
               </>
             )}
             <div className="space-y-1 flex-1 min-w-[160px]"><Label className="text-xs">Reason (optional)</Label><Input className="h-8 text-sm" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. study, second job" /></div>
-            <Button size="sm" className="h-8" disabled={!canAdd || add.isPending} onClick={() => add.mutate()}>
+            <Button size="sm" className="h-8" disabled={add.isPending} onClick={submitAdd}>
               {add.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Plus className="h-4 w-4 mr-1" />} Add
             </Button>
           </div>

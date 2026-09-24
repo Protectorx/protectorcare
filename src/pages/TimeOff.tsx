@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { CheckCircle, XCircle } from "lucide-react";
 import { exportToCsv } from "@/lib/export-csv";
 import LeaveBalances from "@/components/LeaveBalances";
@@ -29,10 +29,12 @@ import { businessDaysBetween } from "@/lib/leave-engine";
 
 const leaveSchema = z.object({
   employee_id: z.string().min(1, "Select an employee"),
-  type: z.string().min(1),
-  start_date: z.string().min(1),
-  end_date: z.string().min(1),
+  type: z.string().min(1, "Select a leave type"),
+  start_date: z.string().min(1, "Start date is required"),
+  end_date: z.string().min(1, "End date is required"),
   reason: z.string().optional(),
+}).refine((d) => !d.start_date || !d.end_date || d.end_date >= d.start_date, {
+  path: ["end_date"], message: "End date must be on or after start date",
 });
 type LeaveForm = z.infer<typeof leaveSchema>;
 
@@ -46,7 +48,9 @@ export default function TimeOff() {
   const [isOpen, setIsOpen] = useState(false);
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<LeaveForm>({ resolver: zodResolver(leaveSchema) });
+  // `type` is only written by the Select's onValueChange, so without a default an untouched form
+  // failed validation on a field with no visible message.
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<LeaveForm>({ resolver: zodResolver(leaveSchema), defaultValues: { type: "annual" } });
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],
@@ -79,8 +83,8 @@ export default function TimeOff() {
         try { await startApproval("leave", created.id, `${d.type} leave — ${d.start_date} to ${d.end_date} (${days}d)`, days); } catch { /* non-fatal */ }
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["leave_requests"] }); setIsOpen(false); reset(); toast.success("Leave request created"); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["leave_requests"] }); setIsOpen(false); reset(); reportSaveSuccess("Leave request", "created"); },
+    onError: (e) => reportSaveError(e, { entity: "leave request", verb: "create" }),
   });
 
   const reviewMut = useMutation({
@@ -95,7 +99,7 @@ export default function TimeOff() {
     },
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["leave_requests"] });
-      toast.success("Updated");
+      reportSaveSuccess("Leave request", result.status === "approved" ? "approved" : result.status === "rejected" ? "rejected" : "updated");
       if (result.status === "approved" && tenant && user) {
         const leave = leaves.find((l: any) => l.id === result.id);
         if (leave) {
@@ -110,7 +114,7 @@ export default function TimeOff() {
         }
       }
     },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "leave request", verb: "update" }),
   });
 
   if (isLoading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
@@ -143,18 +147,18 @@ export default function TimeOff() {
           <DialogHeader><DialogTitle>New Leave Request</DialogTitle></DialogHeader>
           <form onSubmit={handleSubmit((d) => createMut.mutate(d))} className="space-y-4">
             <div className="space-y-2">
-              <Label>Employee</Label>
-              <Select onValueChange={(v) => setValue("employee_id", v)}>
-                <SelectTrigger><SelectValue placeholder="Select employee" /></SelectTrigger>
-                <SelectContent>{employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
+              <Label htmlFor="leave-employee">Employee *</Label>
+              <Select onValueChange={(v) => setValue("employee_id", v, { shouldValidate: true })}>
+                <SelectTrigger {...fieldA11y(errors, "employee_id", "leave-employee")}><SelectValue placeholder="Select employee" /></SelectTrigger>
+                <SelectContent emptyText="No employees yet — add one in HR first">{employees.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}</SelectContent>
               </Select>
-              {errors.employee_id && <p className="text-sm text-destructive">{errors.employee_id.message}</p>}
+              {errors.employee_id && <p id={errorId("leave-employee")} className="text-xs text-destructive">{errors.employee_id.message}</p>}
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Type</Label>
-                <Select onValueChange={(v) => setValue("type", v)} defaultValue="annual">
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Label htmlFor="leave-type">Type</Label>
+                <Select onValueChange={(v) => setValue("type", v, { shouldValidate: true })} defaultValue="annual">
+                  <SelectTrigger {...fieldA11y(errors, "type", "leave-type")}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="annual">Annual</SelectItem>
                     <SelectItem value="sick">Sick</SelectItem>
@@ -162,11 +166,12 @@ export default function TimeOff() {
                     <SelectItem value="unpaid">Unpaid</SelectItem>
                   </SelectContent>
                 </Select>
+                {errors.type && <p id={errorId("leave-type")} className="text-xs text-destructive">{errors.type.message}</p>}
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2"><Label>Start Date</Label><Input type="date" {...register("start_date")} /></div>
-              <div className="space-y-2"><Label>End Date</Label><Input type="date" {...register("end_date")} /></div>
+              <div className="space-y-2"><Label htmlFor="leave-start">Start Date *</Label><Input type="date" {...register("start_date")} {...fieldA11y(errors, "start_date", "leave-start")} />{errors.start_date && <p id={errorId("leave-start")} className="text-xs text-destructive">{errors.start_date.message}</p>}</div>
+              <div className="space-y-2"><Label htmlFor="leave-end">End Date *</Label><Input type="date" {...register("end_date")} {...fieldA11y(errors, "end_date", "leave-end")} />{errors.end_date && <p id={errorId("leave-end")} className="text-xs text-destructive">{errors.end_date.message}</p>}</div>
             </div>
             <div className="space-y-2"><Label>Reason</Label><Textarea {...register("reason")} /></div>
             <div className="flex justify-end gap-2">

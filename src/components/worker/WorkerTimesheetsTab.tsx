@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, ChevronLeft, ChevronRight, Send, Timer } from "lucide-react";
-import { toast } from "sonner";
+import { reportSaveError, reportSaveSuccess } from "@/lib/form-feedback";
 
 // Monday (ISO date string) of the week containing `d`.
 function mondayOf(d: Date): string {
@@ -82,12 +82,12 @@ export default function WorkerTimesheetsTab({ employeeId }: { employeeId?: strin
   const locked = status === "submitted" || status === "approved";
 
   const submit = useMutation({
-    mutationFn: async () => { const { error } = await dbRpc("submit_timesheet", { _week_start: weekStart }); if (error) throw new Error(error.message); },
+    mutationFn: async () => { const { error } = await dbRpc("submit_timesheet", { _week_start: weekStart }); if (error) throw error; },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["my_timesheet", employeeId, weekStart] });
-      toast.success("Timesheet submitted for approval.");
+      reportSaveSuccess("Timesheet", "submitted", { description: "Awaiting your manager's approval." });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => reportSaveError(e, { entity: "timesheet", verb: "submit" }),
   });
 
   const st = STATUS[status] ?? STATUS.draft;
