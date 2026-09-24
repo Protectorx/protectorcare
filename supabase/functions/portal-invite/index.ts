@@ -66,11 +66,14 @@ Deno.serve(async (req) => {
     // 4. Invite (or find existing) auth account.
     let invitedId: string | null = rec.user_id ?? null;
     let invited = false;
+    let inviteFailure = "";
     if (!invitedId) {
       const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
       const { data: inv, error: invErr } = await admin.auth.admin.inviteUserByEmail(rec.email, { redirectTo });
       if (!invErr && inv?.user?.id) { invitedId = inv.user.id; invited = true; }
       else {
+        inviteFailure = invErr?.message ?? "";
+        console.error("portal-invite: inviteUserByEmail failed", rec.email, inviteFailure);
         // Invite failed (usually: email already registered). listUsers has no
         // server-side email filter, so page through (bounded) to find the id
         // instead of only checking the default first page.
@@ -85,7 +88,14 @@ Deno.serve(async (req) => {
         }
       }
     }
-    if (!invitedId) return json(400, { error: "Could not invite or locate an account for this email" });
+    if (!invitedId) {
+      return json(400, {
+        error: "invite_failed",
+        detail: inviteFailure
+          ? `Supabase Auth could not invite ${rec.email}: ${inviteFailure}`
+          : `Could not invite or locate an account for ${rec.email}`,
+      });
+    }
 
     // 5. Provision: link, grant role. Family records also activate.
     const update: Record<string, unknown> = { user_id: invitedId };

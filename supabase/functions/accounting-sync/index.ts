@@ -5,7 +5,7 @@ import { getValidAccessToken } from "../_shared/accounting/core.ts";
 
 // Two-way sync for one accounting provider (staff-only): PUSH unsynced local invoices, PULL status back.
 const corsHeaders = {
-  "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
+  "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
   "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };

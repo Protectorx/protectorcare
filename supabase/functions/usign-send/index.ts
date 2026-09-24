@@ -7,7 +7,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { mintAndInvite, genAccessCode, hashAccessCode } from "../_shared/usign-auth.ts";
 
 const cors = {
-  "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
+  "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
   "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",

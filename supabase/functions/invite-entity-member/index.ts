@@ -64,8 +64,11 @@ Deno.serve(async (req) => {
     let invited = false;
     const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
     const { data: inv, error: invErr } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
+    let inviteFailure = "";
     if (!invErr && inv?.user?.id) { invitedId = inv.user.id; invited = true; }
     else {
+      inviteFailure = invErr?.message ?? "";
+      console.error("invite-entity-member: inviteUserByEmail failed", email, inviteFailure);
       const perPage = 1000;
       for (let page = 1; page <= 50 && !invitedId; page++) {
         const { data: list } = await admin.auth.admin.listUsers({ page, perPage });
@@ -75,7 +78,14 @@ Deno.serve(async (req) => {
         if (users.length < perPage) break;
       }
     }
-    if (!invitedId) return json(400, { error: "Could not invite or locate an account for this email" });
+    if (!invitedId) {
+      return json(400, {
+        error: "invite_failed",
+        detail: inviteFailure
+          ? `Supabase Auth could not invite ${email}: ${inviteFailure}`
+          : `Could not invite or locate an account for ${email}`,
+      });
+    }
 
     // 5. Provision: link to entity, grant partner role. Keep tenant-less (firewall).
     const { error: memErr } = await admin.from("business_entity_members")

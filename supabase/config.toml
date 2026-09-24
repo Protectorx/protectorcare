@@ -40,8 +40,12 @@ project_id = "vdvjthiuabourrnhmgjr"
   # would pass. Do not flip this off.
   [functions.proda-refresh-key]
     verify_jwt = true
+  # Self-authenticating (anon rejected; service key or a verified user JWT required). It is
+  # invoked service-to-service (worker invites, Stripe receipts, family access) with the runtime
+  # SUPABASE_SERVICE_ROLE_KEY, which is the new key format the gateway's verify_jwt does not
+  # accept — every such call was 401 at the gateway and no email ever queued (QA 2026-09-24).
   [functions.send-transactional-email]
-    verify_jwt = true
+    verify_jwt = false
   [functions.worker-mobile-issue-invite]
     verify_jwt = true
   [functions.worker-mobile-pin-verify]

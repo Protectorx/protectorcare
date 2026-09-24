@@ -7,7 +7,7 @@ import { buildPayslipHtml } from "../_shared/payslip.ts";
 // subpath does not exist as a real export and was a latent
 // cold-start failure waiting for esm.sh to stop being lenient.
 const corsHeaders = {
-  "Access-Control-Allow-Origin": Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "*",
+  "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
