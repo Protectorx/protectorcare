@@ -18,6 +18,7 @@ import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert"
 import { dbUntyped } from "@/integrations/supabase/db";
 import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
 import { normalizeSegment, segmentOf, terminologyFor, type Segment } from "@/lib/segment-config";
+import { addDays, mondayOf, todayIso } from "@/lib/rn-coverage-week";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -213,16 +214,19 @@ export default function RosteringTab({ segment }: { segment?: string }) {
       const { data: profile } = await supabase.from("profiles").select("tenant_id, id").single();
       if (!profile?.tenant_id) throw new Error("No tenant");
 
-      const today = new Date();
+      // "This week" = the current Monday–Sunday week (the roster convention), computed on
+      // calendar dates so no UTC round-trip shifts a day. The old code took the NEXT occurrence
+      // of each weekday from today, so a Monday template generated on a Thursday landed next
+      // week (QA 2026-09-24).
+      const weekStart = mondayOf(todayIso());
       const shifts = templateShifts.map((ts: any) => {
-        const diff = (ts.day_of_week - today.getDay() + 7) % 7;
-        const shiftDate = new Date(today);
-        shiftDate.setDate(today.getDate() + diff);
+        const dow = Number(ts.day_of_week); // 0 = Sunday … 6 = Saturday
+        const offset = dow === 0 ? 6 : dow - 1; // Monday-based offset within the week
         return {
           tenant_id: profile.tenant_id,
           client_id: ts.client_id,
           employee_id: ts.employee_id,
-          shift_date: shiftDate.toISOString().split("T")[0],
+          shift_date: addDays(weekStart, offset),
           start_time: ts.start_time,
           end_time: ts.end_time,
           status: "scheduled",
@@ -237,7 +241,11 @@ export default function RosteringTab({ segment }: { segment?: string }) {
       return shifts.length;
     },
     onSuccess: (count) => {
-      toast.success(`${count} shifts generated for this week`);
+      toast.success(`${count} shift${count === 1 ? "" : "s"} generated for this week (${mondayOf(todayIso())} to ${addDays(mondayOf(todayIso()), 6)})`, {
+        // Templates carry no billing item, so generated shifts are unbillable until one is set.
+        description: "Set each shift's billing item (Shifts tab → Billing item) before it is completed — generated shifts have no support item or rate yet.",
+        duration: 10000,
+      });
     },
     onError: (e: any) => toast.error(e.message),
   });
