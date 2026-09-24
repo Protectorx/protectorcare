@@ -19,6 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { isDemo, DEMO_WORKFLOWS } from "@/lib/demo-data";
 import { WorkflowVisualEditor } from "@/components/WorkflowVisualEditor";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 // Only triggers that are actually emitted to the workflow engine. deal_stage_changed
 // and invoice_overdue were never emitted (see WorkflowVisualEditor TRIGGERS) — a
@@ -108,12 +109,11 @@ export default function Workflows() {
 
   return (
     <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold">Workflows</h1>
-          <p className="text-muted-foreground text-sm mt-1">Automate business processes with triggers, conditions, and actions</p>
-        </div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="workflows"
+        title="Workflows"
+        description="Automate business processes with triggers, conditions, and actions"
+        actions={<>
           <Button size="sm" variant="outline" onClick={() => setShowVisualEditor(true)}>
             <PenTool className="h-4 w-4 mr-1" /> Visual Builder
           </Button>
@@ -176,8 +176,8 @@ export default function Workflows() {
               </form>
             </DialogContent>
           </Dialog>
-        </div>
-      </div>
+        </>}
+      />
 
       {/* Visual Editor Dialog */}
       <Dialog open={showVisualEditor} onOpenChange={setShowVisualEditor}>

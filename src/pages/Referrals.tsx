@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { exportToCsv } from "@/lib/export-csv";
 import { onReferralSubmitted } from "@/lib/automations/referrals-recruitment";
+import { ModuleHeader } from "@/components/ModuleHeader";
 import { format, parseISO } from "date-fns";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
@@ -145,13 +146,12 @@ export default function Referrals() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Referrals</h1>
-          <p className="text-muted-foreground text-sm mt-1">Employee referral program & portal referrals</p>
-        </div>
-        <Button size="sm" onClick={() => { reset(); setIsOpen(true); }}><Plus className="h-4 w-4 mr-1" /> New Referral</Button>
-      </div>
+      <ModuleHeader
+        moduleId="referrals"
+        title="Referrals"
+        description="Employee referral program & portal referrals"
+        actions={<Button size="sm" onClick={() => { reset(); setIsOpen(true); }}><Plus className="h-4 w-4 mr-1" /> New Referral</Button>}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         {[

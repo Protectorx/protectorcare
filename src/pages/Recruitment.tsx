@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "sonner";
 import { exportToCsv } from "@/lib/export-csv";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const positionSchema = z.object({ title: z.string().min(2), department: z.string().optional(), description: z.string().optional(), requirements: z.string().optional(), employment_type: z.string().default("full_time") });
 type PositionForm = z.infer<typeof positionSchema>;
@@ -100,13 +101,15 @@ export default function Recruitment() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div><h1 className="text-2xl font-bold">Recruitment</h1><p className="text-muted-foreground text-sm mt-1">Track job positions & candidates</p></div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="recruitment"
+        title="Recruitment"
+        description="Track job positions & candidates"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => setPosOpen(true)}><Plus className="h-4 w-4 mr-1" /> New Position</Button>
           <Button size="sm" onClick={() => setAppOpen(true)}><Plus className="h-4 w-4 mr-1" /> Add Applicant</Button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[{ label: "Open Positions", value: positions.filter((p: any) => p.is_published).length }, { label: "Total Applicants", value: applicants.length }, { label: "In Interview", value: applicants.filter((a: any) => a.stage === "interview").length }, { label: "Hired", value: applicants.filter((a: any) => a.stage === "hired").length }].map(k => (

@@ -27,6 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 // Schemas
 const poSchema = z.object({
@@ -282,12 +283,11 @@ export default function Purchase() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Purchase</h1>
-          <p className="text-muted-foreground text-sm mt-1">Procurement, goods receipts & vendor bills</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
+      <ModuleHeader
+        moduleId="purchase"
+        title="Purchase"
+        description="Procurement, goods receipts & vendor bills"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => {
             if (orders.length === 0) return;
             exportToCsv("purchase_orders", ["PO #", "Vendor", "Status", "Date", "Total"],
@@ -295,8 +295,8 @@ export default function Purchase() {
           }}><Download className="h-4 w-4 mr-1" /> Export</Button>
           <Button variant="outline" size="sm" onClick={() => setIsRuleOpen(true)}><Settings2 className="h-4 w-4 mr-1" /> Reorder Rules</Button>
           <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1" /> New Purchase Order</Button>
-        </div>
-      </div>
+        </>}
+      />
 
       {/* Create PO Dialog */}
       <Dialog open={isOpen} onOpenChange={setIsOpen}>

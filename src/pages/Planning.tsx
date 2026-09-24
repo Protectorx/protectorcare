@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, CalendarDays, Users, UserX, ArrowRight, AlertCircle } from "lucide-react";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 // Org-wide roster OVERVIEW. Shift creation/editing lives in Client Management → Rostering
 // (per-client tools); this module is the read-first schedule across every client + worker so a
@@ -83,13 +84,12 @@ export default function Planning() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2"><CalendarDays className="h-6 w-6 text-primary" /> Rostering</h1>
-          <p className="text-muted-foreground">The whole team's upcoming roster across every client. Create and edit shifts in Client Management.</p>
-        </div>
-        <Button asChild><Link to="/client-management">Roster a shift <ArrowRight className="h-4 w-4 ml-1.5" /></Link></Button>
-      </div>
+      <ModuleHeader
+        moduleId="planning"
+        title="Rostering"
+        description="The whole team's upcoming roster across every client. Create and edit shifts in Client Management."
+        actions={<Button asChild><Link to="/client-management">Roster a shift <ArrowRight className="h-4 w-4 ml-1.5" /></Link></Button>}
+      />
 
       {/* Summary strip */}
       <div className="grid gap-4 sm:grid-cols-3">

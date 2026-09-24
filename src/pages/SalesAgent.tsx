@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { executeModuleAction } from "@/lib/module-action";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Msg = { role: "user" | "assistant"; content: string };
 
@@ -194,13 +195,11 @@ export default function SalesAgent() {
         <title>Sales & Buyer Agent | ProtectorCare</title>
       </Helmet>
       <div className="space-y-6">
-        <div className="flex items-center gap-3">
-          <Target className="h-8 w-8 text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold">Sales & Buyer Agent</h1>
-            <p className="text-muted-foreground">AI-powered lead qualification, pipeline automation & buyer assistance</p>
-          </div>
-        </div>
+        <ModuleHeader
+          moduleId="sales-agent"
+          title="Sales & Buyer Agent"
+          description="AI-powered lead qualification, pipeline automation & buyer assistance"
+        />
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList>

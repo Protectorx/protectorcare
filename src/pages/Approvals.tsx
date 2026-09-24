@@ -17,6 +17,7 @@ import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } f
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import ApprovalInbox from "@/components/approvals/ApprovalInbox";
 import ApprovalWorkflowsAdmin from "@/components/approvals/ApprovalWorkflowsAdmin";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function Approvals() {
   const { tenantId, user, hasRole } = useAuth();
@@ -72,8 +73,11 @@ export default function Approvals() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Approvals</h1><p className="text-muted-foreground">Create & validate approval requests</p></div>
+      <ModuleHeader
+        moduleId="approvals"
+        title="Approvals"
+        description="Create & validate approval requests"
+        actions={<>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" />New Request</Button></DialogTrigger>
           <DialogContent>
@@ -94,7 +98,8 @@ export default function Approvals() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
+        </>}
+      />
 
       <Tabs defaultValue="inbox">
         <TabsList>

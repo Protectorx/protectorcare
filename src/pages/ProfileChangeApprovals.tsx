@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Loader2, ShieldCheck, Check, X, Clock, Wallet, Shield, Heart } from "lucide-react";
 import { toast } from "sonner";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Row = {
   id: string; employee_id: string; field_section: string; requested_changes: Record<string, string>;
@@ -100,10 +101,11 @@ export default function ProfileChangeApprovals() {
   return (
     <div className="space-y-4">
       <Helmet><title>Profile change approvals — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-lg font-semibold flex items-center gap-2"><ShieldCheck className="h-5 w-5" /> Profile change approvals</h1>
-        <p className="text-sm text-muted-foreground">Worker bank, super and emergency-contact changes awaiting review. Bank &amp; super changes apply only after a 24-hour cooling-off window.</p>
-      </div>
+      <ModuleHeader
+        icon={ShieldCheck}
+        title="Profile change approvals"
+        description={<>Worker bank, super and emergency-contact changes awaiting review. Bank &amp; super changes apply only after a 24-hour cooling-off window.</>}
+      />
 
       <Card>
         <CardHeader className="pb-2">

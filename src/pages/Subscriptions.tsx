@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { Plus, Repeat, FileText, Loader2 } from "lucide-react";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 export default function Subscriptions() {
   const { tenantId, user } = useAuth();
@@ -55,9 +56,11 @@ export default function Subscriptions() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Subscriptions</h1><p className="text-muted-foreground">Recurring invoices & renewals</p></div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="subscriptions"
+        title="Subscriptions"
+        description="Recurring invoices & renewals"
+        actions={<>
           <Button variant="outline" disabled={!tenantId || !user || generating || subs.filter((s: any) => s.status === "active").length === 0}
             onClick={async () => {
               if (!tenantId || !user || generating) return;
@@ -90,8 +93,8 @@ export default function Subscriptions() {
             </div>
           </DialogContent>
         </Dialog>
-        </div>
-      </div>
+        </>}
+      />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Active</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{subs.filter((s: any) => s.status === "active").length}</p></CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">MRR</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">${mrr.toFixed(2)}</p></CardContent></Card>

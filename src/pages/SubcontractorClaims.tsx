@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Loader2, HandCoins, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 // Flat shape returned by the get_subcontractor_review_claims RPC (the PostgREST embed it
 // replaced 400'd — subcontractor_shift_claims has no FKs to clients/business_entities).
@@ -144,10 +145,11 @@ export default function SubcontractorClaims() {
   return (
     <div className="space-y-4">
       <Helmet><title>Subcontractor claims — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-lg font-semibold flex items-center gap-2"><HandCoins className="h-5 w-5" /> Subcontractor delivery claims</h1>
-        <p className="text-sm text-muted-foreground">Review shifts delivered by subcontractors. Authorising creates their remittance (gross minus the tiered umbrella fee) and clears the delivery for NDIS claiming.</p>
-      </div>
+      <ModuleHeader
+        icon={HandCoins}
+        title="Subcontractor delivery claims"
+        description="Review shifts delivered by subcontractors. Authorising creates their remittance (gross minus the tiered umbrella fee) and clears the delivery for NDIS claiming."
+      />
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-sm">Pending review ({claims.length})</CardTitle>
           <CardDescription>Staged automatically when a subcontractor completes a delivered shift.</CardDescription></CardHeader>

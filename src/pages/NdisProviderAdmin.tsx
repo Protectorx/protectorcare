@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Building2, Plus, UserPlus, Users, Loader2, X, ShieldCheck } from "lucide-react";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Allocation = { allocation_id: string; participant_id: string; name: string };
 type Provider = {
@@ -87,10 +88,11 @@ export default function NdisProviderAdmin() {
     <>
       <Helmet><title>NDIS Providers | ProtectorCare</title></Helmet>
       <div className="p-4 md:p-6 space-y-6 max-w-4xl mx-auto">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Building2 className="h-6 w-6 text-primary" /> NDIS Providers &amp; Allocations
-          </h1>
+        <ModuleHeader
+          icon={Building2}
+          title={<>NDIS Providers &amp; Allocations</>}
+          description="Subcontractor, marketplace and external providers, and the participants allocated to each."
+          actions={<>
           <Dialog open={createOpen} onOpenChange={setCreateOpen}>
             <DialogTrigger asChild>
               <Button size="sm" className="gap-1.5"><Plus className="h-3.5 w-3.5" /> New Provider</Button>
@@ -141,7 +143,8 @@ export default function NdisProviderAdmin() {
               </div>
             </DialogContent>
           </Dialog>
-        </div>
+          </>}
+        />
 
         {oversight.length > 0 && (
           <Card>

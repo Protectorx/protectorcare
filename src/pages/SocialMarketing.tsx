@@ -15,6 +15,7 @@ import { insertMutation } from "@/lib/migrate-mutation";
 import { toast } from "sonner";
 import { Plus, Loader2, Megaphone, Share2, Heart, ThumbsUp, MessageSquare } from "lucide-react";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const PLATFORMS = [
   { value: "facebook", label: "Facebook", limit: 63206, color: "text-info" },
@@ -92,15 +93,11 @@ export default function SocialMarketing() {
   return (
     <div className="space-y-6">
       <StubBanner title="Content planner only" message="This plans and schedules posts locally — it does not publish to Facebook, Instagram, or LinkedIn. Connect a social account is not yet available." />
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Share2 className="h-6 w-6 text-primary" /> Social Marketing
-          </h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Create and manage social posts across all platforms without leaving ProtectorCare
-          </p>
-        </div>
+      <ModuleHeader
+        moduleId="social-marketing"
+        title="Social Marketing"
+        description="Create and manage social posts across all platforms without leaving ProtectorCare"
+        actions={<>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button><Plus className="h-4 w-4 mr-2" />New Post</Button>
@@ -159,7 +156,8 @@ export default function SocialMarketing() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
+        </>}
+      />
 
       {/* KPIs */}
       <div className="grid grid-cols-3 gap-4">

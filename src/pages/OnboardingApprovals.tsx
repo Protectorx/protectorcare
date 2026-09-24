@@ -10,9 +10,10 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { OnboardingReviewDrawer } from "@/components/hr/OnboardingReviewDrawer";
-import { ClipboardCheck, Inbox, CheckCircle2, XCircle } from "lucide-react";
+import { Inbox, CheckCircle2, XCircle } from "lucide-react";
 import { format } from "date-fns";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const SELECT_FIELDS =
   "id, full_name, email, phone, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_submitted_at, onboarding_approved_at";
@@ -54,17 +55,11 @@ export default function OnboardingApprovals() {
 
   return (
     <div className="container mx-auto p-4 md:p-6 space-y-4 max-w-6xl">
-      <div className="flex items-center gap-3">
-        <div className="h-10 w-10 rounded-md bg-primary/10 flex items-center justify-center">
-          <ClipboardCheck className="h-5 w-5 text-primary" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-semibold">Onboarding Approvals</h1>
-          <p className="text-sm text-muted-foreground">
-            Review and approve worker self-submitted onboarding details before activating their account.
-          </p>
-        </div>
-      </div>
+      <ModuleHeader
+        moduleId="onboarding-approvals"
+        title="Onboarding Approvals"
+        description="Review and approve worker self-submitted onboarding details before activating their account."
+      />
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as StatusTab)}>
         <TabsList>

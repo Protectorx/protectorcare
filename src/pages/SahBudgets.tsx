@@ -9,7 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
-import { Loader2 } from "lucide-react";
+import { Loader2, Wallet } from "lucide-react";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 // Support at Home budget console. The classification dollar amounts are national + indexed each July,
 // so they are OPERATOR-LOADED here (never invented in code), fail-closed until loaded — load them from
@@ -126,10 +127,11 @@ export default function SahBudgets() {
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <div>
-        <h1 className="text-2xl font-bold">Support at Home budgets</h1>
-        <p className="text-muted-foreground">Quarterly classification budgets, the 10% care-management reserve, and $1,000/10% carryover.</p>
-      </div>
+      <ModuleHeader
+        icon={Wallet}
+        title="Support at Home budgets"
+        description="Quarterly classification budgets, the 10% care-management reserve, and $1,000/10% carryover."
+      />
 
       {budgets.length === 0 && (
         <div className="rounded-md border border-warning/15 bg-warning/15 p-3 text-sm text-warning-emphasis">

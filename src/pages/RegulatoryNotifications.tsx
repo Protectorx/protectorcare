@@ -16,6 +16,7 @@ import {
 import { AlertTriangle, CheckCircle2, Clock, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { format, formatDistanceToNow } from "date-fns";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type RegNotif = {
   id: string;
@@ -164,15 +165,12 @@ export default function RegulatoryNotifications() {
         />
       </Helmet>
 
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
-          <ShieldAlert className="h-6 w-6 text-destructive" />
-          Regulatory Notifications
-        </h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          Reportable incidents auto-routed to the correct regulator (ACECQA, NDIS Commission, or SIRS).
-        </p>
-      </div>
+      <ModuleHeader
+        icon={ShieldAlert}
+        iconClassName="text-destructive"
+        title="Regulatory Notifications"
+        description="Reportable incidents auto-routed to the correct regulator (ACECQA, NDIS Commission, or SIRS)."
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card>

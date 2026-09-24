@@ -15,6 +15,7 @@ import { Webhook, Plus, Trash2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { isDemo, DEMO_WEBHOOK_ENDPOINTS } from "@/lib/demo-data";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const AVAILABLE_EVENTS = [
   "deal_created", "deal_stage_changed", "invoice_created", "invoice_overdue",
@@ -91,15 +92,16 @@ export default function Webhooks() {
 
   return (
     <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold">Webhooks</h1>
-          <p className="text-muted-foreground text-sm mt-1">Send real-time notifications to external services</p>
-        </div>
-        <Button onClick={() => setShowCreate(true)}>
-          <Plus className="h-4 w-4 mr-2" /> Add Endpoint
-        </Button>
-      </div>
+      <ModuleHeader
+        moduleId="webhooks"
+        title="Webhooks"
+        description="Send real-time notifications to external services"
+        actions={
+          <Button onClick={() => setShowCreate(true)}>
+            <Plus className="h-4 w-4 mr-2" /> Add Endpoint
+          </Button>
+        }
+      />
 
       <Card>
         <CardHeader className="pb-3">

@@ -55,6 +55,7 @@ import WorkerComplianceHub from "@/components/WorkerComplianceHub";
 import Childcare from "@/pages/Childcare";
 import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
 import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Segment = "ndis" | "aged_care" | "early_learning";
 
@@ -269,18 +270,17 @@ export default function ClientManagement() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">{segmentLabel} Compliance & Client Management</h1>
-          <p className="text-muted-foreground">
-            {segment === "ndis"
-              ? "Zero-tolerance documentation enforcement for every NDIS shift"
-              : segment === "aged_care"
-              ? "Home Care Package management and aged care service delivery"
-              : "Centre, room, enrolment and CCS-ready management for Early Learning"}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <ModuleHeader
+        moduleId="client-management"
+        title={`${segmentLabel} Compliance & Client Management`}
+        description={
+          segment === "ndis"
+            ? "Zero-tolerance documentation enforcement for every NDIS shift"
+            : segment === "aged_care"
+            ? "Home Care Package management and aged care service delivery"
+            : "Centre, room, enrolment and CCS-ready management for Early Learning"
+        }
+        actions={<>
           {!isEarlyLearning && <CarePlanUpload segment={legacySegment} />}
           <Select value={segment} onValueChange={(v) => handleSegmentChange(v as Segment)}>
             <SelectTrigger className="w-[220px]">
@@ -309,8 +309,8 @@ export default function ClientManagement() {
               )}
             </SelectContent>
           </Select>
-        </div>
-      </div>
+        </>}
+      />
 
       {isEarlyLearning ? (
         <div onClick={reportActivity} onKeyDown={reportActivity}>

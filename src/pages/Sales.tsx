@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { isDemo, DEMO_ORDERS } from "@/lib/demo-data";
 import { Link } from "react-router-dom";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const orderSchema = z.object({
   orderNumber: z.string().min(1, "Order number is required"),
@@ -147,20 +148,19 @@ export default function Sales() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Sales</h1>
-          <p className="text-muted-foreground text-sm mt-1">Manage orders and revenue</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <ModuleHeader
+        moduleId="sales"
+        title="Sales"
+        description="Manage orders and revenue"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => {
             if (orders.length === 0) return;
             exportToCsv("sales_orders", ["Order #", "Customer", "Status", "Date", "Total"],
               orders.map((o: any) => [o.order_number, o.partners?.name || "", o.status, o.order_date, String(o.total)]));
           }}><Download className="h-4 w-4 mr-1" /> Export</Button>
           {!demo && <Button size="sm" onClick={openCreateOrder}><Plus className="h-4 w-4 mr-1" /> New Order</Button>}
-        </div>
-      </div>
+        </>}
+      />
 
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
         <DialogContent className="max-w-lg">

@@ -23,6 +23,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { toast } from "sonner";
 import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { format } from "date-fns";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const schema = z.object({
   description: z.string().min(1, "Description is required"),
@@ -144,12 +145,11 @@ export default function Timesheets() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Timesheets</h1>
-          <p className="text-muted-foreground">Track time spent on projects & tasks</p>
-        </div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="timesheets"
+        title="Timesheets"
+        description="Track time spent on projects & tasks"
+        actions={<>
           <Button variant="outline" size="sm" disabled={billableHours === 0 || invoicing}
             onClick={async () => {
               if (!tenant || !user || invoicing) return;
@@ -174,8 +174,8 @@ export default function Timesheets() {
           <Button onClick={() => { reset(); setIsOpen(true); }}>
             <Plus className="mr-2 h-4 w-4" /> Log Time
           </Button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="rounded-lg border bg-card p-4">

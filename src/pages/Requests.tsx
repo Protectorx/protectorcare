@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Inbox, Check, X, Loader2, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { REQUEST_TYPE_LABELS, REQUEST_STATUS_LABELS } from "@/lib/portal-requests";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const statusColors: Record<string, string> = {
   pending: "bg-warning/10 text-warning-emphasis",
@@ -67,15 +68,14 @@ export default function Requests() {
 
   return (
     <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold">Portal Requests</h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Detail updates, service and additional-hours requests from families and clients.
-            {pendingCount > 0 && <span className="ml-1 font-medium text-warning-emphasis">{pendingCount} pending.</span>}
-          </p>
-        </div>
-      </div>
+      <ModuleHeader
+        icon={Inbox}
+        title="Portal Requests"
+        description={<>
+          Detail updates, service and additional-hours requests from families and clients.
+          {pendingCount > 0 && <span className="ml-1 font-medium text-warning-emphasis">{pendingCount} pending.</span>}
+        </>}
+      />
 
       <Tabs value={statusFilter} onValueChange={setStatusFilter}>
         <TabsList>

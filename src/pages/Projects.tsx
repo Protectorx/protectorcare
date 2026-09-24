@@ -25,6 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { reportSaveError, reportSaveSuccess, fieldA11y, errorId } from "@/lib/form-feedback";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const projectSchema = z.object({
   name: z.string().trim().min(2, "Project name is required"),
@@ -182,9 +183,11 @@ export default function Projects() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div><h1 className="text-2xl font-bold">Projects</h1><p className="text-muted-foreground text-sm mt-1">Projects, tasks & Kanban boards</p></div>
-        <div className="flex items-center gap-2">
+      <ModuleHeader
+        moduleId="projects"
+        title="Projects"
+        description="Projects, tasks & Kanban boards"
+        actions={<>
           <Dialog open={isProjectOpen} onOpenChange={setIsProjectOpen}>
             <DialogTrigger asChild><Button variant="outline" size="sm" onClick={openCreateProject}><Plus className="h-4 w-4 mr-1" /> New Project</Button></DialogTrigger>
             <DialogContent className="max-w-lg">
@@ -217,8 +220,8 @@ export default function Projects() {
               </form>
             </DialogContent>
           </Dialog>
-        </div>
-      </div>
+        </>}
+      />
 
       {!hasData ? (
         <EmptyState

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, RefreshCw, Inbox, Sparkles, FileCheck2, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { recordAiFeedback } from "@/lib/ai-learning";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const CLAIM_TYPES = new Set(["reimbursement", "provider_invoice", "plan_review"]);
 
@@ -216,15 +217,16 @@ export default function SubmissionsInbox() {
 
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Form Submissions</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Website enquiries, reimbursements, invoices, incidents and more. Approve reimbursements/invoices to queue them for payment.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-          <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} /> Refresh
-        </Button>
-      </div>
+      <ModuleHeader
+        icon={Inbox}
+        title="Form Submissions"
+        description="Website enquiries, reimbursements, invoices, incidents and more. Approve reimbursements/invoices to queue them for payment."
+        actions={
+          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
+            <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} /> Refresh
+          </Button>
+        }
+      />
 
       <div className="mt-5 inline-flex rounded-lg border border-border p-0.5 text-sm">
         <button onClick={() => setView("submissions")} className={`rounded-md px-3 py-1 font-medium transition ${view === "submissions" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Submissions</button>

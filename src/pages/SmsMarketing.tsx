@@ -16,6 +16,7 @@ import { insertMutation } from "@/lib/migrate-mutation";
 import { toast } from "sonner";
 import { Plus, Send, MessageSquare, Users, TrendingUp, Loader2, Copy } from "lucide-react";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const SMS_TEMPLATES = [
   { label: "Shift reminder", body: "Hi [Name], this is a reminder that your shift with [Client] is scheduled for [Date] at [Time]. Reply STOP to opt out." },
@@ -82,15 +83,11 @@ export default function SmsMarketing() {
   return (
     <div className="space-y-6">
       <StubBanner title="Not sending yet" message="SMS sending isn't wired up — campaigns are saved as drafts only. No messages are delivered to recipients." />
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <MessageSquare className="h-6 w-6 text-primary" /> SMS Campaigns
-          </h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Send targeted SMS updates to participants, families, and workers
-          </p>
-        </div>
+      <ModuleHeader
+        moduleId="sms-marketing"
+        title="SMS Campaigns"
+        description="Send targeted SMS updates to participants, families, and workers"
+        actions={<>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button><Plus className="h-4 w-4 mr-2" />New Campaign</Button>
@@ -142,7 +139,8 @@ export default function SmsMarketing() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
+        </>}
+      />
 
       {/* KPIs */}
       <div className="grid grid-cols-3 gap-4">

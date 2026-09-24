@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Loader2, Timer, Check, X } from "lucide-react";
 import { toast } from "sonner";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 type Row = { id: string; employee_id: string; week_start: string; total_hours: number; line_count: number; submitted_at: string | null; status: string };
 
@@ -61,10 +62,11 @@ export default function TimesheetApprovals() {
   return (
     <div className="space-y-4">
       <Helmet><title>Timesheet approvals — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-lg font-semibold flex items-center gap-2"><Timer className="h-5 w-5" /> Timesheet approvals</h1>
-        <p className="text-sm text-muted-foreground">Weekly timesheets submitted by your workers, awaiting approval.</p>
-      </div>
+      <ModuleHeader
+        icon={Timer}
+        title="Timesheet approvals"
+        description="Weekly timesheets submitted by your workers, awaiting approval."
+      />
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">Awaiting approval ({pending.length})</CardTitle>

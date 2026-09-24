@@ -25,6 +25,7 @@ import SchadsCutoverTab from "@/components/client-management/SchadsCutoverTab";
 import PayrollBankPayments from "@/components/payroll/PayrollBankPayments";
 import SuperBatchManager from "@/components/finance/SuperBatchManager";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const statusColors: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -225,12 +226,11 @@ export default function Payroll() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Payroll</h1>
-          <p className="text-muted-foreground">SCHADS Award-compliant pay management</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <ModuleHeader
+        moduleId="payroll"
+        title="Payroll"
+        description="SCHADS Award-compliant pay management"
+        actions={<>
           <Dialog open={genOpen} onOpenChange={setGenOpen}>
             <DialogTrigger asChild>
               <Button variant="outline"><Calculator className="h-4 w-4 mr-2" />Generate Payroll Run</Button>
@@ -334,8 +334,8 @@ export default function Payroll() {
               </div>
             </DialogContent>
           </Dialog>
-        </div>
-      </div>
+        </>}
+      />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">

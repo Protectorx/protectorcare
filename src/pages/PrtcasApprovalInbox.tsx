@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, ShieldCheck, Building2, UserCog, FileText, Check, X, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import SubcontractorReviewDialog from "@/components/entities/SubcontractorReviewDialog";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 /**
  * Unified PRTCAS approval inbox — every onboarding awaiting the platform owner's approval in one
@@ -68,10 +69,11 @@ export default function PrtcasApprovalInbox() {
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2"><ShieldCheck className="h-6 w-6" /> PRTCAS approvals</h1>
-        <p className="text-muted-foreground text-sm mt-1">Every onboarding awaiting your approval, in one place. Nothing goes live until you approve it here.</p>
-      </div>
+      <ModuleHeader
+        icon={ShieldCheck}
+        title="PRTCAS approvals"
+        description="Every onboarding awaiting your approval, in one place. Nothing goes live until you approve it here."
+      />
 
       {loading ? <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       : total === 0 ? <Card><CardContent className="py-12 text-center text-muted-foreground text-sm">Nothing awaiting approval. 🎉</CardContent></Card>

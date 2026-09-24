@@ -22,6 +22,7 @@ import { Home, Plus, Users, CalendarDays, CheckCircle2, Loader2 } from "lucide-r
 import { toast } from "sonner";
 import { format } from "date-fns";
 import SilReconcilePanel from "@/components/sil/SilReconcilePanel";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const COVERAGE_TYPES = ["active_day", "evening", "sleepover", "active_night"] as const;
@@ -228,16 +229,12 @@ export default function SilHousesPage() {
   return (
     <div className="space-y-4">
       <Helmet><title>SIL Homes | ProtectorCare</title></Helmet>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2"><Home className="h-6 w-6" /> SIL Homes</h1>
-          <p className="text-sm text-muted-foreground">
-            Houses, residencies, and the versioned Roster of Care. The version effective on the
-            service date governs claiming — versions freeze once active; corrections are a new version.
-          </p>
-        </div>
-        <Button onClick={() => setHouseOpen(true)}><Plus className="h-4 w-4 mr-1" /> House</Button>
-      </div>
+      <ModuleHeader
+        moduleId="sil-homes"
+        title="SIL Homes"
+        description="Houses, residencies, and the versioned Roster of Care. The version effective on the service date governs claiming — versions freeze once active; corrections are a new version."
+        actions={<Button onClick={() => setHouseOpen(true)}><Plus className="h-4 w-4 mr-1" /> House</Button>}
+      />
 
       <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
         <Card>

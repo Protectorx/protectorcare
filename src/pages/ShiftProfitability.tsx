@@ -1,5 +1,7 @@
 import { Helmet } from "react-helmet-async";
+import { TrendingUp } from "lucide-react";
 import { ShiftProfitabilityPanel } from "@/components/finance/ShiftProfitabilityPanel";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 /**
  * Shift profitability — revenue vs SCHADS staff cost per shift, and margin leakage.
@@ -12,12 +14,11 @@ export default function ShiftProfitability() {
   return (
     <div className="space-y-4">
       <Helmet><title>Shift profitability — ProtectorCare</title></Helmet>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Shift profitability</h1>
-        <p className="text-sm text-muted-foreground">
-          Revenue against award staff cost, per shift — and where margin is leaking.
-        </p>
-      </div>
+      <ModuleHeader
+        icon={TrendingUp}
+        title="Shift profitability"
+        description="Revenue against award staff cost, per shift — and where margin is leaking."
+      />
       <ShiftProfitabilityPanel />
     </div>
   );

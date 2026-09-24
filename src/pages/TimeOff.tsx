@@ -26,6 +26,7 @@ import PublicHolidaysPanel from "@/components/PublicHolidaysPanel";
 import { startApproval } from "@/lib/approval-engine";
 import { dbRpc } from "@/integrations/supabase/db";
 import { businessDaysBetween } from "@/lib/leave-engine";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const leaveSchema = z.object({
   employee_id: z.string().min(1, "Select an employee"),
@@ -124,13 +125,15 @@ export default function TimeOff() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div><h1 className="text-2xl font-bold">Time Off</h1><p className="text-muted-foreground text-sm mt-1">Manage leave requests & allocations</p></div>
-        <div className="flex gap-2">
+      <ModuleHeader
+        moduleId="time-off"
+        title="Time Off"
+        description="Manage leave requests & allocations"
+        actions={<>
           <Button variant="outline" size="sm" onClick={() => exportToCsv("time-off", ["Employee","Type","From","To","Status"], leaves.map((l: any) => [(l as any).employees?.full_name || "", l.type, l.start_date, l.end_date, l.status]))}><Download className="h-4 w-4 mr-1" /> Export</Button>
           <Button size="sm" onClick={() => { reset(); setIsOpen(true); }}><Plus className="h-4 w-4 mr-1" /> New Request</Button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[{ label: "Total Requests", value: leaves.length }, { label: "Pending", value: pending }, { label: "Approved", value: approved }, { label: "Employees", value: employees.length }].map(k => (

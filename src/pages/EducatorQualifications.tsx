@@ -16,6 +16,7 @@ import { Award, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { educatorQualificationSchema } from "@/lib/childcare-schemas";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ModuleHeader } from "@/components/ModuleHeader";
 
 const TYPES = ["wwcc","first_aid","cpr","anaphylaxis","asthma","cert_iii","diploma","ect"];
 const STATES = ["ACT","NSW","NT","QLD","SA","TAS","VIC","WA"];
@@ -74,13 +75,12 @@ export default function EducatorQualifications() {
   return (
     <div className="container mx-auto p-6 space-y-6">
       <Helmet><title>Educator Qualifications</title></Helmet>
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2"><Award className="h-6 w-6" /> Educator Qualifications</h1>
-          <p className="text-sm text-muted-foreground">WWCC, First Aid, CPR, etc. — track expiry across staff.</p>
-        </div>
-        <NewQualDialog tenantId={tenantId!} employees={employeesQ.data ?? []} />
-      </div>
+      <ModuleHeader
+        icon={Award}
+        title="Educator Qualifications"
+        description="WWCC, First Aid, CPR, etc. — track expiry across staff."
+        actions={<NewQualDialog tenantId={tenantId!} employees={employeesQ.data ?? []} />}
+      />
 
       <Card>
         <CardHeader>
