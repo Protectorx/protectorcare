@@ -110,11 +110,20 @@ function MessageArea({ threadId }: { threadId: string }) {
 
   return (
     <>
-      {/* Header */}
+      {/* Header
+          This used to claim "End-to-end encrypted". It is not: use-secure-messaging.ts obfuscates
+          the body with a XOR against a constant key that ships in the client bundle
+          (ENCRYPTION_KEY), and the server holds everything needed to read it. End-to-end means the
+          provider cannot read the message; we can. Claiming otherwise to participants and families
+          discussing care is a privacy representation we cannot stand behind, so the label now states
+          what is actually true — TLS on the wire, encrypted volumes at rest. */}
       <div className="p-3 border-b flex items-center justify-between bg-muted/20">
-        <div className="flex items-center gap-2">
+        <div
+          className="flex items-center gap-2"
+          title="Messages travel over TLS and are stored on encrypted disks. They are not end-to-end encrypted: authorised staff of your organisation, and ProtectorCare as the platform operator, can read them."
+        >
           <Lock className="h-3.5 w-3.5 text-success" />
-          <span className="text-sm text-muted-foreground">End-to-end encrypted</span>
+          <span className="text-sm text-muted-foreground">Encrypted in transit and at rest</span>
         </div>
       </div>
 

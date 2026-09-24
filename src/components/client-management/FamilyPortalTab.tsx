@@ -14,11 +14,29 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
-import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt, KeyRound, Loader2, Send } from "lucide-react";
+import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt, KeyRound, Loader2, Send, AlertTriangle } from "lucide-react";
 import { format, addDays } from "date-fns";
 import FamilyVerificationForm from "./FamilyVerificationForm";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { errorId, reportSaveError } from "@/lib/form-feedback";
+
+/**
+ * The consent a family portal grant requires — the same question the self-service endpoint
+ * (supabase/functions/family-verify) and the Change Requests gate ask:
+ *
+ *   has_active_consent(client, 'share_information', <scope>, <recipient kind>)
+ *
+ * Scope is left unpinned because the portal discloses several categories at once (schedule, shift
+ * history, notes, invoices) and CONSENT_TYPES has no 'portal_access' value — pinning one category
+ * would refuse a valid consent recorded against another. The recipient kind IS pinned to 'family',
+ * because that is the whole point: a consent naming a plan manager does not authorise letting a
+ * relative in. has_active_consent() already excludes withdrawn and expired records.
+ */
+const CONSENT_REQUIRED_MESSAGE =
+  "No active consent to share information with family is recorded for this person. Record it under " +
+  "Client Management → Consent first: a \"Share my information\" consent, shared with \"Family or " +
+  "nominee\", with at least one information category ticked and no expiry in the past.";
 
 export default function FamilyPortalTab() {
   const { tenantId, user } = useAuth();
@@ -127,10 +145,43 @@ export default function FamilyPortalTab() {
   const feedbackShiftIds = new Set(feedbackRecords.map((f: any) => f.shift_id));
   const shiftsNeedingFeedback = shiftHistory.filter((s: any) => !feedbackShiftIds.has(s.id));
 
+  // Consent state for the client selected in the Add dialog. Staff creating a portal user by hand
+  // bypassed the self-service verification entirely, so it bypassed every check that lives there —
+  // including consent. Same predicate, asked here so the operator sees the problem before they type
+  // an email address rather than after the family already has a login.
+  const { data: consentOk, isFetching: consentLoading } = useQuery({
+    queryKey: ["family-portal-consent", form.client_id],
+    enabled: !!form.client_id,
+    queryFn: async () => {
+      const { data, error } = await dbRpc<boolean>("has_active_consent", {
+        _client_id: form.client_id,
+        _consent_type: "share_information",
+        _scope_item: null,
+        _share_with_kind: "family",
+        _share_with_entity_id: null,
+      });
+      // Fail closed: a consent check that errored is not a consent.
+      if (error) return false;
+      return data === true;
+    },
+  });
+  const consentBlocked = !!form.client_id && !consentLoading && consentOk === false;
+
   const createUser = useMutation({
     mutationFn: async () => {
       const { data: profile } = await supabase.from("profiles").select("tenant_id").single();
       if (!profile?.tenant_id) throw new Error("No tenant");
+      // Submit-time guard — the query above drives the UI, this one decides. A stale cache, a
+      // consent withdrawn while the dialog sat open, or a click before the check resolved must not
+      // be able to open the door.
+      const { data: consented, error: consentErr } = await dbRpc<boolean>("has_active_consent", {
+        _client_id: form.client_id,
+        _consent_type: "share_information",
+        _scope_item: null,
+        _share_with_kind: "family",
+        _share_with_entity_id: null,
+      });
+      if (consentErr || consented !== true) throw new Error(CONSENT_REQUIRED_MESSAGE);
       const token = crypto.randomUUID();
       const created = await insertMutation<any>("family_portal_users", {
         tenant_id: profile.tenant_id,
@@ -144,9 +195,21 @@ export default function FamilyPortalTab() {
     },
     onSuccess: async (newId) => {
       qc.invalidateQueries({ queryKey: ["family-portal-users"] });
+      const grantedTo = form.name;
+      const grantedFor = clients?.find((c) => c.id === form.client_id)?.name ?? "a client";
       setOpen(false);
       setForm({ client_id: "", name: "", email: "", relationship: "" });
       toast.success("Family portal user created");
+      // Access to someone's care record was just opened. Tell the tenant's staff, the same way the
+      // self-service path does — a grant nobody hears about is a grant nobody can revoke in time.
+      // notify_tenant_managers() is the definer RPC that reaches every manager/admin of the tenant;
+      // a client-side user_roles lookup only returns what RLS shows the caller.
+      void dbRpc("notify_tenant_managers", {
+        _title: "Family portal access granted",
+        _message: `Family portal access granted to ${grantedTo} for ${grantedFor}.`,
+        _type: "info",
+        _link: "/client-management",
+      });
       // Email the family their access link (code) automatically on generation.
       if (newId) {
         try {
@@ -155,7 +218,7 @@ export default function FamilyPortalTab() {
         } catch { /* email pipeline may be unconfigured; access is still generated */ }
       }
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e: unknown) => reportSaveError(e, { entity: "family portal user", verb: "create" }),
   });
 
   // Resend the access email (magic link + code) to an existing family user.
@@ -283,16 +346,29 @@ export default function FamilyPortalTab() {
                 <DialogHeader><DialogTitle>Add Family Portal User</DialogTitle></DialogHeader>
                 <div className="space-y-3">
                   <div>
-                    <Label>Client *</Label>
+                    <Label htmlFor="family-portal-client">Client *</Label>
                     <Select value={form.client_id} onValueChange={v => setForm(p => ({ ...p, client_id: v }))}>
-                      <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
+                      <SelectTrigger
+                        id="family-portal-client"
+                        aria-invalid={consentBlocked ? true : undefined}
+                        aria-describedby={consentBlocked ? errorId("family-portal-client") : undefined}
+                      ><SelectValue placeholder="Select client" /></SelectTrigger>
                       <SelectContent>{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                     </Select>
+                    {consentBlocked && (
+                      <p
+                        id={errorId("family-portal-client")}
+                        className="mt-2 flex items-start gap-2 border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                      >
+                        <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                        <span>{CONSENT_REQUIRED_MESSAGE}</span>
+                      </p>
+                    )}
                   </div>
                   <div><Label>Name *</Label><Input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} /></div>
                   <div><Label>Email *</Label><Input type="email" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} /></div>
                   <div><Label>Relationship</Label><Input value={form.relationship} onChange={e => setForm(p => ({ ...p, relationship: e.target.value }))} placeholder="e.g. Parent, Sibling" /></div>
-                  <Button className="w-full" onClick={() => createUser.mutate()} disabled={!form.client_id || !form.name || !form.email || createUser.isPending}>Create User</Button>
+                  <Button className="w-full" onClick={() => createUser.mutate()} disabled={!form.client_id || !form.name || !form.email || createUser.isPending || consentBlocked || consentLoading}>Create User</Button>
                 </div>
               </DialogContent>
             </Dialog>

@@ -310,6 +310,30 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
     return "secondary";
   };
 
+  /**
+   * Why this shift cannot be approved, or null when it can. Approving is what makes a shift
+   * claimable and payable, and it was a bare status flip: a row with no worker, no billing item and
+   * a $0 rate could be approved in one click, and the first person to find out was whoever tried to
+   * claim it. Three facts, checked against the row already loaded — no extra round-trip.
+   *
+   * Compliance status is deliberately NOT one of them: 'pending' is the normal state of a shift that
+   * has not happened yet, and approving is how it gets rostered. The completion wizard is the gate
+   * for compliance, not this button.
+   */
+  const approvalBlock = (s: any): string | null => {
+    if (!s.employee_id) return "No worker is assigned to this shift — assign one before approving.";
+    // NDIS rows carry ndis_support_item_number, aged-care rows a SaH service_type. shiftBillingCode
+    // picks the right one for the row's own segment.
+    if (!shiftBillingCode(s)) {
+      const { t } = segmentConfig(segmentOf(s));
+      return `This shift has no ${t.billingItem} — without a ${t.billingItemCode} it cannot be claimed. Set one before approving.`;
+    }
+    if (!(Number(s.unit_price) > 0)) {
+      return "This shift has no rate ($0.00) — approving it would send a claim worth nothing. Set the rate first.";
+    }
+    return null;
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -503,18 +527,38 @@ export default function ShiftsTab({ segment }: { segment?: string }) {
                           Complete
                         </Button>
                       )}
-                      {isManager && s.status === "scheduled" && (
+                      {isManager && s.status === "scheduled" && (() => {
+                        const blocked = approvalBlock(s);
+                        return (
                         <>
-                          <Button variant="ghost" size="icon" onClick={() => updateStatus.mutate({ id: s.id, status: "approved" })}>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Approve shift for ${clientName(s.client_id)} on ${s.shift_date}`}
+                            title={blocked ?? `Approve this shift for ${clientName(s.client_id)} on ${s.shift_date}`}
+                            onClick={() => {
+                              // Refuse, and say which of the three is missing — a disabled icon with
+                              // no explanation just looks broken.
+                              if (blocked) { toast.error(blocked); return; }
+                              updateStatus.mutate({ id: s.id, status: "approved" });
+                            }}
+                          >
                             <Check className="h-4 w-4 text-primary" />
                           </Button>
                           {/* Cancellation goes through the two-rule-set dialog —
                               never a bare status flip (addendum §5). */}
-                          <Button variant="ghost" size="icon" onClick={() => setCancellingShiftId(s.id)}>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Cancel shift for ${clientName(s.client_id)} on ${s.shift_date}`}
+                            title={`Cancel this shift for ${clientName(s.client_id)} on ${s.shift_date} — opens the cancellation dialog`}
+                            onClick={() => setCancellingShiftId(s.id)}
+                          >
                             <X className="h-4 w-4 text-destructive" />
                           </Button>
                         </>
-                      )}
+                        );
+                      })()}
                     </div>
                   </TableCell>
                 </TableRow>

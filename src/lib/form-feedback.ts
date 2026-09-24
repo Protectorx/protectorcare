@@ -14,6 +14,7 @@
 
 import { toast } from "sonner";
 import { READ_ONLY_MESSAGE } from "@/lib/readonly-mode";
+import { isValidAbn as isValidAbnStrict } from "@/lib/abn";
 
 // ---------------------------------------------------------------------------------------------
 // 1. Field validation
@@ -98,7 +99,6 @@ const AU_PHONE_RE = /^(?:(?:\+?61|0)[2-478]\d{8}|1[38]00\d{6}|13\d{4})$/;
 const POSTCODE_RE = /^\d{4}$/;
 const NDIS_RE = /^43\d{7}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
-const ABN_WEIGHTS = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
 
 export function isValidEmail(v: string): boolean {
   return EMAIL_RE.test(v.trim());
@@ -109,13 +109,11 @@ export function isValidAuPhone(v: string): boolean {
   return AU_PHONE_RE.test(digits);
 }
 
+// One ABN rule for the whole app (src/lib/abn.ts: ATO modulus-89, rejects the leading zero the
+// ATO never issues). This used to carry its own laxer copy, so `kind: "abn"` and the provider
+// approval gate could disagree about the same number.
 export function isValidAbn(v: string): boolean {
-  const digits = v.replace(/\s/g, "");
-  if (!/^\d{11}$/.test(digits)) return false;
-  const nums = digits.split("").map(Number);
-  nums[0] -= 1;
-  const sum = nums.reduce((acc, n, i) => acc + n * ABN_WEIGHTS[i], 0);
-  return sum % 89 === 0;
+  return isValidAbnStrict(v);
 }
 
 /**

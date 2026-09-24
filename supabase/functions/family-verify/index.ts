@@ -94,6 +94,133 @@ async function emailAccessCode(
   });
 }
 
+// ── Consent gate ─────────────────────────────────────────────────────
+// Handing someone the family portal is a disclosure of a participant's care record to a third party,
+// so it needs what every other disclosure in this system needs: a live consent that names the KIND
+// of party being let in. Matching a name, a number and a date of birth proves the applicant has
+// three facts about someone — it does not prove that person agreed to share anything with them.
+//
+// The predicate is copied from the Change Requests gate (migration 20260816130000,
+// evaluate_service_change_request), which asks
+//   has_active_consent(client, 'share_information', <scope>, <requester_relationship>)
+// before acting on a request made on a participant's behalf.
+//
+// One deliberate difference: the scope argument. Change Requests concerns exactly one category
+// ('plan_and_funding') so it names it. The family portal exposes the schedule, shift history, notes
+// and invoices together — several categories at once — and `consent_type` has no 'portal_access'
+// value in CONSENT_TYPES, so pinning a single category here would refuse a perfectly valid consent
+// that happened to be recorded against a different one. We therefore ask the unpinned question:
+// is there a current, non-withdrawn, unexpired 'share_information' consent for this person whose
+// recipient kind is 'family' (the vocabulary's "Family or nominee")? has_active_consent() already
+// applies revoked_at IS NULL and the expiry test, so "current" needs no restating here.
+async function hasFamilyPortalConsent(supabase: any, clientId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc("has_active_consent", {
+    _client_id: clientId,
+    _consent_type: "share_information",
+    _scope_item: null,
+    _share_with_kind: "family",
+    _share_with_entity_id: null,
+  });
+  if (error) {
+    // Fail closed. A consent check that errored is not a consent.
+    console.error("Consent check failed:", error.message ?? String(error));
+    return false;
+  }
+  return data === true;
+}
+
+// ── Telling people access was granted ────────────────────────────────
+// Silent access is the part that makes a mis-grant unrecoverable: nobody learns of it in time to
+// revoke. Two channels, both best-effort so a mail hiccup never strands a verified family member:
+//   * the participant's primary contact gets a transactional email (same queue as the access code);
+//   * every manager / company_admin / platform_admin of the tenant gets an in-app notification.
+// The staff notification is written directly rather than through notify_tenant_managers(), which
+// derives the tenant from auth.uid() — there is no authenticated user here. The recipient set is the
+// same one _notify_tenant_managers() uses: user_roles joined to profiles on the tenant.
+async function notifyAccessGranted(
+  supabase: any,
+  args: { tenantId: string; clientId: string; clientName: string; familyName: string; familyEmail: string },
+): Promise<void> {
+  const { tenantId, clientId, clientName, familyName, familyEmail } = args;
+  const esc = (s: unknown) =>
+    String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const summary = `Family portal access granted to ${familyName} for ${clientName}`;
+
+  // 1. In-app notification for the tenant's staff.
+  try {
+    const { data: staff } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("tenant_id", tenantId);
+    const staffIds = (staff ?? []).map((p: any) => p.id).filter(Boolean);
+    if (staffIds.length > 0) {
+      const { data: roleRows } = await supabase
+        .from("user_roles")
+        .select("user_id")
+        .in("user_id", staffIds)
+        .in("role", ["manager", "company_admin", "platform_admin"]);
+      const recipients = Array.from(new Set((roleRows ?? []).map((r: any) => r.user_id).filter(Boolean)));
+      if (recipients.length > 0) {
+        await supabase.from("notifications").insert(
+          recipients.map((uid) => ({
+            tenant_id: tenantId,
+            user_id: uid,
+            title: "Family portal access granted",
+            message: `${summary} (self-service verification, ${familyEmail}). Revoke it under Client Management → Family Portal if this was not expected.`,
+            type: "warning",
+            is_read: false,
+            link: "/client-management",
+          })),
+        );
+      }
+    }
+  } catch (e) {
+    console.error("Staff notification failed:", e instanceof Error ? e.message : String(e));
+  }
+
+  // 2. Transactional email to the participant's primary contact, when one is recorded.
+  try {
+    const { data: contacts } = await supabase
+      .from("client_contacts")
+      .select("name, email")
+      .eq("client_id", clientId)
+      .eq("is_primary", true)
+      .not("email", "is", null)
+      .limit(1);
+    const contact = (contacts ?? [])[0];
+    if (!contact?.email) return;
+
+    const { data: tenant } = await supabase.from("tenants").select("name").eq("id", tenantId).maybeSingle();
+    const tenantName = tenant?.name || "ProtectorCare";
+    const html =
+      `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto">` +
+      `<h2 style="color:#ec3013">${esc(tenantName)} — family portal access granted</h2>` +
+      `<p>Hi ${esc(contact.name || "there")},</p>` +
+      `<p><strong>${esc(familyName)}</strong> (${esc(familyEmail)}) has been given read-only family portal access to ` +
+      `<strong>${esc(clientName)}</strong>'s care information.</p>` +
+      `<p>If this was not expected, contact ${esc(tenantName)} straight away — access can be revoked immediately.</p>` +
+      `</div>`;
+    await supabase.rpc("enqueue_email", {
+      queue_name: "transactional_emails",
+      payload: {
+        message_id: crypto.randomUUID(),
+        to: contact.email,
+        from: `${tenantName} <noreply@notify.prtcas.com.au>`,
+        sender_domain: "notify.prtcas.com.au",
+        subject: `Family portal access granted for ${clientName}`,
+        html,
+        text: `${summary} (${familyEmail}). If this was not expected, contact ${tenantName} straight away — access can be revoked immediately.`,
+        purpose: "transactional",
+        label: "family-portal-access-granted",
+        idempotency_key: `family-access-granted-${clientId}-${familyEmail}`.slice(0, 120),
+        queued_at: new Date().toISOString(),
+      },
+    });
+  } catch (e) {
+    console.error("Primary-contact notification failed:", e instanceof Error ? e.message : String(e));
+  }
+}
+
 serveWithSentry("family-verify", async (req: Request) => {
   const origin = req.headers.get("origin");
   const corsHeaders = buildCors(origin);
@@ -346,13 +473,23 @@ serveWithSentry("family-verify", async (req: Request) => {
       return true;
     });
 
+    // Consent gate. Knowing a name, a number and a date of birth is not the participant's agreement
+    // to share anything, so the identity match alone is not enough to open the door.
+    const consented = matched ? await hasFamilyPortalConsent(supabase, matched.id) : false;
+
+    // Audit every attempt, whichever way it failed. `success` means access was actually opened, so a
+    // correct identity with no consent behind it is recorded as a failure — which is what it is.
     await supabase.from("family_verification_attempts").insert({
       ip_address: ip,
       client_name: String(client_name).trim().slice(0, 200),
-      success: !!matched,
+      success: !!matched && consented,
     });
 
-    if (!matched) {
+    // ONE message, ONE status code for "no such person" and "that person has not consented".
+    // Splitting them would turn this endpoint into an oracle: a distinct consent error confirms the
+    // participant exists and is with this provider, which is exactly the fact the identity check is
+    // meant to protect. The operator learns the real reason from the audit row, not the applicant.
+    if (!matched || !consented) {
       return new Response(
         JSON.stringify({ error: "Verification failed. Please check your details and try again." }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -385,6 +522,14 @@ serveWithSentry("family-verify", async (req: Request) => {
         .update({ access_token_hash: tokenHash, expires_at: expiresAt, updated_at: new Date().toISOString() })
         .eq("id", existing!.id);
       await emailAccessCode(supabase, { tenantId: matched.tenant_id, email: normEmail, name: String(family_name).trim(), token, clientName: matched.name }).catch(() => {});
+      // Access was actually opened — say so, to the participant's primary contact and to staff.
+      await notifyAccessGranted(supabase, {
+        tenantId: matched.tenant_id,
+        clientId: matched.id,
+        clientName: matched.name,
+        familyName: String(family_name).trim(),
+        familyEmail: normEmail,
+      }).catch(() => {});
       return new Response(
         JSON.stringify({
           success: true,
