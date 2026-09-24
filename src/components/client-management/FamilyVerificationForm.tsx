@@ -137,32 +137,39 @@ export default function FamilyVerificationForm() {
           </div>
 
           <div>
-            <Label>Care Type *</Label>
+            <Label htmlFor="family-verify-care-type">Which programme is your family member supported under? *</Label>
             <Select value={idType} onValueChange={(v: "ndis" | "aged_care") => setIdType(v)}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger id="family-verify-care-type" aria-label="Programme"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="ndis">NDIS</SelectItem>
-                <SelectItem value="aged_care">Aged Care (HCP)</SelectItem>
+                <SelectItem value="aged_care">Aged care (Support at Home)</SelectItem>
               </SelectContent>
             </Select>
+            <p className="mt-1 text-xs text-muted-foreground">
+              We match the details below against the record, so the ID must be the one on their plan or My Aged Care letter.
+            </p>
           </div>
 
           {idType === "ndis" ? (
             <div>
-              <Label>NDIS Number *</Label>
+              <Label htmlFor="family-verify-ndis">NDIS number *</Label>
               <Input
+                id="family-verify-ndis"
                 value={form.ndis_number}
                 onChange={(e) => setForm((p) => ({ ...p, ndis_number: e.target.value }))}
-                placeholder="e.g. 43XXXXXXXX"
+                placeholder="9 digits starting with 43"
+                inputMode="numeric"
+                maxLength={9}
               />
             </div>
           ) : (
             <div>
-              <Label>Aged Care Number *</Label>
+              <Label htmlFor="family-verify-mac">My Aged Care ID *</Label>
               <Input
+                id="family-verify-mac"
                 value={form.aged_care_number}
                 onChange={(e) => setForm((p) => ({ ...p, aged_care_number: e.target.value }))}
-                placeholder="Aged care recipient ID"
+                placeholder="e.g. AC12345678 — on the My Aged Care letter or app"
               />
             </div>
           )}

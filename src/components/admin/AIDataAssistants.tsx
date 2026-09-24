@@ -48,12 +48,20 @@ function ImportAssistant() {
     setPreview(lines);
   };
 
+  const navigate = useNavigate();
+
+  // This card previews a file; the validated import itself lives in Data Exchange. The old
+  // handler was a 1.5 s timer that toasted "ready for import … AI has mapped N fields" and
+  // imported nothing (QA 2026-09-24). Hand over honestly instead of pretending.
   const handleImport = () => {
+    if (!file) { toast.error("Choose a CSV file first"); return; }
     setLoading(true);
-    setTimeout(() => {
-      toast.success(`${file?.name} ready for import. AI has mapped ${preview?.[0]?.length || 0} fields.`);
-      setLoading(false);
-    }, 1500);
+    try {
+      sessionStorage.setItem("protectorcare:pending_import", JSON.stringify({ entity, fileName: file.name }));
+    } catch { /* non-fatal */ }
+    toast.info(`Previewed ${file.name} (${Math.max(0, (preview?.length ?? 1) - 1)} rows shown). Choose the same file in Data Exchange to validate and import it into ${entity}.`);
+    navigate("/data-exchange");
+    setLoading(false);
   };
 
   return (
@@ -63,7 +71,7 @@ function ImportAssistant() {
           <Bot className="h-5 w-5 text-primary" />
           AI Import Assistant
         </CardTitle>
-        <CardDescription>Upload CSV/Excel files. AI will auto-map fields, validate data, and preview before import.</CardDescription>
+        <CardDescription>Preview the first rows of a CSV here, then run the validated import in Data Exchange. Nothing is written from this screen.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-xs text-muted-foreground flex items-start gap-2">
@@ -115,9 +123,9 @@ function ImportAssistant() {
           </div>
         )}
 
-        <Button onClick={handleImport} disabled={!file || loading}>
+        <Button onClick={handleImport} disabled={!file || loading} title={!file ? "Choose a CSV file first" : "Opens Data Exchange, where the file is validated and imported"}>
           {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Upload className="h-4 w-4 mr-2" />}
-          Preview & Import
+          Continue in Data Exchange
         </Button>
       </CardContent>
     </Card>

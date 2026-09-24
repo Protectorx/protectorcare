@@ -397,14 +397,17 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                 <Input placeholder="Phone" value={form.support_coordinator_phone} onChange={e => set("support_coordinator_phone", e.target.value)} />
               </div>
 
-              <Select value={form.status} onValueChange={v => set("status", v)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">Active</SelectItem>
-                  <SelectItem value="inactive">Inactive</SelectItem>
-                  <SelectItem value="prospect">Prospect</SelectItem>
-                </SelectContent>
-              </Select>
+              <div>
+                <label htmlFor="client-status" className="text-sm font-medium">Status</label>
+                <Select value={form.status} onValueChange={v => set("status", v)}>
+                  <SelectTrigger id="client-status" aria-label="Client status" className="mt-1"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Inactive</SelectItem>
+                    <SelectItem value="prospect">Prospect</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
               <Textarea placeholder="Notes" value={form.notes} onChange={e => set("notes", e.target.value)} rows={3} />
               <Button onClick={() => save.mutate()} disabled={!form.name || save.isPending} className="w-full">
                 {save.isPending ? "Saving…" : editId ? "Update" : "Create"}
