@@ -123,6 +123,10 @@ export default function IncidentsTab() {
       const inserted = await insertMutation<any>("incidents", {
         tenant_id: tenantId!,
         ...rest,
+        // "Detect from the participant's plan" is program NULL in the database (the check
+        // constraint allows NULL or a known programme); sending "" violated it with a raw
+        // Postgres error in the UI (QA 2026-09-24).
+        program: rest.program || null,
         became_aware_at: became_aware_at ? new Date(became_aware_at).toISOString() : new Date().toISOString(),
       }, { tenantId: tenantId!, userId: user?.id, single: true });
       // Fire the app-level incident escalation chain directly. The mutation
@@ -497,20 +501,32 @@ export default function IncidentsTab() {
                           Investigate
                         </Button>
                       )}
-                      {inc.status === "investigating" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={!inc.assigned_to || !inc.resolution_notes || (inc.resolution_notes || "").trim().length < 20}
-                          onClick={() => updateStatus.mutate({
-                            id: inc.id,
-                            status: "resolved",
-                            extra: { resolution_notes: inc.resolution_notes },
-                          })}
-                        >
-                          Resolve
-                        </Button>
-                      )}
+                      {inc.status === "investigating" && (() => {
+                        // Say WHY resolve is not available instead of a silently disabled button.
+                        const missing = [
+                          !inc.assigned_to ? "assign an investigator" : null,
+                          (inc.resolution_notes || "").trim().length < 20 ? "add resolution notes (20+ characters, saved when you leave the field)" : null,
+                        ].filter(Boolean);
+                        const reason = missing.length ? `To resolve: ${missing.join(" and ")}.` : "";
+                        return (
+                          <span className="inline-flex flex-col items-start gap-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={missing.length > 0}
+                              title={reason || "Mark this incident resolved"}
+                              onClick={() => updateStatus.mutate({
+                                id: inc.id,
+                                status: "resolved",
+                                extra: { resolution_notes: inc.resolution_notes },
+                              })}
+                            >
+                              Resolve
+                            </Button>
+                            {reason && <span className="text-[11px] text-muted-foreground max-w-[220px]">{reason}</span>}
+                          </span>
+                        );
+                      })()}
                       {inc.status === "resolved" && (
                         <Button size="sm" variant="outline" onClick={() => updateStatus.mutate({ id: inc.id, status: "closed" })}>
                           Close
