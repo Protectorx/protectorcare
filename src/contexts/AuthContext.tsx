@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, ReactNode } from "react";
 import { User, Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { dbUntyped } from "@/integrations/supabase/db";
 import { setSentryUser } from "@/lib/sentry";
 import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
@@ -201,6 +202,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (tenantData) {
             setTenant(tenantData as Tenant);
           }
+
+          // Link this login to its staff record (employees.user_id) by email, once. Staff created
+          // in HR or by CSV invite are never linked otherwise, which blocked check-in, the worker
+          // portal and shift completion for them — including the admin who signed up. Idempotent
+          // and best-effort; the DB function only ever links the caller's own uid.
+          dbUntyped.rpc("link_my_employee_record").then(({ error }: { error: { message: string } | null }) => {
+            if (error) console.warn("link_my_employee_record:", error.message);
+          });
         }
       }
 

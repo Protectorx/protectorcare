@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -94,7 +95,18 @@ export default function AttendanceTab() {
   const checkIn = useMutation({
     mutationFn: async () => {
       if (!clientId || clientId === "all") throw new Error("Select a client");
-      if (!currentEmployee) throw new Error("No employee record linked to your account");
+      if (!currentEmployee) {
+        // Try to link this login to its staff record by email (staff created in HR / CSV invite
+        // are never linked otherwise), then explain exactly what is missing.
+        const { data: linkedId } = await dbUntyped.rpc("link_my_employee_record");
+        if (linkedId) {
+          qc.invalidateQueries({ queryKey: ["employees"] });
+          throw new Error("Your login is now linked to your staff record — tap Check In again.");
+        }
+        throw new Error(
+          `No staff record is linked to your login (${user?.email ?? "this account"}). Ask an admin to add you in HR → Employees with this email address, then try again.`,
+        );
+      }
       const loc = await getLocation();
       const tempId = crypto.randomUUID();
       const payload = {

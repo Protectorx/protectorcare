@@ -69,7 +69,10 @@ export function AnaccFundingTab() {
   const qc = useQueryClient();
   const today = new Date().toISOString().split("T")[0];
 
-  const canEdit = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
+  // AN-ACC price per NWAU and class weights are NATIONAL reference rates (no tenant column) and
+  // only platform_admin holds a write policy on them. Offering the editor to tenant admins
+  // produced a "saved" toast while RLS silently updated zero rows (QA 2026-09-24).
+  const canEdit = hasRole("platform_admin");
 
   // Per-resident AN-ACC class picks. Seeded from + saved to resident_details.an_acc_classification.
   const [residentClass, setResidentClass] = useState<Record<string, string>>({});
@@ -214,7 +217,7 @@ export function AnaccFundingTab() {
       {!canEdit && (
         <div className="flex items-start gap-2 rounded-lg border border-border bg-secondary/30 p-3 text-sm">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-          <span>You have read-only access. AN-ACC weights and the Base Care Tariff can only be edited by an admin or manager.</span>
+          <span>AN-ACC price and class weights are national reference rates maintained by ProtectorCare from the published schedule. Your residents' classifications below are editable; the rates are read-only.</span>
         </div>
       )}
 

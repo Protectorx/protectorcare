@@ -76,7 +76,10 @@ export default function BulkInviteWorkers({ onDone }: { onDone?: () => void }) {
           email: r.email,
           position: r.position || null,
           phone: r.phone || null,
-          is_active: false,
+          // Active from day one: every roster/attendance/assignment picker filters is_active=true,
+          // so an "inactive until onboarded" worker was invisible everywhere (QA: the invited
+          // worker existed but "reported zero workers"). Onboarding progress is onboarding_status.
+          is_active: true,
         }).select("id").single();
         if (error || !emp) { out.push({ email: r.email, state: "error", detail: error?.message }); continue; }
         have.add(key);
