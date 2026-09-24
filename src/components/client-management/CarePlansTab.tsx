@@ -38,9 +38,13 @@ const emptyForm: CarePlanForm = {
   plan_manager: "",
   support_coordinator: "",
   status: "active",
-  total_budget: "0",
+  // Empty, NOT "0". A zero the cursor lands after turns a typed 9179.75 into "09179.75", and a
+  // pre-seeded zero also reads as a confirmed zero budget rather than "not entered yet".
+  total_budget: "",
   notes: "",
 };
+
+const AUD = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 2 });
 
 export default function CarePlansTab() {
   const { tenantId, user } = useAuth();
@@ -149,7 +153,7 @@ export default function CarePlansTab() {
       plan_manager: p.plan_manager || "",
       support_coordinator: p.support_coordinator || "",
       status: p.status,
-      total_budget: String(p.total_budget),
+      total_budget: Number(p.total_budget) ? String(p.total_budget) : "",
       notes: p.notes || "",
     });
     setOpen(true);
@@ -259,8 +263,26 @@ export default function CarePlansTab() {
               <Input placeholder="Plan Manager" value={form.plan_manager} onChange={(e) => set("plan_manager", e.target.value)} />
               <Input placeholder="Support Coordinator" value={form.support_coordinator} onChange={(e) => set("support_coordinator", e.target.value)} />
               <div>
-                <Input placeholder="Total Budget ($)" type="number" min="0" step="0.01" value={form.total_budget} onChange={(e) => set("total_budget", e.target.value)} {...fieldA11y(errors, "total_budget", "care-plan-budget")} />
-                {errors.total_budget && <p id={errorId("care-plan-budget")} className="text-xs text-destructive mt-1">{errors.total_budget}</p>}
+                <label htmlFor="care-plan-budget" className="text-sm text-muted-foreground">Total Budget ($)</label>
+                <Input
+                  placeholder="0.00"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={form.total_budget}
+                  // Select on focus so typing REPLACES the value instead of appending to it.
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => set("total_budget", e.target.value)}
+                  {...fieldA11y(errors, "total_budget", "care-plan-budget")}
+                />
+                {errors.total_budget
+                  ? <p id={errorId("care-plan-budget")} className="text-xs text-destructive mt-1">{errors.total_budget}</p>
+                  : <p className="text-xs text-muted-foreground mt-1">
+                      {Number(form.total_budget) > 0
+                        ? AUD.format(Number(form.total_budget))
+                        : "Leave blank if the plan does not state a budget."}
+                    </p>}
               </div>
               <Select value={form.status} onValueChange={(v) => set("status", v)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>

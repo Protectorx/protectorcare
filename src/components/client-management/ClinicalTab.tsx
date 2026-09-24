@@ -18,6 +18,10 @@ import {
   ALLERGY_SEVERITIES, CLINICAL_SOURCES, CONDITION_STATUSES, EPOA_STATUSES,
   severityRank, sourceLabel, type Allergy, type Condition, type ClinicalConflict,
 } from "@/lib/clinical";
+import {
+  validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess,
+  fieldA11y, errorId, type FieldErrors,
+} from "@/lib/form-feedback";
 
 /**
  * The clinical baseline: what someone attending this person needs to know.
@@ -26,8 +30,15 @@ import {
  * that came from a medical summary, and the disagreement surfaces in Conflicts instead. This screen
  * shows where each fact came from so a reviewer can see WHY a value held.
  */
+const emptyConditionForm = {
+  condition: "",
+  status: "active",
+  diagnosed_on: "",
+  management_notes: "",
+};
+
 export default function ClinicalTab() {
-  const { tenantId, hasRole } = useAuth();
+  const { tenantId, user, hasRole } = useAuth();
   const qc = useQueryClient();
   const canEdit = hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager");
 
@@ -36,6 +47,10 @@ export default function ClinicalTab() {
   const [allergen, setAllergen] = useState("");
   const [reaction, setReaction] = useState("");
   const [severity, setSeverity] = useState("unknown");
+
+  const [conditionOpen, setConditionOpen] = useState(false);
+  const [conditionForm, setConditionForm] = useState(emptyConditionForm);
+  const [conditionErrors, setConditionErrors] = useState<FieldErrors>({});
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients-for-clinical", tenantId],
@@ -87,6 +102,57 @@ export default function ClinicalTab() {
     },
     onError: (e: Error) => toast.error(e.message),
   });
+
+  /**
+   * Conditions had no way in at all — the section could only ever render what an extraction had
+   * written, so a coordinator who was TOLD a diagnosis had nowhere to put it.
+   *
+   * There is no upsert_client_condition RPC (only allergies have one), so this writes the row
+   * directly. That is safe because 'manual' is the highest-ranked source in clinical_source_rank():
+   * a hand-entered condition cannot be the weaker side of a precedence conflict, so there is nothing
+   * for a precedence helper to arbitrate. The partial unique index on (client_id, lower(condition))
+   * where resolved_at is null is what stops a duplicate, and reportSaveError turns that into a
+   * sentence rather than a Postgres code.
+   */
+  const addCondition = useMutation({
+    mutationFn: async () => {
+      if (!tenantId) throw new Error("No tenant");
+      const { error } = await dbUntyped.from("client_conditions").insert({
+        tenant_id: tenantId,
+        client_id: clientId,
+        condition: conditionForm.condition.trim(),
+        status: conditionForm.status,
+        diagnosed_on: conditionForm.diagnosed_on || null,
+        management_notes: conditionForm.management_notes.trim() || null,
+        source: "manual",
+        recorded_by: user?.id ?? null,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      reportSaveSuccess("Condition", "recorded");
+      qc.invalidateQueries({ queryKey: ["clinical", clientId] });
+      setConditionOpen(false);
+      setConditionForm(emptyConditionForm);
+      setConditionErrors({});
+    },
+    onError: (e) => reportSaveError(e, { entity: "condition", verb: "record" }),
+  });
+
+  const submitCondition = () => {
+    const errs = validateRequired(conditionForm, {
+      condition: { required: true, label: "Condition" },
+      diagnosed_on: { kind: "date", label: "Diagnosed on", past: true },
+    });
+    setConditionErrors(errs);
+    if (hasErrors(errs)) { reportFieldErrors(errs); return; }
+    addCondition.mutate();
+  };
+
+  const setCondition = (key: keyof typeof emptyConditionForm, value: string) => {
+    setConditionForm((f) => ({ ...f, [key]: value }));
+    setConditionErrors((e) => { if (!e[key]) return e; const next = { ...e }; delete next[key]; return next; });
+  };
 
   const resolveConflict = useMutation({
     mutationFn: async (v: { id: string; keep: "held" | "proposed" }) => {
@@ -247,11 +313,16 @@ export default function ClinicalTab() {
           </Card>
 
           <Card>
-            <CardHeader className="pb-3">
+            <CardHeader className="pb-3 flex-row items-center justify-between space-y-0">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
                 <Stethoscope className="h-4 w-4" /> Conditions
                 <Badge variant="secondary">{data?.conditions.length ?? 0}</Badge>
               </CardTitle>
+              {canEdit && (
+                <Button size="sm" variant="outline" onClick={() => setConditionOpen(true)}>
+                  <Plus className="h-4 w-4 mr-1.5" /> Add
+                </Button>
+              )}
             </CardHeader>
             <CardContent>
               {(data?.conditions.length ?? 0) === 0 ? (
@@ -318,6 +389,75 @@ export default function ClinicalTab() {
             <Button variant="outline" onClick={() => setAllergyOpen(false)}>Cancel</Button>
             <Button disabled={addAllergy.isPending || !allergen.trim()} onClick={() => addAllergy.mutate()}>
               {addAllergy.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null} Record
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={conditionOpen}
+        onOpenChange={(o) => { setConditionOpen(o); if (!o) { setConditionForm(emptyConditionForm); setConditionErrors({}); } }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Record a condition</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label className="text-xs" htmlFor="clinical-condition">Condition</Label>
+              <Input
+                className="h-9"
+                value={conditionForm.condition}
+                onChange={(e) => setCondition("condition", e.target.value)}
+                placeholder="e.g. Type 2 diabetes"
+                {...fieldA11y(conditionErrors, "condition", "clinical-condition")}
+              />
+              {conditionErrors.condition && (
+                <p id={errorId("clinical-condition")} className="text-xs text-destructive mt-1">{conditionErrors.condition}</p>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs">Status</Label>
+                <Select value={conditionForm.status} onValueChange={(v) => setCondition("status", v)}>
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {CONDITION_STATUSES.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="text-xs" htmlFor="clinical-diagnosed-on">Diagnosed on</Label>
+                <Input
+                  className="h-9"
+                  type="date"
+                  value={conditionForm.diagnosed_on}
+                  onChange={(e) => setCondition("diagnosed_on", e.target.value)}
+                  {...fieldA11y(conditionErrors, "diagnosed_on", "clinical-diagnosed-on")}
+                />
+                {conditionErrors.diagnosed_on && (
+                  <p id={errorId("clinical-diagnosed-on")} className="text-xs text-destructive mt-1">{conditionErrors.diagnosed_on}</p>
+                )}
+              </div>
+            </div>
+            <div>
+              <Label className="text-xs" htmlFor="clinical-management-notes">How it is managed</Label>
+              <Textarea
+                id="clinical-management-notes"
+                rows={3}
+                value={conditionForm.management_notes}
+                onChange={(e) => setCondition("management_notes", e.target.value)}
+                placeholder="What a worker attending this person needs to do or watch for."
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Recorded as entered by you, which takes precedence over anything extracted from a
+              document. "Self-reported" is the honest status for something the person has told you
+              but no clinician has confirmed.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConditionOpen(false)}>Cancel</Button>
+            <Button disabled={addCondition.isPending || !conditionForm.condition.trim()} onClick={submitCondition}>
+              {addCondition.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null} Record
             </Button>
           </DialogFooter>
         </DialogContent>

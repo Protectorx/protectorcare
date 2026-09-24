@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Upload, FileText, Loader2, Sparkles, Plus, AlertTriangle } from "lucide-react";
+import { Upload, FileText, Loader2, Sparkles, Plus, AlertTriangle, X, CalendarClock } from "lucide-react";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -21,6 +21,8 @@ import { startApproval } from "@/lib/approval-engine";
 import { autoAssignShift } from "@/lib/worker-allocation-engine";
 import { initFundingBucketsFromSupports } from "@/lib/budget-consumption";
 import { classifyFeeTier } from "@/lib/umbrella-fee";
+import { looksLikeNdisItemNumber, terminologyFor } from "@/lib/segment-config";
+import { describeSaveError } from "@/lib/form-feedback";
 
 interface CarePlanUploadProps {
   segment: "ndis" | "aged_care";
@@ -58,6 +60,30 @@ interface ExtractedData {
 }
 
 const MAX_EXTRACTION_CHARS = 18000;
+
+/** The only file types extractDocumentText() can actually read. Checked before anything is uploaded. */
+const ACCEPTED_EXTENSIONS = [".pdf", ".docx"] as const;
+
+const AUD = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 2 });
+
+/**
+ * One editable support line. The roster is generated FROM these — a plan with none produces no
+ * shifts, which is why they are editable here rather than only readable from an AI extraction.
+ * Held as strings so a partly-typed number ("9179.") is never coerced or reordered under the cursor.
+ */
+interface SupportRow {
+  category: string;
+  support_item_number: string;
+  allocated_hours: string;
+  allocated_amount: string;
+  unit_price: string;
+}
+
+const emptySupportRow: SupportRow = {
+  category: "", support_item_number: "", allocated_hours: "", allocated_amount: "", unit_price: "",
+};
+
+const numToInput = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v !== 0 ? String(v) : "");
 
 function toNumber(value: unknown, fallback = 0) {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -203,6 +229,10 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
   const [uploadedDocumentPath, setUploadedDocumentPath] = useState<string | null>(null);
   const [selectedClientId, setSelectedClientId] = useState("");
   const [autoMatchedClient, setAutoMatchedClient] = useState<string | null>(null);
+  // Persistent failure text. A toast that has already faded is indistinguishable from "nothing
+  // happened", which is exactly how a failed extraction read in QA.
+  const [extractionError, setExtractionError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [form, setForm] = useState({
     ndis_number: "",
@@ -211,11 +241,34 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
     plan_end_date: "",
     plan_manager: "",
     support_coordinator: "",
-    total_budget: "0",
+    // Empty, NOT "0". A pre-seeded zero the cursor lands after turns "9179.75" into "09179.75".
+    total_budget: "",
     notes: "",
   });
 
+  // The support lines that will become shifts. Seeded by an extraction, editable either way.
+  const [supports, setSupports] = useState<SupportRow[]>([]);
+
   const [clients, setClients] = useState<any[]>([]);
+
+  /** Support lines that are complete enough to generate anything. */
+  const plannedSupports = useMemo(
+    () =>
+      supports
+        .map((row) => ({
+          category: row.category.trim(),
+          support_item_number: row.support_item_number.trim() || undefined,
+          support_item_name: row.category.trim() || undefined,
+          unit_price: toNumber(row.unit_price, 0),
+          allocated_hours: toNumber(row.allocated_hours, 0),
+          allocated_amount: toNumber(row.allocated_amount, 0),
+        }))
+        .filter((row) => row.category),
+    [supports],
+  );
+
+  const setSupportField = (index: number, key: keyof SupportRow, value: string) =>
+    setSupports((rows) => rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)));
 
   // Load clients
   const loadClients = async () => {
@@ -302,8 +355,26 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Re-selecting the SAME file must re-run the extraction, so clear the input's value now —
+    // otherwise `change` never fires a second time and the screen looks inert.
+    e.target.value = "";
     if (!file) return;
+
+    // Start clean: a second upload must not leave the first document's extraction on screen.
     setSelectedFile(file);
+    setExtractedData(null);
+    setSupports([]);
+    setUploadedDocumentPath(null);
+    setAutoMatchedClient(null);
+    setExtractionError(null);
+
+    const lowerName = file.name.toLowerCase();
+    if (!ACCEPTED_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
+      const message = `${file.name} can't be read here — AI extraction supports PDF and DOCX only. Use Manual Entry for anything else.`;
+      setExtractionError(message);
+      toast.error(message);
+      return;
+    }
 
     // Upload to storage and extract via AI
     setUploading(true);
@@ -312,7 +383,17 @@ export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploa
       const { error: uploadError } = await supabase.storage
         .from("files")
         .upload(filePath, file);
-      setUploadedDocumentPath(filePath);
+      // The upload failure used to be discarded and the path stored anyway, so the care plan
+      // recorded a document reference that pointed at nothing. Extraction can still proceed from
+      // the in-memory file, but the plan must not claim to hold a copy it does not have.
+      if (uploadError) {
+        setUploadedDocumentPath(null);
+        toast.warning("The document could not be filed in storage", {
+          description: `${describeSaveError(uploadError, { entity: "document", verb: "upload" })} Extraction will still run, but the plan will not link to a stored copy.`,
+        });
+      } else {
+        setUploadedDocumentPath(filePath);
+      }
 
       const documentText = await extractDocumentText(file);
       if (!documentText) {
@@ -371,9 +452,22 @@ support_categories must be an array of objects with category, support_item_numbe
         plan_end_date: parsed.plan_end_date || "",
         plan_manager: parsed.plan_manager || "",
         support_coordinator: parsed.support_coordinator || "",
-        total_budget: String(parsed.total_budget || 0),
+        // Blank when the document had no budget — "0" reads as a confirmed zero budget, which is
+        // a different claim from "not stated", and it corrupts the next thing typed.
+        total_budget: numToInput(parsed.total_budget),
         notes: parsed.notes || parsed.goals?.join("\n") || "",
       }));
+      // Seed the editable roster lines from the extraction. From here a reviewer can correct them,
+      // and the shifts that get generated follow what they see rather than the raw model output.
+      setSupports(
+        (parsed.support_categories ?? []).map((cat) => ({
+          category: cat.support_item_name || cat.category || "",
+          support_item_number: cat.support_item_number || "",
+          allocated_hours: numToInput(cat.allocated_hours),
+          allocated_amount: numToInput(cat.allocated_amount),
+          unit_price: numToInput(cat.unit_price),
+        })),
+      );
 
       // Segment auto-correction: if the AI is confident the document is for the OTHER programme,
       // tell the reviewer loudly. The plan will be filed under the detected programme at save
@@ -389,8 +483,16 @@ support_categories must be an array of objects with category, support_item_numbe
 
       const currentClients = await loadClients();
       await autoMatchOrCreateClient(parsed, currentClients);
-    } catch (err: any) {
-      toast.error("Upload failed: " + err.message);
+    } catch (err: unknown) {
+      // Surfaced BOTH ways: a toast for the moment it happens, and inline text that stays put so
+      // the screen never sits there looking as though the file simply did nothing.
+      const message = describeSaveError(err, {
+        entity: "care plan document",
+        verb: "extract",
+        fallback: "The document could not be extracted. Use Manual Entry, or try again shortly.",
+      });
+      setExtractionError(message);
+      toast.error(message);
     } finally {
       setUploading(false);
       setExtracting(false);
@@ -478,9 +580,9 @@ support_categories must be an array of objects with category, support_item_numbe
             }))
           );
         }
-        if (plan?.id && extractedData?.support_categories?.length) {
+        if (plan?.id && plannedSupports.length) {
           await dbUntyped.from("care_plan_supports").insert(
-            extractedData.support_categories.map((cat) => ({
+            plannedSupports.map((cat) => ({
               tenant_id: tenantId,
               care_plan_id: plan.id,
               support_category: cat.category || cat.support_item_name || "support",
@@ -528,7 +630,7 @@ support_categories must be an array of objects with category, support_item_numbe
             plan.id,
             selectedClientId,
             effectiveSegment,
-            (extractedData?.support_categories as unknown as Array<Record<string, unknown>>) || [],
+            plannedSupports as unknown as Array<Record<string, unknown>>,
             parseFloat(form.total_budget) || 0,
           );
         }
@@ -554,12 +656,23 @@ support_categories must be an array of objects with category, support_item_numbe
         ])
       );
 
-      // Auto-generate shifts from support categories
-      if (extractedData?.support_categories?.length) {
-        const shifts = extractedData.support_categories.map((cat, index) => {
+      // Auto-generate shifts from the support lines shown on screen (extracted or hand-entered).
+      if (plannedSupports.length) {
+        const shifts = plannedSupports.map((cat, index) => {
           const assignedWorker = workerRotation.length ? workerRotation[index % workerRotation.length] : null;
           const durationHours = Math.max(1, Math.min(Math.ceil((cat.allocated_hours || 1) / 52), 8));
           const endHour = 9 + durationHours;
+
+          // Segment-correct billing (src/lib/segment-config.ts rules). An aged-care shift must
+          // never carry an NDIS support item — it cannot be claimed from the NDIA — and its
+          // service_type is what the Support at Home rate resolver matches on. Writing the umbrella
+          // FEE TIER into service_type for both segments meant no aged-care shift could ever
+          // resolve a SaH rate, so its invoice was skipped.
+          const isNdis = effectiveSegment === "ndis";
+          const itemNumber = (cat.support_item_number ?? "").trim();
+          const serviceType = isNdis
+            ? classifyFeeTier(itemNumber, cat.support_item_name || cat.category)
+            : (itemNumber && !looksLikeNdisItemNumber(itemNumber) ? itemNumber : cat.category || null);
 
           return {
             tenant_id: tenantId,
@@ -578,10 +691,11 @@ support_categories must be an array of objects with category, support_item_numbe
             employee_id: goesLive ? (assignedWorker?.employee_id || null) : null,
             is_recurring: true,
             recurrence_pattern: "weekly",
-            ndis_support_item_number: cat.support_item_number || null,
-            // Deterministic umbrella fee tier from the plan's support item (17/20/15) —
+            ndis_support_item_number: isNdis ? (itemNumber || null) : null,
+            // NDIS: the deterministic umbrella fee tier from the plan's support item (17/20/15) —
             // F7 remittance reads this directly instead of re-classifying at bill time.
-            service_type: classifyFeeTier(cat.support_item_number, cat.support_item_name || cat.category),
+            // Aged care: the Support at Home service code the rate resolver matches on.
+            service_type: serviceType,
             unit_price: cat.unit_price || 0,
             notes: `Auto-generated from care plan. ${cat.support_item_number ? `Item: ${cat.support_item_number}. ` : ""}${cat.allocated_hours}h allocated, $${cat.allocated_amount} budget.`,
           };
@@ -641,7 +755,7 @@ support_categories must be an array of objects with category, support_item_numbe
         // service booking is a commitment against the participant's plan, so it must not exist
         // before a human has confirmed the extraction. approve_pending_care_plan creates them.
         if (goesLive && effectiveSegment === "ndis") {
-          const serviceBookings = extractedData.support_categories
+          const serviceBookings = plannedSupports
             .filter(cat => cat.support_item_number)
             .map((cat) => ({
               tenant_id: tenantId,
@@ -741,14 +855,20 @@ support_categories must be an array of objects with category, support_item_numbe
   });
 
   const resetForm = () => {
-    setForm({ ndis_number: "", hcp_level: "1", plan_start_date: "", plan_end_date: "", plan_manager: "", support_coordinator: "", total_budget: "0", notes: "" });
+    setForm({ ndis_number: "", hcp_level: "1", plan_start_date: "", plan_end_date: "", plan_manager: "", support_coordinator: "", total_budget: "", notes: "" });
     setExtractedData(null);
+    setSupports([]);
     setSelectedFile(null);
     setUploadedDocumentPath(null);
     setSelectedClientId("");
     setAutoMatchedClient(null);
+    setExtractionError(null);
     setMode("upload");
   };
+
+  const term = terminologyFor(segment);
+  const budgetValue = parseFloat(form.total_budget);
+  const busy = uploading || extracting;
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) resetForm(); if (o) loadClients(); }}>
@@ -784,12 +904,16 @@ support_categories must be an array of objects with category, support_item_numbe
           </Button>
         </div>
 
-        {/* Upload Section */}
+        {/* Upload Section
+            The native file control is hidden behind a button on purpose. Left bare it renders the
+            browser's own value — the literal "C:\fakepath\…" string — which is what QA saw instead
+            of a file name, and it gave no indication that choosing a file was what starts the
+            extraction. The button says what happens; the caption shows the file name only. */}
         {mode === "upload" && (
           <Card className="border-dashed">
             <CardContent className="pt-6">
               <div className="text-center space-y-3">
-                {uploading || extracting ? (
+                {busy ? (
                   <div className="flex flex-col items-center gap-2 py-4">
                     <Loader2 className="h-8 w-8 animate-spin text-primary" />
                     <p className="text-sm text-muted-foreground">
@@ -797,30 +921,57 @@ support_categories must be an array of objects with category, support_item_numbe
                     </p>
                   </div>
                 ) : selectedFile ? (
-                  <div className="flex items-center gap-2 justify-center">
+                  <div className="flex items-center gap-2 justify-center flex-wrap">
                     <FileText className="h-5 w-5 text-primary" />
                     <span className="text-sm font-medium">{selectedFile.name}</span>
-                    {extractedData && (
+                    {extractedData ? (
                       <Badge variant="default" className="gap-1">
                         <Sparkles className="h-3 w-3" /> Data Extracted
                       </Badge>
-                    )}
+                    ) : !extractionError ? (
+                      <Badge variant="outline">Nothing extracted</Badge>
+                    ) : null}
                   </div>
                 ) : (
                   <>
                     <Upload className="h-10 w-10 text-muted-foreground mx-auto" />
                     <p className="text-sm text-muted-foreground">
-                      Upload a care plan document (PDF, DOCX) to auto-extract details
+                      Choose a care plan document (PDF or DOCX). Extraction starts as soon as you pick it.
                     </p>
                   </>
                 )}
-                <Input
+
+                <input
+                  ref={fileInputRef}
                   type="file"
-                    accept=".pdf,.docx"
+                  accept=".pdf,.docx"
                   onChange={handleFileSelect}
-                  className="max-w-xs mx-auto"
-                  disabled={uploading || extracting}
+                  className="sr-only"
+                  disabled={busy}
+                  aria-label="Care plan document"
                 />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload className="h-4 w-4 mr-1" />
+                  {selectedFile ? "Choose a different document" : "Choose document"}
+                </Button>
+
+                {extractionError && (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-left text-sm">
+                    <div className="flex items-center gap-2 font-medium text-destructive">
+                      <AlertTriangle className="h-4 w-4" /> Extraction failed
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">{extractionError}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      You can still fill this in by hand — switch to Manual Entry, or just type over the fields below.
+                    </p>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -881,7 +1032,27 @@ support_categories must be an array of objects with category, support_item_numbe
 
           <Input placeholder="Plan Manager" value={form.plan_manager} onChange={e => setForm(f => ({ ...f, plan_manager: e.target.value }))} />
           <Input placeholder="Support Coordinator" value={form.support_coordinator} onChange={e => setForm(f => ({ ...f, support_coordinator: e.target.value }))} />
-          <Input placeholder="Total Budget ($)" type="number" value={form.total_budget} onChange={e => setForm(f => ({ ...f, total_budget: e.target.value }))} />
+          <div>
+            <Label htmlFor="care-plan-total-budget">Total {term.budget} ($)</Label>
+            <Input
+              id="care-plan-total-budget"
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={form.total_budget}
+              // Select on focus so typing REPLACES whatever is there. The field used to start at
+              // "0" and the cursor landed after it, so entering 9179.75 produced "09179.75".
+              onFocus={e => e.target.select()}
+              onChange={e => setForm(f => ({ ...f, total_budget: e.target.value }))}
+            />
+            <p className="text-xs text-muted-foreground mt-1">
+              {Number.isFinite(budgetValue) && budgetValue > 0
+                ? AUD.format(budgetValue)
+                : "Leave blank if the plan does not state a budget."}
+            </p>
+          </div>
 
           <Textarea
             placeholder="Notes / Goals"
@@ -938,39 +1109,106 @@ support_categories must be an array of objects with category, support_item_numbe
             </div>
           )}
 
-          {/* Extracted Support Categories Preview */}
-          {extractedData?.support_categories && extractedData.support_categories.length > 0 && (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-1">
-                  <Sparkles className="h-4 w-4 text-primary" />
-                  Extracted Support Categories (will generate shifts)
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-1">
-                {extractedData.support_categories.map((cat, i) => (
-                  <div key={i} className="flex justify-between text-sm py-1 border-b last:border-0">
-                    <div>
-                      <span>{cat.category}</span>
-                      {cat.support_item_number && (
-                        <span className="ml-2 text-xs font-mono text-muted-foreground">{cat.support_item_number}</span>
-                      )}
+          {/* Support categories — the ONLY thing the roster is generated from.
+              This used to be a read-only preview of the AI extraction, so a manually-entered plan
+              (or one whose extraction found no categories) had no way to produce a single shift:
+              "Create Plan & Generate Roster" created the plan and silently rostered nothing. */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-1">
+                <CalendarClock className="h-4 w-4 text-primary" />
+                Support categories
+                {extractedData?.support_categories?.length ? (
+                  <Badge variant="outline" className="ml-1 gap-1 font-normal">
+                    <Sparkles className="h-3 w-3" /> from the document
+                  </Badge>
+                ) : null}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                One weekly recurring shift is generated per line, billed against the{" "}
+                {term.billingItem} you give it. Hours are the plan total; the generated shift length
+                is that divided across the year (capped at 8 hours).
+              </p>
+
+              {supports.length === 0 ? (
+                <div className="rounded-md border border-dashed p-3 text-sm">
+                  <p className="font-medium">No support categories — no roster will be generated.</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Add the supports this plan funds and each becomes a shift. Or create the plan on
+                    its own and build the roster in Rostering — the plan, its budget and its funding
+                    buckets are still created either way.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {supports.map((row, i) => (
+                    <div key={i} className="grid grid-cols-12 gap-2 items-start">
+                      <Input
+                        className="col-span-12 sm:col-span-4"
+                        placeholder="Support (e.g. Personal care)"
+                        value={row.category}
+                        onChange={e => setSupportField(i, "category", e.target.value)}
+                        aria-label={`Support ${i + 1} category`}
+                      />
+                      <Input
+                        className="col-span-6 sm:col-span-3 font-mono text-xs"
+                        placeholder={segment === "ndis" ? "01_011_0107_1_1" : "SaH service code"}
+                        value={row.support_item_number}
+                        onChange={e => setSupportField(i, "support_item_number", e.target.value)}
+                        aria-label={`Support ${i + 1} ${term.billingItemCode}`}
+                      />
+                      <Input
+                        className="col-span-3 sm:col-span-2"
+                        type="number" min="0" step="0.25" inputMode="decimal"
+                        placeholder="Hours"
+                        value={row.allocated_hours}
+                        onFocus={e => e.target.select()}
+                        onChange={e => setSupportField(i, "allocated_hours", e.target.value)}
+                        aria-label={`Support ${i + 1} allocated hours`}
+                      />
+                      <Input
+                        className="col-span-3 sm:col-span-2"
+                        type="number" min="0" step="0.01" inputMode="decimal"
+                        placeholder="$ total"
+                        value={row.allocated_amount}
+                        onFocus={e => e.target.select()}
+                        onChange={e => setSupportField(i, "allocated_amount", e.target.value)}
+                        aria-label={`Support ${i + 1} allocated amount`}
+                      />
+                      <Button
+                        type="button" variant="ghost" size="icon"
+                        className="col-span-12 sm:col-span-1 justify-self-end"
+                        onClick={() => setSupports(rows => rows.filter((_, j) => j !== i))}
+                        aria-label={`Remove support ${i + 1}`}
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
                     </div>
-                    <span className="text-muted-foreground">
-                      {cat.unit_price ? `$${cat.unit_price}/h · ` : ""}{cat.allocated_hours}h / ${cat.allocated_amount}
-                    </span>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          )}
+                  ))}
+                </div>
+              )}
+
+              <Button
+                type="button" variant="outline" size="sm"
+                onClick={() => setSupports(rows => [...rows, { ...emptySupportRow }])}
+              >
+                <Plus className="h-4 w-4 mr-1" /> Add support category
+              </Button>
+            </CardContent>
+          </Card>
 
           <Button
             onClick={() => savePlan.mutate()}
             disabled={!selectedClientId || !form.plan_start_date || !form.plan_end_date || savePlan.isPending}
             className="w-full"
           >
-            {savePlan.isPending ? "Creating plan & generating shifts..." : "Create Plan & Generate Roster"}
+            {savePlan.isPending
+              ? (plannedSupports.length ? "Creating plan & generating shifts..." : "Creating plan...")
+              : plannedSupports.length
+                ? `Create Plan & Generate Roster (${plannedSupports.length} shift${plannedSupports.length === 1 ? "" : "s"})`
+                : "Create Plan (no shifts)"}
           </Button>
         </div>
       </DialogContent>
