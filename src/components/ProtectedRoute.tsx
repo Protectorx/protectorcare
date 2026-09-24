@@ -27,13 +27,19 @@ function ModuleDisabled({ moduleId }: { moduleId: string }) {
   return (
     <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
       <Lock className="h-12 w-12 text-muted-foreground mb-4" />
-      <h2 className="text-xl font-bold mb-2">{mod?.name || "Module"} is not enabled</h2>
+      <h2 className="text-xl font-bold mb-2">{mod?.name || "Module"} is not switched on</h2>
       <p className="text-muted-foreground mb-6 max-w-md">
-        This module hasn't been installed for your organization. An admin can enable it from the App Store.
+        An admin can switch it on in Modules if your plan includes it. If it isn't in your plan yet, upgrading
+        in Subscription unlocks it — free to switch during your trial.
       </p>
-      <Button asChild>
-        <Link to="/app-store">Go to App Store</Link>
-      </Button>
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <Button asChild>
+          <Link to="/app-store">Open Modules</Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link to="/settings/subscription">Upgrade plan</Link>
+        </Button>
+      </div>
     </div>
   );
 }

@@ -163,14 +163,14 @@ export default function AppStore() {
     }
     if (mod.isPaid && !canAccessPremium(tenantPlan as PlanTier)) {
       return (
-        <Button size={size} variant="outline" className={`${h}`} onClick={() => navigate("/admin?tab=billing")} title="View plans to unlock premium modules">
+        <Button size={size} variant="outline" className={`${h}`} onClick={() => navigate("/settings/subscription")} title="View plans to unlock premium modules">
           <Crown className="h-3 w-3 mr-1" /> Upgrade to Pro
         </Button>
       );
     }
     if (!canInstallMore && !isPlatform) {
       return (
-        <Button size={size} variant="outline" className={`${h}`} onClick={() => navigate("/admin?tab=billing")} title={`All ${maxModules} module slots used on the ${tenantPlan} plan — upgrade for more`}>
+        <Button size={size} variant="outline" className={`${h}`} onClick={() => navigate("/settings/subscription")} title={`All ${maxModules} module slots used on the ${tenantPlan} plan — upgrade for more`}>
           <Lock className="h-3 w-3 mr-1" /> Upgrade Plan
         </Button>
       );

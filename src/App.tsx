@@ -312,8 +312,15 @@ function DashboardHome() {
 // the route on tenant.is_platform, not just role (a subcontractor is company_admin in its OWN
 // tenant). Non-platform users are bounced to their dashboard.
 function AppStoreRoute() {
-  const { tenant } = useAuth();
-  if (!tenant?.is_platform) return <Navigate to="/dashboard" replace />;
+  // QA 2026-09-24: the App Store was platform-tenant only, yet every "module not enabled" gate
+  // sent customers here — a dead end (it bounced them to /dashboard). Company admins now open
+  // it for their own tenant; what they can switch on is bounded server-side by
+  // module_entitled_for_tenant() on tenant_modules, so this widens the door, not the entitlement.
+  const { tenant, hasRole } = useAuth();
+  if (!tenant) return <Navigate to="/dashboard" replace />;
+  if (!tenant.is_platform && !hasRole("company_admin") && !hasRole("platform_admin")) {
+    return <Navigate to="/dashboard" replace />;
+  }
   return <AppStore />;
 }
 

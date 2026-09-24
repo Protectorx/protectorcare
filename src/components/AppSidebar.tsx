@@ -45,9 +45,11 @@ const TENANT_QUICK_LINKS = [
 // from non-admins so they don't dead-end with a redirect to '/'.
 const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations"]);
 
-// Quick links only the PRTCAS umbrella tenant (is_platform) may use — the App Store /
-// module marketplace. Onboarded Professional-plan tenants never see or reach it.
-const PLATFORM_ONLY_QUICK_LINKS = new Set(["app-store"]);
+// Quick links only the PRTCAS umbrella tenant (is_platform) may use. The App Store used to be
+// here, which left every customer with no way to switch on a module their plan includes (QA
+// 2026-09-24: all "not enabled" gates pointed at a page they could not open). It is now a
+// tenant-admin destination; entitlement is enforced server-side on tenant_modules.
+const PLATFORM_ONLY_QUICK_LINKS = new Set<string>([]);
 
 // Modules that are real features but NOT top-level sidebar destinations. Family portal access is
 // managed inside a client's record (Client Management → Family Portal tab), so the standalone tile
