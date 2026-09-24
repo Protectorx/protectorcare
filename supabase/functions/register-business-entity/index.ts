@@ -15,6 +15,42 @@ const json = (status: number, body: unknown) =>
 
 const TYPE_MAP: Record<string, string> = { pm: "plan_management", plan_management: "plan_management", sc: "support_coordination", support_coordination: "support_coordination", provider: "provider" };
 
+// ── ABN ──────────────────────────────────────────────────────────────
+// This endpoint is public and unauthenticated: it is the easiest place in the product to put a
+// fabricated business on file, and the ABN is the only cheap offline proof that the business exists
+// before the umbrella starts paying it. The browser form checks the ABN, but a form check is a
+// suggestion to whoever chooses to use the form — anyone can POST here directly.
+//
+// This is the ATO modulus-89 check (subtract 1 from the first of the 11 digits, weight them
+// 10,1,3,5,7,9,11,13,15,17,19, sum must divide by 89). It is a deliberate third copy of the same
+// algorithm: src/lib/abn.ts for the browser, public.is_valid_abn() for the CHECK constraint on
+// business_entities, and this one — Deno edge functions cannot import from src/, and the constraint
+// would reject the row with a 500 rather than a message the registrant can act on. All three
+// normalise to digits first and refuse a leading zero the ATO never issues; change one, change all.
+const ABN_WEIGHTS = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
+
+function normalizeAbn(raw: unknown): string {
+  return raw === null || raw === undefined ? "" : String(raw).replace(/[^0-9]/g, "");
+}
+
+function isValidAbn(digits: string): boolean {
+  if (digits.length !== 11 || digits[0] === "0") return false;
+  const nums = digits.split("").map(Number);
+  nums[0] -= 1;
+  return nums.reduce((acc, n, i) => acc + n * ABN_WEIGHTS[i], 0) % 89 === 0;
+}
+
+/** The message a registrant can act on, or null when the value is fine. An absent ABN stays allowed
+ *  here (the constraint reads `abn is null or is_valid_abn(abn)`) — PRTCAS chases it at review. */
+function abnProblem(digits: string): string | null {
+  if (!digits) return null;
+  // The count, not the submitted string: this response is public, and echoing input back is a habit
+  // worth not having. The wording matches src/lib/abn.ts so the two surfaces read identically.
+  if (digits.length !== 11) return `An ABN is 11 digits — this has ${digits.length}.`;
+  if (!isValidAbn(digits)) return "That ABN fails the ATO checksum — check for a mistyped or swapped digit.";
+  return null;
+}
+
 serveWithSentry("register-business-entity", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
@@ -23,9 +59,12 @@ serveWithSentry("register-business-entity", async (req) => {
     const entity_type = TYPE_MAP[String(body.entity_type || "").toLowerCase()];
     const legal_name = String(body.legal_name || "").trim();
     const contact_email = String(body.contact_email || "").trim();
+    const abnDigits = normalizeAbn(body.abn);
     if (!entity_type) return json(400, { error: "entity_type must be pm, sc, or provider" });
     if (legal_name.length < 2) return json(400, { error: "legal_name required" });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact_email)) return json(400, { error: "valid contact_email required" });
+    const abnFault = abnProblem(abnDigits);
+    if (abnFault) return json(400, { error: "invalid_abn", detail: abnFault });
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
@@ -46,7 +85,7 @@ serveWithSentry("register-business-entity", async (req) => {
       entity_type,
       legal_name,
       trading_name: (body.trading_name ? String(body.trading_name).trim() : null),
-      abn: (body.abn ? String(body.abn).trim() : null),
+      abn: (abnDigits || null),   // stored as the 11 digits, never as the spaces/hyphens people paste
       contact_email,
       ndis_registration_id: (body.ndis_registration_id ? String(body.ndis_registration_id).trim() : null),
       status: "invited",

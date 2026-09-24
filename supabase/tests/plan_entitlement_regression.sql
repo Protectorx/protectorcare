@@ -227,6 +227,55 @@ begin
     v_fail := v_fail || ' [E20 expire-trials cron is not scheduled]'; end if;
   if position('trial_ends_at' in pg_get_functiondef('public.tg_tenants_guard_billing_columns()'::regprocedure)) = 0 then
     v_fail := v_fail || ' [E20 the billing guard does not cover trial_ends_at]'; end if;
+  -- E21: the consent oracle is tenant-guarded (2026-09-24). has_active_consent and
+  -- has_participant_consent must stay SECURITY DEFINER — client_consents is append-only and its RLS
+  -- is deliberately narrow — and they take a bare client id, so before the guard any authenticated
+  -- user could ask them about any client in any tenant and get a true/false answer about that
+  -- person's consent. No row crosses the boundary; the answer is the disclosure. The guard admits
+  -- service_role (the edge functions, where auth.uid() is NULL) or a caller whose tenant owns the
+  -- client, so both names must remain in the body. Dropping either one silently reopens the oracle.
+  if (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname='public' and p.proname in ('has_active_consent','has_participant_consent')
+         and p.prosecdef) <> 2 then
+    v_fail := v_fail || ' [E21 a consent predicate is missing or no longer SECURITY DEFINER]'; end if;
+  if has_function_privilege('anon', 'public.has_active_consent(uuid,text,text,text,uuid)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.has_participant_consent(uuid)', 'EXECUTE') then
+    v_fail := v_fail || ' [E21 anon can execute a consent predicate]'; end if;
+  if position('get_user_tenant_id' in pg_get_functiondef('public.has_active_consent(uuid,text,text,text,uuid)'::regprocedure)) = 0
+     or position('service_role' in pg_get_functiondef('public.has_active_consent(uuid,text,text,text,uuid)'::regprocedure)) = 0 then
+    v_fail := v_fail || ' [E21 has_active_consent lost its tenant guard — it is a cross-tenant oracle again]'; end if;
+  if position('get_user_tenant_id' in pg_get_functiondef('public.has_participant_consent(uuid)'::regprocedure)) = 0
+     or position('service_role' in pg_get_functiondef('public.has_participant_consent(uuid)'::regprocedure)) = 0 then
+    v_fail := v_fail || ' [E21 has_participant_consent lost its tenant guard — it is a cross-tenant oracle again]'; end if;
+  -- E22: the employees RLS fall-through stays closed (2026-09-24). worker_self_scope used to read
+  -- "… OR my_employee_id() IS NULL", which is true both for a non-worker AND for a worker whose
+  -- login is not yet linked to their employees row — and every employee created in HR or by the CSV
+  -- bulk invite starts unlinked. Those accounts fell through to the tenant-wide permissive policy
+  -- and could read bank, super and salary for the whole tenant. An unlinked caller must match
+  -- nothing; link_my_employee_record() (SECURITY DEFINER, unaffected by RLS) is the way out.
+  if exists (select 1 from pg_policies
+              where schemaname='public' and tablename='employees'
+                and policyname in ('worker_self_scope','worker_no_delete')
+                and (coalesce(qual,'') like '%my_employee_id() IS NULL%'
+                  or coalesce(with_check,'') like '%my_employee_id() IS NULL%')) then
+    v_fail := v_fail || ' [E22 employees worker scope still falls through when my_employee_id() IS NULL]'; end if;
+  if not exists (select 1 from pg_policies
+                  where schemaname='public' and tablename='employees'
+                    and policyname='worker_self_scope' and permissive='RESTRICTIVE') then
+    v_fail := v_fail || ' [E22 worker_self_scope on employees is missing or no longer RESTRICTIVE]'; end if;
+  -- E23: the ABN checksum lives in the database, not only in the form. business_entities.abn is
+  -- plain text and the write paths that matter (the public registration edge function, the
+  -- update_my_onboarding RPC) never load src/lib/abn.ts. The constraint is deliberately NOT VALID —
+  -- pre-existing rows are a human's problem, every new write is enforced — so this checks the
+  -- function's arithmetic rather than the constraint's convalidated flag.
+  if not (public.is_valid_abn('51824753556') and public.is_valid_abn('51 824 753 556'))
+     or public.is_valid_abn('12345678901')     -- eleven digits, not an ABN
+     or public.is_valid_abn('00000000019') then -- passes the modulus, never issued
+    v_fail := v_fail || ' [E23 is_valid_abn is missing or is not the ATO modulus-89 check]'; end if;
+  if not exists (select 1 from pg_constraint
+                  where conname='business_entities_abn_ck'
+                    and conrelid='public.business_entities'::regclass) then
+    v_fail := v_fail || ' [E23 business_entities has no ABN checksum constraint]'; end if;
   -- Annual must be exactly ten months (two free) on every PUBLIC tier that has an annual price.
   -- Scoped to is_public deliberately: the retired multi_segment row keeps its pre-v3 annual price
   -- (which used the old 0.85 x 10 formula) and must not be dragged into the new rule.

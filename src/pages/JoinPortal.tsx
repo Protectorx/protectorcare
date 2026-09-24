@@ -8,22 +8,58 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Loader2, ClipboardCheck, ShieldCheck, HeartHandshake, Users, Briefcase, HomeIcon, UserCog } from "lucide-react";
 import { toast } from "sonner";
+import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
+import { errorId, fieldA11y } from "@/lib/form-feedback";
 
 // One portal, every actor type — but a distinct flow per type, and EVERY onboarding is reviewed
 // and approved by ProtectorCare (the platform owner/operator) before it goes live.
 type Kind = "pm" | "sc" | "provider";
+
+/**
+ * supabase-js turns any non-2xx from an edge function into a FunctionsHttpError whose message is the
+ * useless "Edge Function returned a non-2xx status code" — the body, where the endpoint put the
+ * sentence the registrant can act on ("That ABN fails the ATO checksum…"), is left unread on
+ * `error.context`. Dig it out; fall back to the generic message if it isn't JSON.
+ */
+async function readEdgeError(error: unknown, fallback: string): Promise<string> {
+  const res = (error as { context?: Response } | null)?.context;
+  if (res && typeof res.json === "function") {
+    try {
+      const body = (await res.json()) as { detail?: string; error?: string } | null;
+      const message = body?.detail || body?.error;
+      if (message) return message;
+    } catch { /* not JSON, or the body was already consumed — fall through */ }
+  }
+  return (error as Error | null)?.message || fallback;
+}
 
 export default function JoinPortal() {
   const [signup, setSignup] = useState<Kind | null>(null);
   const [form, setForm] = useState({ legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
   const [submitting, setSubmitting] = useState(false);
 
+  // The ABN is optional on this form (PRTCAS chases a missing one at review) but it must be a real
+  // one if given — "11 digits" would wave 12345678901 through, and this is the first record the
+  // umbrella has of a business it may later pay. The edge function and a CHECK constraint on
+  // business_entities enforce the same ATO checksum; this is here so the registrant sees the problem
+  // beside the field instead of as a rejected submission.
+  const abnProblem = describeAbnProblem(form.abn, { required: false });
+  const canSubmit =
+    form.legal_name.trim().length >= 2 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.contact_email) &&
+    !abnProblem;
+
   const submit = async () => {
-    if (!signup) return;
+    if (!signup || !canSubmit) return;
     setSubmitting(true);
     try {
-      const { data, error } = await supabase.functions.invoke("register-business-entity", { body: { entity_type: signup, ...form } });
-      if (error || (data as { error?: string })?.error) throw new Error((data as { error?: string })?.error || error?.message || "Registration failed");
+      // Send the digits, not the spaces and hyphens people paste.
+      const payload = { ...form, abn: normalizeAbn(form.abn) };
+      const { data, error } = await supabase.functions.invoke("register-business-entity", { body: { entity_type: signup, ...payload } });
+      // `detail` first: the server sends the sentence a registrant can act on, `error` is the code.
+      if (error) throw new Error(await readEdgeError(error, "Registration failed"));
+      const failure = data as { error?: string; detail?: string } | null;
+      if (failure?.error) throw new Error(failure.detail || failure.error);
       toast.success("Registration submitted — ProtectorCare will review and approve your account.");
       setSignup(null);
       setForm({ legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
@@ -86,14 +122,24 @@ export default function JoinPortal() {
             <div className="space-y-1"><Label className="text-xs">Legal business name *</Label><Input value={form.legal_name} onChange={(e) => setForm((f) => ({ ...f, legal_name: e.target.value }))} /></div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1"><Label className="text-xs">Trading name</Label><Input value={form.trading_name} onChange={(e) => setForm((f) => ({ ...f, trading_name: e.target.value }))} /></div>
-              <div className="space-y-1"><Label className="text-xs">ABN</Label><Input value={form.abn} onChange={(e) => setForm((f) => ({ ...f, abn: e.target.value }))} /></div>
+              <div className="space-y-1">
+                <Label className="text-xs" htmlFor="join-abn">ABN</Label>
+                <Input
+                  value={form.abn}
+                  onChange={(e) => setForm((f) => ({ ...f, abn: e.target.value }))}
+                  placeholder="51 824 753 556"
+                  inputMode="numeric"
+                  {...fieldA11y(abnProblem ? { abn: abnProblem } : null, "abn", "join-abn")}
+                />
+                {abnProblem && <p id={errorId("join-abn")} className="text-xs text-destructive">{abnProblem}</p>}
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1"><Label className="text-xs">Contact email *</Label><Input type="email" value={form.contact_email} onChange={(e) => setForm((f) => ({ ...f, contact_email: e.target.value }))} /></div>
               <div className="space-y-1"><Label className="text-xs">NDIS registration ID</Label><Input value={form.ndis_registration_id} onChange={(e) => setForm((f) => ({ ...f, ndis_registration_id: e.target.value }))} /></div>
             </div>
           </div>
-          <DialogFooter><Button onClick={submit} disabled={submitting || form.legal_name.trim().length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.contact_email)}>{submitting && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Submit registration</Button></DialogFooter>
+          <DialogFooter><Button onClick={submit} disabled={submitting || !canSubmit}>{submitting && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Submit registration</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

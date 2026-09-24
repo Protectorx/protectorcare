@@ -7,9 +7,37 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { toast } from "sonner";
 
 /**
- * Simple XOR-based obfuscation for message content.
- * In production, replace with proper E2E encryption (e.g., libsodium).
- * This provides a privacy layer ensuring messages aren't stored in plaintext.
+ * ENCODING, NOT ENCRYPTION. Read this before you rely on it for anything.
+ *
+ * `secure_messages.encrypted_content` holds the message body XOR-ed against the constant below and
+ * base64-ed. The key is a string literal in this file, so it is compiled into the JavaScript bundle
+ * and served to every visitor of the site — anyone who opens devtools, or downloads the bundle, has
+ * it. Recovering a message body from the stored column is one line of code and needs no secret at
+ * all, because there is no secret: a repeating-key XOR with a published key is an encoding, exactly
+ * like base64 with extra steps.
+ *
+ * SO, PRECISELY:
+ *   * It is NOT end-to-end encryption. The name ENCRYPTION_KEY and the "-e2e-" inside its value are
+ *     historical and wrong; MessagingCenter's header used to repeat the claim to participants and
+ *     families and no longer does.
+ *   * It is NOT encryption at rest in any sense a privacy notice, an NDIS audit or a notifiable-
+ *     data-breach assessment would accept. If this table leaked, treat every message as disclosed in
+ *     plaintext — do not argue the XOR bought you anything, because it did not.
+ *   * It does NOT keep the message from us. The platform operator, the database, the backups, the
+ *     logs and anyone with service-role access can read it.
+ *   * What it DOES buy is small and real: the column is not human-readable, so a message body does
+ *     not land in a casual `select *` in the SQL editor, a screenshot of a support session, or a CSV
+ *     export that someone forwards without thinking. Shoulder-surfing, nothing more.
+ *
+ * The real protections on these messages are RLS on secure_messages, TLS on the wire, and the
+ * provider's encrypted volumes — not this function.
+ *
+ * WHY IT IS STILL HERE. Every existing row is encoded with this exact key, so changing the key or
+ * the scheme would render message history unreadable. Replacing it properly means a migration that
+ * re-encodes the stored rows (or a dual-read path), a key that lives server-side, and — for genuine
+ * end-to-end — per-participant keys the server never holds. That is a project, not an edit. Until
+ * then, the honest thing is to describe it accurately rather than to keep a reassuring name on it.
+ * Do NOT cite this code as an encryption control in a security questionnaire or a breach assessment.
  */
 const ENCRYPTION_KEY = "protectorcare-e2e-key-v1";
 
@@ -33,6 +61,8 @@ function xorDecrypt(encoded: string, key: string): string {
   return new TextDecoder().decode(result);
 }
 
+/** A message with `content` decoded back to text. "Decrypted" is a misnomer kept because the name is
+ *  exported; see the note on ENCRYPTION_KEY for what the encoding is and is not. */
 export interface DecryptedMessage {
   id: string;
   threadId: string;
@@ -45,7 +75,8 @@ export interface DecryptedMessage {
 }
 
 /**
- * Hook for secure messaging within a thread.
+ * Messaging within a thread. "Secure" here means RLS-scoped and TLS-carried — access control, not
+ * cryptography. The body is obfuscated, not encrypted (see ENCRYPTION_KEY above).
  */
 export function useSecureMessaging(threadId: string | null) {
   const { user, tenant } = useAuth();

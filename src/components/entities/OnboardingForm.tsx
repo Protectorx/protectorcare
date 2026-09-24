@@ -10,6 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Loader2, Building2, Landmark, FileCheck2, Upload, CheckCircle2, AlertTriangle, Clock } from "lucide-react";
 import { toast } from "sonner";
+import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
+import { errorId, fieldA11y } from "@/lib/form-feedback";
 
 type Requirement = { doc_type: string; label: string; is_required: boolean; has_expiry: boolean; sort_order: number };
 type Doc = { id: string; doc_type: string; file_path: string | null; reference_no: string | null; issued_at: string | null; expires_at: string | null; status: string };
@@ -45,9 +47,23 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
 
   const refetch = () => qc.invalidateQueries({ queryKey: ["my_onboarding"] });
 
+  // The ABN is the only cheap offline proof that this business exists, and this entity is heading
+  // for a remittance bank account. "Eleven digits" accepts 12345678901, so the ATO modulus-89 check
+  // runs here, in update_my_onboarding's edge-function sibling, and as a CHECK constraint on
+  // business_entities. Catching it here means an inline message rather than a constraint violation
+  // surfacing as a raw Postgres error in a toast.
+  //
+  // `required: false` on purpose. A missing ABN is an INCOMPLETE onboarding (fieldsComplete below
+  // still demands one, so the progress bar and the server's submit gate both hold out for it) but it
+  // must not block saving the half of the form the registrant has filled in. Only an ABN that is
+  // present and wrong stops a save, because that is the only one the database will reject.
+  const abnProblem = describeAbnProblem(f.abn, { required: false });
+
   const saveDetails = useMutation({
     mutationFn: async () => {
-      const { error } = await dbRpc("update_my_onboarding", { _entity_id: e.id, _fields: f });
+      if (abnProblem) throw new Error(abnProblem);
+      // Store the digits, not the spaces and hyphens people paste.
+      const { error } = await dbRpc("update_my_onboarding", { _entity_id: e.id, _fields: { ...f, abn: normalizeAbn(f.abn) } });
       if (error) throw new Error(error.message);
     },
     onSuccess: () => { toast.success("Details saved"); refetch(); },
@@ -58,7 +74,9 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
   const docByType = useMemo(() => Object.fromEntries(onboarding.documents.map((d) => [d.doc_type, d])), [onboarding.documents]);
   const today = new Date().toISOString().slice(0, 10);
   const docComplete = (r: Requirement) => { const d = docByType[r.doc_type]; return !!d?.file_path && (!d.expires_at || d.expires_at >= today); };
-  const fieldsComplete = f.legal_name && f.abn && f.registered_address && f.contact_email && f.bank_account_name && f.bank_bsb && f.bank_account_number && (!isProvider || f.ndis_registration_id);
+  // `f.abn && !abnProblem` rather than `f.abn`: an ABN that fails the checksum is not a completed
+  // item, and the progress bar must not claim it is when the server will refuse the row.
+  const fieldsComplete = f.legal_name && f.abn && !abnProblem && f.registered_address && f.contact_email && f.bank_account_name && f.bank_bsb && f.bank_account_number && (!isProvider || f.ndis_registration_id);
   const requiredReqs = onboarding.requirements.filter((r) => r.is_required);
   const doneReqs = requiredReqs.filter(docComplete).length;
   const totalItems = requiredReqs.length + 1; // +1 for the details block
@@ -90,7 +108,7 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Legal name *" v={f.legal_name} on={(x) => setF((s) => ({ ...s, legal_name: x }))} ro={readOnly} />
             <Field label="Trading name" v={f.trading_name} on={(x) => setF((s) => ({ ...s, trading_name: x }))} ro={readOnly} />
-            <Field label="ABN *" v={f.abn} on={(x) => setF((s) => ({ ...s, abn: x }))} ro={readOnly} />
+            <Field label="ABN *" v={f.abn} on={(x) => setF((s) => ({ ...s, abn: x }))} ro={readOnly} id="onboarding-abn" err={abnProblem} placeholder="51 824 753 556" />
             <Field label="Contact email *" v={f.contact_email} on={(x) => setF((s) => ({ ...s, contact_email: x }))} ro={readOnly} />
             <Field label={`NDIS registration ID ${isProvider ? "*" : ""}`} v={f.ndis_registration_id} on={(x) => setF((s) => ({ ...s, ndis_registration_id: x }))} ro={readOnly} />
             <Field label="Registered address *" v={f.registered_address} on={(x) => setF((s) => ({ ...s, registered_address: x }))} ro={readOnly} />
@@ -102,7 +120,7 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
               <Field label="Account number *" v={f.bank_account_number} on={(x) => setF((s) => ({ ...s, bank_account_number: x }))} ro={readOnly} />
             </div>
           </div>
-          {!readOnly && <Button size="sm" onClick={() => saveDetails.mutate()} disabled={saveDetails.isPending}>{saveDetails.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Save details</Button>}
+          {!readOnly && <Button size="sm" onClick={() => saveDetails.mutate()} disabled={saveDetails.isPending || !!abnProblem}>{saveDetails.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Save details</Button>}
         </CardContent>
       </Card>
 
@@ -121,8 +139,26 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
   );
 }
 
-function Field({ label, v, on, ro }: { label: string; v: string; on: (x: string) => void; ro: boolean }) {
-  return <div className="space-y-1"><Label className="text-xs">{label}</Label><Input value={v} disabled={ro} onChange={(ev) => on(ev.target.value)} /></div>;
+/** `err` renders an inline message under the field and wires aria-invalid / aria-describedby to it,
+ *  so the failure is announced rather than only coloured. */
+function Field({ label, v, on, ro, id, err, placeholder }: {
+  label: string; v: string; on: (x: string) => void; ro: boolean;
+  id?: string; err?: string | null; placeholder?: string;
+}) {
+  const fieldId = id ?? label.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+  return (
+    <div className="space-y-1">
+      <Label className="text-xs" htmlFor={fieldId}>{label}</Label>
+      <Input
+        value={v}
+        disabled={ro}
+        placeholder={placeholder}
+        onChange={(ev) => on(ev.target.value)}
+        {...fieldA11y(err ? { [fieldId]: err } : null, fieldId, fieldId)}
+      />
+      {err && <p id={errorId(fieldId)} className="text-xs text-destructive">{err}</p>}
+    </div>
+  );
 }
 
 function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: string; req: Requirement; doc?: Doc; readOnly: boolean; onDone: () => void }) {
