@@ -15,6 +15,8 @@ import { Shield, AlertTriangle, CheckCircle, Upload, FileWarning, Clock, Printer
 import { format, differenceInDays } from "date-fns";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { usePrintDocument } from "@/hooks/use-print-document";
+import { MetricValue } from "@/components/dashboard/MetricValue";
+import { safePercent, formatPercent } from "@/lib/metric-format";
 
 export default function DocumentComplianceManager() {
   const { tenant, user } = useAuth();
@@ -59,7 +61,9 @@ export default function DocumentComplianceManager() {
     expired: documents.filter((d: any) => d.expiry_date && new Date(d.expiry_date) < today).length,
   };
 
-  const complianceRate = stats.total > 0 ? Math.round((stats.valid / stats.total) * 100) : 100;
+  // Same 0/0 trap as the Worker Compliance Hub: no documents on file is not "100% compliant".
+  // safePercent returns null so the badge reads "—" and the progress bar is withheld entirely.
+  const complianceRate = safePercent(stats.valid, stats.total);
 
   const getStatusBadge = (doc: any) => {
     if (!doc.expiry_date) return <Badge variant="outline">No Expiry</Badge>;
@@ -111,11 +115,26 @@ export default function DocumentComplianceManager() {
         <CardContent className="pt-4">
           <div className="flex justify-between mb-2">
             <span className="text-sm font-medium">Compliance Rate</span>
-            <Badge variant={complianceRate < 80 ? "destructive" : complianceRate < 95 ? "secondary" : "default"}>
-              {complianceRate}%
+            <Badge
+              variant={
+                complianceRate === null ? "outline"
+                  : complianceRate < 80 ? "destructive"
+                  : complianceRate < 95 ? "secondary"
+                  : "default"
+              }
+            >
+              <MetricValue
+                value={complianceRate}
+                format={(n) => formatPercent(n)}
+                reason="Not computable — no compliance documents on file yet"
+              />
             </Badge>
           </div>
-          <Progress value={complianceRate} className="h-2" />
+          {complianceRate === null ? (
+            <p className="text-xs text-muted-foreground">No compliance documents on file yet.</p>
+          ) : (
+            <Progress value={complianceRate} className="h-2" />
+          )}
         </CardContent>
       </Card>
 

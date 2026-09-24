@@ -14,6 +14,8 @@ import {
   type DocStatus,
   type RoleRequiredOverrides,
 } from "@/lib/compliance-docs";
+import { MetricValue } from "@/components/dashboard/MetricValue";
+import { safePercent, formatPercent } from "@/lib/metric-format";
 import BulkInviteWorkers from "@/components/BulkInviteWorkers";
 import RoleComplianceTemplates from "@/components/RoleComplianceTemplates";
 import ScreeningRecordsPanel from "@/components/ScreeningRecordsPanel";
@@ -132,7 +134,9 @@ export default function WorkerComplianceHub() {
   }), [workers]);
 
   const shown = filter === "all" ? workers : workers.filter((w) => w.band === filter);
-  const rate = stats.total > 0 ? Math.round((stats.ok / stats.total) * 100) : 100;
+  // Zero workers is NOT 100% compliant — it is nothing to measure. safePercent returns null for
+  // 0/0 so the header renders "—" instead of a green all-clear over an empty roster.
+  const rate = safePercent(stats.ok, stats.total);
 
   if (loadingEmp || loadingDocs) {
     return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
@@ -143,7 +147,10 @@ export default function WorkerComplianceHub() {
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2"><ShieldCheck className="h-5 w-5" /> Worker Compliance Hub</h2>
-          <p className="text-sm text-muted-foreground">Every worker's document status against their role's requirements. {rate}% fully compliant.</p>
+          <p className="text-sm text-muted-foreground">
+            Every worker's document status against their role's requirements. Fully compliant:{" "}
+            <MetricValue value={rate} format={(n) => formatPercent(n)} reason="Not computable — no workers on record yet" />
+          </p>
         </div>
         <div className="flex gap-2">
           <RoleComplianceTemplates />

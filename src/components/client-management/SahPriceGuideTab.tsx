@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/EmptyState";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, DollarSign, Percent, Loader2 } from "lucide-react";
+import { logAuditAction } from "@/lib/audit-log";
 
 // Support at Home (SaH) — the program that replaced Home Care Packages + STRC on 1 Nov 2025.
 // Operator data-entry surface for the OFFICIAL caps/contributions published on health.gov.au.
@@ -109,7 +110,7 @@ const emptyCapForm = {
 };
 
 function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const today = new Date().toISOString().split("T")[0];
   const [open, setOpen] = useState(false);
@@ -169,12 +170,21 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
       if (editingId) {
         const { error } = await dbUntyped.from("sah_price_guide").update(payload).eq("id", editingId);
         if (error) throw error;
-      } else {
-        const { error } = await dbUntyped.from("sah_price_guide").insert({ ...payload, tenant_id: tenant.id });
-        if (error) throw error;
+        return { id: editingId, action: "updated" as const, payload };
       }
+      const { data, error } = await dbUntyped
+        .from("sah_price_guide")
+        .insert({ ...payload, tenant_id: tenant.id })
+        .select("id")
+        .single();
+      if (error) throw error;
+      return { id: (data as { id?: string } | null)?.id, action: "created" as const, payload };
     },
-    onSuccess: () => {
+    // A price cap is a money control — it decides what aged-care billing is allowed to charge.
+    // These tables aren't in the migrate-mutation module map, so nothing audited them; log
+    // explicitly (same helper the rest of the app uses) so every cap change has an actor.
+    onSuccess: (res) => {
+      logAuditAction(tenant?.id, user?.id, res.action, "sah_price_guide", res.id, null, res.payload);
       qc.invalidateQueries({ queryKey: ["sah_price_guide"] });
       toast.success(editingId ? "Price cap updated" : "Price cap added");
       setOpen(false);
@@ -192,8 +202,10 @@ function PriceCapsSection({ canWrite }: { canWrite: boolean }) {
         .update({ is_active: false, effective_to: today, updated_at: new Date().toISOString() })
         .eq("id", id);
       if (error) throw error;
+      return id;
     },
-    onSuccess: () => {
+    onSuccess: (id) => {
+      logAuditAction(tenant?.id, user?.id, "retired", "sah_price_guide", id, null, { is_active: false, effective_to: today });
       qc.invalidateQueries({ queryKey: ["sah_price_guide"] });
       toast.success("Price cap retired");
     },
@@ -322,7 +334,7 @@ const emptyRateForm = {
 };
 
 function ContributionsSection({ canWrite }: { canWrite: boolean }) {
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const today = new Date().toISOString().split("T")[0];
   const [open, setOpen] = useState(false);
@@ -374,12 +386,19 @@ function ContributionsSection({ canWrite }: { canWrite: boolean }) {
       if (editingId) {
         const { error } = await dbUntyped.from("sah_contribution_rates").update(payload).eq("id", editingId);
         if (error) throw error;
-      } else {
-        const { error } = await dbUntyped.from("sah_contribution_rates").insert({ ...payload, tenant_id: tenant.id });
-        if (error) throw error;
+        return { id: editingId, action: "updated" as const, payload };
       }
+      const { data, error } = await dbUntyped
+        .from("sah_contribution_rates")
+        .insert({ ...payload, tenant_id: tenant.id })
+        .select("id")
+        .single();
+      if (error) throw error;
+      return { id: (data as { id?: string } | null)?.id, action: "created" as const, payload };
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
+      // Same money control as the caps above: this percentage is what the participant is charged.
+      logAuditAction(tenant?.id, user?.id, res.action, "sah_contribution_rates", res.id, null, res.payload);
       qc.invalidateQueries({ queryKey: ["sah_contribution_rates"] });
       toast.success(editingId ? "Contribution rate updated" : "Contribution rate added");
       setOpen(false);
@@ -396,8 +415,10 @@ function ContributionsSection({ canWrite }: { canWrite: boolean }) {
         .update({ is_active: false, effective_to: today, updated_at: new Date().toISOString() })
         .eq("id", id);
       if (error) throw error;
+      return id;
     },
-    onSuccess: () => {
+    onSuccess: (id) => {
+      logAuditAction(tenant?.id, user?.id, "retired", "sah_contribution_rates", id, null, { is_active: false, effective_to: today });
       qc.invalidateQueries({ queryKey: ["sah_contribution_rates"] });
       toast.success("Contribution rate retired");
     },

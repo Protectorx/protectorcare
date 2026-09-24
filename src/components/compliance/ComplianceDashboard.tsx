@@ -5,6 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Shield, AlertTriangle, CheckCircle2, Clock, XCircle, Pen, FileText } from "lucide-react";
+import { MetricValue } from "@/components/dashboard/MetricValue";
+import { safePercent, formatPercent } from "@/lib/metric-format";
 
 export default function ComplianceDashboard() {
   const { tenantId } = useAuth();
@@ -28,7 +30,9 @@ export default function ComplianceDashboard() {
       return {
         total,
         completed: comp,
-        complianceRate: total > 0 ? Math.round((comp / total) * 100) : 0,
+        // 0 of 0 shifts is NOT 0% (nor 100%) — it is not computable. safePercent returns null so
+        // the tile renders "—" instead of inventing a failing compliance score out of no data.
+        complianceRate: safePercent(comp, total),
         openEscalations: escalations.count || 0,
         pendingShifts: pending.count || 0,
         preShiftVerified: preShiftVerified.count || 0,
@@ -90,13 +94,22 @@ export default function ComplianceDashboard() {
     enabled: !!tenantId,
   });
 
-  const cards = [
+  // One source of truth for "is everything compliant?" — the KPI tile and the escalations
+  // empty-state both read it, so the screen can no longer say "0% compliant" and
+  // "all shifts compliant" at the same time.
+  const rate = stats?.complianceRate ?? null;
+  const rateKnown = rate !== null;
+  const allCompliant = rateKnown && rate === 100;
+  const nonCompliantShifts = rateKnown ? (stats!.total - stats!.completed) : 0;
+
+  const cards: { label: string; value: React.ReactNode; icon: typeof Shield; color: string; desc: string }[] = [
     {
       label: "Compliance Rate",
-      value: `${stats?.complianceRate ?? 0}%`,
+      value: <MetricValue value={rate} format={(n) => formatPercent(n)} reason="Not computable — no shifts recorded yet" />,
       icon: Shield,
-      color: (stats?.complianceRate ?? 0) === 100 ? "text-primary" : "text-destructive",
-      desc: `${stats?.completed ?? 0} / ${stats?.total ?? 0} shifts compliant`,
+      // Absence of data is not a failure state: stay muted until there is a real rate.
+      color: !rateKnown ? "text-muted-foreground" : allCompliant ? "text-primary" : "text-destructive",
+      desc: rateKnown ? `${stats!.completed} / ${stats!.total} shifts compliant` : "No shifts recorded yet",
     },
     {
       label: "Open Escalations",
@@ -252,7 +265,14 @@ export default function ComplianceDashboard() {
               {recentEscalations.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
-                    No escalations — all shifts compliant
+                    {/* "All shifts compliant" is a claim about the SHIFTS, not about the escalations
+                        table. Only say it when the compliance rate actually says so — otherwise an
+                        empty escalation list was reported as a clean bill of health. */}
+                    {allCompliant
+                      ? "No escalations — all shifts compliant"
+                      : !rateKnown
+                        ? "No escalations raised yet — no shifts recorded"
+                        : `No escalations raised yet — ${nonCompliantShifts} shift${nonCompliantShifts === 1 ? "" : "s"} still awaiting compliance sign-off`}
                   </TableCell>
                 </TableRow>
               ) : recentEscalations.map((e: any) => (

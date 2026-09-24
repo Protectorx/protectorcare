@@ -29,7 +29,14 @@ export default function Approvals() {
   const { data: requests = [], isLoading } = useQuery({
     queryKey: ["approval_requests", tenantId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("approval_requests").select("*").order("created_at", { ascending: false });
+      // Worker-portal access requests are handled in Requests (/requests), where approving
+      // actually links the login to a staff record and grants the role. Listing them here too let
+      // this page "approve" them by flipping a status that grants nothing (QA 2026-09-24).
+      const { data, error } = await supabase
+        .from("approval_requests")
+        .select("*")
+        .neq("request_type", "worker_access")
+        .order("created_at", { ascending: false });
       if (error) throw error;
       return data ?? [];
     },

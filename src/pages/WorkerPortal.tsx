@@ -120,6 +120,11 @@ function WorkerSelfLinkFlow({ userId, tenantId }: { userId?: string; tenantId?: 
         description: `User ${authUser?.user?.email || userId} is requesting to be linked to an employee record.`,
         request_type: "worker_access",
         requested_by: userId,
+        // The admin queue (Portal Requests) needs an unambiguous target for "approve" — approving
+        // means linking THIS auth user to an employee record, so name the user explicitly rather
+        // than leaving the reviewer to parse the description.
+        entity_type: "auth_user",
+        entity_id: userId,
         status: "pending",
       }, { tenantId: tenantId!, userId: userId! });
       setRequestSent(true);

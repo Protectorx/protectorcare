@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2, ShieldCheck, Building2, AlertTriangle, Clock, Check, X } from "lucide-react";
 import { REGISTRABLE_PROGRAMS, PROGRAM_NUMBER_LABEL, PROGRAM_REGISTRAR, PROGRAM_LABEL } from "@/lib/registration";
+import { logAuditAction } from "@/lib/audit-log";
 
 type Reg = { program: string; status: string; registration_number: string | null; verified_at: string | null; verification_method: string | null; umbrella_name?: string | null };
 
@@ -34,7 +35,7 @@ function RegisterMatchLine({ match }: { match: any }) {
  * the umbrella meanwhile. company_admin manages their own tenant; platform_admin verifies declarations.
  */
 export function TenantRegistrationPanel() {
-  const { tenant, hasRole } = useAuth();
+  const { tenant, user, hasRole } = useAuth();
   const isPlatform = hasRole("platform_admin");
   const canEdit = hasRole("company_admin") || isPlatform;
   const qc = useQueryClient();
@@ -61,6 +62,15 @@ export function TenantRegistrationPanel() {
       if (error) throw new Error(error.message);
     },
     onSuccess: (_d, v) => {
+      // The declaration decides whether this provider claims directly or under the umbrella — a
+      // money-route change. It goes through an RPC, so the migrate-mutation pipeline never sees
+      // it and nothing was audited; log it explicitly with who declared what, for which program.
+      logAuditAction(
+        tenant?.id, user?.id,
+        v.status === "registered" ? "declared_registered" : "declared_under_umbrella",
+        "tenant_registration", undefined, null,
+        { program: v.program, status: v.status, registration_number: v.status === "registered" ? v.number.trim() : null },
+      );
       qc.invalidateQueries({ queryKey: ["tenant_registrations"] });
       qc.invalidateQueries({ queryKey: ["claiming_context"] });
       setDrafts((d) => { const n = { ...d }; delete n[v.program]; return n; });
