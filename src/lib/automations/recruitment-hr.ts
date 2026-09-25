@@ -59,47 +59,13 @@ export async function onApplicantHired(
       return;
     }
 
-    // Auto-link: if a user account exists with the same email, link them automatically
+    // Auto-link: if a login in this tenant has the same email, link it so the worker portal works
+    // straight away. Server-side (link_employee_to_user: manager+, same tenant, audit-logged) —
+    // the old client-side email lookup was revoked from signed-in users, so it never linked anyone.
     if (employee.email) {
-      try {
-        const { data: profiles } = await supabase
-          .from("profiles")
-          .select("id")
-          .eq("tenant_id", tenantId)
-          .limit(100);
-
-        if (profiles && profiles.length > 0) {
-          // Check each profile's auth email via a lookup
-          const { data: authMatch } = await supabase
-            .from("profiles")
-            .select("id")
-            .eq("tenant_id", tenantId);
-
-          // Use a direct query approach — find profile whose auth user email matches
-          const { data: matchedUser } = await dbRpc("match_user_by_email", {
-            _email: employee.email,
-            _tenant_id: tenantId,
-          });
-
-          if (matchedUser && typeof matchedUser === "string") {
-            await supabase
-              .from("employees")
-              .update({ user_id: matchedUser, updated_at: new Date().toISOString() })
-              .eq("id", employee.id)
-              .is("user_id", null);
-
-            logAuditAction(tenantId, userId, "auto_linked", "employee", employee.id, null, {
-              source: "recruitment_hired_automation",
-              linked_user_id: matchedUser,
-            });
-
-            toast.success(`Worker portal auto-linked for ${employee.full_name}`);
-          }
-        }
-      } catch (linkErr) {
-        // Non-fatal — worker can still self-link later
-        console.warn("Auto-link attempt failed (non-fatal):", linkErr);
-      }
+      const { data: linked, error: linkErr } = await dbRpc<string | null>("link_employee_to_user", { _employee_id: employee.id });
+      if (linkErr) console.warn("Auto-link failed (non-fatal — the worker can still self-link):", linkErr.message);
+      else if (linked) toast.success(`Worker portal auto-linked for ${employee.full_name}`);
     }
 
     logAuditAction(tenantId, userId, "created", "employee", employee.id, null, {

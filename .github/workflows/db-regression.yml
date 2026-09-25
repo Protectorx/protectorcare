@@ -106,6 +106,8 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/past_due_grace_regression.sql
           echo "Running NDIS lookup regression…"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/ndis_lookup_regression.sql
+          echo "Running employee link regression…"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/employee_link_regression.sql
           echo "Running API/webhooks regression…"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/api_webhooks_regression.sql
           echo "Running NFR gates regression…"
