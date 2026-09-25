@@ -47,6 +47,7 @@ const SahBudgets = lazy(() => import("./pages/SahBudgets"));
 const CareServices = lazy(() => import("./pages/CareServices"));
 const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications"));
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
+const AppsModules = lazy(() => import("./pages/AppsModules"));
 const IntegrationStatus = lazy(() => import("./pages/IntegrationStatus"));
 const AppStore = lazy(() => import("./pages/AppStore"));
 const Admin = lazy(() => import("./pages/Admin"));
@@ -89,6 +90,16 @@ const NdisProviderAdmin = lazy(() => import("./pages/NdisProviderAdmin"));
 const SubmissionsInbox = lazy(() => import("./pages/SubmissionsInbox"));
 const BillingOps = lazy(() => import("./pages/BillingOps"));
 const SubcontractorClaims = lazy(() => import("./pages/SubcontractorClaims"));
+const SubClients = lazy(() => import("./pages/subcontractor/SubClients"));
+const SubShifts = lazy(() => import("./pages/subcontractor/SubShifts"));
+const SubInvoices = lazy(() => import("./pages/subcontractor/SubInvoices"));
+const SubRemittance = lazy(() => import("./pages/subcontractor/SubRemittance"));
+const SubCareNotes = lazy(() => import("./pages/subcontractor/SubCareNotes"));
+const SubCompliance = lazy(() => import("./pages/subcontractor/SubCompliance"));
+const SubWorkers = lazy(() => import("./pages/subcontractor/SubWorkers"));
+const SubPortals = lazy(() => import("./pages/subcontractor/SubPortals"));
+const SubJobs = lazy(() => import("./pages/subcontractor/SubJobs"));
+const JobBoardApprovals = lazy(() => import("./pages/JobBoardApprovals"));
 const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
 const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals"));
 // PRTCAS NDIS public marketing site
@@ -461,10 +472,14 @@ const App = () => (
                   <Route path="/settings/sah-budgets" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><SahBudgets /></ModuleRoute>} />
                   <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
+                  {/* Apps & modules (Desktop design → Tenant Admin): plan cards, plan detail, switch confirmation. */}
+                  <Route path="/apps" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><AppsModules /></ModuleRoute>} />
                   <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
                   <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStoreRoute /></ModuleRoute>} />
                   <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />
                   <Route path="/requests" element={<ModuleRoute roles={MANAGER_ROLES}><Requests /></ModuleRoute>} />
+                  {/* Any signed-in tenant user; get_job_board_approvals returns only participants they coordinate. */}
+                  <Route path="/job-board-approvals" element={<ModuleRoute><JobBoardApprovals /></ModuleRoute>} />
                   <Route path="/workflows" element={<ModuleRoute moduleId="workflows" roles={MANAGER_ROLES}><Workflows /></ModuleRoute>} />
 
                   {/* ── Care Operations ── */}
@@ -486,6 +501,16 @@ const App = () => (
                   <Route path="/auditor" element={<ProtectedRoute requiredRoles={["auditor", "company_admin", "platform_admin"]}><LP><AuditorPortal /></LP></ProtectedRoute>} />
                   <Route path="/auditor-portal" element={<Navigate to="/auditor" replace />} />
                   <Route path="/provider-portal" element={<PortalMfaGate><LP><ProviderPortal /></LP></PortalMfaGate>} />
+                  {/* Subcontractor workspace sections (post-approval, own tenant) — same gate as the portal. */}
+                  <Route path="/provider-portal/clients" element={<PortalMfaGate><LP><SubClients /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/shifts" element={<PortalMfaGate><LP><SubShifts /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/invoices" element={<PortalMfaGate><LP><SubInvoices /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/remittance" element={<PortalMfaGate><LP><SubRemittance /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/care-notes" element={<PortalMfaGate><LP><SubCareNotes /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/compliance" element={<PortalMfaGate><LP><SubCompliance /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/workers" element={<PortalMfaGate><LP><SubWorkers /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/portals" element={<PortalMfaGate><LP><SubPortals /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/jobs" element={<PortalMfaGate><LP><SubJobs /></LP></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />

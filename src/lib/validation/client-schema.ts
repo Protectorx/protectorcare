@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NDIS_NUMBER_MESSAGE, NDIS_NUMBER_RE } from "@/lib/ndis-number";
 
 // AU NDIS participant number: NINE digits, starting with "43".
 // Source: NDIS myplace provider portal — Bulk payment requests (ndis.gov.au/media/4014).
@@ -6,7 +7,7 @@ import { z } from "zod";
 // around it by padding to 10, which saves and invoices fine and then fails at claim export
 // (ndis-bulk-claim.ts requires exactly 9), i.e. AFTER the service has been delivered and billed.
 // Keep this in lockstep with the claim validator; they describe the same government identifier.
-const NDIS_NUMBER_REGEX = /^43\d{7}$/;
+const NDIS_NUMBER_REGEX = NDIS_NUMBER_RE;
 // AU postcode: 4 digits
 const AU_POSTCODE_REGEX = /^\d{4}$/;
 // AU phone (mobile or landline)
@@ -26,8 +27,10 @@ export const clientFormSchema = z.object({
     .regex(SAFE_TEXT_REGEX, "Name cannot contain < or > characters"),
   email: optionalStr(z.string().email("Please enter a valid email address").max(255)),
   phone: optionalStr(z.string().regex(AU_PHONE_REGEX, "Enter a valid Australian phone (e.g. 0412 345 678)")),
-  ndis_number: optionalStr(
-    z.string().regex(NDIS_NUMBER_REGEX, "NDIS number must be 9 digits starting with 43"),
+  // Spaces/dashes are stripped before the check ("43 123 4567" is how people write it).
+  ndis_number: z.preprocess(
+    (v) => (typeof v === "string" ? v.replace(/[\s-]/g, "") : v),
+    z.string().regex(NDIS_NUMBER_REGEX, NDIS_NUMBER_MESSAGE).or(z.literal("")).optional().nullable(),
   ),
   zip_code: optionalStr(z.string().regex(AU_POSTCODE_REGEX, "Postcode must be 4 digits")),
   date_of_birth: z

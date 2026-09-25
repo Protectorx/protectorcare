@@ -18,7 +18,34 @@ const CHECKOUT_ERRORS: Record<string, string> = {
   Unauthorized: "Please sign in again to change your plan.",
   "No tenant": "Your account isn't attached to an organisation yet.",
   not_eligible: "Compliance documents are available only to registered NDIS/aged-care provider admins.",
+  admin_only: "Only company admins can change the plan.",
+  already_subscribed: "You already have a subscription — change plan from Apps & modules instead of starting a new one.",
+  no_subscription: "No active subscription found — choose a plan to subscribe.",
+  subscription_not_active: "Your subscription isn't active — update your payment details in the billing portal first.",
+  payment_failed: "The pro-rata charge was declined, so the upgrade wasn't applied. Update your card in the billing portal and try again.",
+  contact_sales: "Enterprise is a tailored agreement — our sales team will be in touch.",
 };
+
+async function functionError(error: unknown, data: unknown): Promise<string> {
+  try {
+    const ctx = (error as { context?: Response } | null)?.context;
+    const parsed = ctx ? await ctx.clone().json() : (data as { error?: string } | null);
+    return String(parsed?.error ?? parsed?.message ?? "");
+  } catch { return ""; }
+}
+
+export interface PlanChangeResult { mode: "upgraded" | "scheduled" | "unchanged"; plan_code: string; effective_at?: string }
+
+/** Change the plan of the tenant's live Stripe subscription in place (stripe-change-plan):
+ *  upgrades now with a pro-rata charge, downgrades at the end of the cycle. */
+export async function changeStripePlan(planCode: string): Promise<PlanChangeResult> {
+  const { data, error } = await supabase.functions.invoke("stripe-change-plan", { body: { plan_code: planCode } });
+  if (error || (data as { error?: string } | null)?.error) {
+    const code = await functionError(error, data);
+    throw new Error(CHECKOUT_ERRORS[code] || code || (error as Error | null)?.message || "Could not change plan");
+  }
+  return data as PlanChangeResult;
+}
 
 export async function startStripeCheckout(body: Record<string, unknown>): Promise<void> {
   const { data, error } = await supabase.functions.invoke("stripe-checkout", { body });
@@ -26,12 +53,7 @@ export async function startStripeCheckout(body: Record<string, unknown>): Promis
     // supabase-js FunctionsHttpError.message is always the generic "Edge Function returned a
     // non-2xx status code"; the real reason is in the response body. Read it so the user sees
     // WHY checkout refused (e.g. plan_not_purchasable) instead of a dead end.
-    let code = "";
-    try {
-      const ctx = (error as { context?: Response } | null)?.context;
-      const parsed = ctx ? await ctx.clone().json() : (data as { error?: string } | null);
-      code = String(parsed?.error ?? parsed?.message ?? "");
-    } catch { /* no body */ }
+    const code = await functionError(error, data);
     throw new Error(CHECKOUT_ERRORS[code] || code || error?.message || "Failed to start checkout");
   }
   window.location.assign(data.url as string);

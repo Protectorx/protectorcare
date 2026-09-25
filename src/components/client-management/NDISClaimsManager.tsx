@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import { Plus, Send, Receipt, FileText, DollarSign, Upload, FileDown, CheckCircle2, AlertTriangle } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
-import { getClientPiiMap } from "@/lib/client-pii";
+import { getClientsNdis } from "@/lib/client-pii";
 import {
   validateBatch, generateBulkCsv, parsePaymentOutcomes, NDIA_BULK_COLUMNS, CLAIM_TYPES,
   type NdisClaimRow, type RowValidationResult,
@@ -329,12 +329,13 @@ export default function NDISClaimsManager() {
       const drafts = claims.filter((c: any) => c.status === "draft");
       // NDIS numbers are encrypted at rest (PII cutover) — decrypt each participant's number
       // (staff-gated, audit-logged) so the NDIA bulk file carries the real value.
-      const piiMap = await getClientPiiMap(drafts.map((c: any) => c.client_id));
+      const ndisByClient = await getClientsNdis(drafts.map((c: any) => c.client_id));
       // A draft normally has no persisted claim number (it's written at export); if one exists
       // (a re-opened claim), decrypt its snapshot so re-export preserves the submitted number.
       const claimNdis: Record<string, string> = {};
       for (const c of drafts.filter((c: any) => c.ndis_number_mask)) {
-        const v = (await dbRpc<string>("decrypt_ndis_claim_ndis", { _claim_id: c.id })).data;
+        const { data: v, error: vErr } = await dbRpc<string>("decrypt_ndis_claim_ndis", { _claim_id: c.id });
+        if (vErr) throw new Error(`Couldn't read the NDIS number on claim ${c.claim_reference ?? c.id}: ${vErr.message}`);
         if (v) claimNdis[c.id] = v;
       }
       const rows: Array<NdisClaimRow & { _claimId: string }> = drafts.map((c: any) => {
@@ -343,7 +344,8 @@ export default function NDISClaimsManager() {
         return {
           _claimId: c.id,
           registrationNumber: c.registration_number || provider.registrationNumber,
-          ndisNumber: claimNdis[c.id] || piiMap[c.client_id]?.ndis_number || "",
+          // Blank when unreadable — validateBatch then blocks the row with a clear reason.
+          ndisNumber: claimNdis[c.id] || ndisByClient[c.client_id] || "",
           supportsDeliveredFrom: fromDate,
           supportsDeliveredTo: toDate,
           supportNumber: c.support_item_number || "",

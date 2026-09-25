@@ -13,11 +13,12 @@ export async function generateSubscriptionInvoices(
   subscriptionIds?: string[]
 ) {
   try {
-    let query = supabase
+    let query = dbUntyped
       .from("subscriptions")
       .select("*")
       .eq("tenant_id", tenantId)
-      .eq("status", "active" as any)
+      .eq("status", "active")
+      .eq("is_platform_billing", false) // never invoice the tenant's own PRTCAS plan row
       .is("deleted_at", null);
 
     if (subscriptionIds && subscriptionIds.length > 0) {

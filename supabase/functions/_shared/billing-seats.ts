@@ -47,6 +47,7 @@ export async function syncStripeSeatQuantity(opts: {
     .from("subscriptions")
     .select("id, plan_code, stripe_subscription_id")
     .eq("tenant_id", tenantId)
+    .eq("is_platform_billing", true) // the tenant's own plan row, never a customer's contract
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();

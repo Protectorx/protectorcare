@@ -30,6 +30,21 @@ export async function getClientPiiMap(clientIds: string[]): Promise<Record<strin
   return out;
 }
 
+/**
+ * Decrypt many participants' NDIS numbers in one round trip (decrypt_clients_ndis: manager+, own
+ * tenant, one audit row per participant). Throws on a failed call — a claim file must never be
+ * built from a partial or empty result.
+ */
+export async function getClientsNdis(clientIds: string[]): Promise<Record<string, string | null>> {
+  const ids = Array.from(new Set(clientIds.filter(Boolean)));
+  if (ids.length === 0) return {};
+  const { data, error } = await dbRpc<Array<{ client_id: string; ndis_number: string | null }>>("decrypt_clients_ndis", { _client_ids: ids });
+  if (error) throw new Error(`Couldn't read participants' NDIS numbers: ${error.message}`);
+  const out: Record<string, string | null> = {};
+  for (const r of data ?? []) out[r.client_id] = r.ndis_number;
+  return out;
+}
+
 /** Mask an NDIS/Aged-Care number for display: last 3 digits only. */
 export function maskNdis(v: string | null | undefined): string {
   const s = String(v ?? "").trim();

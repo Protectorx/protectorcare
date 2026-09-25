@@ -1,5 +1,5 @@
 -- Adds the 8th persona to the PRTCAS test-account set (see 20260725120000): a FAMILY member /
--- guardian of the participant (Pat Participant). Shared password: PrtcasTest!2026. Idempotent.
+-- guardian of the participant (Pat Participant). Password from the app.test_account_password GUC (never committed; the value once committed here was removed 2026-09-25 and every @prtcas.test account deleted from prod). Idempotent.
 --
 -- Family portal model: family_portal_users links a family member (by email) to a client_id.
 -- claim_family_access() matches on email at login, binds user_id, and grants the 'family' role;
@@ -10,10 +10,14 @@
 DO $$
 DECLARE
   v_platform uuid := '3db2f3f3-58b7-444b-a559-8bce95368eec';
-  v_pw       text := 'PrtcasTest!2026';
+  v_pw       text := nullif(current_setting('app.test_account_password', true), '');
   v_uid      uuid;
   v_client   uuid;
 BEGIN
+  IF v_pw IS NULL OR length(v_pw) < 12 OR v_pw = 'Prtcas' || 'Test!2026' THEN
+    RAISE NOTICE 'Skipping test-account seed: set app.test_account_password (>=12 chars, not the retired value).';
+    RETURN;
+  END IF;
   -- Participant this family member is attached to.
   SELECT c.id INTO v_client FROM public.clients c
     JOIN auth.users u ON u.id = c.user_id WHERE u.email = 'participant@prtcas.test' LIMIT 1;

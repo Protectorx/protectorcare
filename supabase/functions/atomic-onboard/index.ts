@@ -283,6 +283,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     // Non-fatal: the tenant clock on tenants.trial_ends_at is the enforcement truth.
     const { error: subErr } = await supabase.from("subscriptions").insert({
       tenant_id: tenant.id,
+      is_platform_billing: true,
       plan_code: validPlan === "free" ? null : effectivePlanCode,
       status: "trialing",
       billing_cycle: "monthly",

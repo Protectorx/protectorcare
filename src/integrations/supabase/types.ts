@@ -10,10 +10,108 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.4"
+    PostgrestVersion: "14.5"
   }
   public: {
     Tables: {
+      accounting_connections: {
+        Row: {
+          access_token: string | null
+          connected_at: string | null
+          connected_by: string | null
+          created_at: string
+          external_org_id: string | null
+          id: string
+          last_error: string | null
+          last_sync_at: string | null
+          last_sync_summary: Json | null
+          org_name: string | null
+          provider: string
+          provider_meta: Json
+          refresh_token: string | null
+          scopes: string | null
+          status: string
+          tenant_id: string
+          token_expires_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          access_token?: string | null
+          connected_at?: string | null
+          connected_by?: string | null
+          created_at?: string
+          external_org_id?: string | null
+          id?: string
+          last_error?: string | null
+          last_sync_at?: string | null
+          last_sync_summary?: Json | null
+          org_name?: string | null
+          provider: string
+          provider_meta?: Json
+          refresh_token?: string | null
+          scopes?: string | null
+          status?: string
+          tenant_id: string
+          token_expires_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          access_token?: string | null
+          connected_at?: string | null
+          connected_by?: string | null
+          created_at?: string
+          external_org_id?: string | null
+          id?: string
+          last_error?: string | null
+          last_sync_at?: string | null
+          last_sync_summary?: Json | null
+          org_name?: string | null
+          provider?: string
+          provider_meta?: Json
+          refresh_token?: string | null
+          scopes?: string | null
+          status?: string
+          tenant_id?: string
+          token_expires_at?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "accounting_connections_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      accounting_oauth_states: {
+        Row: {
+          code_verifier: string | null
+          created_at: string
+          created_by: string | null
+          provider: string
+          state: string
+          tenant_id: string
+        }
+        Insert: {
+          code_verifier?: string | null
+          created_at?: string
+          created_by?: string | null
+          provider: string
+          state: string
+          tenant_id: string
+        }
+        Update: {
+          code_verifier?: string | null
+          created_at?: string
+          created_by?: string | null
+          provider?: string
+          state?: string
+          tenant_id?: string
+        }
+        Relationships: []
+      }
       activities: {
         Row: {
           activity_type: string
@@ -63,6 +161,205 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "activities_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      adm_register: {
+        Row: {
+          active: boolean
+          decision_kind: string
+          feature_key: string
+          feature_label: string
+          id: string
+          notes: string | null
+          personal_information: string
+          tenant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          active?: boolean
+          decision_kind: string
+          feature_key: string
+          feature_label: string
+          id?: string
+          notes?: string | null
+          personal_information: string
+          tenant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          active?: boolean
+          decision_kind?: string
+          feature_key?: string
+          feature_label?: string
+          id?: string
+          notes?: string | null
+          personal_information?: string
+          tenant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "adm_register_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      aged_care_claim_events: {
+        Row: {
+          claim_id: string | null
+          claim_reference: string | null
+          created_at: string
+          created_by: string | null
+          detail: Json | null
+          event_type: string | null
+          from_status: string | null
+          id: string
+          tenant_id: string
+          to_status: string | null
+        }
+        Insert: {
+          claim_id?: string | null
+          claim_reference?: string | null
+          created_at?: string
+          created_by?: string | null
+          detail?: Json | null
+          event_type?: string | null
+          from_status?: string | null
+          id?: string
+          tenant_id: string
+          to_status?: string | null
+        }
+        Update: {
+          claim_id?: string | null
+          claim_reference?: string | null
+          created_at?: string
+          created_by?: string | null
+          detail?: Json | null
+          event_type?: string | null
+          from_status?: string | null
+          id?: string
+          tenant_id?: string
+          to_status?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aged_care_claim_events_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      aged_care_claims: {
+        Row: {
+          claim_batch_id: string | null
+          claim_reference: string | null
+          client_id: string | null
+          created_at: string
+          created_by: string | null
+          id: string
+          notes: string | null
+          participant_contribution: number | null
+          payment_amount: number | null
+          payment_status: string | null
+          quantity: number | null
+          reconciled_at: string | null
+          reject_code: string | null
+          reject_reason: string | null
+          service_category: string | null
+          service_code: string | null
+          service_date_from: string | null
+          service_date_to: string | null
+          service_record_id: string | null
+          status: string
+          submitted_at: string | null
+          subsidy_amount: number | null
+          tenant_id: string
+          total: number | null
+          unit: string | null
+          unit_price: number | null
+          updated_at: string
+        }
+        Insert: {
+          claim_batch_id?: string | null
+          claim_reference?: string | null
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          notes?: string | null
+          participant_contribution?: number | null
+          payment_amount?: number | null
+          payment_status?: string | null
+          quantity?: number | null
+          reconciled_at?: string | null
+          reject_code?: string | null
+          reject_reason?: string | null
+          service_category?: string | null
+          service_code?: string | null
+          service_date_from?: string | null
+          service_date_to?: string | null
+          service_record_id?: string | null
+          status?: string
+          submitted_at?: string | null
+          subsidy_amount?: number | null
+          tenant_id: string
+          total?: number | null
+          unit?: string | null
+          unit_price?: number | null
+          updated_at?: string
+        }
+        Update: {
+          claim_batch_id?: string | null
+          claim_reference?: string | null
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          notes?: string | null
+          participant_contribution?: number | null
+          payment_amount?: number | null
+          payment_status?: string | null
+          quantity?: number | null
+          reconciled_at?: string | null
+          reject_code?: string | null
+          reject_reason?: string | null
+          service_category?: string | null
+          service_code?: string | null
+          service_date_from?: string | null
+          service_date_to?: string | null
+          service_record_id?: string | null
+          status?: string
+          submitted_at?: string | null
+          subsidy_amount?: number | null
+          tenant_id?: string
+          total?: number | null
+          unit?: string | null
+          unit_price?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aged_care_claims_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "aged_care_claims_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -640,6 +937,288 @@ export type Database = {
           },
         ]
       }
+      ai_extraction_feedback: {
+        Row: {
+          action: string
+          care_plan_id: string | null
+          confidence: number | null
+          created_at: string
+          created_by: string | null
+          fields_changed: number | null
+          fields_reviewed: number | null
+          flow: string
+          id: string
+          notes: string | null
+          tenant_id: string
+        }
+        Insert: {
+          action: string
+          care_plan_id?: string | null
+          confidence?: number | null
+          created_at?: string
+          created_by?: string | null
+          fields_changed?: number | null
+          fields_reviewed?: number | null
+          flow: string
+          id?: string
+          notes?: string | null
+          tenant_id: string
+        }
+        Update: {
+          action?: string
+          care_plan_id?: string | null
+          confidence?: number | null
+          created_at?: string
+          created_by?: string | null
+          fields_changed?: number | null
+          fields_reviewed?: number | null
+          flow?: string
+          id?: string
+          notes?: string | null
+          tenant_id?: string
+        }
+        Relationships: []
+      }
+      ai_field_corrections: {
+        Row: {
+          ai_value: string | null
+          created_at: string
+          created_by: string | null
+          field_confidence: number | null
+          field_path: string
+          flow: string
+          human_value: string | null
+          id: string
+          is_clinical: boolean
+          ref_id: string | null
+          tenant_id: string
+          was_changed: boolean
+        }
+        Insert: {
+          ai_value?: string | null
+          created_at?: string
+          created_by?: string | null
+          field_confidence?: number | null
+          field_path: string
+          flow: string
+          human_value?: string | null
+          id?: string
+          is_clinical?: boolean
+          ref_id?: string | null
+          tenant_id: string
+          was_changed: boolean
+        }
+        Update: {
+          ai_value?: string | null
+          created_at?: string
+          created_by?: string | null
+          field_confidence?: number | null
+          field_path?: string
+          flow?: string
+          human_value?: string | null
+          id?: string
+          is_clinical?: boolean
+          ref_id?: string | null
+          tenant_id?: string
+          was_changed?: boolean
+        }
+        Relationships: []
+      }
+      an_acc_class_nwau: {
+        Row: {
+          classification: number
+          id: string
+          nwau_weight: number
+          rate_id: string
+        }
+        Insert: {
+          classification: number
+          id?: string
+          nwau_weight: number
+          rate_id: string
+        }
+        Update: {
+          classification?: number
+          id?: string
+          nwau_weight?: number
+          rate_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "an_acc_class_nwau_rate_id_fkey"
+            columns: ["rate_id"]
+            isOneToOne: false
+            referencedRelation: "an_acc_rates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      an_acc_rates: {
+        Row: {
+          an_acc_price_per_nwau: number
+          base_care_tariff_nwau: number | null
+          created_at: string
+          effective_from: string
+          effective_to: string | null
+          id: string
+          source: string | null
+        }
+        Insert: {
+          an_acc_price_per_nwau: number
+          base_care_tariff_nwau?: number | null
+          created_at?: string
+          effective_from: string
+          effective_to?: string | null
+          id?: string
+          source?: string | null
+        }
+        Update: {
+          an_acc_price_per_nwau?: number
+          base_care_tariff_nwau?: number | null
+          created_at?: string
+          effective_from?: string
+          effective_to?: string | null
+          id?: string
+          source?: string | null
+        }
+        Relationships: []
+      }
+      api_access_tokens: {
+        Row: {
+          api_client_id: string
+          created_at: string
+          expires_at: string
+          id: string
+          is_sandbox: boolean
+          scopes: string[]
+          tenant_id: string
+          token_hash: string
+        }
+        Insert: {
+          api_client_id: string
+          created_at?: string
+          expires_at: string
+          id?: string
+          is_sandbox?: boolean
+          scopes: string[]
+          tenant_id: string
+          token_hash: string
+        }
+        Update: {
+          api_client_id?: string
+          created_at?: string
+          expires_at?: string
+          id?: string
+          is_sandbox?: boolean
+          scopes?: string[]
+          tenant_id?: string
+          token_hash?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "api_access_tokens_api_client_id_fkey"
+            columns: ["api_client_id"]
+            isOneToOne: false
+            referencedRelation: "api_clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "api_access_tokens_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      api_clients: {
+        Row: {
+          client_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          is_sandbox: boolean
+          last_used_at: string | null
+          name: string
+          revoked_at: string | null
+          scopes: string[]
+          secret_hash: string
+          tenant_id: string
+        }
+        Insert: {
+          client_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_sandbox?: boolean
+          last_used_at?: string | null
+          name: string
+          revoked_at?: string | null
+          scopes?: string[]
+          secret_hash: string
+          tenant_id: string
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_sandbox?: boolean
+          last_used_at?: string | null
+          name?: string
+          revoked_at?: string | null
+          scopes?: string[]
+          secret_hash?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "api_clients_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      api_idempotency_keys: {
+        Row: {
+          api_client_id: string
+          created_at: string
+          endpoint: string
+          idem_key: string
+          response_body: Json
+          response_status: number
+          tenant_id: string
+        }
+        Insert: {
+          api_client_id: string
+          created_at?: string
+          endpoint: string
+          idem_key: string
+          response_body?: Json
+          response_status: number
+          tenant_id: string
+        }
+        Update: {
+          api_client_id?: string
+          created_at?: string
+          endpoint?: string
+          idem_key?: string
+          response_body?: Json
+          response_status?: number
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "api_idempotency_keys_api_client_id_fkey"
+            columns: ["api_client_id"]
+            isOneToOne: false
+            referencedRelation: "api_clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       api_keys: {
         Row: {
           created_at: string
@@ -686,6 +1265,36 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      api_request_log: {
+        Row: {
+          api_client_id: string | null
+          created_at: string
+          id: number
+          method: string | null
+          path: string | null
+          status: number | null
+          tenant_id: string | null
+        }
+        Insert: {
+          api_client_id?: string | null
+          created_at?: string
+          id?: never
+          method?: string | null
+          path?: string | null
+          status?: number | null
+          tenant_id?: string | null
+        }
+        Update: {
+          api_client_id?: string | null
+          created_at?: string
+          id?: never
+          method?: string | null
+          path?: string | null
+          status?: number | null
+          tenant_id?: string | null
+        }
+        Relationships: []
       }
       app_installations: {
         Row: {
@@ -898,6 +1507,60 @@ export type Database = {
           },
         ]
       }
+      approval_instances: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          current_step: number
+          entity_id: string | null
+          entity_type: string
+          history: Json
+          id: string
+          last_reminder_at: string | null
+          sla_deadline: string | null
+          status: string
+          steps: Json | null
+          subject: string | null
+          tenant_id: string
+          updated_at: string
+          workflow_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          current_step?: number
+          entity_id?: string | null
+          entity_type: string
+          history?: Json
+          id?: string
+          last_reminder_at?: string | null
+          sla_deadline?: string | null
+          status?: string
+          steps?: Json | null
+          subject?: string | null
+          tenant_id: string
+          updated_at?: string
+          workflow_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          current_step?: number
+          entity_id?: string | null
+          entity_type?: string
+          history?: Json
+          id?: string
+          last_reminder_at?: string | null
+          sla_deadline?: string | null
+          status?: string
+          steps?: Json | null
+          subject?: string | null
+          tenant_id?: string
+          updated_at?: string
+          workflow_id?: string
+        }
+        Relationships: []
+      }
       approval_requests: {
         Row: {
           approved_at: string | null
@@ -954,6 +1617,39 @@ export type Database = {
           },
         ]
       }
+      approval_workflows: {
+        Row: {
+          active: boolean
+          created_at: string
+          created_by: string | null
+          entity_type: string
+          id: string
+          name: string
+          steps: Json
+          tenant_id: string
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          created_by?: string | null
+          entity_type: string
+          id?: string
+          name: string
+          steps?: Json
+          tenant_id: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          created_by?: string | null
+          entity_type?: string
+          id?: string
+          name?: string
+          steps?: Json
+          tenant_id?: string
+        }
+        Relationships: []
+      }
       attendances: {
         Row: {
           check_in: string
@@ -1002,40 +1698,85 @@ export type Database = {
           },
         ]
       }
+      audit_chain_anchors: {
+        Row: {
+          anchored_at: string
+          first_break_seq: number | null
+          hashed_entries: number
+          head_hash: string
+          head_seq: number
+          id: string
+          tenant_id: string
+          unhashed_entries: number
+          verified_ok: boolean
+        }
+        Insert: {
+          anchored_at?: string
+          first_break_seq?: number | null
+          hashed_entries: number
+          head_hash: string
+          head_seq: number
+          id?: string
+          tenant_id: string
+          unhashed_entries?: number
+          verified_ok: boolean
+        }
+        Update: {
+          anchored_at?: string
+          first_break_seq?: number | null
+          hashed_entries?: number
+          head_hash?: string
+          head_seq?: number
+          id?: string
+          tenant_id?: string
+          unhashed_entries?: number
+          verified_ok?: boolean
+        }
+        Relationships: []
+      }
       audit_logs: {
         Row: {
           action: string
+          chain_seq: number | null
           created_at: string
           entity_id: string | null
           entity_type: string
+          entry_hash: string | null
           id: string
           ip_address: string | null
           new_data: Json | null
           old_data: Json | null
+          prev_hash: string | null
           tenant_id: string
           user_id: string | null
         }
         Insert: {
           action: string
+          chain_seq?: number | null
           created_at?: string
           entity_id?: string | null
           entity_type: string
+          entry_hash?: string | null
           id?: string
           ip_address?: string | null
           new_data?: Json | null
           old_data?: Json | null
+          prev_hash?: string | null
           tenant_id: string
           user_id?: string | null
         }
         Update: {
           action?: string
+          chain_seq?: number | null
           created_at?: string
           entity_id?: string | null
           entity_type?: string
+          entry_hash?: string | null
           id?: string
           ip_address?: string | null
           new_data?: Json | null
           old_data?: Json | null
+          prev_hash?: string | null
           tenant_id?: string
           user_id?: string | null
         }
@@ -1049,9 +1790,74 @@ export type Database = {
           },
         ]
       }
+      audit_notes: {
+        Row: {
+          assignment_id: string
+          auditor_note: string
+          auditor_reviewed_at: string | null
+          created_at: string
+          created_by: string
+          finding: string
+          id: string
+          provider_response: string | null
+          provider_response_at: string | null
+          provider_response_by: string | null
+          provider_response_status: string | null
+          section_key: string
+          target_id: string | null
+          target_type: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          assignment_id: string
+          auditor_note: string
+          auditor_reviewed_at?: string | null
+          created_at?: string
+          created_by: string
+          finding?: string
+          id?: string
+          provider_response?: string | null
+          provider_response_at?: string | null
+          provider_response_by?: string | null
+          provider_response_status?: string | null
+          section_key: string
+          target_id?: string | null
+          target_type?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          assignment_id?: string
+          auditor_note?: string
+          auditor_reviewed_at?: string | null
+          created_at?: string
+          created_by?: string
+          finding?: string
+          id?: string
+          provider_response?: string | null
+          provider_response_at?: string | null
+          provider_response_by?: string | null
+          provider_response_status?: string | null
+          section_key?: string
+          target_id?: string | null
+          target_type?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "audit_notes_assignment_id_fkey"
+            columns: ["assignment_id"]
+            isOneToOne: false
+            referencedRelation: "auditor_assignments"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       audit_results: {
         Row: {
-          auditor_user_id: string
+          auditor_user_id: string | null
           completed_at: string
           created_at: string
           follow_up_date: string | null
@@ -1064,7 +1870,7 @@ export type Database = {
           tenant_id: string
         }
         Insert: {
-          auditor_user_id: string
+          auditor_user_id?: string | null
           completed_at?: string
           created_at?: string
           follow_up_date?: string | null
@@ -1077,7 +1883,7 @@ export type Database = {
           tenant_id: string
         }
         Update: {
-          auditor_user_id?: string
+          auditor_user_id?: string | null
           completed_at?: string
           created_at?: string
           follow_up_date?: string | null
@@ -1090,6 +1896,13 @@ export type Database = {
           tenant_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "audit_results_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: false
+            referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "audit_results_tenant_id_fkey"
             columns: ["tenant_id"]
@@ -1139,36 +1952,70 @@ export type Database = {
       }
       auditor_assignments: {
         Row: {
+          approved_at: string | null
+          approved_by: string | null
           assigned_at: string
-          assigned_by: string
+          assigned_by: string | null
           auditor_user_id: string
+          confirmed_by: string | null
           created_at: string
           expires_at: string | null
+          first_signed_in_at: string | null
           id: string
+          result: string | null
+          result_confirmed_at: string | null
+          result_notes: string | null
+          result_submitted_at: string | null
+          result_submitted_by: string | null
           status: string
           tenant_id: string
         }
         Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
           assigned_at?: string
-          assigned_by: string
+          assigned_by?: string | null
           auditor_user_id: string
+          confirmed_by?: string | null
           created_at?: string
           expires_at?: string | null
+          first_signed_in_at?: string | null
           id?: string
+          result?: string | null
+          result_confirmed_at?: string | null
+          result_notes?: string | null
+          result_submitted_at?: string | null
+          result_submitted_by?: string | null
           status?: string
           tenant_id: string
         }
         Update: {
+          approved_at?: string | null
+          approved_by?: string | null
           assigned_at?: string
-          assigned_by?: string
+          assigned_by?: string | null
           auditor_user_id?: string
+          confirmed_by?: string | null
           created_at?: string
           expires_at?: string | null
+          first_signed_in_at?: string | null
           id?: string
+          result?: string | null
+          result_confirmed_at?: string | null
+          result_notes?: string | null
+          result_submitted_at?: string | null
+          result_submitted_by?: string | null
           status?: string
           tenant_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "auditor_assignments_auditor_user_id_profiles_fkey"
+            columns: ["auditor_user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "auditor_assignments_tenant_id_fkey"
             columns: ["tenant_id"]
@@ -1595,6 +2442,75 @@ export type Database = {
           },
         ]
       }
+      behaviour_support_plans: {
+        Row: {
+          client_id: string
+          comprehensive_due: string | null
+          comprehensive_lodged_at: string | null
+          created_at: string
+          created_by: string | null
+          engaged_on: string
+          id: string
+          interim_due: string | null
+          interim_lodged_at: string | null
+          notes: string | null
+          practitioner_contact: string | null
+          practitioner_name: string | null
+          review_due: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          client_id: string
+          comprehensive_due?: string | null
+          comprehensive_lodged_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          engaged_on?: string
+          id?: string
+          interim_due?: string | null
+          interim_lodged_at?: string | null
+          notes?: string | null
+          practitioner_contact?: string | null
+          practitioner_name?: string | null
+          review_due?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          client_id?: string
+          comprehensive_due?: string | null
+          comprehensive_lodged_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          engaged_on?: string
+          id?: string
+          interim_due?: string | null
+          interim_lodged_at?: string | null
+          notes?: string | null
+          practitioner_contact?: string | null
+          practitioner_name?: string | null
+          review_due?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "behaviour_support_plans_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "behaviour_support_plans_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bill_of_materials: {
         Row: {
           created_at: string
@@ -1873,6 +2789,7 @@ export type Database = {
           execution_trace_id: string | null
           funding_bucket_id: string | null
           id: string
+          idempotency_key: string | null
           invoice_id: string | null
           is_demo_data: boolean
           shift_id: string | null
@@ -1891,6 +2808,7 @@ export type Database = {
           execution_trace_id?: string | null
           funding_bucket_id?: string | null
           id?: string
+          idempotency_key?: string | null
           invoice_id?: string | null
           is_demo_data?: boolean
           shift_id?: string | null
@@ -1909,6 +2827,7 @@ export type Database = {
           execution_trace_id?: string | null
           funding_bucket_id?: string | null
           id?: string
+          idempotency_key?: string | null
           invoice_id?: string | null
           is_demo_data?: boolean
           shift_id?: string | null
@@ -1922,6 +2841,204 @@ export type Database = {
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      business_entities: {
+        Row: {
+          abn: string | null
+          bank_account_name: string | null
+          bank_account_number: string | null
+          bank_account_number_enc: string | null
+          bank_bsb: string | null
+          contact_email: string | null
+          created_at: string
+          effective_from: string
+          entity_type: string
+          id: string
+          invited_by: string | null
+          legal_name: string
+          ndis_registration_id: string | null
+          onboarding_status: string
+          own_tenant_id: string | null
+          password_set_at: string | null
+          provider_id: string | null
+          registered_address: string | null
+          review_notes: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: string
+          submitted_at: string | null
+          tenant_id: string
+          trading_name: string | null
+          updated_at: string
+        }
+        Insert: {
+          abn?: string | null
+          bank_account_name?: string | null
+          bank_account_number?: string | null
+          bank_account_number_enc?: string | null
+          bank_bsb?: string | null
+          contact_email?: string | null
+          created_at?: string
+          effective_from?: string
+          entity_type: string
+          id?: string
+          invited_by?: string | null
+          legal_name: string
+          ndis_registration_id?: string | null
+          onboarding_status?: string
+          own_tenant_id?: string | null
+          password_set_at?: string | null
+          provider_id?: string | null
+          registered_address?: string | null
+          review_notes?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          submitted_at?: string | null
+          tenant_id: string
+          trading_name?: string | null
+          updated_at?: string
+        }
+        Update: {
+          abn?: string | null
+          bank_account_name?: string | null
+          bank_account_number?: string | null
+          bank_account_number_enc?: string | null
+          bank_bsb?: string | null
+          contact_email?: string | null
+          created_at?: string
+          effective_from?: string
+          entity_type?: string
+          id?: string
+          invited_by?: string | null
+          legal_name?: string
+          ndis_registration_id?: string | null
+          onboarding_status?: string
+          own_tenant_id?: string | null
+          password_set_at?: string | null
+          provider_id?: string | null
+          registered_address?: string | null
+          review_notes?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          submitted_at?: string | null
+          tenant_id?: string
+          trading_name?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "business_entities_own_tenant_id_fkey"
+            columns: ["own_tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      business_entity_documents: {
+        Row: {
+          doc_type: string
+          entity_id: string
+          expires_at: string | null
+          file_path: string | null
+          id: string
+          issued_at: string | null
+          last_reminder_at: string | null
+          last_reminder_window: string | null
+          notes: string | null
+          reference_no: string | null
+          status: string
+          storage_bucket: string
+          tenant_id: string
+          uploaded_at: string
+          uploaded_by: string | null
+          verified_at: string | null
+          verified_by: string | null
+        }
+        Insert: {
+          doc_type: string
+          entity_id: string
+          expires_at?: string | null
+          file_path?: string | null
+          id?: string
+          issued_at?: string | null
+          last_reminder_at?: string | null
+          last_reminder_window?: string | null
+          notes?: string | null
+          reference_no?: string | null
+          status?: string
+          storage_bucket?: string
+          tenant_id: string
+          uploaded_at?: string
+          uploaded_by?: string | null
+          verified_at?: string | null
+          verified_by?: string | null
+        }
+        Update: {
+          doc_type?: string
+          entity_id?: string
+          expires_at?: string | null
+          file_path?: string | null
+          id?: string
+          issued_at?: string | null
+          last_reminder_at?: string | null
+          last_reminder_window?: string | null
+          notes?: string | null
+          reference_no?: string | null
+          status?: string
+          storage_bucket?: string
+          tenant_id?: string
+          uploaded_at?: string
+          uploaded_by?: string | null
+          verified_at?: string | null
+          verified_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "business_entity_documents_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "business_entities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      business_entity_members: {
+        Row: {
+          active: boolean
+          created_at: string
+          entity_id: string
+          id: string
+          role: string
+          user_id: string
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          entity_id: string
+          id?: string
+          role: string
+          user_id: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          entity_id?: string
+          id?: string
+          role?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "business_entity_members_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "business_entities"
             referencedColumns: ["id"]
           },
         ]
@@ -2056,6 +3173,217 @@ export type Database = {
           },
         ]
       }
+      cancellation_pay_items: {
+        Row: {
+          amount_estimate: number | null
+          created_at: string
+          employee_id: string
+          fill_shift_id: string | null
+          hours: number
+          id: string
+          payroll_run_id: string | null
+          schads_snapshot: Json
+          shift_date: string
+          shift_id: string
+          status: string
+          tenant_id: string
+          updated_at: string
+          window_end: string
+          window_start: string
+        }
+        Insert: {
+          amount_estimate?: number | null
+          created_at?: string
+          employee_id: string
+          fill_shift_id?: string | null
+          hours: number
+          id?: string
+          payroll_run_id?: string | null
+          schads_snapshot?: Json
+          shift_date: string
+          shift_id: string
+          status?: string
+          tenant_id: string
+          updated_at?: string
+          window_end: string
+          window_start: string
+        }
+        Update: {
+          amount_estimate?: number | null
+          created_at?: string
+          employee_id?: string
+          fill_shift_id?: string | null
+          hours?: number
+          id?: string
+          payroll_run_id?: string | null
+          schads_snapshot?: Json
+          shift_date?: string
+          shift_id?: string
+          status?: string
+          tenant_id?: string
+          updated_at?: string
+          window_end?: string
+          window_start?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cancellation_pay_items_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cancellation_pay_items_fill_shift_id_fkey"
+            columns: ["fill_shift_id"]
+            isOneToOne: false
+            referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cancellation_pay_items_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: true
+            referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cancellation_pay_items_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      care_alert_log: {
+        Row: {
+          alert_type: string
+          care_plan_id: string
+          id: string
+          notified_at: string
+          tenant_id: string
+          threshold: string
+        }
+        Insert: {
+          alert_type: string
+          care_plan_id: string
+          id?: string
+          notified_at?: string
+          tenant_id: string
+          threshold: string
+        }
+        Update: {
+          alert_type?: string
+          care_plan_id?: string
+          id?: string
+          notified_at?: string
+          tenant_id?: string
+          threshold?: string
+        }
+        Relationships: []
+      }
+      care_minute_entries: {
+        Row: {
+          client_id: string
+          created_at: string
+          en_minutes: number
+          entry_date: string
+          id: string
+          notes: string | null
+          pcw_minutes: number
+          recorded_by: string | null
+          rn_minutes: number
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          client_id: string
+          created_at?: string
+          en_minutes?: number
+          entry_date: string
+          id?: string
+          notes?: string | null
+          pcw_minutes?: number
+          recorded_by?: string | null
+          rn_minutes?: number
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          en_minutes?: number
+          entry_date?: string
+          id?: string
+          notes?: string | null
+          pcw_minutes?: number
+          recorded_by?: string | null
+          rn_minutes?: number
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "care_minute_entries_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "care_minute_entries_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      care_minute_targets: {
+        Row: {
+          an_acc_class: number | null
+          created_at: string
+          effective_from: string
+          effective_to: string | null
+          id: string
+          rn_minutes_target: number
+          source: string | null
+          tenant_id: string
+          total_minutes_target: number
+        }
+        Insert: {
+          an_acc_class?: number | null
+          created_at?: string
+          effective_from: string
+          effective_to?: string | null
+          id?: string
+          rn_minutes_target: number
+          source?: string | null
+          tenant_id: string
+          total_minutes_target: number
+        }
+        Update: {
+          an_acc_class?: number | null
+          created_at?: string
+          effective_from?: string
+          effective_to?: string | null
+          id?: string
+          rn_minutes_target?: number
+          source?: string | null
+          tenant_id?: string
+          total_minutes_target?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "care_minute_targets_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       care_plan_goals: {
         Row: {
           care_plan_id: string
@@ -2065,6 +3393,7 @@ export type Database = {
           id: string
           is_demo_data: boolean
           progress_notes: string | null
+          review_status: string
           status: string
           target_date: string | null
           tenant_id: string
@@ -2078,6 +3407,7 @@ export type Database = {
           id?: string
           is_demo_data?: boolean
           progress_notes?: string | null
+          review_status?: string
           status?: string
           target_date?: string | null
           tenant_id: string
@@ -2091,6 +3421,7 @@ export type Database = {
           id?: string
           is_demo_data?: boolean
           progress_notes?: string | null
+          review_status?: string
           status?: string
           target_date?: string | null
           tenant_id?: string
@@ -2123,6 +3454,7 @@ export type Database = {
           id: string
           is_demo_data: boolean
           item_code: string | null
+          review_status: string
           support_category: string
           tenant_id: string
           unit_price: number | null
@@ -2137,6 +3469,7 @@ export type Database = {
           id?: string
           is_demo_data?: boolean
           item_code?: string | null
+          review_status?: string
           support_category: string
           tenant_id: string
           unit_price?: number | null
@@ -2151,12 +3484,20 @@ export type Database = {
           id?: string
           is_demo_data?: boolean
           item_code?: string | null
+          review_status?: string
           support_category?: string
           tenant_id?: string
           unit_price?: number | null
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "care_plan_supports_care_plan_id_fkey"
+            columns: ["care_plan_id"]
+            isOneToOne: false
+            referencedRelation: "care_plans"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "care_plan_supports_tenant_id_fkey"
             columns: ["tenant_id"]
@@ -2178,12 +3519,19 @@ export type Database = {
           hcp_level: number | null
           id: string
           is_demo_data: boolean
+          management_type:
+            | Database["public"]["Enums"]["plan_management_type"]
+            | null
           ndis_number: string | null
+          ndis_number_enc: string | null
+          ndis_number_mask: string | null
           notes: string | null
           plan_end_date: string
           plan_manager: string | null
           plan_start_date: string
           plan_type: string
+          review_status: string
+          sah_classification: number | null
           segment: string
           status: string
           support_coordinator: string | null
@@ -2203,12 +3551,19 @@ export type Database = {
           hcp_level?: number | null
           id?: string
           is_demo_data?: boolean
+          management_type?:
+            | Database["public"]["Enums"]["plan_management_type"]
+            | null
           ndis_number?: string | null
+          ndis_number_enc?: string | null
+          ndis_number_mask?: string | null
           notes?: string | null
-          plan_end_date: string
+          plan_end_date?: string
           plan_manager?: string | null
-          plan_start_date: string
+          plan_start_date?: string
           plan_type?: string
+          review_status?: string
+          sah_classification?: number | null
           segment?: string
           status?: string
           support_coordinator?: string | null
@@ -2228,12 +3583,19 @@ export type Database = {
           hcp_level?: number | null
           id?: string
           is_demo_data?: boolean
+          management_type?:
+            | Database["public"]["Enums"]["plan_management_type"]
+            | null
           ndis_number?: string | null
+          ndis_number_enc?: string | null
+          ndis_number_mask?: string | null
           notes?: string | null
           plan_end_date?: string
           plan_manager?: string | null
           plan_start_date?: string
           plan_type?: string
+          review_status?: string
+          sah_classification?: number | null
           segment?: string
           status?: string
           support_coordinator?: string | null
@@ -2616,6 +3978,7 @@ export type Database = {
           assigned_to: string | null
           created_at: string
           ended_at: string | null
+          family_user_id: string | null
           id: string
           started_at: string
           status: string
@@ -2627,6 +3990,7 @@ export type Database = {
           assigned_to?: string | null
           created_at?: string
           ended_at?: string | null
+          family_user_id?: string | null
           id?: string
           started_at?: string
           status?: string
@@ -2638,6 +4002,7 @@ export type Database = {
           assigned_to?: string | null
           created_at?: string
           ended_at?: string | null
+          family_user_id?: string | null
           id?: string
           started_at?: string
           status?: string
@@ -2890,10 +4255,10 @@ export type Database = {
         }
         Insert: {
           band_code: string
-          hours_lower: number
+          hours_lower?: number
           hours_upper?: number | null
           id?: string
-          subsidised_hours_per_fortnight: number
+          subsidised_hours_per_fortnight?: number
         }
         Update: {
           band_code?: string
@@ -2934,16 +4299,16 @@ export type Database = {
           booking_id: string
           ccs_error_code?: string | null
           ccs_error_message?: string | null
-          ccs_percent: number
+          ccs_percent?: number
           ccs_response?: Json | null
-          ccs_subsidy_cents: number
+          ccs_subsidy_cents?: number
           centre_id: string
           created_at?: string
           enrolment_id: string
-          hourly_fee_cents: number
-          hours_attended: number
+          hourly_fee_cents?: number
+          hours_attended?: number
           id?: string
-          parent_gap_cents: number
+          parent_gap_cents?: number
           retry_count?: number
           status?: string
           submitted_at?: string | null
@@ -2976,34 +4341,6 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "childcare_ccs_claim_queue_attendance_id_fkey"
-            columns: ["attendance_id"]
-            isOneToOne: false
-            referencedRelation: "childcare_attendance"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "childcare_ccs_claim_queue_booking_id_fkey"
-            columns: ["booking_id"]
-            isOneToOne: true
-            referencedRelation: "childcare_bookings"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "childcare_ccs_claim_queue_centre_id_fkey"
-            columns: ["centre_id"]
-            isOneToOne: false
-            referencedRelation: "childcare_centres"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "childcare_ccs_claim_queue_enrolment_id_fkey"
-            columns: ["enrolment_id"]
-            isOneToOne: false
-            referencedRelation: "childcare_enrolments"
-            referencedColumns: ["id"]
-          },
-          {
             foreignKeyName: "childcare_ccs_claim_queue_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
@@ -3024,11 +4361,11 @@ export type Database = {
           service_type: string
         }
         Insert: {
-          ccs_percent: number
+          ccs_percent?: number
           effective_from: string
-          hourly_cap_cents: number
+          hourly_cap_cents?: number
           id?: string
-          income_lower_cents: number
+          income_lower_cents?: number
           income_upper_cents?: number | null
           notes?: string | null
           service_type: string
@@ -3213,7 +4550,7 @@ export type Database = {
           mood: string | null
           nappies: Json
           parent_viewed_at: string | null
-          photo_urls: string[]
+          photo_urls: string
           published_at: string | null
           published_by: string | null
           report_date: string
@@ -3234,7 +4571,7 @@ export type Database = {
           mood?: string | null
           nappies?: Json
           parent_viewed_at?: string | null
-          photo_urls?: string[]
+          photo_urls?: string
           published_at?: string | null
           published_by?: string | null
           report_date: string
@@ -3255,7 +4592,7 @@ export type Database = {
           mood?: string | null
           nappies?: Json
           parent_viewed_at?: string | null
-          photo_urls?: string[]
+          photo_urls?: string
           published_at?: string | null
           published_by?: string | null
           report_date?: string
@@ -3266,20 +4603,6 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
-          {
-            foreignKeyName: "childcare_daily_reports_attendance_id_fkey"
-            columns: ["attendance_id"]
-            isOneToOne: false
-            referencedRelation: "childcare_attendance"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "childcare_daily_reports_enrolment_id_fkey"
-            columns: ["enrolment_id"]
-            isOneToOne: false
-            referencedRelation: "childcare_enrolments"
-            referencedColumns: ["id"]
-          },
           {
             foreignKeyName: "childcare_daily_reports_tenant_id_fkey"
             columns: ["tenant_id"]
@@ -3466,14 +4789,14 @@ export type Database = {
           updated_at: string
         }
         Insert: {
-          activity_hours_per_fortnight: number
-          activity_test_band: string
+          activity_hours_per_fortnight?: number
+          activity_test_band?: string
           created_at?: string
           cwa_reference?: string | null
           cwa_signed_at?: string | null
           deleted_at?: string | null
           enrolment_id: string
-          family_income_cents: number
+          family_income_cents?: number
           guardian_id?: string | null
           id?: string
           income_year: string
@@ -3498,20 +4821,6 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
-          {
-            foreignKeyName: "childcare_family_ccs_profiles_enrolment_id_fkey"
-            columns: ["enrolment_id"]
-            isOneToOne: true
-            referencedRelation: "childcare_enrolments"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "childcare_family_ccs_profiles_guardian_id_fkey"
-            columns: ["guardian_id"]
-            isOneToOne: false
-            referencedRelation: "childcare_guardians"
-            referencedColumns: ["id"]
-          },
           {
             foreignKeyName: "childcare_family_ccs_profiles_tenant_id_fkey"
             columns: ["tenant_id"]
@@ -3680,7 +4989,7 @@ export type Database = {
           account_holder_name: string
           account_last4: string | null
           authorised_at: string
-          authorised_ip: unknown
+          authorised_ip: string
           authorised_user_agent: string | null
           basiq_account_id: string | null
           basiq_user_id: string | null
@@ -3698,7 +5007,7 @@ export type Database = {
           account_holder_name: string
           account_last4?: string | null
           authorised_at?: string
-          authorised_ip?: unknown
+          authorised_ip?: string
           authorised_user_agent?: string | null
           basiq_account_id?: string | null
           basiq_user_id?: string | null
@@ -3716,7 +5025,7 @@ export type Database = {
           account_holder_name?: string
           account_last4?: string | null
           authorised_at?: string
-          authorised_ip?: unknown
+          authorised_ip?: string
           authorised_user_agent?: string | null
           basiq_account_id?: string | null
           basiq_user_id?: string | null
@@ -3731,20 +5040,6 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
-          {
-            foreignKeyName: "childcare_parent_dd_authorisations_enrolment_id_fkey"
-            columns: ["enrolment_id"]
-            isOneToOne: false
-            referencedRelation: "childcare_enrolments"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "childcare_parent_dd_authorisations_guardian_id_fkey"
-            columns: ["guardian_id"]
-            isOneToOne: false
-            referencedRelation: "childcare_guardians"
-            referencedColumns: ["id"]
-          },
           {
             foreignKeyName: "childcare_parent_dd_authorisations_tenant_id_fkey"
             columns: ["tenant_id"]
@@ -3926,6 +5221,179 @@ export type Database = {
           },
         ]
       }
+      claim_gate_config: {
+        Row: {
+          claim_window_days: number
+          created_at: string
+          price_cap_mode: string
+          remittance_days_after_funder_payment: number
+          require_attendance: boolean
+          require_funder_payment_before_remittance: boolean
+          tenant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          claim_window_days?: number
+          created_at?: string
+          price_cap_mode?: string
+          remittance_days_after_funder_payment?: number
+          require_attendance?: boolean
+          require_funder_payment_before_remittance?: boolean
+          tenant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          claim_window_days?: number
+          created_at?: string
+          price_cap_mode?: string
+          remittance_days_after_funder_payment?: number
+          require_attendance?: boolean
+          require_funder_payment_before_remittance?: boolean
+          tenant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "claim_gate_config_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: true
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      classification_configs: {
+        Row: {
+          claim_route: string
+          claim_window_days: number | null
+          created_at: string
+          enforce_price_cap: boolean
+          invoice_prefix: string
+          is_active: boolean
+          key: string
+          label: string
+          management_type: string | null
+          mandatory_fields: Json
+          price_source: string | null
+          program: string
+          regulator: string | null
+          source: string | null
+          updated_at: string
+          verified_at: string | null
+          worker_screening: Json
+        }
+        Insert: {
+          claim_route: string
+          claim_window_days?: number | null
+          created_at?: string
+          enforce_price_cap?: boolean
+          invoice_prefix: string
+          is_active?: boolean
+          key: string
+          label: string
+          management_type?: string | null
+          mandatory_fields?: Json
+          price_source?: string | null
+          program: string
+          regulator?: string | null
+          source?: string | null
+          updated_at?: string
+          verified_at?: string | null
+          worker_screening?: Json
+        }
+        Update: {
+          claim_route?: string
+          claim_window_days?: number | null
+          created_at?: string
+          enforce_price_cap?: boolean
+          invoice_prefix?: string
+          is_active?: boolean
+          key?: string
+          label?: string
+          management_type?: string | null
+          mandatory_fields?: Json
+          price_source?: string | null
+          program?: string
+          regulator?: string | null
+          source?: string | null
+          updated_at?: string
+          verified_at?: string | null
+          worker_screening?: Json
+        }
+        Relationships: []
+      }
+      client_allergies: {
+        Row: {
+          allergen: string
+          client_id: string
+          created_at: string
+          ended_at: string | null
+          id: string
+          notes: string | null
+          reaction: string | null
+          recorded_by: string | null
+          severity: string
+          source: string
+          source_document_id: string | null
+          tenant_id: string
+          updated_at: string
+          verified_at: string | null
+          verified_by: string | null
+        }
+        Insert: {
+          allergen: string
+          client_id: string
+          created_at?: string
+          ended_at?: string | null
+          id?: string
+          notes?: string | null
+          reaction?: string | null
+          recorded_by?: string | null
+          severity?: string
+          source?: string
+          source_document_id?: string | null
+          tenant_id: string
+          updated_at?: string
+          verified_at?: string | null
+          verified_by?: string | null
+        }
+        Update: {
+          allergen?: string
+          client_id?: string
+          created_at?: string
+          ended_at?: string | null
+          id?: string
+          notes?: string | null
+          reaction?: string | null
+          recorded_by?: string | null
+          severity?: string
+          source?: string
+          source_document_id?: string | null
+          tenant_id?: string
+          updated_at?: string
+          verified_at?: string | null
+          verified_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_allergies_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_allergies_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       client_assignments: {
         Row: {
           assigned_by: string | null
@@ -4004,7 +5472,9 @@ export type Database = {
           geofence_radius: number | null
           id: string
           is_demo_data: boolean
+          is_locked: boolean
           is_within_geofence: boolean | null
+          locked_at: string | null
           notes: string | null
           shift_id: string | null
           tenant_id: string
@@ -4029,7 +5499,9 @@ export type Database = {
           geofence_radius?: number | null
           id?: string
           is_demo_data?: boolean
+          is_locked?: boolean
           is_within_geofence?: boolean | null
+          locked_at?: string | null
           notes?: string | null
           shift_id?: string | null
           tenant_id: string
@@ -4054,7 +5526,9 @@ export type Database = {
           geofence_radius?: number | null
           id?: string
           is_demo_data?: boolean
+          is_locked?: boolean
           is_within_geofence?: boolean | null
+          locked_at?: string | null
           notes?: string | null
           shift_id?: string | null
           tenant_id?: string
@@ -4091,44 +5565,297 @@ export type Database = {
           },
         ]
       }
-      client_consents: {
+      client_clinical_conflicts: {
         Row: {
           client_id: string
-          consent_type: string
           created_at: string
-          expires_at: string | null
-          granted_at: string
-          granted_by: string
+          detected_at: string
+          field_path: string
+          held_source: string | null
+          held_value: string | null
           id: string
-          is_demo_data: boolean
-          notes: string | null
-          revoked_at: string | null
+          proposed_document_id: string | null
+          proposed_source: string | null
+          proposed_value: string | null
+          resolution: string | null
+          resolved_at: string | null
+          resolved_by: string | null
           tenant_id: string
         }
         Insert: {
           client_id: string
-          consent_type: string
           created_at?: string
-          expires_at?: string | null
-          granted_at?: string
-          granted_by: string
+          detected_at?: string
+          field_path: string
+          held_source?: string | null
+          held_value?: string | null
           id?: string
-          is_demo_data?: boolean
-          notes?: string | null
-          revoked_at?: string | null
+          proposed_document_id?: string | null
+          proposed_source?: string | null
+          proposed_value?: string | null
+          resolution?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
           tenant_id: string
         }
         Update: {
           client_id?: string
+          created_at?: string
+          detected_at?: string
+          field_path?: string
+          held_source?: string | null
+          held_value?: string | null
+          id?: string
+          proposed_document_id?: string | null
+          proposed_source?: string | null
+          proposed_value?: string | null
+          resolution?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_clinical_conflicts_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_clinical_conflicts_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      client_clinical_profile: {
+        Row: {
+          advance_care_directive: boolean
+          advance_care_directive_ref: string | null
+          client_id: string
+          communication_needs: string | null
+          created_at: string
+          dietary_requirements: string | null
+          epoa_contact_id: string | null
+          epoa_status: string | null
+          gp_name: string | null
+          gp_phone: string | null
+          gp_practice: string | null
+          mobility_needs: string | null
+          preferred_hospital: string | null
+          source: string
+          source_document_id: string | null
+          tenant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          advance_care_directive?: boolean
+          advance_care_directive_ref?: string | null
+          client_id: string
+          communication_needs?: string | null
+          created_at?: string
+          dietary_requirements?: string | null
+          epoa_contact_id?: string | null
+          epoa_status?: string | null
+          gp_name?: string | null
+          gp_phone?: string | null
+          gp_practice?: string | null
+          mobility_needs?: string | null
+          preferred_hospital?: string | null
+          source?: string
+          source_document_id?: string | null
+          tenant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          advance_care_directive?: boolean
+          advance_care_directive_ref?: string | null
+          client_id?: string
+          communication_needs?: string | null
+          created_at?: string
+          dietary_requirements?: string | null
+          epoa_contact_id?: string | null
+          epoa_status?: string | null
+          gp_name?: string | null
+          gp_phone?: string | null
+          gp_practice?: string | null
+          mobility_needs?: string | null
+          preferred_hospital?: string | null
+          source?: string
+          source_document_id?: string | null
+          tenant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_clinical_profile_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: true
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_clinical_profile_epoa_contact_id_fkey"
+            columns: ["epoa_contact_id"]
+            isOneToOne: false
+            referencedRelation: "client_contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_clinical_profile_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      client_conditions: {
+        Row: {
+          client_id: string
+          condition: string
+          created_at: string
+          diagnosed_on: string | null
+          id: string
+          is_primary: boolean
+          management_notes: string | null
+          recorded_by: string | null
+          resolved_at: string | null
+          source: string
+          source_document_id: string | null
+          status: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          client_id: string
+          condition: string
+          created_at?: string
+          diagnosed_on?: string | null
+          id?: string
+          is_primary?: boolean
+          management_notes?: string | null
+          recorded_by?: string | null
+          resolved_at?: string | null
+          source?: string
+          source_document_id?: string | null
+          status?: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          client_id?: string
+          condition?: string
+          created_at?: string
+          diagnosed_on?: string | null
+          id?: string
+          is_primary?: boolean
+          management_notes?: string | null
+          recorded_by?: string | null
+          resolved_at?: string | null
+          source?: string
+          source_document_id?: string | null
+          status?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_conditions_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_conditions_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      client_consents: {
+        Row: {
+          client_id: string
+          consent_text_version: string | null
+          consent_type: string
+          created_at: string
+          evidence_ref: string | null
+          expires_at: string | null
+          granted_at: string
+          granted_by: string
+          id: string
+          ip: unknown
+          is_demo_data: boolean
+          notes: string | null
+          purpose: string | null
+          revocation_reason: string | null
+          revoked_at: string | null
+          revoked_by: string | null
+          scope: string[]
+          share_with_entity_id: string | null
+          share_with_kind: string | null
+          share_with_name: string | null
+          source: string
+          supersedes: string | null
+          tenant_id: string
+        }
+        Insert: {
+          client_id: string
+          consent_text_version?: string | null
+          consent_type: string
+          created_at?: string
+          evidence_ref?: string | null
+          expires_at?: string | null
+          granted_at?: string
+          granted_by: string
+          id?: string
+          ip?: unknown
+          is_demo_data?: boolean
+          notes?: string | null
+          purpose?: string | null
+          revocation_reason?: string | null
+          revoked_at?: string | null
+          revoked_by?: string | null
+          scope?: string[]
+          share_with_entity_id?: string | null
+          share_with_kind?: string | null
+          share_with_name?: string | null
+          source?: string
+          supersedes?: string | null
+          tenant_id: string
+        }
+        Update: {
+          client_id?: string
+          consent_text_version?: string | null
           consent_type?: string
           created_at?: string
+          evidence_ref?: string | null
           expires_at?: string | null
           granted_at?: string
           granted_by?: string
           id?: string
+          ip?: unknown
           is_demo_data?: boolean
           notes?: string | null
+          purpose?: string | null
+          revocation_reason?: string | null
           revoked_at?: string | null
+          revoked_by?: string | null
+          scope?: string[]
+          share_with_entity_id?: string | null
+          share_with_kind?: string | null
+          share_with_name?: string | null
+          source?: string
+          supersedes?: string | null
           tenant_id?: string
         }
         Relationships: [
@@ -4137,6 +5864,13 @@ export type Database = {
             columns: ["client_id"]
             isOneToOne: false
             referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_consents_supersedes_fk"
+            columns: ["supersedes"]
+            isOneToOne: false
+            referencedRelation: "client_consents"
             referencedColumns: ["id"]
           },
           {
@@ -4150,6 +5884,7 @@ export type Database = {
       }
       client_contacts: {
         Row: {
+          authority_evidence_ref: string | null
           client_id: string
           created_at: string
           email: string | null
@@ -4158,6 +5893,7 @@ export type Database = {
           is_emergency: boolean
           is_primary: boolean
           name: string
+          nominee_type: Database["public"]["Enums"]["nominee_type"] | null
           notes: string | null
           phone: string | null
           relationship: string | null
@@ -4165,6 +5901,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          authority_evidence_ref?: string | null
           client_id: string
           created_at?: string
           email?: string | null
@@ -4173,6 +5910,7 @@ export type Database = {
           is_emergency?: boolean
           is_primary?: boolean
           name: string
+          nominee_type?: Database["public"]["Enums"]["nominee_type"] | null
           notes?: string | null
           phone?: string | null
           relationship?: string | null
@@ -4180,6 +5918,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          authority_evidence_ref?: string | null
           client_id?: string
           created_at?: string
           email?: string | null
@@ -4188,6 +5927,7 @@ export type Database = {
           is_emergency?: boolean
           is_primary?: boolean
           name?: string
+          nominee_type?: Database["public"]["Enums"]["nominee_type"] | null
           notes?: string | null
           phone?: string | null
           relationship?: string | null
@@ -4332,14 +6072,20 @@ export type Database = {
       }
       client_notes: {
         Row: {
+          ai_quality_feedback: string | null
+          ai_quality_score: number | null
           author_id: string | null
           client_id: string
           content: string
           created_at: string
+          delivered_by_entity_id: string | null
           id: string
           is_demo_data: boolean
           is_task: boolean
           note_type: string
+          quality_reviewed_at: string | null
+          quality_reviewed_by: string | null
+          quality_verdict: string | null
           related_goal_id: string | null
           shift_id: string | null
           task_completed: boolean
@@ -4348,14 +6094,20 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          ai_quality_feedback?: string | null
+          ai_quality_score?: number | null
           author_id?: string | null
           client_id: string
           content: string
           created_at?: string
+          delivered_by_entity_id?: string | null
           id?: string
           is_demo_data?: boolean
           is_task?: boolean
           note_type?: string
+          quality_reviewed_at?: string | null
+          quality_reviewed_by?: string | null
+          quality_verdict?: string | null
           related_goal_id?: string | null
           shift_id?: string | null
           task_completed?: boolean
@@ -4364,14 +6116,20 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          ai_quality_feedback?: string | null
+          ai_quality_score?: number | null
           author_id?: string | null
           client_id?: string
           content?: string
           created_at?: string
+          delivered_by_entity_id?: string | null
           id?: string
           is_demo_data?: boolean
           is_task?: boolean
           note_type?: string
+          quality_reviewed_at?: string | null
+          quality_reviewed_by?: string | null
+          quality_verdict?: string | null
           related_goal_id?: string | null
           shift_id?: string | null
           task_completed?: boolean
@@ -4414,6 +6172,7 @@ export type Database = {
         Row: {
           allowances_json: Json | null
           approved_by: string | null
+          authorization_status: string
           block_reason: string | null
           care_plan_id: string | null
           checklist_id: string | null
@@ -4421,25 +6180,34 @@ export type Database = {
           completed_at: string | null
           completion_blocked: boolean | null
           compliance_status: string
+          coordinator_authorized_at: string | null
+          coordinator_authorized_by: string | null
           created_at: string
           created_by: string | null
           day_type: string | null
+          delivered_by_entity_id: string | null
           employee_id: string | null
           end_time: string
           id: string
+          is_broken_shift: boolean
           is_demo_data: boolean
           is_locked: boolean | null
           is_recurring: boolean | null
+          is_sleepover: boolean
+          location_id: string | null
           locked_at: string | null
           mileage_km: number | null
           mileage_verified: boolean | null
           ndis_support_item_number: string | null
           notes: string | null
           pre_shift_completed_at: string | null
+          provider_authorized_at: string | null
+          provider_authorized_by: string | null
           recurrence_pattern: string | null
           regulatory_override: boolean
           schads_level: number | null
           segment: string
+          service_type: string | null
           shift_date: string
           shift_pay_locked: boolean
           shift_pay_locked_at: string | null
@@ -4447,6 +6215,7 @@ export type Database = {
           sla_notes_submitted_at: string | null
           start_time: string
           status: string
+          subcontractor_liability: boolean
           sync_status: string | null
           tenant_id: string
           title: string | null
@@ -4456,6 +6225,7 @@ export type Database = {
         Insert: {
           allowances_json?: Json | null
           approved_by?: string | null
+          authorization_status?: string
           block_reason?: string | null
           care_plan_id?: string | null
           checklist_id?: string | null
@@ -4463,25 +6233,34 @@ export type Database = {
           completed_at?: string | null
           completion_blocked?: boolean | null
           compliance_status?: string
+          coordinator_authorized_at?: string | null
+          coordinator_authorized_by?: string | null
           created_at?: string
           created_by?: string | null
           day_type?: string | null
+          delivered_by_entity_id?: string | null
           employee_id?: string | null
           end_time: string
           id?: string
+          is_broken_shift?: boolean
           is_demo_data?: boolean
           is_locked?: boolean | null
           is_recurring?: boolean | null
+          is_sleepover?: boolean
+          location_id?: string | null
           locked_at?: string | null
           mileage_km?: number | null
           mileage_verified?: boolean | null
           ndis_support_item_number?: string | null
           notes?: string | null
           pre_shift_completed_at?: string | null
+          provider_authorized_at?: string | null
+          provider_authorized_by?: string | null
           recurrence_pattern?: string | null
           regulatory_override?: boolean
           schads_level?: number | null
           segment?: string
+          service_type?: string | null
           shift_date: string
           shift_pay_locked?: boolean
           shift_pay_locked_at?: string | null
@@ -4489,6 +6268,7 @@ export type Database = {
           sla_notes_submitted_at?: string | null
           start_time: string
           status?: string
+          subcontractor_liability?: boolean
           sync_status?: string | null
           tenant_id: string
           title?: string | null
@@ -4498,6 +6278,7 @@ export type Database = {
         Update: {
           allowances_json?: Json | null
           approved_by?: string | null
+          authorization_status?: string
           block_reason?: string | null
           care_plan_id?: string | null
           checklist_id?: string | null
@@ -4505,25 +6286,34 @@ export type Database = {
           completed_at?: string | null
           completion_blocked?: boolean | null
           compliance_status?: string
+          coordinator_authorized_at?: string | null
+          coordinator_authorized_by?: string | null
           created_at?: string
           created_by?: string | null
           day_type?: string | null
+          delivered_by_entity_id?: string | null
           employee_id?: string | null
           end_time?: string
           id?: string
+          is_broken_shift?: boolean
           is_demo_data?: boolean
           is_locked?: boolean | null
           is_recurring?: boolean | null
+          is_sleepover?: boolean
+          location_id?: string | null
           locked_at?: string | null
           mileage_km?: number | null
           mileage_verified?: boolean | null
           ndis_support_item_number?: string | null
           notes?: string | null
           pre_shift_completed_at?: string | null
+          provider_authorized_at?: string | null
+          provider_authorized_by?: string | null
           recurrence_pattern?: string | null
           regulatory_override?: boolean
           schads_level?: number | null
           segment?: string
+          service_type?: string | null
           shift_date?: string
           shift_pay_locked?: boolean
           shift_pay_locked_at?: string | null
@@ -4531,6 +6321,7 @@ export type Database = {
           sla_notes_submitted_at?: string | null
           start_time?: string
           status?: string
+          subcontractor_liability?: boolean
           sync_status?: string | null
           tenant_id?: string
           title?: string | null
@@ -4567,6 +6358,13 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "client_shifts_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "client_shifts_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
@@ -4579,117 +6377,296 @@ export type Database = {
         Row: {
           address: string | null
           aged_care_number: string | null
+          aged_care_number_enc: string | null
+          aged_care_number_mask: string | null
+          atsi_status: string | null
           city: string | null
           company: string | null
           country: string | null
+          country_of_birth: string | null
           created_at: string
           created_by: string | null
+          cultural_considerations: string | null
           date_of_birth: string | null
           deleted_at: string | null
           email: string | null
           external_id: string | null
+          firewall_mode: Database["public"]["Enums"]["firewall_mode"]
+          firewall_mode_set_at: string | null
+          firewall_mode_set_by: string | null
+          gender: string | null
           geofence_radius_meters: number | null
           id: string
+          is_complex: boolean
           is_demo_data: boolean
           latitude: number | null
+          location_id: string | null
           longitude: number | null
+          means_test_class: string | null
           metadata: Json | null
           name: string
           ndis_number: string | null
+          ndis_number_enc: string | null
+          ndis_number_mask: string | null
           notes: string | null
           phone: string | null
+          plan_management_type: Database["public"]["Enums"]["plan_management_type"]
           plan_manager_email: string | null
           plan_manager_name: string | null
           plan_manager_phone: string | null
+          preferred_name: string | null
           primary_disability: string | null
+          primary_language: string | null
+          requires_interpreter: boolean
           segment: string
+          source_participant_id: string | null
           state: string | null
           status: string
+          support_coordination_level: number | null
           support_coordinator_email: string | null
           support_coordinator_name: string | null
           support_coordinator_phone: string | null
           support_level: string | null
           tenant_id: string
           updated_at: string
+          user_id: string | null
           zip_code: string | null
         }
         Insert: {
           address?: string | null
           aged_care_number?: string | null
+          aged_care_number_enc?: string | null
+          aged_care_number_mask?: string | null
+          atsi_status?: string | null
           city?: string | null
           company?: string | null
           country?: string | null
+          country_of_birth?: string | null
           created_at?: string
           created_by?: string | null
+          cultural_considerations?: string | null
           date_of_birth?: string | null
           deleted_at?: string | null
           email?: string | null
           external_id?: string | null
+          firewall_mode?: Database["public"]["Enums"]["firewall_mode"]
+          firewall_mode_set_at?: string | null
+          firewall_mode_set_by?: string | null
+          gender?: string | null
           geofence_radius_meters?: number | null
           id?: string
+          is_complex?: boolean
           is_demo_data?: boolean
           latitude?: number | null
+          location_id?: string | null
           longitude?: number | null
+          means_test_class?: string | null
           metadata?: Json | null
           name: string
           ndis_number?: string | null
+          ndis_number_enc?: string | null
+          ndis_number_mask?: string | null
           notes?: string | null
           phone?: string | null
+          plan_management_type?: Database["public"]["Enums"]["plan_management_type"]
           plan_manager_email?: string | null
           plan_manager_name?: string | null
           plan_manager_phone?: string | null
+          preferred_name?: string | null
           primary_disability?: string | null
+          primary_language?: string | null
+          requires_interpreter?: boolean
           segment?: string
+          source_participant_id?: string | null
           state?: string | null
           status?: string
+          support_coordination_level?: number | null
           support_coordinator_email?: string | null
           support_coordinator_name?: string | null
           support_coordinator_phone?: string | null
           support_level?: string | null
           tenant_id: string
           updated_at?: string
+          user_id?: string | null
           zip_code?: string | null
         }
         Update: {
           address?: string | null
           aged_care_number?: string | null
+          aged_care_number_enc?: string | null
+          aged_care_number_mask?: string | null
+          atsi_status?: string | null
           city?: string | null
           company?: string | null
           country?: string | null
+          country_of_birth?: string | null
           created_at?: string
           created_by?: string | null
+          cultural_considerations?: string | null
           date_of_birth?: string | null
           deleted_at?: string | null
           email?: string | null
           external_id?: string | null
+          firewall_mode?: Database["public"]["Enums"]["firewall_mode"]
+          firewall_mode_set_at?: string | null
+          firewall_mode_set_by?: string | null
+          gender?: string | null
           geofence_radius_meters?: number | null
           id?: string
+          is_complex?: boolean
           is_demo_data?: boolean
           latitude?: number | null
+          location_id?: string | null
           longitude?: number | null
+          means_test_class?: string | null
           metadata?: Json | null
           name?: string
           ndis_number?: string | null
+          ndis_number_enc?: string | null
+          ndis_number_mask?: string | null
           notes?: string | null
           phone?: string | null
+          plan_management_type?: Database["public"]["Enums"]["plan_management_type"]
           plan_manager_email?: string | null
           plan_manager_name?: string | null
           plan_manager_phone?: string | null
+          preferred_name?: string | null
           primary_disability?: string | null
+          primary_language?: string | null
+          requires_interpreter?: boolean
           segment?: string
+          source_participant_id?: string | null
           state?: string | null
           status?: string
+          support_coordination_level?: number | null
           support_coordinator_email?: string | null
           support_coordinator_name?: string | null
           support_coordinator_phone?: string | null
           support_level?: string | null
           tenant_id?: string
           updated_at?: string
+          user_id?: string | null
           zip_code?: string | null
         }
         Relationships: [
           {
+            foreignKeyName: "clients_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "clients_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      clinical_appointments: {
+        Row: {
+          appointment_end: string
+          appointment_start: string
+          booking_url: string | null
+          client_id: string
+          clinic_address: string | null
+          clinic_name: string
+          confirmation_source: string | null
+          confirmed_at: string | null
+          created_at: string
+          created_by: string | null
+          discipline: string | null
+          escort_requested: boolean
+          escort_shift_id: string | null
+          funded: boolean
+          funding_item: string | null
+          handed_off_at: string | null
+          id: string
+          notes: string | null
+          practitioner: string | null
+          privately_funded: boolean
+          return_travel_minutes: number
+          state: string
+          tenant_id: string
+          tier: string
+          travel_lead_minutes: number
+          updated_at: string
+        }
+        Insert: {
+          appointment_end: string
+          appointment_start: string
+          booking_url?: string | null
+          client_id: string
+          clinic_address?: string | null
+          clinic_name: string
+          confirmation_source?: string | null
+          confirmed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          discipline?: string | null
+          escort_requested?: boolean
+          escort_shift_id?: string | null
+          funded?: boolean
+          funding_item?: string | null
+          handed_off_at?: string | null
+          id?: string
+          notes?: string | null
+          practitioner?: string | null
+          privately_funded?: boolean
+          return_travel_minutes?: number
+          state?: string
+          tenant_id: string
+          tier?: string
+          travel_lead_minutes?: number
+          updated_at?: string
+        }
+        Update: {
+          appointment_end?: string
+          appointment_start?: string
+          booking_url?: string | null
+          client_id?: string
+          clinic_address?: string | null
+          clinic_name?: string
+          confirmation_source?: string | null
+          confirmed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          discipline?: string | null
+          escort_requested?: boolean
+          escort_shift_id?: string | null
+          funded?: boolean
+          funding_item?: string | null
+          handed_off_at?: string | null
+          id?: string
+          notes?: string | null
+          practitioner?: string | null
+          privately_funded?: boolean
+          return_travel_minutes?: number
+          state?: string
+          tenant_id?: string
+          tier?: string
+          travel_lead_minutes?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "clinical_appointments_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "clinical_appointments_escort_shift_id_fkey"
+            columns: ["escort_shift_id"]
+            isOneToOne: false
+            referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "clinical_appointments_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -4776,6 +6753,33 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      compliance_access_attempts: {
+        Row: {
+          action: string
+          attempted_at: string
+          email: string | null
+          id: string
+          ip_address: string
+          success: boolean
+        }
+        Insert: {
+          action: string
+          attempted_at?: string
+          email?: string | null
+          id?: string
+          ip_address: string
+          success?: boolean
+        }
+        Update: {
+          action?: string
+          attempted_at?: string
+          email?: string | null
+          id?: string
+          ip_address?: string
+          success?: boolean
+        }
+        Relationships: []
       }
       compliance_business_profiles: {
         Row: {
@@ -5124,6 +7128,42 @@ export type Database = {
         }
         Relationships: []
       }
+      compliance_email_otps: {
+        Row: {
+          code_hash: string
+          consumed_at: string | null
+          created_at: string
+          email: string
+          expires_at: string
+          failed_attempts: number
+          id: string
+          ip_address: string | null
+          locked_until: string | null
+        }
+        Insert: {
+          code_hash: string
+          consumed_at?: string | null
+          created_at?: string
+          email: string
+          expires_at: string
+          failed_attempts?: number
+          id?: string
+          ip_address?: string | null
+          locked_until?: string | null
+        }
+        Update: {
+          code_hash?: string
+          consumed_at?: string | null
+          created_at?: string
+          email?: string
+          expires_at?: string
+          failed_attempts?: number
+          id?: string
+          ip_address?: string | null
+          locked_until?: string | null
+        }
+        Relationships: []
+      }
       compliance_escalations: {
         Row: {
           compliance_record_id: string | null
@@ -5247,6 +7287,129 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      compliance_sessions: {
+        Row: {
+          created_at: string
+          email: string
+          expires_at: string
+          id: string
+          ip_address: string | null
+          is_active: boolean
+          last_used_at: string | null
+          revoked_at: string | null
+          token_hash: string
+        }
+        Insert: {
+          created_at?: string
+          email: string
+          expires_at: string
+          id?: string
+          ip_address?: string | null
+          is_active?: boolean
+          last_used_at?: string | null
+          revoked_at?: string | null
+          token_hash: string
+        }
+        Update: {
+          created_at?: string
+          email?: string
+          expires_at?: string
+          id?: string
+          ip_address?: string | null
+          is_active?: boolean
+          last_used_at?: string | null
+          revoked_at?: string | null
+          token_hash?: string
+        }
+        Relationships: []
+      }
+      conflict_disclosures: {
+        Row: {
+          acknowledged_at: string | null
+          acknowledged_via: string | null
+          context_ref: string | null
+          created_by: string | null
+          disclosure_text: string
+          disclosure_type: string
+          id: string
+          participant_id: string
+          provider_id: string | null
+          shown_at: string
+          tenant_id: string
+          witnessed_by: string | null
+        }
+        Insert: {
+          acknowledged_at?: string | null
+          acknowledged_via?: string | null
+          context_ref?: string | null
+          created_by?: string | null
+          disclosure_text: string
+          disclosure_type: string
+          id?: string
+          participant_id: string
+          provider_id?: string | null
+          shown_at?: string
+          tenant_id: string
+          witnessed_by?: string | null
+        }
+        Update: {
+          acknowledged_at?: string | null
+          acknowledged_via?: string | null
+          context_ref?: string | null
+          created_by?: string | null
+          disclosure_text?: string
+          disclosure_type?: string
+          id?: string
+          participant_id?: string
+          provider_id?: string | null
+          shown_at?: string
+          tenant_id?: string
+          witnessed_by?: string | null
+        }
+        Relationships: []
+      }
+      contractor_compliance_faults: {
+        Row: {
+          created_at: string
+          detail: string | null
+          detected_at: string
+          employee_id: string | null
+          fault_type: string
+          id: string
+          provider_id: string
+          resolved_at: string | null
+          resolved_by: string | null
+          shift_id: string | null
+          tenant_id: string
+        }
+        Insert: {
+          created_at?: string
+          detail?: string | null
+          detected_at?: string
+          employee_id?: string | null
+          fault_type: string
+          id?: string
+          provider_id: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          shift_id?: string | null
+          tenant_id: string
+        }
+        Update: {
+          created_at?: string
+          detail?: string | null
+          detected_at?: string
+          employee_id?: string | null
+          fault_type?: string
+          id?: string
+          provider_id?: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          shift_id?: string | null
+          tenant_id?: string
+        }
+        Relationships: []
       }
       coordinator_assignments: {
         Row: {
@@ -5452,8 +7615,11 @@ export type Database = {
           enrollment_count: number | null
           id: string
           instructor_id: string | null
+          is_mandatory: boolean
           is_published: boolean
+          pass_mark: number | null
           price: number | null
+          status: string
           tenant_id: string
           title: string
           updated_at: string
@@ -5467,8 +7633,11 @@ export type Database = {
           enrollment_count?: number | null
           id?: string
           instructor_id?: string | null
+          is_mandatory?: boolean
           is_published?: boolean
+          pass_mark?: number | null
           price?: number | null
+          status?: string
           tenant_id: string
           title: string
           updated_at?: string
@@ -5482,8 +7651,11 @@ export type Database = {
           enrollment_count?: number | null
           id?: string
           instructor_id?: string | null
+          is_mandatory?: boolean
           is_published?: boolean
+          pass_mark?: number | null
           price?: number | null
+          status?: string
           tenant_id?: string
           title?: string
           updated_at?: string
@@ -5702,6 +7874,95 @@ export type Database = {
         }
         Relationships: []
       }
+      data_breach_assessments: {
+        Row: {
+          assessed_by: string | null
+          assessment_completed_at: string | null
+          assessment_due_at: string | null
+          assessment_reasons: string | null
+          contained_at: string | null
+          containment_actions: string | null
+          created_at: string
+          description: string
+          discovered_at: string
+          discovered_by: string | null
+          id: string
+          individuals_affected: number | null
+          individuals_identified: boolean
+          individuals_notification_method: string | null
+          individuals_notified_at: string | null
+          information_types: string[]
+          is_eligible_data_breach: boolean | null
+          oaic_notified_at: string | null
+          oaic_reference: string | null
+          reference: string | null
+          serious_harm_factors: string | null
+          status: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          assessed_by?: string | null
+          assessment_completed_at?: string | null
+          assessment_due_at?: string | null
+          assessment_reasons?: string | null
+          contained_at?: string | null
+          containment_actions?: string | null
+          created_at?: string
+          description: string
+          discovered_at?: string
+          discovered_by?: string | null
+          id?: string
+          individuals_affected?: number | null
+          individuals_identified?: boolean
+          individuals_notification_method?: string | null
+          individuals_notified_at?: string | null
+          information_types?: string[]
+          is_eligible_data_breach?: boolean | null
+          oaic_notified_at?: string | null
+          oaic_reference?: string | null
+          reference?: string | null
+          serious_harm_factors?: string | null
+          status?: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          assessed_by?: string | null
+          assessment_completed_at?: string | null
+          assessment_due_at?: string | null
+          assessment_reasons?: string | null
+          contained_at?: string | null
+          containment_actions?: string | null
+          created_at?: string
+          description?: string
+          discovered_at?: string
+          discovered_by?: string | null
+          id?: string
+          individuals_affected?: number | null
+          individuals_identified?: boolean
+          individuals_notification_method?: string | null
+          individuals_notified_at?: string | null
+          information_types?: string[]
+          is_eligible_data_breach?: boolean | null
+          oaic_notified_at?: string | null
+          oaic_reference?: string | null
+          reference?: string | null
+          serious_harm_factors?: string | null
+          status?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "data_breach_assessments_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       dead_letter_events: {
         Row: {
           created_at: string
@@ -5833,6 +8094,109 @@ export type Database = {
           },
           {
             foreignKeyName: "departments_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      dex_report_events: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          detail: Json | null
+          event_type: string | null
+          from_status: string | null
+          id: string
+          report_id: string | null
+          tenant_id: string
+          to_status: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          detail?: Json | null
+          event_type?: string | null
+          from_status?: string | null
+          id?: string
+          report_id?: string | null
+          tenant_id: string
+          to_status?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          detail?: Json | null
+          event_type?: string | null
+          from_status?: string | null
+          id?: string
+          report_id?: string | null
+          tenant_id?: string
+          to_status?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "dex_report_events_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      dex_reports: {
+        Row: {
+          case_count: number
+          client_count: number
+          created_at: string
+          data: Json
+          id: string
+          period_end: string
+          period_label: string
+          period_start: string
+          session_count: number
+          session_hours: number
+          status: string
+          submitted_at: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          case_count?: number
+          client_count?: number
+          created_at?: string
+          data?: Json
+          id?: string
+          period_end: string
+          period_label: string
+          period_start: string
+          session_count?: number
+          session_hours?: number
+          status?: string
+          submitted_at?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          case_count?: number
+          client_count?: number
+          created_at?: string
+          data?: Json
+          id?: string
+          period_end?: string
+          period_label?: string
+          period_start?: string
+          session_count?: number
+          session_hours?: number
+          status?: string
+          submitted_at?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "dex_reports_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -5992,6 +8356,36 @@ export type Database = {
           },
         ]
       }
+      dr_drills: {
+        Row: {
+          checksum_ok: boolean
+          created_at: string
+          drill_at: string
+          evidence: string
+          id: string
+          kind: string
+          performed_by: string | null
+        }
+        Insert: {
+          checksum_ok: boolean
+          created_at?: string
+          drill_at?: string
+          evidence: string
+          id?: string
+          kind?: string
+          performed_by?: string | null
+        }
+        Update: {
+          checksum_ok?: boolean
+          created_at?: string
+          drill_at?: string
+          evidence?: string
+          id?: string
+          kind?: string
+          performed_by?: string | null
+        }
+        Relationships: []
+      }
       email_campaigns: {
         Row: {
           body_html: string | null
@@ -6060,6 +8454,7 @@ export type Database = {
           created_at: string
           error_message: string | null
           id: string
+          idempotency_key: string | null
           sent_at: string | null
           status: string
           subject: string | null
@@ -6071,6 +8466,7 @@ export type Database = {
           created_at?: string
           error_message?: string | null
           id?: string
+          idempotency_key?: string | null
           sent_at?: string | null
           status?: string
           subject?: string | null
@@ -6082,6 +8478,7 @@ export type Database = {
           created_at?: string
           error_message?: string | null
           id?: string
+          idempotency_key?: string | null
           sent_at?: string | null
           status?: string
           subject?: string | null
@@ -6195,6 +8592,9 @@ export type Database = {
       emar_records: {
         Row: {
           administered_at: string | null
+          administered_by: string | null
+          allergy_override_ack: boolean
+          allergy_override_detail: string | null
           client_id: string
           created_at: string | null
           employee_id: string | null
@@ -6210,6 +8610,9 @@ export type Database = {
         }
         Insert: {
           administered_at?: string | null
+          administered_by?: string | null
+          allergy_override_ack?: boolean
+          allergy_override_detail?: string | null
           client_id: string
           created_at?: string | null
           employee_id?: string | null
@@ -6225,6 +8628,9 @@ export type Database = {
         }
         Update: {
           administered_at?: string | null
+          administered_by?: string | null
+          allergy_override_ack?: boolean
+          allergy_override_detail?: string | null
           client_id?: string
           created_at?: string | null
           employee_id?: string | null
@@ -6354,6 +8760,8 @@ export type Database = {
           address: string | null
           bank_account_name: string | null
           bank_account_number: string | null
+          bank_account_number_enc: string | null
+          bank_account_number_mask: string | null
           bank_bsb: string | null
           compliance_grace_until: string | null
           created_at: string
@@ -6370,6 +8778,8 @@ export type Database = {
           id: string
           is_active: boolean
           is_demo_data: boolean
+          is_registered_nurse: boolean
+          location_id: string | null
           onboarding_approved_at: string | null
           onboarding_approved_by: string | null
           onboarding_rejection_reason: string | null
@@ -6377,13 +8787,18 @@ export type Database = {
           onboarding_submitted_at: string | null
           phone: string | null
           position: string | null
+          provider_id: string | null
           salary: number | null
           schads_employment_type: string | null
           schads_level: number | null
           schads_pay_point: number | null
           super_fund_name: string | null
           super_member_number: string | null
+          super_member_number_enc: string | null
+          super_member_number_mask: string | null
           super_usi: string | null
+          super_usi_enc: string | null
+          super_usi_mask: string | null
           tenant_id: string
           updated_at: string
           user_id: string | null
@@ -6392,6 +8807,8 @@ export type Database = {
           address?: string | null
           bank_account_name?: string | null
           bank_account_number?: string | null
+          bank_account_number_enc?: string | null
+          bank_account_number_mask?: string | null
           bank_bsb?: string | null
           compliance_grace_until?: string | null
           created_at?: string
@@ -6408,6 +8825,8 @@ export type Database = {
           id?: string
           is_active?: boolean
           is_demo_data?: boolean
+          is_registered_nurse?: boolean
+          location_id?: string | null
           onboarding_approved_at?: string | null
           onboarding_approved_by?: string | null
           onboarding_rejection_reason?: string | null
@@ -6415,13 +8834,18 @@ export type Database = {
           onboarding_submitted_at?: string | null
           phone?: string | null
           position?: string | null
+          provider_id?: string | null
           salary?: number | null
           schads_employment_type?: string | null
           schads_level?: number | null
           schads_pay_point?: number | null
           super_fund_name?: string | null
           super_member_number?: string | null
+          super_member_number_enc?: string | null
+          super_member_number_mask?: string | null
           super_usi?: string | null
+          super_usi_enc?: string | null
+          super_usi_mask?: string | null
           tenant_id: string
           updated_at?: string
           user_id?: string | null
@@ -6430,6 +8854,8 @@ export type Database = {
           address?: string | null
           bank_account_name?: string | null
           bank_account_number?: string | null
+          bank_account_number_enc?: string | null
+          bank_account_number_mask?: string | null
           bank_bsb?: string | null
           compliance_grace_until?: string | null
           created_at?: string
@@ -6446,6 +8872,8 @@ export type Database = {
           id?: string
           is_active?: boolean
           is_demo_data?: boolean
+          is_registered_nurse?: boolean
+          location_id?: string | null
           onboarding_approved_at?: string | null
           onboarding_approved_by?: string | null
           onboarding_rejection_reason?: string | null
@@ -6453,13 +8881,18 @@ export type Database = {
           onboarding_submitted_at?: string | null
           phone?: string | null
           position?: string | null
+          provider_id?: string | null
           salary?: number | null
           schads_employment_type?: string | null
           schads_level?: number | null
           schads_pay_point?: number | null
           super_fund_name?: string | null
           super_member_number?: string | null
+          super_member_number_enc?: string | null
+          super_member_number_mask?: string | null
           super_usi?: string | null
+          super_usi_enc?: string | null
+          super_usi_mask?: string | null
           tenant_id?: string
           updated_at?: string
           user_id?: string | null
@@ -6473,11 +8906,93 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "employees_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "employees_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      engagement_classifications: {
+        Row: {
+          care_plan_id: string
+          client_id: string
+          config_key: string
+          created_at: string
+          created_by: string | null
+          effective_from: string
+          effective_to: string | null
+          hcp_level: number | null
+          id: string
+          management_type: string | null
+          program: string
+          reason: string | null
+          sah_classification: number | null
+          status: string
+          support_coordination_level: number | null
+          tenant_id: string
+          version: number
+        }
+        Insert: {
+          care_plan_id: string
+          client_id: string
+          config_key: string
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string
+          effective_to?: string | null
+          hcp_level?: number | null
+          id?: string
+          management_type?: string | null
+          program: string
+          reason?: string | null
+          sah_classification?: number | null
+          status?: string
+          support_coordination_level?: number | null
+          tenant_id: string
+          version: number
+        }
+        Update: {
+          care_plan_id?: string
+          client_id?: string
+          config_key?: string
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string
+          effective_to?: string | null
+          hcp_level?: number | null
+          id?: string
+          management_type?: string | null
+          program?: string
+          reason?: string | null
+          sah_classification?: number | null
+          status?: string
+          support_coordination_level?: number | null
+          tenant_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "engagement_classifications_care_plan_id_fkey"
+            columns: ["care_plan_id"]
+            isOneToOne: false
+            referencedRelation: "care_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "engagement_classifications_config_key_fkey"
+            columns: ["config_key"]
+            isOneToOne: false
+            referencedRelation: "classification_configs"
+            referencedColumns: ["key"]
           },
         ]
       }
@@ -6598,6 +9113,66 @@ export type Database = {
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "enrollments_user_id_profiles_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      entity_worker_invitations: {
+        Row: {
+          created_at: string
+          email: string
+          entity_id: string
+          expires_at: string
+          full_name: string | null
+          id: string
+          invited_by: string
+          invitee_user_id: string | null
+          responded_at: string | null
+          status: string
+          worker_role: string | null
+          workspace_tenant_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          email: string
+          entity_id: string
+          expires_at?: string
+          full_name?: string | null
+          id?: string
+          invited_by: string
+          invitee_user_id?: string | null
+          responded_at?: string | null
+          status?: string
+          worker_role?: string | null
+          workspace_tenant_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          email?: string
+          entity_id?: string
+          expires_at?: string
+          full_name?: string | null
+          id?: string
+          invited_by?: string
+          invitee_user_id?: string | null
+          responded_at?: string | null
+          status?: string
+          worker_role?: string | null
+          workspace_tenant_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "entity_worker_invitations_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "business_entities"
             referencedColumns: ["id"]
           },
         ]
@@ -6875,6 +9450,7 @@ export type Database = {
       expenses: {
         Row: {
           amount: number
+          approval_tier: string | null
           approved_at: string | null
           approved_by: string | null
           category: Database["public"]["Enums"]["expense_category"]
@@ -6892,6 +9468,7 @@ export type Database = {
         }
         Insert: {
           amount?: number
+          approval_tier?: string | null
           approved_at?: string | null
           approved_by?: string | null
           category?: Database["public"]["Enums"]["expense_category"]
@@ -6909,6 +9486,7 @@ export type Database = {
         }
         Update: {
           amount?: number
+          approval_tier?: string | null
           approved_at?: string | null
           approved_by?: string | null
           category?: Database["public"]["Enums"]["expense_category"]
@@ -6941,6 +9519,105 @@ export type Database = {
           },
         ]
       }
+      fairness_alerts: {
+        Row: {
+          acknowledged_at: string | null
+          acknowledged_by: string | null
+          alert_message: string
+          alert_severity: string
+          detected_at: string
+          id: string
+          metric_id: string | null
+          ndis_notified: boolean
+          resolution: string | null
+          resolved_at: string | null
+          tenant_id: string
+        }
+        Insert: {
+          acknowledged_at?: string | null
+          acknowledged_by?: string | null
+          alert_message: string
+          alert_severity: string
+          detected_at?: string
+          id?: string
+          metric_id?: string | null
+          ndis_notified?: boolean
+          resolution?: string | null
+          resolved_at?: string | null
+          tenant_id: string
+        }
+        Update: {
+          acknowledged_at?: string | null
+          acknowledged_by?: string | null
+          alert_message?: string
+          alert_severity?: string
+          detected_at?: string
+          id?: string
+          metric_id?: string | null
+          ndis_notified?: boolean
+          resolution?: string | null
+          resolved_at?: string | null
+          tenant_id?: string
+        }
+        Relationships: []
+      }
+      fairness_metrics: {
+        Row: {
+          affiliated_value: number | null
+          alert_threshold: number | null
+          breached: boolean | null
+          computed_at: string
+          delta_pct: number | null
+          entity_type: string
+          id: string
+          market_baseline_value: number | null
+          metric_name: string
+          non_affiliated_value: number | null
+          period_end: string
+          period_start: string
+          published_at: string | null
+          sample_size_affiliated: number | null
+          sample_size_non_affiliated: number | null
+          tenant_id: string
+        }
+        Insert: {
+          affiliated_value?: number | null
+          alert_threshold?: number | null
+          breached?: boolean | null
+          computed_at?: string
+          delta_pct?: number | null
+          entity_type: string
+          id?: string
+          market_baseline_value?: number | null
+          metric_name: string
+          non_affiliated_value?: number | null
+          period_end: string
+          period_start: string
+          published_at?: string | null
+          sample_size_affiliated?: number | null
+          sample_size_non_affiliated?: number | null
+          tenant_id: string
+        }
+        Update: {
+          affiliated_value?: number | null
+          alert_threshold?: number | null
+          breached?: boolean | null
+          computed_at?: string
+          delta_pct?: number | null
+          entity_type?: string
+          id?: string
+          market_baseline_value?: number | null
+          metric_name?: string
+          non_affiliated_value?: number | null
+          period_end?: string
+          period_start?: string
+          published_at?: string | null
+          sample_size_affiliated?: number | null
+          sample_size_non_affiliated?: number | null
+          tenant_id?: string
+        }
+        Relationships: []
+      }
       family_portal_feedback: {
         Row: {
           client_id: string
@@ -6949,7 +9626,7 @@ export type Database = {
           id: string
           portal_user_id: string | null
           rating: string
-          shift_id: string
+          shift_id: string | null
           tenant_id: string
         }
         Insert: {
@@ -6959,7 +9636,7 @@ export type Database = {
           id?: string
           portal_user_id?: string | null
           rating?: string
-          shift_id: string
+          shift_id?: string | null
           tenant_id: string
         }
         Update: {
@@ -6969,7 +9646,7 @@ export type Database = {
           id?: string
           portal_user_id?: string | null
           rating?: string
-          shift_id?: string
+          shift_id?: string | null
           tenant_id?: string
         }
         Relationships: [
@@ -6999,49 +9676,73 @@ export type Database = {
       family_portal_users: {
         Row: {
           access_token: string | null
+          access_token_hash: string | null
+          approval_status: string
+          approved_at: string | null
+          approved_by: string | null
           client_id: string | null
           created_at: string | null
           email: string
+          expires_at: string | null
           guardian_id: string | null
           id: string
           is_active: boolean | null
           last_login: string | null
+          last_used_at: string | null
           name: string
           relationship: string | null
+          revoked_at: string | null
           tenant_id: string
           updated_at: string | null
+          user_id: string | null
           verification_method: string | null
           verified_at: string | null
         }
         Insert: {
           access_token?: string | null
+          access_token_hash?: string | null
+          approval_status?: string
+          approved_at?: string | null
+          approved_by?: string | null
           client_id?: string | null
           created_at?: string | null
           email: string
+          expires_at?: string | null
           guardian_id?: string | null
           id?: string
           is_active?: boolean | null
           last_login?: string | null
+          last_used_at?: string | null
           name: string
           relationship?: string | null
+          revoked_at?: string | null
           tenant_id: string
           updated_at?: string | null
+          user_id?: string | null
           verification_method?: string | null
           verified_at?: string | null
         }
         Update: {
           access_token?: string | null
+          access_token_hash?: string | null
+          approval_status?: string
+          approved_at?: string | null
+          approved_by?: string | null
           client_id?: string | null
           created_at?: string | null
           email?: string
+          expires_at?: string | null
           guardian_id?: string | null
           id?: string
           is_active?: boolean | null
           last_login?: string | null
+          last_used_at?: string | null
           name?: string
           relationship?: string | null
+          revoked_at?: string | null
           tenant_id?: string
           updated_at?: string | null
+          user_id?: string | null
           verification_method?: string | null
           verified_at?: string | null
         }
@@ -7090,6 +9791,60 @@ export type Database = {
           id?: string
           ip_address?: string
           success?: boolean
+        }
+        Relationships: []
+      }
+      feedback_submissions: {
+        Row: {
+          body: string
+          created_at: string
+          email: string | null
+          id: string
+          involvement:
+            | Database["public"]["Enums"]["feedback_involvement"]
+            | null
+          is_confidential: boolean
+          name: string | null
+          phone: string | null
+          resolved_at: string | null
+          status: string
+          submission_type: Database["public"]["Enums"]["feedback_submission_type"]
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          body: string
+          created_at?: string
+          email?: string | null
+          id?: string
+          involvement?:
+            | Database["public"]["Enums"]["feedback_involvement"]
+            | null
+          is_confidential?: boolean
+          name?: string | null
+          phone?: string | null
+          resolved_at?: string | null
+          status?: string
+          submission_type: Database["public"]["Enums"]["feedback_submission_type"]
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          email?: string | null
+          id?: string
+          involvement?:
+            | Database["public"]["Enums"]["feedback_involvement"]
+            | null
+          is_confidential?: boolean
+          name?: string | null
+          phone?: string | null
+          resolved_at?: string | null
+          status?: string
+          submission_type?: Database["public"]["Enums"]["feedback_submission_type"]
+          tenant_id?: string
+          updated_at?: string
         }
         Relationships: []
       }
@@ -7172,6 +9927,47 @@ export type Database = {
           },
         ]
       }
+      field_visibility_rules: {
+        Row: {
+          allowed_roles: string[]
+          created_at: string
+          entity: string
+          field_path: string
+          id: string
+          reason: string | null
+          tenant_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          allowed_roles?: string[]
+          created_at?: string
+          entity: string
+          field_path: string
+          id?: string
+          reason?: string | null
+          tenant_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          allowed_roles?: string[]
+          created_at?: string
+          entity?: string
+          field_path?: string
+          id?: string
+          reason?: string | null
+          tenant_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "field_visibility_rules_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       file_attachments: {
         Row: {
           created_at: string
@@ -7215,6 +10011,106 @@ export type Database = {
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      form_attachments: {
+        Row: {
+          created_at: string
+          id: string
+          mime_type: string | null
+          scan_status: Database["public"]["Enums"]["attachment_scan_status"]
+          size_bytes: number | null
+          storage_path: string
+          submission_id: string
+          tenant_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          mime_type?: string | null
+          scan_status?: Database["public"]["Enums"]["attachment_scan_status"]
+          size_bytes?: number | null
+          storage_path: string
+          submission_id: string
+          tenant_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          mime_type?: string | null
+          scan_status?: Database["public"]["Enums"]["attachment_scan_status"]
+          size_bytes?: number | null
+          storage_path?: string
+          submission_id?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "form_attachments_submission_id_fkey"
+            columns: ["submission_id"]
+            isOneToOne: false
+            referencedRelation: "form_submissions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      form_submissions: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          form_type: Database["public"]["Enums"]["form_type"]
+          id: string
+          idempotency_key: string | null
+          ip: unknown
+          participant_id: string | null
+          payload: Json
+          status: string
+          submitted_at: string
+          submitted_by_email: string | null
+          tenant_id: string
+          updated_at: string
+          user_agent: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          form_type: Database["public"]["Enums"]["form_type"]
+          id?: string
+          idempotency_key?: string | null
+          ip?: unknown
+          participant_id?: string | null
+          payload?: Json
+          status?: string
+          submitted_at?: string
+          submitted_by_email?: string | null
+          tenant_id: string
+          updated_at?: string
+          user_agent?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          form_type?: Database["public"]["Enums"]["form_type"]
+          id?: string
+          idempotency_key?: string | null
+          ip?: unknown
+          participant_id?: string | null
+          payload?: Json
+          status?: string
+          submitted_at?: string
+          submitted_by_email?: string | null
+          tenant_id?: string
+          updated_at?: string
+          user_agent?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "form_submissions_participant_id_fkey"
+            columns: ["participant_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
             referencedColumns: ["id"]
           },
         ]
@@ -7334,8 +10230,14 @@ export type Database = {
           id: string
           is_active: boolean | null
           is_demo_data: boolean
+          is_quoted: boolean
+          is_stated_support: boolean
+          review_status: string
           segment: string
           spent_amount: number
+          support_category:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
           tenant_id: string
           updated_at: string
         }
@@ -7352,8 +10254,14 @@ export type Database = {
           id?: string
           is_active?: boolean | null
           is_demo_data?: boolean
+          is_quoted?: boolean
+          is_stated_support?: boolean
+          review_status?: string
           segment?: string
           spent_amount?: number
+          support_category?:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
           tenant_id: string
           updated_at?: string
         }
@@ -7370,8 +10278,14 @@ export type Database = {
           id?: string
           is_active?: boolean | null
           is_demo_data?: boolean
+          is_quoted?: boolean
+          is_stated_support?: boolean
+          review_status?: string
           segment?: string
           spent_amount?: number
+          support_category?:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
           tenant_id?: string
           updated_at?: string
         }
@@ -7392,6 +10306,79 @@ export type Database = {
           },
           {
             foreignKeyName: "funding_buckets_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      funding_periods: {
+        Row: {
+          care_plan_id: string
+          carryover_in: number
+          client_id: string | null
+          created_at: string
+          created_by: string | null
+          id: string
+          notes: string | null
+          period_end: string
+          period_start: string
+          released_amount: number
+          rolled_over_at: string | null
+          sequence: number
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          care_plan_id: string
+          carryover_in?: number
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          notes?: string | null
+          period_end: string
+          period_start: string
+          released_amount?: number
+          rolled_over_at?: string | null
+          sequence: number
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          care_plan_id?: string
+          carryover_in?: number
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          notes?: string | null
+          period_end?: string
+          period_start?: string
+          released_amount?: number
+          rolled_over_at?: string | null
+          sequence?: number
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "funding_periods_care_plan_id_fkey"
+            columns: ["care_plan_id"]
+            isOneToOne: false
+            referencedRelation: "care_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "funding_periods_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "funding_periods_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -7482,14 +10469,18 @@ export type Database = {
           created_at: string
           effective_from: string | null
           effective_to: string | null
+          extraction_confidence: number | null
           government_subsidy_rate: number
           hcp_level: number
           id: string
           is_active: boolean
           price_per_unit: number
+          review_status: string
           service_category: string
           service_code: string
           service_name: string
+          source: string | null
+          source_document_path: string | null
           tenant_id: string
           unit: string
           updated_at: string
@@ -7499,14 +10490,18 @@ export type Database = {
           created_at?: string
           effective_from?: string | null
           effective_to?: string | null
+          extraction_confidence?: number | null
           government_subsidy_rate?: number
           hcp_level?: number
           id?: string
           is_active?: boolean
           price_per_unit?: number
+          review_status?: string
           service_category?: string
           service_code: string
           service_name: string
+          source?: string | null
+          source_document_path?: string | null
           tenant_id: string
           unit?: string
           updated_at?: string
@@ -7516,14 +10511,18 @@ export type Database = {
           created_at?: string
           effective_from?: string | null
           effective_to?: string | null
+          extraction_confidence?: number | null
           government_subsidy_rate?: number
           hcp_level?: number
           id?: string
           is_active?: boolean
           price_per_unit?: number
+          review_status?: string
           service_category?: string
           service_code?: string
           service_name?: string
+          source?: string | null
+          source_document_path?: string | null
           tenant_id?: string
           unit?: string
           updated_at?: string
@@ -7576,21 +10575,78 @@ export type Database = {
           },
         ]
       }
+      incident_categories: {
+        Row: {
+          code: string
+          created_at: string
+          id: string
+          is_active: boolean
+          is_reportable: boolean
+          label: string
+          priority: number | null
+          program: string
+          source: string | null
+          verified_at: string | null
+        }
+        Insert: {
+          code: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          is_reportable?: boolean
+          label: string
+          priority?: number | null
+          program: string
+          source?: string | null
+          verified_at?: string | null
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          is_reportable?: boolean
+          label?: string
+          priority?: number | null
+          program?: string
+          source?: string | null
+          verified_at?: string | null
+        }
+        Relationships: []
+      }
       incidents: {
         Row: {
           assigned_to: string | null
+          became_aware_at: string | null
+          care_plan_id: string | null
+          category_code: string | null
           client_id: string
+          commission_reference: string | null
           created_at: string | null
           description: string
           employee_id: string | null
+          engagement_classification_id: string | null
           follow_up_notes: string | null
           follow_up_required: boolean | null
           id: string
           immediate_action_taken: string | null
+          in_connection_with_supports: boolean | null
           incident_type: string
           investigation_notes: string | null
           is_demo_data: boolean
+          location: string | null
+          notification_due_at: string | null
+          notified_at: string | null
+          notifier_contact: string | null
+          notifier_name: string | null
+          notifier_role: string | null
+          occurred_at: string | null
+          police_reference: string | null
+          police_reported: boolean | null
           program: string | null
+          reportable_category:
+            | Database["public"]["Enums"]["ndis_reportable_incident_category"]
+            | null
           reported_at: string | null
           reported_to: string | null
           requires_review: boolean
@@ -7600,24 +10656,49 @@ export type Database = {
           reviewed_by: string | null
           severity: string
           shift_id: string | null
+          source: string
+          source_channel: string | null
+          source_compliance_record_id: string | null
+          source_submission_id: string | null
           status: string
           tenant_id: string
+          triage_reason: string | null
+          triage_status: string
           updated_at: string | null
+          witnesses: string | null
         }
         Insert: {
           assigned_to?: string | null
+          became_aware_at?: string | null
+          care_plan_id?: string | null
+          category_code?: string | null
           client_id: string
+          commission_reference?: string | null
           created_at?: string | null
           description: string
           employee_id?: string | null
+          engagement_classification_id?: string | null
           follow_up_notes?: string | null
           follow_up_required?: boolean | null
           id?: string
           immediate_action_taken?: string | null
+          in_connection_with_supports?: boolean | null
           incident_type?: string
           investigation_notes?: string | null
           is_demo_data?: boolean
+          location?: string | null
+          notification_due_at?: string | null
+          notified_at?: string | null
+          notifier_contact?: string | null
+          notifier_name?: string | null
+          notifier_role?: string | null
+          occurred_at?: string | null
+          police_reference?: string | null
+          police_reported?: boolean | null
           program?: string | null
+          reportable_category?:
+            | Database["public"]["Enums"]["ndis_reportable_incident_category"]
+            | null
           reported_at?: string | null
           reported_to?: string | null
           requires_review?: boolean
@@ -7627,24 +10708,49 @@ export type Database = {
           reviewed_by?: string | null
           severity?: string
           shift_id?: string | null
+          source?: string
+          source_channel?: string | null
+          source_compliance_record_id?: string | null
+          source_submission_id?: string | null
           status?: string
           tenant_id: string
+          triage_reason?: string | null
+          triage_status?: string
           updated_at?: string | null
+          witnesses?: string | null
         }
         Update: {
           assigned_to?: string | null
+          became_aware_at?: string | null
+          care_plan_id?: string | null
+          category_code?: string | null
           client_id?: string
+          commission_reference?: string | null
           created_at?: string | null
           description?: string
           employee_id?: string | null
+          engagement_classification_id?: string | null
           follow_up_notes?: string | null
           follow_up_required?: boolean | null
           id?: string
           immediate_action_taken?: string | null
+          in_connection_with_supports?: boolean | null
           incident_type?: string
           investigation_notes?: string | null
           is_demo_data?: boolean
+          location?: string | null
+          notification_due_at?: string | null
+          notified_at?: string | null
+          notifier_contact?: string | null
+          notifier_name?: string | null
+          notifier_role?: string | null
+          occurred_at?: string | null
+          police_reference?: string | null
+          police_reported?: boolean | null
           program?: string | null
+          reportable_category?:
+            | Database["public"]["Enums"]["ndis_reportable_incident_category"]
+            | null
           reported_at?: string | null
           reported_to?: string | null
           requires_review?: boolean
@@ -7654,9 +10760,16 @@ export type Database = {
           reviewed_by?: string | null
           severity?: string
           shift_id?: string | null
+          source?: string
+          source_channel?: string | null
+          source_compliance_record_id?: string | null
+          source_submission_id?: string | null
           status?: string
           tenant_id?: string
+          triage_reason?: string | null
+          triage_status?: string
           updated_at?: string | null
+          witnesses?: string | null
         }
         Relationships: [
           {
@@ -7664,6 +10777,13 @@ export type Database = {
             columns: ["assigned_to"]
             isOneToOne: false
             referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "incidents_care_plan_id_fkey"
+            columns: ["care_plan_id"]
+            isOneToOne: false
+            referencedRelation: "care_plans"
             referencedColumns: ["id"]
           },
           {
@@ -7681,10 +10801,31 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "incidents_engagement_classification_id_fkey"
+            columns: ["engagement_classification_id"]
+            isOneToOne: false
+            referencedRelation: "engagement_classifications"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "incidents_shift_id_fkey"
             columns: ["shift_id"]
             isOneToOne: false
             referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "incidents_source_compliance_record_id_fkey"
+            columns: ["source_compliance_record_id"]
+            isOneToOne: false
+            referencedRelation: "shift_compliance_records"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "incidents_source_submission_id_fkey"
+            columns: ["source_submission_id"]
+            isOneToOne: false
+            referencedRelation: "form_submissions"
             referencedColumns: ["id"]
           },
           {
@@ -7786,6 +10927,32 @@ export type Database = {
           },
         ]
       }
+      invoice_counters: {
+        Row: {
+          last_value: number
+          prefix: string
+          tenant_id: string
+        }
+        Insert: {
+          last_value?: number
+          prefix: string
+          tenant_id: string
+        }
+        Update: {
+          last_value?: number
+          prefix?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "invoice_counters_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       invoice_items: {
         Row: {
           created_at: string
@@ -7838,6 +11005,9 @@ export type Database = {
         Row: {
           created_at: string
           description: string
+          gst_treatment:
+            | Database["public"]["Enums"]["ndis_gst_treatment"]
+            | null
           id: string
           invoice_id: string
           is_demo_data: boolean
@@ -7845,13 +11015,18 @@ export type Database = {
           service_date: string | null
           sort_order: number | null
           subtotal: number | null
+          support_item_number: string | null
           tax_rate: number
           tenant_id: string
+          unit: string | null
           unit_price: number
         }
         Insert: {
           created_at?: string
           description: string
+          gst_treatment?:
+            | Database["public"]["Enums"]["ndis_gst_treatment"]
+            | null
           id?: string
           invoice_id: string
           is_demo_data?: boolean
@@ -7859,13 +11034,18 @@ export type Database = {
           service_date?: string | null
           sort_order?: number | null
           subtotal?: number | null
+          support_item_number?: string | null
           tax_rate?: number
           tenant_id: string
+          unit?: string | null
           unit_price?: number
         }
         Update: {
           created_at?: string
           description?: string
+          gst_treatment?:
+            | Database["public"]["Enums"]["ndis_gst_treatment"]
+            | null
           id?: string
           invoice_id?: string
           is_demo_data?: boolean
@@ -7873,8 +11053,10 @@ export type Database = {
           service_date?: string | null
           sort_order?: number | null
           subtotal?: number | null
+          support_item_number?: string | null
           tax_rate?: number
           tenant_id?: string
+          unit?: string | null
           unit_price?: number
         }
         Relationships: [
@@ -8018,7 +11200,9 @@ export type Database = {
           created_by: string | null
           deleted_at: string | null
           due_date: string | null
+          engagement_classification_id: string | null
           external_id: string | null
+          external_provider: string | null
           funding_source: string | null
           guardian_id: string | null
           id: string
@@ -8049,7 +11233,9 @@ export type Database = {
           created_by?: string | null
           deleted_at?: string | null
           due_date?: string | null
+          engagement_classification_id?: string | null
           external_id?: string | null
+          external_provider?: string | null
           funding_source?: string | null
           guardian_id?: string | null
           id?: string
@@ -8080,7 +11266,9 @@ export type Database = {
           created_by?: string | null
           deleted_at?: string | null
           due_date?: string | null
+          engagement_classification_id?: string | null
           external_id?: string | null
+          external_provider?: string | null
           funding_source?: string | null
           guardian_id?: string | null
           id?: string
@@ -8109,6 +11297,13 @@ export type Database = {
             columns: ["contact_id"]
             isOneToOne: false
             referencedRelation: "crm_contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "invoices_engagement_classification_id_fkey"
+            columns: ["engagement_classification_id"]
+            isOneToOne: false
+            referencedRelation: "engagement_classifications"
             referencedColumns: ["id"]
           },
           {
@@ -8315,46 +11510,148 @@ export type Database = {
       }
       knowledge_articles: {
         Row: {
+          article_schema: Json | null
+          author_placeholder: Json | null
+          base_article_slug: string | null
           body: string | null
+          breadcrumb_schema: Json | null
           category: string | null
+          content_html: string | null
+          content_quality_flags: Json | null
           created_at: string
           created_by: string | null
+          cta_service_pages: Json | null
           deleted_at: string | null
+          enriched_at: string | null
+          enrichment_source: string | null
+          excerpt: string | null
+          faq_schema: Json | null
+          faqs: Json | null
+          focus_keyword: string | null
+          hero_image_alt: string | null
           id: string
           is_demo_data: boolean
+          is_public: boolean
           is_published: boolean
+          key_takeaways: Json | null
+          local_business_schema: Json | null
+          meta_description: string | null
+          published_at: string | null
+          reading_time_min: number | null
+          related_article_topics: Json | null
+          search_intent: string | null
+          secondary_keywords: Json | null
+          seo_mode: string | null
+          seo_title: string | null
+          sitemap_metadata: Json | null
+          slug: string | null
+          table_of_contents: Json | null
+          target_geography: Json | null
+          target_regions: Json | null
+          target_states: Json | null
+          target_suburbs: Json | null
           tenant_id: string
           title: string
           updated_at: string
+          url_path: string | null
           views: number | null
+          word_count: number | null
         }
         Insert: {
+          article_schema?: Json | null
+          author_placeholder?: Json | null
+          base_article_slug?: string | null
           body?: string | null
+          breadcrumb_schema?: Json | null
           category?: string | null
+          content_html?: string | null
+          content_quality_flags?: Json | null
           created_at?: string
           created_by?: string | null
+          cta_service_pages?: Json | null
           deleted_at?: string | null
+          enriched_at?: string | null
+          enrichment_source?: string | null
+          excerpt?: string | null
+          faq_schema?: Json | null
+          faqs?: Json | null
+          focus_keyword?: string | null
+          hero_image_alt?: string | null
           id?: string
           is_demo_data?: boolean
+          is_public?: boolean
           is_published?: boolean
+          key_takeaways?: Json | null
+          local_business_schema?: Json | null
+          meta_description?: string | null
+          published_at?: string | null
+          reading_time_min?: number | null
+          related_article_topics?: Json | null
+          search_intent?: string | null
+          secondary_keywords?: Json | null
+          seo_mode?: string | null
+          seo_title?: string | null
+          sitemap_metadata?: Json | null
+          slug?: string | null
+          table_of_contents?: Json | null
+          target_geography?: Json | null
+          target_regions?: Json | null
+          target_states?: Json | null
+          target_suburbs?: Json | null
           tenant_id: string
           title: string
           updated_at?: string
+          url_path?: string | null
           views?: number | null
+          word_count?: number | null
         }
         Update: {
+          article_schema?: Json | null
+          author_placeholder?: Json | null
+          base_article_slug?: string | null
           body?: string | null
+          breadcrumb_schema?: Json | null
           category?: string | null
+          content_html?: string | null
+          content_quality_flags?: Json | null
           created_at?: string
           created_by?: string | null
+          cta_service_pages?: Json | null
           deleted_at?: string | null
+          enriched_at?: string | null
+          enrichment_source?: string | null
+          excerpt?: string | null
+          faq_schema?: Json | null
+          faqs?: Json | null
+          focus_keyword?: string | null
+          hero_image_alt?: string | null
           id?: string
           is_demo_data?: boolean
+          is_public?: boolean
           is_published?: boolean
+          key_takeaways?: Json | null
+          local_business_schema?: Json | null
+          meta_description?: string | null
+          published_at?: string | null
+          reading_time_min?: number | null
+          related_article_topics?: Json | null
+          search_intent?: string | null
+          secondary_keywords?: Json | null
+          seo_mode?: string | null
+          seo_title?: string | null
+          sitemap_metadata?: Json | null
+          slug?: string | null
+          table_of_contents?: Json | null
+          target_geography?: Json | null
+          target_regions?: Json | null
+          target_states?: Json | null
+          target_suburbs?: Json | null
           tenant_id?: string
           title?: string
           updated_at?: string
+          url_path?: string | null
           views?: number | null
+          word_count?: number | null
         }
         Relationships: [
           {
@@ -8499,6 +11796,50 @@ export type Database = {
           },
         ]
       }
+      legal_holds: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          entity_id: string
+          entity_type: string
+          id: string
+          reason: string
+          released_at: string | null
+          released_by: string | null
+          tenant_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          entity_id: string
+          entity_type: string
+          id?: string
+          reason: string
+          released_at?: string | null
+          released_by?: string | null
+          tenant_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          entity_id?: string
+          entity_type?: string
+          id?: string
+          reason?: string
+          released_at?: string | null
+          released_by?: string | null
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "legal_holds_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       lessons: {
         Row: {
           content: string | null
@@ -8539,6 +11880,68 @@ export type Database = {
             columns: ["course_id"]
             isOneToOne: false
             referencedRelation: "courses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      locations: {
+        Row: {
+          address_line: string | null
+          code: string | null
+          created_at: string
+          created_by: string | null
+          email: string | null
+          id: string
+          is_active: boolean
+          name: string
+          notes: string | null
+          phone: string | null
+          postcode: string | null
+          state: string | null
+          suburb: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          address_line?: string | null
+          code?: string | null
+          created_at?: string
+          created_by?: string | null
+          email?: string | null
+          id?: string
+          is_active?: boolean
+          name: string
+          notes?: string | null
+          phone?: string | null
+          postcode?: string | null
+          state?: string | null
+          suburb?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          address_line?: string | null
+          code?: string | null
+          created_at?: string
+          created_by?: string | null
+          email?: string | null
+          id?: string
+          is_active?: boolean
+          name?: string
+          notes?: string | null
+          phone?: string | null
+          postcode?: string | null
+          state?: string | null
+          suburb?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "locations_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
             referencedColumns: ["id"]
           },
         ]
@@ -8681,6 +12084,8 @@ export type Database = {
       }
       medications: {
         Row: {
+          allergy_override_ack: boolean
+          allergy_override_detail: string | null
           client_id: string
           created_at: string | null
           dosage: string | null
@@ -8698,6 +12103,8 @@ export type Database = {
           updated_at: string | null
         }
         Insert: {
+          allergy_override_ack?: boolean
+          allergy_override_detail?: string | null
           client_id: string
           created_at?: string | null
           dosage?: string | null
@@ -8715,6 +12122,8 @@ export type Database = {
           updated_at?: string | null
         }
         Update: {
+          allergy_override_ack?: boolean
+          allergy_override_detail?: string | null
           client_id?: string
           created_at?: string | null
           dosage?: string | null
@@ -8927,62 +12336,179 @@ export type Database = {
         }
         Relationships: []
       }
+      ndis_claim_events: {
+        Row: {
+          claim_id: string | null
+          claim_reference: string | null
+          created_at: string
+          created_by: string | null
+          detail: Json | null
+          event_type: string
+          from_status: string | null
+          id: string
+          tenant_id: string
+          to_status: string
+        }
+        Insert: {
+          claim_id?: string | null
+          claim_reference?: string | null
+          created_at?: string
+          created_by?: string | null
+          detail?: Json | null
+          event_type: string
+          from_status?: string | null
+          id?: string
+          tenant_id: string
+          to_status: string
+        }
+        Update: {
+          claim_id?: string | null
+          claim_reference?: string | null
+          created_at?: string
+          created_by?: string | null
+          detail?: Json | null
+          event_type?: string
+          from_status?: string | null
+          id?: string
+          tenant_id?: string
+          to_status?: string
+        }
+        Relationships: []
+      }
       ndis_claims: {
         Row: {
+          abn: string | null
+          authorised_by: string | null
+          cancellation_reason: string | null
           claim_date: string | null
           claim_reference: string | null
+          claim_type: string | null
           client_id: string
           created_at: string | null
+          engagement_classification_id: string | null
+          evidence_note: string | null
+          funding_period_id: string | null
+          gst_code: string | null
+          hours: number | null
           id: string
+          in_kind_funding_program: string | null
           invoice_id: string | null
+          ndis_number: string | null
+          ndis_number_enc: string | null
+          ndis_number_mask: string | null
           notes: string | null
+          participant_approved: string | null
+          payment_amount: number | null
+          payment_status: string | null
+          price_cap_at_claim: number | null
+          price_cap_verified: boolean | null
           proda_response: Json | null
           quantity: number | null
+          reconciled_at: string | null
+          registration_number: string | null
+          reject_cause: string | null
+          reject_code: string | null
+          reject_group_key: string | null
+          reject_reason: string | null
           service_booking_id: string | null
           shift_id: string | null
           status: string | null
           submitted_at: string | null
           support_item_number: string
+          supports_delivered_from: string | null
+          supports_delivered_to: string | null
           tenant_id: string
           total: number | null
           unit_price: number | null
           updated_at: string | null
         }
         Insert: {
+          abn?: string | null
+          authorised_by?: string | null
+          cancellation_reason?: string | null
           claim_date?: string | null
           claim_reference?: string | null
+          claim_type?: string | null
           client_id: string
           created_at?: string | null
+          engagement_classification_id?: string | null
+          evidence_note?: string | null
+          funding_period_id?: string | null
+          gst_code?: string | null
+          hours?: number | null
           id?: string
+          in_kind_funding_program?: string | null
           invoice_id?: string | null
+          ndis_number?: string | null
+          ndis_number_enc?: string | null
+          ndis_number_mask?: string | null
           notes?: string | null
+          participant_approved?: string | null
+          payment_amount?: number | null
+          payment_status?: string | null
+          price_cap_at_claim?: number | null
+          price_cap_verified?: boolean | null
           proda_response?: Json | null
           quantity?: number | null
+          reconciled_at?: string | null
+          registration_number?: string | null
+          reject_cause?: string | null
+          reject_code?: string | null
+          reject_group_key?: string | null
+          reject_reason?: string | null
           service_booking_id?: string | null
           shift_id?: string | null
           status?: string | null
           submitted_at?: string | null
           support_item_number: string
+          supports_delivered_from?: string | null
+          supports_delivered_to?: string | null
           tenant_id: string
           total?: number | null
           unit_price?: number | null
           updated_at?: string | null
         }
         Update: {
+          abn?: string | null
+          authorised_by?: string | null
+          cancellation_reason?: string | null
           claim_date?: string | null
           claim_reference?: string | null
+          claim_type?: string | null
           client_id?: string
           created_at?: string | null
+          engagement_classification_id?: string | null
+          evidence_note?: string | null
+          funding_period_id?: string | null
+          gst_code?: string | null
+          hours?: number | null
           id?: string
+          in_kind_funding_program?: string | null
           invoice_id?: string | null
+          ndis_number?: string | null
+          ndis_number_enc?: string | null
+          ndis_number_mask?: string | null
           notes?: string | null
+          participant_approved?: string | null
+          payment_amount?: number | null
+          payment_status?: string | null
+          price_cap_at_claim?: number | null
+          price_cap_verified?: boolean | null
           proda_response?: Json | null
           quantity?: number | null
+          reconciled_at?: string | null
+          registration_number?: string | null
+          reject_cause?: string | null
+          reject_code?: string | null
+          reject_group_key?: string | null
+          reject_reason?: string | null
           service_booking_id?: string | null
           shift_id?: string | null
           status?: string | null
           submitted_at?: string | null
           support_item_number?: string
+          supports_delivered_from?: string | null
+          supports_delivered_to?: string | null
           tenant_id?: string
           total?: number | null
           unit_price?: number | null
@@ -8994,6 +12520,20 @@ export type Database = {
             columns: ["client_id"]
             isOneToOne: false
             referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ndis_claims_engagement_classification_id_fkey"
+            columns: ["engagement_classification_id"]
+            isOneToOne: false
+            referencedRelation: "engagement_classifications"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ndis_claims_funding_period_id_fkey"
+            columns: ["funding_period_id"]
+            isOneToOne: false
+            referencedRelation: "funding_periods"
             referencedColumns: ["id"]
           },
           {
@@ -9082,11 +12622,20 @@ export type Database = {
           created_at: string | null
           effective_from: string | null
           effective_to: string | null
+          gst_treatment:
+            | Database["public"]["Enums"]["ndis_gst_treatment"]
+            | null
           id: string
           price_national: number | null
           price_remote: number | null
           price_very_remote: number | null
           registration_group: string | null
+          review_status: string
+          source: string | null
+          source_document_path: string | null
+          support_category:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
           support_item_name: string
           support_item_number: string
           tenant_id: string
@@ -9097,11 +12646,20 @@ export type Database = {
           created_at?: string | null
           effective_from?: string | null
           effective_to?: string | null
+          gst_treatment?:
+            | Database["public"]["Enums"]["ndis_gst_treatment"]
+            | null
           id?: string
           price_national?: number | null
           price_remote?: number | null
           price_very_remote?: number | null
           registration_group?: string | null
+          review_status?: string
+          source?: string | null
+          source_document_path?: string | null
+          support_category?:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
           support_item_name: string
           support_item_number: string
           tenant_id: string
@@ -9112,11 +12670,20 @@ export type Database = {
           created_at?: string | null
           effective_from?: string | null
           effective_to?: string | null
+          gst_treatment?:
+            | Database["public"]["Enums"]["ndis_gst_treatment"]
+            | null
           id?: string
           price_national?: number | null
           price_remote?: number | null
           price_very_remote?: number | null
           registration_group?: string | null
+          review_status?: string
+          source?: string | null
+          source_document_path?: string | null
+          support_category?:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
           support_item_name?: string
           support_item_number?: string
           tenant_id?: string
@@ -9218,6 +12785,30 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      ndis_support_category_rules: {
+        Row: {
+          budget_group: string
+          category: Database["public"]["Enums"]["ndis_support_category"]
+          created_at: string
+          is_flexible: boolean
+          is_stated_locked: boolean
+        }
+        Insert: {
+          budget_group: string
+          category: Database["public"]["Enums"]["ndis_support_category"]
+          created_at?: string
+          is_flexible: boolean
+          is_stated_locked?: boolean
+        }
+        Update: {
+          budget_group?: string
+          category?: Database["public"]["Enums"]["ndis_support_category"]
+          created_at?: string
+          is_flexible?: boolean
+          is_stated_locked?: boolean
+        }
+        Relationships: []
       }
       notes: {
         Row: {
@@ -9369,6 +12960,127 @@ export type Database = {
           },
         ]
       }
+      ops_exceptions: {
+        Row: {
+          actions: Json
+          cause: string
+          created_at: string
+          deadline: string | null
+          entities: Json
+          group_key: string | null
+          id: string
+          impact: Json
+          resolution_action: string | null
+          resolution_note: string | null
+          resolved_at: string | null
+          resolved_by: string | null
+          rule_id: string | null
+          rule_version: number | null
+          severity: string
+          source_id: string
+          source_table: string
+          status: string
+          tenant_id: string
+          type: string
+          updated_at: string
+        }
+        Insert: {
+          actions?: Json
+          cause: string
+          created_at?: string
+          deadline?: string | null
+          entities?: Json
+          group_key?: string | null
+          id?: string
+          impact?: Json
+          resolution_action?: string | null
+          resolution_note?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          rule_id?: string | null
+          rule_version?: number | null
+          severity: string
+          source_id: string
+          source_table: string
+          status?: string
+          tenant_id: string
+          type: string
+          updated_at?: string
+        }
+        Update: {
+          actions?: Json
+          cause?: string
+          created_at?: string
+          deadline?: string | null
+          entities?: Json
+          group_key?: string | null
+          id?: string
+          impact?: Json
+          resolution_action?: string | null
+          resolution_note?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          rule_id?: string | null
+          rule_version?: number | null
+          severity?: string
+          source_id?: string
+          source_table?: string
+          status?: string
+          tenant_id?: string
+          type?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ops_exceptions_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ops_policy_rules: {
+        Row: {
+          created_at: string
+          enabled: boolean
+          params: Json
+          rule_id: string
+          tenant_id: string
+          updated_at: string
+          updated_by: string | null
+          version: number
+        }
+        Insert: {
+          created_at?: string
+          enabled?: boolean
+          params?: Json
+          rule_id: string
+          tenant_id: string
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+        }
+        Update: {
+          created_at?: string
+          enabled?: boolean
+          params?: Json
+          rule_id?: string
+          tenant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ops_policy_rules_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       org_deletion_requests: {
         Row: {
           confirmed: boolean
@@ -9415,6 +13127,50 @@ export type Database = {
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      participant_engagements: {
+        Row: {
+          chosen_at: string
+          chosen_by: string | null
+          ended_at: string | null
+          entity_id: string
+          id: string
+          participant_id: string
+          service_kind: string
+          status: string
+          tenant_id: string
+        }
+        Insert: {
+          chosen_at?: string
+          chosen_by?: string | null
+          ended_at?: string | null
+          entity_id: string
+          id?: string
+          participant_id: string
+          service_kind: string
+          status?: string
+          tenant_id: string
+        }
+        Update: {
+          chosen_at?: string
+          chosen_by?: string | null
+          ended_at?: string | null
+          entity_id?: string
+          id?: string
+          participant_id?: string
+          service_kind?: string
+          status?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "participant_engagements_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "business_entities"
             referencedColumns: ["id"]
           },
         ]
@@ -9506,7 +13262,9 @@ export type Database = {
         Row: {
           amount: number
           created_at: string
+          external_payment_id: string | null
           id: string
+          idempotency_key: string | null
           invoice_id: string
           is_partial: boolean | null
           method: Database["public"]["Enums"]["payment_method"]
@@ -9517,7 +13275,9 @@ export type Database = {
         Insert: {
           amount: number
           created_at?: string
+          external_payment_id?: string | null
           id?: string
+          idempotency_key?: string | null
           invoice_id: string
           is_partial?: boolean | null
           method?: Database["public"]["Enums"]["payment_method"]
@@ -9528,7 +13288,9 @@ export type Database = {
         Update: {
           amount?: number
           created_at?: string
+          external_payment_id?: string | null
           id?: string
+          idempotency_key?: string | null
           invoice_id?: string
           is_partial?: boolean | null
           method?: Database["public"]["Enums"]["payment_method"]
@@ -9970,6 +13732,410 @@ export type Database = {
           },
         ]
       }
+      pm_invoice_intake: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          due_date: string | null
+          entity_id: string
+          extraction: Json | null
+          extraction_error: string | null
+          extraction_status: string
+          file_bucket: string | null
+          file_mime: string | null
+          file_path: string | null
+          file_size_bytes: number | null
+          id: string
+          invoice_date: string | null
+          invoice_id: string | null
+          invoice_number: string | null
+          matched_provider_id: string | null
+          notes: string | null
+          participant_id: string | null
+          provider_abn: string | null
+          provider_name: string | null
+          rejected_reason: string | null
+          sender_email: string | null
+          source: string
+          status: string
+          subtotal: number | null
+          support_item_number: string | null
+          tax_amount: number | null
+          tenant_id: string
+          total: number | null
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          due_date?: string | null
+          entity_id: string
+          extraction?: Json | null
+          extraction_error?: string | null
+          extraction_status?: string
+          file_bucket?: string | null
+          file_mime?: string | null
+          file_path?: string | null
+          file_size_bytes?: number | null
+          id?: string
+          invoice_date?: string | null
+          invoice_id?: string | null
+          invoice_number?: string | null
+          matched_provider_id?: string | null
+          notes?: string | null
+          participant_id?: string | null
+          provider_abn?: string | null
+          provider_name?: string | null
+          rejected_reason?: string | null
+          sender_email?: string | null
+          source?: string
+          status?: string
+          subtotal?: number | null
+          support_item_number?: string | null
+          tax_amount?: number | null
+          tenant_id: string
+          total?: number | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          due_date?: string | null
+          entity_id?: string
+          extraction?: Json | null
+          extraction_error?: string | null
+          extraction_status?: string
+          file_bucket?: string | null
+          file_mime?: string | null
+          file_path?: string | null
+          file_size_bytes?: number | null
+          id?: string
+          invoice_date?: string | null
+          invoice_id?: string | null
+          invoice_number?: string | null
+          matched_provider_id?: string | null
+          notes?: string | null
+          participant_id?: string | null
+          provider_abn?: string | null
+          provider_name?: string | null
+          rejected_reason?: string | null
+          sender_email?: string | null
+          source?: string
+          status?: string
+          subtotal?: number | null
+          support_item_number?: string | null
+          tax_amount?: number | null
+          tenant_id?: string
+          total?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pm_invoice_intake_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "business_entities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_invoice_intake_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: false
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_invoice_intake_participant_id_fkey"
+            columns: ["participant_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_invoice_intake_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pm_invoice_reviews: {
+        Row: {
+          created_at: string
+          decided_at: string | null
+          decision: string
+          entity_id: string | null
+          id: string
+          invoice_id: string
+          participant_id: string | null
+          provider_affiliated: boolean
+          provider_id: string | null
+          reasoning: string | null
+          reviewer_id: string | null
+          tenant_id: string
+        }
+        Insert: {
+          created_at?: string
+          decided_at?: string | null
+          decision?: string
+          entity_id?: string | null
+          id?: string
+          invoice_id: string
+          participant_id?: string | null
+          provider_affiliated?: boolean
+          provider_id?: string | null
+          reasoning?: string | null
+          reviewer_id?: string | null
+          tenant_id: string
+        }
+        Update: {
+          created_at?: string
+          decided_at?: string | null
+          decision?: string
+          entity_id?: string | null
+          id?: string
+          invoice_id?: string
+          participant_id?: string | null
+          provider_affiliated?: boolean
+          provider_id?: string | null
+          reasoning?: string | null
+          reviewer_id?: string | null
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pm_invoice_reviews_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "business_entities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_invoice_reviews_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pm_payment_batch_items: {
+        Row: {
+          amount: number
+          batch_id: string
+          cancelled: boolean
+          created_at: string
+          funding_bucket_id: string | null
+          id: string
+          invoice_id: string
+          invoice_number: string | null
+          participant_id: string | null
+          provider_abn: string | null
+          provider_id: string | null
+          provider_name: string | null
+          tenant_id: string
+        }
+        Insert: {
+          amount: number
+          batch_id: string
+          cancelled?: boolean
+          created_at?: string
+          funding_bucket_id?: string | null
+          id?: string
+          invoice_id: string
+          invoice_number?: string | null
+          participant_id?: string | null
+          provider_abn?: string | null
+          provider_id?: string | null
+          provider_name?: string | null
+          tenant_id: string
+        }
+        Update: {
+          amount?: number
+          batch_id?: string
+          cancelled?: boolean
+          created_at?: string
+          funding_bucket_id?: string | null
+          id?: string
+          invoice_id?: string
+          invoice_number?: string | null
+          participant_id?: string | null
+          provider_abn?: string | null
+          provider_id?: string | null
+          provider_name?: string | null
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pm_payment_batch_items_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "pm_payment_batches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_payment_batch_items_funding_bucket_id_fkey"
+            columns: ["funding_bucket_id"]
+            isOneToOne: false
+            referencedRelation: "funding_buckets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_payment_batch_items_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: false
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_payment_batch_items_participant_id_fkey"
+            columns: ["participant_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_payment_batch_items_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pm_payment_batches: {
+        Row: {
+          batch_number: string
+          cancelled_at: string | null
+          cancelled_reason: string | null
+          created_at: string
+          created_by: string | null
+          entity_id: string
+          id: string
+          item_count: number
+          paid_at: string | null
+          paid_by: string | null
+          payment_reference: string | null
+          status: string
+          tenant_id: string
+          total_amount: number
+          updated_at: string
+        }
+        Insert: {
+          batch_number: string
+          cancelled_at?: string | null
+          cancelled_reason?: string | null
+          created_at?: string
+          created_by?: string | null
+          entity_id: string
+          id?: string
+          item_count?: number
+          paid_at?: string | null
+          paid_by?: string | null
+          payment_reference?: string | null
+          status?: string
+          tenant_id: string
+          total_amount?: number
+          updated_at?: string
+        }
+        Update: {
+          batch_number?: string
+          cancelled_at?: string | null
+          cancelled_reason?: string | null
+          created_at?: string
+          created_by?: string | null
+          entity_id?: string
+          id?: string
+          item_count?: number
+          paid_at?: string | null
+          paid_by?: string | null
+          payment_reference?: string | null
+          status?: string
+          tenant_id?: string
+          total_amount?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pm_payment_batches_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "business_entities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pm_payment_batches_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      portal_requests: {
+        Row: {
+          client_id: string | null
+          created_at: string
+          id: string
+          message: string | null
+          payload: Json
+          request_type: string
+          requested_by: string
+          requester_role: string
+          review_notes: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: string
+          tenant_id: string
+        }
+        Insert: {
+          client_id?: string | null
+          created_at?: string
+          id?: string
+          message?: string | null
+          payload?: Json
+          request_type: string
+          requested_by?: string
+          requester_role: string
+          review_notes?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          tenant_id: string
+        }
+        Update: {
+          client_id?: string | null
+          created_at?: string
+          id?: string
+          message?: string | null
+          payload?: Json
+          request_type?: string
+          requested_by?: string
+          requester_role?: string
+          review_notes?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "portal_requests_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "portal_requests_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pos_order_items: {
         Row: {
           created_at: string
@@ -10132,6 +14298,216 @@ export type Database = {
           },
         ]
       }
+      print_jobs: {
+        Row: {
+          created_at: string | null
+          document_id: string | null
+          document_title: string | null
+          document_type: string
+          id: string
+          orientation: string | null
+          paper_size: string | null
+          printer_name: string | null
+          status: string | null
+          tenant_id: string
+          user_id: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          document_id?: string | null
+          document_title?: string | null
+          document_type: string
+          id?: string
+          orientation?: string | null
+          paper_size?: string | null
+          printer_name?: string | null
+          status?: string | null
+          tenant_id: string
+          user_id?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          document_id?: string | null
+          document_title?: string | null
+          document_type?: string
+          id?: string
+          orientation?: string | null
+          paper_size?: string | null
+          printer_name?: string | null
+          status?: string | null
+          tenant_id?: string
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "print_jobs_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "print_jobs_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      privacy_complaints: {
+        Row: {
+          acknowledge_due_at: string | null
+          acknowledged_at: string | null
+          acting_for_individual: boolean
+          assigned_to: string | null
+          breach_id: string | null
+          client_id: string | null
+          complainant_email: string | null
+          complainant_name: string | null
+          complainant_phone: string | null
+          created_at: string
+          desired_outcome: string | null
+          escalated_to_oaic_at: string | null
+          id: string
+          information_involved: string | null
+          is_anonymous: boolean
+          oaic_reference: string | null
+          occurred_on: string | null
+          outcome: string | null
+          outcome_notes: string | null
+          received_at: string
+          reference: string | null
+          responded_at: string | null
+          response_due_at: string | null
+          status: string
+          tenant_id: string
+          updated_at: string
+          what_happened: string
+        }
+        Insert: {
+          acknowledge_due_at?: string | null
+          acknowledged_at?: string | null
+          acting_for_individual?: boolean
+          assigned_to?: string | null
+          breach_id?: string | null
+          client_id?: string | null
+          complainant_email?: string | null
+          complainant_name?: string | null
+          complainant_phone?: string | null
+          created_at?: string
+          desired_outcome?: string | null
+          escalated_to_oaic_at?: string | null
+          id?: string
+          information_involved?: string | null
+          is_anonymous?: boolean
+          oaic_reference?: string | null
+          occurred_on?: string | null
+          outcome?: string | null
+          outcome_notes?: string | null
+          received_at?: string
+          reference?: string | null
+          responded_at?: string | null
+          response_due_at?: string | null
+          status?: string
+          tenant_id: string
+          updated_at?: string
+          what_happened: string
+        }
+        Update: {
+          acknowledge_due_at?: string | null
+          acknowledged_at?: string | null
+          acting_for_individual?: boolean
+          assigned_to?: string | null
+          breach_id?: string | null
+          client_id?: string | null
+          complainant_email?: string | null
+          complainant_name?: string | null
+          complainant_phone?: string | null
+          created_at?: string
+          desired_outcome?: string | null
+          escalated_to_oaic_at?: string | null
+          id?: string
+          information_involved?: string | null
+          is_anonymous?: boolean
+          oaic_reference?: string | null
+          occurred_on?: string | null
+          outcome?: string | null
+          outcome_notes?: string | null
+          received_at?: string
+          reference?: string | null
+          responded_at?: string | null
+          response_due_at?: string | null
+          status?: string
+          tenant_id?: string
+          updated_at?: string
+          what_happened?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pcx_breach_fk"
+            columns: ["breach_id"]
+            isOneToOne: false
+            referencedRelation: "data_breach_assessments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "privacy_complaints_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "privacy_complaints_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      privacy_config: {
+        Row: {
+          breach_assessment_days: number
+          complaint_acknowledge_days: number
+          complaint_response_days: number
+          created_at: string
+          privacy_officer_email: string | null
+          privacy_officer_id: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          breach_assessment_days?: number
+          complaint_acknowledge_days?: number
+          complaint_response_days?: number
+          created_at?: string
+          privacy_officer_email?: string | null
+          privacy_officer_id?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          breach_assessment_days?: number
+          complaint_acknowledge_days?: number
+          complaint_response_days?: number
+          created_at?: string
+          privacy_officer_email?: string | null
+          privacy_officer_id?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "privacy_config_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: true
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       proda_audit_log: {
         Row: {
           acted_by: string | null
@@ -10194,6 +14570,8 @@ export type Database = {
           is_demo_data: boolean
           line_items: Json
           ndis_number: string | null
+          ndis_number_enc: string | null
+          ndis_number_mask: string | null
           response: Json | null
           retry_count: number
           status: string
@@ -10211,6 +14589,8 @@ export type Database = {
           is_demo_data?: boolean
           line_items?: Json
           ndis_number?: string | null
+          ndis_number_enc?: string | null
+          ndis_number_mask?: string | null
           response?: Json | null
           retry_count?: number
           status?: string
@@ -10228,6 +14608,8 @@ export type Database = {
           is_demo_data?: boolean
           line_items?: Json
           ndis_number?: string | null
+          ndis_number_enc?: string | null
+          ndis_number_mask?: string | null
           response?: Json | null
           retry_count?: number
           status?: string
@@ -10354,7 +14736,11 @@ export type Database = {
       }
       profile_change_requests: {
         Row: {
+          applied_at: string | null
+          cancelled_at: string | null
+          cancelled_by: string | null
           created_at: string
+          effective_at: string | null
           employee_id: string
           field_section: string
           id: string
@@ -10367,7 +14753,11 @@ export type Database = {
           tenant_id: string
         }
         Insert: {
+          applied_at?: string | null
+          cancelled_at?: string | null
+          cancelled_by?: string | null
           created_at?: string
+          effective_at?: string | null
           employee_id: string
           field_section: string
           id?: string
@@ -10380,7 +14770,11 @@ export type Database = {
           tenant_id: string
         }
         Update: {
+          applied_at?: string | null
+          cancelled_at?: string | null
+          cancelled_by?: string | null
           created_at?: string
+          effective_at?: string | null
           employee_id?: string
           field_section?: string
           id?: string
@@ -10503,6 +14897,203 @@ export type Database = {
           },
         ]
       }
+      provider_register: {
+        Row: {
+          abn: string | null
+          effective_from: string | null
+          effective_to: string | null
+          id: string
+          imported_at: string
+          legal_name: string | null
+          program: string
+          registration_number: string
+          registration_number_norm: string | null
+          source: string
+          source_version: string | null
+          state: string | null
+          status: string
+        }
+        Insert: {
+          abn?: string | null
+          effective_from?: string | null
+          effective_to?: string | null
+          id?: string
+          imported_at?: string
+          legal_name?: string | null
+          program: string
+          registration_number: string
+          registration_number_norm?: string | null
+          source: string
+          source_version?: string | null
+          state?: string | null
+          status?: string
+        }
+        Update: {
+          abn?: string | null
+          effective_from?: string | null
+          effective_to?: string | null
+          id?: string
+          imported_at?: string
+          legal_name?: string | null
+          program?: string
+          registration_number?: string
+          registration_number_norm?: string | null
+          source?: string
+          source_version?: string | null
+          state?: string | null
+          status?: string
+        }
+        Relationships: []
+      }
+      provider_register_sources: {
+        Row: {
+          created_at: string
+          format: string
+          id: string
+          is_active: boolean
+          last_error: string | null
+          last_rows: number | null
+          last_run_at: string | null
+          last_status: string | null
+          notes: string | null
+          program: string
+          source_label: string
+          updated_at: string
+          url: string
+        }
+        Insert: {
+          created_at?: string
+          format?: string
+          id?: string
+          is_active?: boolean
+          last_error?: string | null
+          last_rows?: number | null
+          last_run_at?: string | null
+          last_status?: string | null
+          notes?: string | null
+          program: string
+          source_label: string
+          updated_at?: string
+          url?: string
+        }
+        Update: {
+          created_at?: string
+          format?: string
+          id?: string
+          is_active?: boolean
+          last_error?: string | null
+          last_rows?: number | null
+          last_run_at?: string | null
+          last_status?: string | null
+          notes?: string | null
+          program?: string
+          source_label?: string
+          updated_at?: string
+          url?: string
+        }
+        Relationships: []
+      }
+      provider_remittances: {
+        Row: {
+          client_id: string | null
+          created_at: string
+          created_by: string | null
+          fee_tier: string | null
+          funder_paid_at: string | null
+          gross_amount: number
+          held_reason: string | null
+          id: string
+          invoice_id: string | null
+          paid_at: string | null
+          payable_after: string | null
+          platform_fee_amount: number
+          platform_fee_pct: number
+          provider_id: string
+          remittance_amount: number
+          shift_id: string | null
+          status: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          fee_tier?: string | null
+          funder_paid_at?: string | null
+          gross_amount: number
+          held_reason?: string | null
+          id?: string
+          invoice_id?: string | null
+          paid_at?: string | null
+          payable_after?: string | null
+          platform_fee_amount: number
+          platform_fee_pct?: number
+          provider_id: string
+          remittance_amount: number
+          shift_id?: string | null
+          status?: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          fee_tier?: string | null
+          funder_paid_at?: string | null
+          gross_amount?: number
+          held_reason?: string | null
+          id?: string
+          invoice_id?: string | null
+          paid_at?: string | null
+          payable_after?: string | null
+          platform_fee_amount?: number
+          platform_fee_pct?: number
+          provider_id?: string
+          remittance_amount?: number
+          shift_id?: string | null
+          status?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "provider_remittances_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      public_holidays: {
+        Row: {
+          created_at: string
+          holiday_date: string
+          id: string
+          jurisdiction: string
+          name: string
+          source: string
+        }
+        Insert: {
+          created_at?: string
+          holiday_date: string
+          id?: string
+          jurisdiction: string
+          name: string
+          source?: string
+        }
+        Update: {
+          created_at?: string
+          holiday_date?: string
+          id?: string
+          jurisdiction?: string
+          name?: string
+          source?: string
+        }
+        Relationships: []
+      }
       purchase_order_items: {
         Row: {
           created_at: string
@@ -10607,6 +15198,121 @@ export type Database = {
           },
           {
             foreignKeyName: "purchase_orders_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qfr_report_events: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          detail: Json | null
+          event_type: string | null
+          from_status: string | null
+          id: string
+          report_id: string | null
+          tenant_id: string
+          to_status: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          detail?: Json | null
+          event_type?: string | null
+          from_status?: string | null
+          id?: string
+          report_id?: string | null
+          tenant_id: string
+          to_status?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          detail?: Json | null
+          event_type?: string | null
+          from_status?: string | null
+          id?: string
+          report_id?: string | null
+          tenant_id?: string
+          to_status?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qfr_report_events_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qfr_reports: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          data: Json | null
+          en_hours: number | null
+          id: string
+          notes: string | null
+          pcw_hours: number | null
+          period_end: string
+          period_start: string
+          quarter_label: string
+          rn_hours: number | null
+          status: string
+          submitted_at: string | null
+          tenant_id: string
+          total_expenses: number | null
+          total_labour_cost: number | null
+          total_revenue: number | null
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          data?: Json | null
+          en_hours?: number | null
+          id?: string
+          notes?: string | null
+          pcw_hours?: number | null
+          period_end: string
+          period_start: string
+          quarter_label: string
+          rn_hours?: number | null
+          status?: string
+          submitted_at?: string | null
+          tenant_id: string
+          total_expenses?: number | null
+          total_labour_cost?: number | null
+          total_revenue?: number | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          data?: Json | null
+          en_hours?: number | null
+          id?: string
+          notes?: string | null
+          pcw_hours?: number | null
+          period_end?: string
+          period_start?: string
+          quarter_label?: string
+          rn_hours?: number | null
+          status?: string
+          submitted_at?: string | null
+          tenant_id?: string
+          total_expenses?: number | null
+          total_labour_cost?: number | null
+          total_revenue?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qfr_reports_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -10798,6 +15504,88 @@ export type Database = {
           identifier?: string
         }
         Relationships: []
+      }
+      rate_update_check_log: {
+        Row: {
+          checked_at: string
+          detail: Json | null
+          detected_version: string | null
+          id: number
+          outcome: string
+          source: string
+          tenant_id: string | null
+        }
+        Insert: {
+          checked_at?: string
+          detail?: Json | null
+          detected_version?: string | null
+          id?: number
+          outcome: string
+          source: string
+          tenant_id?: string | null
+        }
+        Update: {
+          checked_at?: string
+          detail?: Json | null
+          detected_version?: string | null
+          id?: number
+          outcome?: string
+          source?: string
+          tenant_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rate_update_check_log_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      rate_update_subscriptions: {
+        Row: {
+          created_at: string
+          id: string
+          is_active: boolean
+          last_checked_at: string | null
+          last_imported_at: string | null
+          last_known_version: string | null
+          source: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          last_checked_at?: string | null
+          last_imported_at?: string | null
+          last_known_version?: string | null
+          source: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          last_checked_at?: string | null
+          last_imported_at?: string | null
+          last_known_version?: string | null
+          source?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rate_update_subscriptions_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       reconciliations: {
         Row: {
@@ -11002,6 +15790,75 @@ export type Database = {
           },
         ]
       }
+      regulator_rules: {
+        Row: {
+          created_at: string
+          id: string
+          is_active: boolean
+          label: string
+          notify_within_unit: string
+          notify_within_value: number
+          priority: number
+          program: string
+          regulator: string
+          scheme: string | null
+          source: string | null
+          verified_at: string | null
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          label: string
+          notify_within_unit: string
+          notify_within_value: number
+          priority: number
+          program: string
+          regulator: string
+          scheme?: string | null
+          source?: string | null
+          verified_at?: string | null
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          label?: string
+          notify_within_unit?: string
+          notify_within_value?: number
+          priority?: number
+          program?: string
+          regulator?: string
+          scheme?: string | null
+          source?: string | null
+          verified_at?: string | null
+        }
+        Relationships: []
+      }
+      regulatory_escalation_log: {
+        Row: {
+          created_at: string
+          id: string
+          notification_id: string
+          tenant_id: string
+          threshold: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          notification_id: string
+          tenant_id: string
+          threshold: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          notification_id?: string
+          tenant_id?: string
+          threshold?: string
+        }
+        Relationships: []
+      }
       regulatory_notifications: {
         Row: {
           client_id: string | null
@@ -11009,16 +15866,20 @@ export type Database = {
           due_at: string
           id: string
           incident_id: string
+          kind: string
           notes: string | null
+          notify_within: string | null
           payload: Json
           priority: number
           program: string
           reference_number: string | null
           regulator: string
+          scheme: string | null
           status: string
           submitted_at: string | null
           submitted_by: string | null
           tenant_id: string
+          triage_note: string | null
           updated_at: string
         }
         Insert: {
@@ -11027,16 +15888,20 @@ export type Database = {
           due_at: string
           id?: string
           incident_id: string
+          kind?: string
           notes?: string | null
+          notify_within?: string | null
           payload?: Json
           priority: number
           program: string
           reference_number?: string | null
           regulator: string
+          scheme?: string | null
           status?: string
           submitted_at?: string | null
           submitted_by?: string | null
           tenant_id: string
+          triage_note?: string | null
           updated_at?: string
         }
         Update: {
@@ -11045,16 +15910,20 @@ export type Database = {
           due_at?: string
           id?: string
           incident_id?: string
+          kind?: string
           notes?: string | null
+          notify_within?: string | null
           payload?: Json
           priority?: number
           program?: string
           reference_number?: string | null
           regulator?: string
+          scheme?: string | null
           status?: string
           submitted_at?: string | null
           submitted_by?: string | null
           tenant_id?: string
+          triage_note?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -11077,6 +15946,94 @@ export type Database = {
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      reimbursements: {
+        Row: {
+          claimable_amount_cents: number
+          created_at: string
+          created_by: string | null
+          evidence_ref: string | null
+          id: string
+          participant_id: string | null
+          payment_date: string | null
+          plan_id: string | null
+          reason: string | null
+          receipt_number: string | null
+          status: string
+          submission_id: string | null
+          submitted_by_email: string | null
+          submitted_by_name: string | null
+          support_category:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          claimable_amount_cents: number
+          created_at?: string
+          created_by?: string | null
+          evidence_ref?: string | null
+          id?: string
+          participant_id?: string | null
+          payment_date?: string | null
+          plan_id?: string | null
+          reason?: string | null
+          receipt_number?: string | null
+          status?: string
+          submission_id?: string | null
+          submitted_by_email?: string | null
+          submitted_by_name?: string | null
+          support_category?:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          claimable_amount_cents?: number
+          created_at?: string
+          created_by?: string | null
+          evidence_ref?: string | null
+          id?: string
+          participant_id?: string | null
+          payment_date?: string | null
+          plan_id?: string | null
+          reason?: string | null
+          receipt_number?: string | null
+          status?: string
+          submission_id?: string | null
+          submitted_by_email?: string | null
+          submitted_by_name?: string | null
+          support_category?:
+            | Database["public"]["Enums"]["ndis_support_category"]
+            | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reimbursements_participant_id_fkey"
+            columns: ["participant_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reimbursements_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "care_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reimbursements_submission_id_fkey"
+            columns: ["submission_id"]
+            isOneToOne: false
+            referencedRelation: "form_submissions"
             referencedColumns: ["id"]
           },
         ]
@@ -11332,6 +16289,99 @@ export type Database = {
           },
         ]
       }
+      report_schedules: {
+        Row: {
+          active: boolean
+          created_at: string
+          created_by: string | null
+          frequency: string
+          id: string
+          last_run_at: string | null
+          next_run_at: string
+          recipients: string[]
+          report_definition_id: string
+          tenant_id: string
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          created_by?: string | null
+          frequency: string
+          id?: string
+          last_run_at?: string | null
+          next_run_at?: string
+          recipients: string[]
+          report_definition_id: string
+          tenant_id: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          created_by?: string | null
+          frequency?: string
+          id?: string
+          last_run_at?: string | null
+          next_run_at?: string
+          recipients?: string[]
+          report_definition_id?: string
+          tenant_id?: string
+        }
+        Relationships: []
+      }
+      resident_details: {
+        Row: {
+          acat_date: string | null
+          admission_date: string | null
+          an_acc_classification: number | null
+          client_id: string
+          created_at: string
+          id: string
+          notes: string | null
+          room: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          acat_date?: string | null
+          admission_date?: string | null
+          an_acc_classification?: number | null
+          client_id: string
+          created_at?: string
+          id?: string
+          notes?: string | null
+          room?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          acat_date?: string | null
+          admission_date?: string | null
+          an_acc_classification?: number | null
+          client_id?: string
+          created_at?: string
+          id?: string
+          notes?: string | null
+          room?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "resident_details_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: true
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "resident_details_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       restaurant_tables: {
         Row: {
           created_at: string
@@ -11383,6 +16433,185 @@ export type Database = {
           },
         ]
       }
+      restrictive_practice_authorisations: {
+        Row: {
+          authoriser: string | null
+          bsp_id: string | null
+          bsp_reference: string | null
+          client_id: string | null
+          created_at: string
+          created_by: string | null
+          description: string
+          frequency: string | null
+          id: string
+          practice_type: string
+          review_date: string | null
+          risk_level: string | null
+          status: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          authoriser?: string | null
+          bsp_id?: string | null
+          bsp_reference?: string | null
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          description: string
+          frequency?: string | null
+          id?: string
+          practice_type: string
+          review_date?: string | null
+          risk_level?: string | null
+          status?: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          authoriser?: string | null
+          bsp_id?: string | null
+          bsp_reference?: string | null
+          client_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          frequency?: string | null
+          id?: string
+          practice_type?: string
+          review_date?: string | null
+          risk_level?: string | null
+          status?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restrictive_practice_authorisations_bsp_id_fkey"
+            columns: ["bsp_id"]
+            isOneToOne: false
+            referencedRelation: "behaviour_support_plans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restrictive_practice_uses: {
+        Row: {
+          authorisation_id: string | null
+          client_id: string | null
+          created_at: string
+          details: string | null
+          duration_minutes: number | null
+          id: string
+          logged_by: string | null
+          practice_type: string
+          tenant_id: string
+          used_at: string
+        }
+        Insert: {
+          authorisation_id?: string | null
+          client_id?: string | null
+          created_at?: string
+          details?: string | null
+          duration_minutes?: number | null
+          id?: string
+          logged_by?: string | null
+          practice_type: string
+          tenant_id: string
+          used_at?: string
+        }
+        Update: {
+          authorisation_id?: string | null
+          client_id?: string | null
+          created_at?: string
+          details?: string | null
+          duration_minutes?: number | null
+          id?: string
+          logged_by?: string | null
+          practice_type?: string
+          tenant_id?: string
+          used_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restrictive_practice_uses_authorisation_id_fkey"
+            columns: ["authorisation_id"]
+            isOneToOne: false
+            referencedRelation: "restrictive_practice_authorisations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restrictive_practice_uses_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "restrictive_practice_uses_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      retention_policies: {
+        Row: {
+          description: string
+          retention_class: string
+          years: number
+        }
+        Insert: {
+          description: string
+          retention_class: string
+          years: number
+        }
+        Update: {
+          description?: string
+          retention_class?: string
+          years?: number
+        }
+        Relationships: []
+      }
+      rn_coverage_exemptions: {
+        Row: {
+          approved_by: string | null
+          created_at: string
+          effective_from: string
+          effective_to: string | null
+          id: string
+          reason: string
+          tenant_id: string
+        }
+        Insert: {
+          approved_by?: string | null
+          created_at?: string
+          effective_from: string
+          effective_to?: string | null
+          id?: string
+          reason: string
+          tenant_id: string
+        }
+        Update: {
+          approved_by?: string | null
+          created_at?: string
+          effective_from?: string
+          effective_to?: string | null
+          id?: string
+          reason?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rn_coverage_exemptions_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       role_permissions: {
         Row: {
           created_at: string
@@ -11421,6 +16650,30 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      roster_fill_log: {
+        Row: {
+          created_at: string
+          id: string
+          shift_id: string
+          suggested_on: string
+          tenant_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          shift_id: string
+          suggested_on: string
+          tenant_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          shift_id?: string
+          suggested_on?: string
+          tenant_id?: string
+        }
+        Relationships: []
       }
       roster_template_shifts: {
         Row: {
@@ -11521,6 +16774,204 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "roster_templates_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      rp_monthly_reports: {
+        Row: {
+          created_at: string
+          due_at: string
+          id: string
+          nil_use: boolean
+          notes: string | null
+          period_month: string
+          reference_number: string | null
+          status: string
+          submitted_at: string | null
+          submitted_by: string | null
+          tenant_id: string
+          updated_at: string
+          use_count: number
+        }
+        Insert: {
+          created_at?: string
+          due_at: string
+          id?: string
+          nil_use?: boolean
+          notes?: string | null
+          period_month: string
+          reference_number?: string | null
+          status?: string
+          submitted_at?: string | null
+          submitted_by?: string | null
+          tenant_id: string
+          updated_at?: string
+          use_count?: number
+        }
+        Update: {
+          created_at?: string
+          due_at?: string
+          id?: string
+          nil_use?: boolean
+          notes?: string | null
+          period_month?: string
+          reference_number?: string | null
+          status?: string
+          submitted_at?: string | null
+          submitted_by?: string | null
+          tenant_id?: string
+          updated_at?: string
+          use_count?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rp_monthly_reports_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sah_classification_budgets: {
+        Row: {
+          care_management_pct: number
+          classification: number
+          created_at: string
+          effective_from: string
+          quarterly_budget: number
+          source: string | null
+          verified_at: string | null
+          verified_source: string | null
+        }
+        Insert: {
+          care_management_pct?: number
+          classification: number
+          created_at?: string
+          effective_from: string
+          quarterly_budget: number
+          source?: string | null
+          verified_at?: string | null
+          verified_source?: string | null
+        }
+        Update: {
+          care_management_pct?: number
+          classification?: number
+          created_at?: string
+          effective_from?: string
+          quarterly_budget?: number
+          source?: string | null
+          verified_at?: string | null
+          verified_source?: string | null
+        }
+        Relationships: []
+      }
+      sah_contribution_rates: {
+        Row: {
+          contribution_percent: number
+          created_at: string
+          effective_from: string
+          effective_to: string | null
+          id: string
+          is_active: boolean
+          means_test_class: string
+          service_category: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          contribution_percent?: number
+          created_at?: string
+          effective_from?: string
+          effective_to?: string | null
+          id?: string
+          is_active?: boolean
+          means_test_class: string
+          service_category: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          contribution_percent?: number
+          created_at?: string
+          effective_from?: string
+          effective_to?: string | null
+          id?: string
+          is_active?: boolean
+          means_test_class?: string
+          service_category?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sah_contribution_rates_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sah_price_guide: {
+        Row: {
+          created_at: string
+          effective_from: string
+          effective_to: string | null
+          id: string
+          is_active: boolean
+          price_cap: number
+          review_status: string
+          service_category: string
+          service_code: string
+          service_name: string
+          source: string | null
+          source_document_path: string | null
+          tenant_id: string
+          unit: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          effective_from?: string
+          effective_to?: string | null
+          id?: string
+          is_active?: boolean
+          price_cap?: number
+          review_status?: string
+          service_category: string
+          service_code: string
+          service_name: string
+          source?: string | null
+          source_document_path?: string | null
+          tenant_id: string
+          unit?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          effective_from?: string
+          effective_to?: string | null
+          id?: string
+          is_active?: boolean
+          price_cap?: number
+          review_status?: string
+          service_category?: string
+          service_code?: string
+          service_name?: string
+          source?: string | null
+          source_document_path?: string | null
+          tenant_id?: string
+          unit?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sah_price_guide_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -11704,15 +17155,112 @@ export type Database = {
           },
         ]
       }
+      sc_recommendations: {
+        Row: {
+          affiliated_options_count: number
+          ai_quality_notes: string | null
+          ai_quality_score: number | null
+          ai_quality_verdict: string | null
+          ai_scored_at: string | null
+          audit_finding: string | null
+          audit_note: string | null
+          audit_reviewed_at: string | null
+          audit_reviewed_by: string | null
+          coordinator_id: string
+          created_at: string
+          disclosure_shown: boolean
+          disclosure_shown_at: string | null
+          entity_id: string | null
+          excluded_options_note: string | null
+          id: string
+          options: Json
+          options_reasoning: string
+          participant_id: string
+          participant_selected_at: string | null
+          participant_selected_provider_id: string | null
+          participant_selection_method: string | null
+          sampled_for_audit: boolean
+          service_category: string | null
+          service_type: string
+          tenant_id: string
+        }
+        Insert: {
+          affiliated_options_count?: number
+          ai_quality_notes?: string | null
+          ai_quality_score?: number | null
+          ai_quality_verdict?: string | null
+          ai_scored_at?: string | null
+          audit_finding?: string | null
+          audit_note?: string | null
+          audit_reviewed_at?: string | null
+          audit_reviewed_by?: string | null
+          coordinator_id: string
+          created_at?: string
+          disclosure_shown?: boolean
+          disclosure_shown_at?: string | null
+          entity_id?: string | null
+          excluded_options_note?: string | null
+          id?: string
+          options: Json
+          options_reasoning: string
+          participant_id: string
+          participant_selected_at?: string | null
+          participant_selected_provider_id?: string | null
+          participant_selection_method?: string | null
+          sampled_for_audit?: boolean
+          service_category?: string | null
+          service_type: string
+          tenant_id: string
+        }
+        Update: {
+          affiliated_options_count?: number
+          ai_quality_notes?: string | null
+          ai_quality_score?: number | null
+          ai_quality_verdict?: string | null
+          ai_scored_at?: string | null
+          audit_finding?: string | null
+          audit_note?: string | null
+          audit_reviewed_at?: string | null
+          audit_reviewed_by?: string | null
+          coordinator_id?: string
+          created_at?: string
+          disclosure_shown?: boolean
+          disclosure_shown_at?: string | null
+          entity_id?: string | null
+          excluded_options_note?: string | null
+          id?: string
+          options?: Json
+          options_reasoning?: string
+          participant_id?: string
+          participant_selected_at?: string | null
+          participant_selected_provider_id?: string | null
+          participant_selection_method?: string | null
+          sampled_for_audit?: boolean
+          service_category?: string | null
+          service_type?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sc_recommendations_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "business_entities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       schads_pay_rates: {
         Row: {
           base_hourly_rate: number
           broken_shift_allowance: number
+          broken_shift_allowance_2br: number | null
           classification_level: number
           created_at: string
           description: string
           effective_from: string
           effective_to: string | null
+          employment_type: string
           evening_loading: number
           id: string
           is_active: boolean
@@ -11723,18 +17271,25 @@ export type Database = {
           public_holiday_multiplier: number
           saturday_multiplier: number
           sleepover_allowance: number
+          source: string
+          stream: string
           sunday_multiplier: number
+          superseded_at: string | null
           tenant_id: string
           updated_at: string
+          verified_at: string | null
+          verified_source: string | null
         }
         Insert: {
           base_hourly_rate: number
           broken_shift_allowance?: number
+          broken_shift_allowance_2br?: number | null
           classification_level: number
           created_at?: string
           description: string
           effective_from?: string
           effective_to?: string | null
+          employment_type: string
           evening_loading?: number
           id?: string
           is_active?: boolean
@@ -11745,18 +17300,25 @@ export type Database = {
           public_holiday_multiplier?: number
           saturday_multiplier?: number
           sleepover_allowance?: number
+          source?: string
+          stream: string
           sunday_multiplier?: number
+          superseded_at?: string | null
           tenant_id: string
           updated_at?: string
+          verified_at?: string | null
+          verified_source?: string | null
         }
         Update: {
           base_hourly_rate?: number
           broken_shift_allowance?: number
+          broken_shift_allowance_2br?: number | null
           classification_level?: number
           created_at?: string
           description?: string
           effective_from?: string
           effective_to?: string | null
+          employment_type?: string
           evening_loading?: number
           id?: string
           is_active?: boolean
@@ -11767,13 +17329,81 @@ export type Database = {
           public_holiday_multiplier?: number
           saturday_multiplier?: number
           sleepover_allowance?: number
+          source?: string
+          stream?: string
           sunday_multiplier?: number
+          superseded_at?: string | null
+          tenant_id?: string
+          updated_at?: string
+          verified_at?: string | null
+          verified_source?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schads_pay_rates_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schads_worker_mapping: {
+        Row: {
+          basis: string | null
+          classification_level: number
+          confirmed_at: string | null
+          confirmed_by: string | null
+          created_at: string
+          employee_id: string
+          employment_type: string
+          id: string
+          pay_point: number
+          status: string
+          stream: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          basis?: string | null
+          classification_level: number
+          confirmed_at?: string | null
+          confirmed_by?: string | null
+          created_at?: string
+          employee_id: string
+          employment_type: string
+          id?: string
+          pay_point?: number
+          status?: string
+          stream: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          basis?: string | null
+          classification_level?: number
+          confirmed_at?: string | null
+          confirmed_by?: string | null
+          created_at?: string
+          employee_id?: string
+          employment_type?: string
+          id?: string
+          pay_point?: number
+          status?: string
+          stream?: string
           tenant_id?: string
           updated_at?: string
         }
         Relationships: [
           {
-            foreignKeyName: "schads_pay_rates_tenant_id_fkey"
+            foreignKeyName: "schads_worker_mapping_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: true
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schads_worker_mapping_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -11821,6 +17451,114 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "scheduled_jobs_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      screening_record_events: {
+        Row: {
+          check_number: string | null
+          employee_id: string
+          expiry_date: string | null
+          from_state: string | null
+          id: string
+          recorded_at: string
+          recorded_by: string | null
+          screening_record_id: string
+          tenant_id: string
+          to_state: string
+        }
+        Insert: {
+          check_number?: string | null
+          employee_id: string
+          expiry_date?: string | null
+          from_state?: string | null
+          id?: string
+          recorded_at?: string
+          recorded_by?: string | null
+          screening_record_id: string
+          tenant_id: string
+          to_state: string
+        }
+        Update: {
+          check_number?: string | null
+          employee_id?: string
+          expiry_date?: string | null
+          from_state?: string | null
+          id?: string
+          recorded_at?: string
+          recorded_by?: string | null
+          screening_record_id?: string
+          tenant_id?: string
+          to_state?: string
+        }
+        Relationships: []
+      }
+      screening_records: {
+        Row: {
+          application_number: string | null
+          check_number: string | null
+          created_at: string
+          employee_id: string
+          expiry_date: string | null
+          id: string
+          notes: string | null
+          outcome: string | null
+          risk_assessed_role: string | null
+          source: string
+          state: string
+          tenant_id: string
+          updated_at: string
+          verified_at: string
+          verified_by: string | null
+        }
+        Insert: {
+          application_number?: string | null
+          check_number?: string | null
+          created_at?: string
+          employee_id: string
+          expiry_date?: string | null
+          id?: string
+          notes?: string | null
+          outcome?: string | null
+          risk_assessed_role?: string | null
+          source?: string
+          state: string
+          tenant_id: string
+          updated_at?: string
+          verified_at?: string
+          verified_by?: string | null
+        }
+        Update: {
+          application_number?: string | null
+          check_number?: string | null
+          created_at?: string
+          employee_id?: string
+          expiry_date?: string | null
+          id?: string
+          notes?: string | null
+          outcome?: string | null
+          risk_assessed_role?: string | null
+          source?: string
+          state?: string
+          tenant_id?: string
+          updated_at?: string
+          verified_at?: string
+          verified_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "screening_records_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "screening_records_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -11919,6 +17657,125 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "security_logs_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      service_change_requests: {
+        Row: {
+          approval_instance_id: string | null
+          budget_ok: boolean | null
+          care_plan_id: string | null
+          category_code: string | null
+          client_id: string
+          consent_ok: boolean | null
+          created_at: string
+          current_value: string | null
+          decided_at: string | null
+          decided_by: string | null
+          decision_notes: string | null
+          estimated_cost: number | null
+          estimated_period: string | null
+          gate_snapshot: Json | null
+          id: string
+          implemented_at: string | null
+          override_reason: string | null
+          rationale: string | null
+          request_type: string
+          requested_by: string | null
+          requested_value: string | null
+          requester_relationship: string
+          status: string
+          support_category: string | null
+          tenant_id: string
+          updated_at: string
+          urgency: string
+        }
+        Insert: {
+          approval_instance_id?: string | null
+          budget_ok?: boolean | null
+          care_plan_id?: string | null
+          category_code?: string | null
+          client_id: string
+          consent_ok?: boolean | null
+          created_at?: string
+          current_value?: string | null
+          decided_at?: string | null
+          decided_by?: string | null
+          decision_notes?: string | null
+          estimated_cost?: number | null
+          estimated_period?: string | null
+          gate_snapshot?: Json | null
+          id?: string
+          implemented_at?: string | null
+          override_reason?: string | null
+          rationale?: string | null
+          request_type: string
+          requested_by?: string | null
+          requested_value?: string | null
+          requester_relationship?: string
+          status?: string
+          support_category?: string | null
+          tenant_id: string
+          updated_at?: string
+          urgency?: string
+        }
+        Update: {
+          approval_instance_id?: string | null
+          budget_ok?: boolean | null
+          care_plan_id?: string | null
+          category_code?: string | null
+          client_id?: string
+          consent_ok?: boolean | null
+          created_at?: string
+          current_value?: string | null
+          decided_at?: string | null
+          decided_by?: string | null
+          decision_notes?: string | null
+          estimated_cost?: number | null
+          estimated_period?: string | null
+          gate_snapshot?: Json | null
+          id?: string
+          implemented_at?: string | null
+          override_reason?: string | null
+          rationale?: string | null
+          request_type?: string
+          requested_by?: string | null
+          requested_value?: string | null
+          requester_relationship?: string
+          status?: string
+          support_category?: string | null
+          tenant_id?: string
+          updated_at?: string
+          urgency?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "service_change_requests_approval_instance_id_fkey"
+            columns: ["approval_instance_id"]
+            isOneToOne: false
+            referencedRelation: "approval_instances"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_change_requests_care_plan_id_fkey"
+            columns: ["care_plan_id"]
+            isOneToOne: false
+            referencedRelation: "care_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_change_requests_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_change_requests_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -12171,6 +18028,113 @@ export type Database = {
           },
           {
             foreignKeyName: "shift_bids_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      shift_cancellations: {
+        Row: {
+          cancelled_at: string
+          cancelled_by_kind: string
+          claim_id: string | null
+          claim_outcome: string
+          claim_rule: string | null
+          clear_business_days: number | null
+          clear_days: number | null
+          could_not_refill: boolean
+          created_at: string
+          created_by: string | null
+          fill_shift_id: string | null
+          forgone_revenue: number | null
+          id: string
+          notice_hours: number | null
+          pay_item_id: string | null
+          reason: string | null
+          shift_id: string
+          superseded_at: string | null
+          tenant_id: string
+          term_in_service_agreement: boolean
+          worker_had_to_be_paid: boolean
+          worker_pay_outcome: string
+          worker_pay_window_hours: number
+        }
+        Insert: {
+          cancelled_at?: string
+          cancelled_by_kind?: string
+          claim_id?: string | null
+          claim_outcome: string
+          claim_rule?: string | null
+          clear_business_days?: number | null
+          clear_days?: number | null
+          could_not_refill?: boolean
+          created_at?: string
+          created_by?: string | null
+          fill_shift_id?: string | null
+          forgone_revenue?: number | null
+          id?: string
+          notice_hours?: number | null
+          pay_item_id?: string | null
+          reason?: string | null
+          shift_id: string
+          superseded_at?: string | null
+          tenant_id: string
+          term_in_service_agreement?: boolean
+          worker_had_to_be_paid?: boolean
+          worker_pay_outcome: string
+          worker_pay_window_hours: number
+        }
+        Update: {
+          cancelled_at?: string
+          cancelled_by_kind?: string
+          claim_id?: string | null
+          claim_outcome?: string
+          claim_rule?: string | null
+          clear_business_days?: number | null
+          clear_days?: number | null
+          could_not_refill?: boolean
+          created_at?: string
+          created_by?: string | null
+          fill_shift_id?: string | null
+          forgone_revenue?: number | null
+          id?: string
+          notice_hours?: number | null
+          pay_item_id?: string | null
+          reason?: string | null
+          shift_id?: string
+          superseded_at?: string | null
+          tenant_id?: string
+          term_in_service_agreement?: boolean
+          worker_had_to_be_paid?: boolean
+          worker_pay_outcome?: string
+          worker_pay_window_hours?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shift_cancellations_claim_id_fkey"
+            columns: ["claim_id"]
+            isOneToOne: false
+            referencedRelation: "ndis_claims"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_cancellations_fill_shift_id_fkey"
+            columns: ["fill_shift_id"]
+            isOneToOne: false
+            referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_cancellations_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: true
+            referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_cancellations_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -12514,6 +18478,94 @@ export type Database = {
           },
         ]
       }
+      shift_cost_estimates: {
+        Row: {
+          billing_unit: string | null
+          breakdown: string | null
+          computed_at: string
+          computed_by: string | null
+          day_type: string | null
+          employee_id: string | null
+          employment_type: string | null
+          est_hours: number | null
+          est_margin: number | null
+          est_paid_hours: number | null
+          est_revenue: number | null
+          est_wage: number | null
+          is_casual: boolean | null
+          pay_point: number | null
+          rate_verified: boolean | null
+          schads_level: number | null
+          shift_id: string
+          stream: string | null
+          tenant_id: string
+        }
+        Insert: {
+          billing_unit?: string | null
+          breakdown?: string | null
+          computed_at?: string
+          computed_by?: string | null
+          day_type?: string | null
+          employee_id?: string | null
+          employment_type?: string | null
+          est_hours?: number | null
+          est_margin?: number | null
+          est_paid_hours?: number | null
+          est_revenue?: number | null
+          est_wage?: number | null
+          is_casual?: boolean | null
+          pay_point?: number | null
+          rate_verified?: boolean | null
+          schads_level?: number | null
+          shift_id: string
+          stream?: string | null
+          tenant_id: string
+        }
+        Update: {
+          billing_unit?: string | null
+          breakdown?: string | null
+          computed_at?: string
+          computed_by?: string | null
+          day_type?: string | null
+          employee_id?: string | null
+          employment_type?: string | null
+          est_hours?: number | null
+          est_margin?: number | null
+          est_paid_hours?: number | null
+          est_revenue?: number | null
+          est_wage?: number | null
+          is_casual?: boolean | null
+          pay_point?: number | null
+          rate_verified?: boolean | null
+          schads_level?: number | null
+          shift_id?: string
+          stream?: string | null
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shift_cost_estimates_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_cost_estimates_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: true
+            referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_cost_estimates_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       shift_notes: {
         Row: {
           client_id: string
@@ -12600,8 +18652,11 @@ export type Database = {
       }
       shift_offers: {
         Row: {
+          expires_at: string | null
           id: string
+          note: string | null
           offered_at: string | null
+          offered_by: string | null
           offered_to_employee_id: string
           responded_at: string | null
           shift_id: string
@@ -12609,8 +18664,11 @@ export type Database = {
           tenant_id: string
         }
         Insert: {
+          expires_at?: string | null
           id?: string
+          note?: string | null
           offered_at?: string | null
+          offered_by?: string | null
           offered_to_employee_id: string
           responded_at?: string | null
           shift_id: string
@@ -12618,8 +18676,11 @@ export type Database = {
           tenant_id: string
         }
         Update: {
+          expires_at?: string | null
           id?: string
+          note?: string | null
           offered_at?: string | null
+          offered_by?: string | null
           offered_to_employee_id?: string
           responded_at?: string | null
           shift_id?: string
@@ -12855,6 +18916,677 @@ export type Database = {
           },
         ]
       }
+      sil_absences: {
+        Row: {
+          agreement_permits_irss: boolean
+          client_id: string
+          created_at: string
+          created_by: string | null
+          from_date: string
+          house_id: string
+          id: string
+          reason: string | null
+          tenant_id: string
+          to_date: string
+          treatment: string
+        }
+        Insert: {
+          agreement_permits_irss?: boolean
+          client_id: string
+          created_at?: string
+          created_by?: string | null
+          from_date: string
+          house_id: string
+          id?: string
+          reason?: string | null
+          tenant_id: string
+          to_date: string
+          treatment?: string
+        }
+        Update: {
+          agreement_permits_irss?: boolean
+          client_id?: string
+          created_at?: string
+          created_by?: string | null
+          from_date?: string
+          house_id?: string
+          id?: string
+          reason?: string | null
+          tenant_id?: string
+          to_date?: string
+          treatment?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_absences_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_absences_house_id_fkey"
+            columns: ["house_id"]
+            isOneToOne: false
+            referencedRelation: "sil_houses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_absences_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sil_coverage_shifts: {
+        Row: {
+          coverage_type: string
+          created_at: string
+          created_by: string | null
+          employee_id: string | null
+          end_time: string
+          house_id: string
+          id: string
+          notes: string | null
+          shift_date: string
+          start_time: string
+          status: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          coverage_type?: string
+          created_at?: string
+          created_by?: string | null
+          employee_id?: string | null
+          end_time: string
+          house_id: string
+          id?: string
+          notes?: string | null
+          shift_date: string
+          start_time: string
+          status?: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          coverage_type?: string
+          created_at?: string
+          created_by?: string | null
+          employee_id?: string | null
+          end_time?: string
+          house_id?: string
+          id?: string
+          notes?: string | null
+          shift_date?: string
+          start_time?: string
+          status?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_coverage_shifts_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_coverage_shifts_house_id_fkey"
+            columns: ["house_id"]
+            isOneToOne: false
+            referencedRelation: "sil_houses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_coverage_shifts_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sil_handovers: {
+        Row: {
+          acknowledged_at: string | null
+          acknowledged_by: string | null
+          content: Json
+          created_at: string
+          created_by: string | null
+          from_coverage_shift_id: string | null
+          house_id: string
+          id: string
+          tenant_id: string
+          to_coverage_shift_id: string | null
+        }
+        Insert: {
+          acknowledged_at?: string | null
+          acknowledged_by?: string | null
+          content?: Json
+          created_at?: string
+          created_by?: string | null
+          from_coverage_shift_id?: string | null
+          house_id: string
+          id?: string
+          tenant_id: string
+          to_coverage_shift_id?: string | null
+        }
+        Update: {
+          acknowledged_at?: string | null
+          acknowledged_by?: string | null
+          content?: Json
+          created_at?: string
+          created_by?: string | null
+          from_coverage_shift_id?: string | null
+          house_id?: string
+          id?: string
+          tenant_id?: string
+          to_coverage_shift_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_handovers_from_coverage_shift_id_fkey"
+            columns: ["from_coverage_shift_id"]
+            isOneToOne: false
+            referencedRelation: "sil_coverage_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_handovers_house_id_fkey"
+            columns: ["house_id"]
+            isOneToOne: false
+            referencedRelation: "sil_houses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_handovers_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_handovers_to_coverage_shift_id_fkey"
+            columns: ["to_coverage_shift_id"]
+            isOneToOne: false
+            referencedRelation: "sil_coverage_shifts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sil_houses: {
+        Row: {
+          access_notes: string | null
+          address: string | null
+          capacity: number
+          created_at: string
+          created_by: string | null
+          emergency_plan_ref: string | null
+          high_intensity: boolean
+          id: string
+          is_active: boolean
+          name: string
+          sda_enrolled: boolean
+          sda_reference: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          access_notes?: string | null
+          address?: string | null
+          capacity?: number
+          created_at?: string
+          created_by?: string | null
+          emergency_plan_ref?: string | null
+          high_intensity?: boolean
+          id?: string
+          is_active?: boolean
+          name: string
+          sda_enrolled?: boolean
+          sda_reference?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          access_notes?: string | null
+          address?: string | null
+          capacity?: number
+          created_at?: string
+          created_by?: string | null
+          emergency_plan_ref?: string | null
+          high_intensity?: boolean
+          id?: string
+          is_active?: boolean
+          name?: string
+          sda_enrolled?: boolean
+          sda_reference?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_houses_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sil_reconciliation_lines: {
+        Row: {
+          amount: number
+          claim_id: string | null
+          client_id: string | null
+          created_at: string
+          id: string
+          kind: string
+          minutes: number
+          note: string | null
+          quantity: number
+          rate_window: string | null
+          reconciliation_id: string
+          service_date: string
+          share_fraction: number | null
+          support_item_number: string | null
+          tenant_id: string
+          unit: string
+          unit_price: number
+        }
+        Insert: {
+          amount?: number
+          claim_id?: string | null
+          client_id?: string | null
+          created_at?: string
+          id?: string
+          kind: string
+          minutes?: number
+          note?: string | null
+          quantity?: number
+          rate_window?: string | null
+          reconciliation_id: string
+          service_date: string
+          share_fraction?: number | null
+          support_item_number?: string | null
+          tenant_id: string
+          unit?: string
+          unit_price?: number
+        }
+        Update: {
+          amount?: number
+          claim_id?: string | null
+          client_id?: string | null
+          created_at?: string
+          id?: string
+          kind?: string
+          minutes?: number
+          note?: string | null
+          quantity?: number
+          rate_window?: string | null
+          reconciliation_id?: string
+          service_date?: string
+          share_fraction?: number | null
+          support_item_number?: string | null
+          tenant_id?: string
+          unit?: string
+          unit_price?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_reconciliation_lines_claim_id_fkey"
+            columns: ["claim_id"]
+            isOneToOne: false
+            referencedRelation: "ndis_claims"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_reconciliation_lines_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_reconciliation_lines_reconciliation_id_fkey"
+            columns: ["reconciliation_id"]
+            isOneToOne: false
+            referencedRelation: "sil_reconciliations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_reconciliation_lines_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sil_reconciliations: {
+        Row: {
+          claimed_at: string | null
+          claimed_by: string | null
+          created_at: string
+          created_by: string | null
+          house_id: string
+          id: string
+          period_end: string
+          period_start: string
+          status: string
+          summary: Json
+          tenant_id: string
+        }
+        Insert: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          created_at?: string
+          created_by?: string | null
+          house_id: string
+          id?: string
+          period_end: string
+          period_start: string
+          status?: string
+          summary?: Json
+          tenant_id: string
+        }
+        Update: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          created_at?: string
+          created_by?: string | null
+          house_id?: string
+          id?: string
+          period_end?: string
+          period_start?: string
+          status?: string
+          summary?: Json
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_reconciliations_house_id_fkey"
+            columns: ["house_id"]
+            isOneToOne: false
+            referencedRelation: "sil_houses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_reconciliations_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sil_residencies: {
+        Row: {
+          client_id: string
+          created_at: string
+          created_by: string | null
+          house_id: string
+          id: string
+          move_in_date: string
+          move_out_date: string | null
+          notes: string | null
+          related_party_declared: boolean
+          room: string | null
+          tenancy_reference: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          client_id: string
+          created_at?: string
+          created_by?: string | null
+          house_id: string
+          id?: string
+          move_in_date?: string
+          move_out_date?: string | null
+          notes?: string | null
+          related_party_declared?: boolean
+          room?: string | null
+          tenancy_reference?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          created_by?: string | null
+          house_id?: string
+          id?: string
+          move_in_date?: string
+          move_out_date?: string | null
+          notes?: string | null
+          related_party_declared?: boolean
+          room?: string | null
+          tenancy_reference?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_residencies_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_residencies_house_id_fkey"
+            columns: ["house_id"]
+            isOneToOne: false
+            referencedRelation: "sil_houses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_residencies_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sil_roc_blocks: {
+        Row: {
+          coverage_type: string
+          created_at: string
+          day_of_week: number
+          end_time: string
+          id: string
+          ratio_label: string | null
+          roc_version_id: string
+          shares: Json
+          start_time: string
+          tenant_id: string
+          worker_count: number
+        }
+        Insert: {
+          coverage_type?: string
+          created_at?: string
+          day_of_week: number
+          end_time: string
+          id?: string
+          ratio_label?: string | null
+          roc_version_id: string
+          shares?: Json
+          start_time: string
+          tenant_id: string
+          worker_count?: number
+        }
+        Update: {
+          coverage_type?: string
+          created_at?: string
+          day_of_week?: number
+          end_time?: string
+          id?: string
+          ratio_label?: string | null
+          roc_version_id?: string
+          shares?: Json
+          start_time?: string
+          tenant_id?: string
+          worker_count?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_roc_blocks_roc_version_id_fkey"
+            columns: ["roc_version_id"]
+            isOneToOne: false
+            referencedRelation: "sil_roc_versions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_roc_blocks_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sil_roc_versions: {
+        Row: {
+          activated_at: string | null
+          activated_by: string | null
+          created_at: string
+          created_by: string | null
+          effective_from: string
+          effective_to: string | null
+          house_id: string
+          id: string
+          ndia_submitted: boolean
+          notes: string | null
+          status: string
+          tenant_id: string
+          updated_at: string
+          version_no: number
+        }
+        Insert: {
+          activated_at?: string | null
+          activated_by?: string | null
+          created_at?: string
+          created_by?: string | null
+          effective_from: string
+          effective_to?: string | null
+          house_id: string
+          id?: string
+          ndia_submitted?: boolean
+          notes?: string | null
+          status?: string
+          tenant_id: string
+          updated_at?: string
+          version_no: number
+        }
+        Update: {
+          activated_at?: string | null
+          activated_by?: string | null
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string
+          effective_to?: string | null
+          house_id?: string
+          id?: string
+          ndia_submitted?: boolean
+          notes?: string | null
+          status?: string
+          tenant_id?: string
+          updated_at?: string
+          version_no?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sil_roc_versions_house_id_fkey"
+            columns: ["house_id"]
+            isOneToOne: false
+            referencedRelation: "sil_houses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sil_roc_versions_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sleepover_periods: {
+        Row: {
+          coverage_shift_id: string | null
+          created_at: string
+          created_by: string | null
+          employee_id: string | null
+          end_ts: string | null
+          id: string
+          note: string | null
+          shift_id: string | null
+          source: string
+          start_ts: string
+          tenant_id: string
+        }
+        Insert: {
+          coverage_shift_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          employee_id?: string | null
+          end_ts?: string | null
+          id?: string
+          note?: string | null
+          shift_id?: string | null
+          source?: string
+          start_ts: string
+          tenant_id: string
+        }
+        Update: {
+          coverage_shift_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          employee_id?: string | null
+          end_ts?: string | null
+          id?: string
+          note?: string | null
+          shift_id?: string | null
+          source?: string
+          start_ts?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sleepover_periods_coverage_shift_id_fkey"
+            columns: ["coverage_shift_id"]
+            isOneToOne: false
+            referencedRelation: "sil_coverage_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sleepover_periods_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sleepover_periods_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: false
+            referencedRelation: "client_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sleepover_periods_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       sms_logs: {
         Row: {
           created_at: string
@@ -12862,6 +19594,7 @@ export type Database = {
           direction: string
           error_message: string | null
           id: string
+          idempotency_key: string | null
           message: string
           phone_number: string
           provider_sid: string | null
@@ -12875,6 +19608,7 @@ export type Database = {
           direction?: string
           error_message?: string | null
           id?: string
+          idempotency_key?: string | null
           message: string
           phone_number: string
           provider_sid?: string | null
@@ -12888,6 +19622,7 @@ export type Database = {
           direction?: string
           error_message?: string | null
           id?: string
+          idempotency_key?: string | null
           message?: string
           phone_number?: string
           provider_sid?: string | null
@@ -12898,6 +19633,35 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "sms_logs_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sms_suppression: {
+        Row: {
+          created_at: string
+          phone_number: string
+          reason: string | null
+          tenant_id: string
+        }
+        Insert: {
+          created_at?: string
+          phone_number: string
+          reason?: string | null
+          tenant_id: string
+        }
+        Update: {
+          created_at?: string
+          phone_number?: string
+          reason?: string | null
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sms_suppression_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -13079,9 +19843,144 @@ export type Database = {
           },
         ]
       }
+      subcontractor_requirements: {
+        Row: {
+          doc_type: string
+          entity_type: string
+          has_expiry: boolean
+          id: string
+          is_required: boolean
+          label: string
+          sort_order: number
+        }
+        Insert: {
+          doc_type: string
+          entity_type: string
+          has_expiry?: boolean
+          id?: string
+          is_required?: boolean
+          label: string
+          sort_order?: number
+        }
+        Update: {
+          doc_type?: string
+          entity_type?: string
+          has_expiry?: boolean
+          id?: string
+          is_required?: boolean
+          label?: string
+          sort_order?: number
+        }
+        Relationships: []
+      }
+      subcontractor_shift_claims: {
+        Row: {
+          created_at: string
+          entity_id: string
+          hours: number | null
+          id: string
+          mirror_client_id: string
+          notes: string | null
+          participant_id: string
+          provider_id: string
+          remittance_id: string | null
+          review_note: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          service_type: string | null
+          shift_date: string | null
+          shift_id: string
+          status: string
+          subcontractor_tenant_id: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          entity_id: string
+          hours?: number | null
+          id?: string
+          mirror_client_id: string
+          notes?: string | null
+          participant_id: string
+          provider_id: string
+          remittance_id?: string | null
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          service_type?: string | null
+          shift_date?: string | null
+          shift_id: string
+          status?: string
+          subcontractor_tenant_id: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          entity_id?: string
+          hours?: number | null
+          id?: string
+          mirror_client_id?: string
+          notes?: string | null
+          participant_id?: string
+          provider_id?: string
+          remittance_id?: string | null
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          service_type?: string | null
+          shift_date?: string | null
+          shift_id?: string
+          status?: string
+          subcontractor_tenant_id?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      submission_events: {
+        Row: {
+          actor: string | null
+          detail: Json
+          event_type: string
+          id: string
+          occurred_at: string
+          submission_id: string
+          tenant_id: string
+        }
+        Insert: {
+          actor?: string | null
+          detail?: Json
+          event_type: string
+          id?: string
+          occurred_at?: string
+          submission_id: string
+          tenant_id: string
+        }
+        Update: {
+          actor?: string | null
+          detail?: Json
+          event_type?: string
+          id?: string
+          occurred_at?: string
+          submission_id?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "submission_events_submission_id_fkey"
+            columns: ["submission_id"]
+            isOneToOne: false
+            referencedRelation: "form_submissions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       subscription_plans: {
         Row: {
           annual_price_cents: number | null
+          billing_unit: string
           code: string
           created_at: string
           display_name: string
@@ -13091,11 +19990,15 @@ export type Database = {
           is_public: boolean
           max_active_clients_per_capability: number | null
           max_capabilities: number | null
+          min_seats: number
           monthly_price_cents: number | null
+          stripe_price_annual_id: string | null
+          stripe_price_monthly_id: string | null
           updated_at: string
         }
         Insert: {
           annual_price_cents?: number | null
+          billing_unit?: string
           code: string
           created_at?: string
           display_name: string
@@ -13105,11 +20008,15 @@ export type Database = {
           is_public?: boolean
           max_active_clients_per_capability?: number | null
           max_capabilities?: number | null
+          min_seats?: number
           monthly_price_cents?: number | null
+          stripe_price_annual_id?: string | null
+          stripe_price_monthly_id?: string | null
           updated_at?: string
         }
         Update: {
           annual_price_cents?: number | null
+          billing_unit?: string
           code?: string
           created_at?: string
           display_name?: string
@@ -13119,7 +20026,10 @@ export type Database = {
           is_public?: boolean
           max_active_clients_per_capability?: number | null
           max_capabilities?: number | null
+          min_seats?: number
           monthly_price_cents?: number | null
+          stripe_price_annual_id?: string | null
+          stripe_price_monthly_id?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -13130,6 +20040,7 @@ export type Database = {
           billing_cycle_start: string
           created_at: string
           created_by: string | null
+          current_period_end: string | null
           current_usage: number
           deleted_at: string | null
           end_date: string | null
@@ -13141,8 +20052,12 @@ export type Database = {
           plan_code: string | null
           recurring_amount: number | null
           recurring_interval: string
+          seats: number | null
+          seats_synced_at: string | null
           start_date: string
           status: string
+          stripe_customer_id: string | null
+          stripe_subscription_id: string | null
           tenant_id: string
           trial_ends_at: string | null
           updated_at: string
@@ -13152,28 +20067,7 @@ export type Database = {
           billing_cycle_start?: string
           created_at?: string
           created_by?: string | null
-          current_usage?: number
-          deleted_at?: string | null
-          end_date?: string | null
-          id?: string
-          monthly_limit?: number
-          name: string
-          next_invoice_date?: string | null
-          partner_id?: string | null
-          plan_code?: string | null
-          recurring_amount?: number | null
-          recurring_interval?: string
-          start_date?: string
-          status?: string
-          tenant_id: string
-          trial_ends_at?: string | null
-          updated_at?: string
-        }
-        Update: {
-          billing_cycle?: string | null
-          billing_cycle_start?: string
-          created_at?: string
-          created_by?: string | null
+          current_period_end?: string | null
           current_usage?: number
           deleted_at?: string | null
           end_date?: string | null
@@ -13185,8 +20079,39 @@ export type Database = {
           plan_code?: string | null
           recurring_amount?: number | null
           recurring_interval?: string
+          seats?: number | null
+          seats_synced_at?: string | null
           start_date?: string
           status?: string
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
+          tenant_id: string
+          trial_ends_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          billing_cycle?: string | null
+          billing_cycle_start?: string
+          created_at?: string
+          created_by?: string | null
+          current_period_end?: string | null
+          current_usage?: number
+          deleted_at?: string | null
+          end_date?: string | null
+          id?: string
+          monthly_limit?: number
+          name?: string
+          next_invoice_date?: string | null
+          partner_id?: string | null
+          plan_code?: string | null
+          recurring_amount?: number | null
+          recurring_interval?: string
+          seats?: number | null
+          seats_synced_at?: string | null
+          start_date?: string
+          status?: string
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
           tenant_id?: string
           trial_ends_at?: string | null
           updated_at?: string
@@ -13223,6 +20148,7 @@ export type Database = {
           employee_count: number
           error_message: string | null
           id: string
+          idempotency_key: string | null
           payroll_run_id: string | null
           provider: string
           provider_reference_id: string | null
@@ -13239,6 +20165,7 @@ export type Database = {
           employee_count?: number
           error_message?: string | null
           id?: string
+          idempotency_key?: string | null
           payroll_run_id?: string | null
           provider?: string
           provider_reference_id?: string | null
@@ -13255,6 +20182,7 @@ export type Database = {
           employee_count?: number
           error_message?: string | null
           id?: string
+          idempotency_key?: string | null
           payroll_run_id?: string | null
           provider?: string
           provider_reference_id?: string | null
@@ -13534,42 +20462,69 @@ export type Database = {
       }
       surveys: {
         Row: {
+          ai_model: string | null
+          ai_prompt: string | null
+          ai_source: string | null
           created_at: string
           created_by: string | null
           deleted_at: string | null
           description: string | null
+          form_kind: string
+          generated_at: string | null
+          generated_by_ai: boolean
           id: string
           is_published: boolean
           questions: Json
           response_count: number | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          schema_version: number
           status: string
           tenant_id: string
           title: string
           updated_at: string
         }
         Insert: {
+          ai_model?: string | null
+          ai_prompt?: string | null
+          ai_source?: string | null
           created_at?: string
           created_by?: string | null
           deleted_at?: string | null
           description?: string | null
+          form_kind?: string
+          generated_at?: string | null
+          generated_by_ai?: boolean
           id?: string
           is_published?: boolean
           questions?: Json
           response_count?: number | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          schema_version?: number
           status?: string
           tenant_id: string
           title: string
           updated_at?: string
         }
         Update: {
+          ai_model?: string | null
+          ai_prompt?: string | null
+          ai_source?: string | null
           created_at?: string
           created_by?: string | null
           deleted_at?: string | null
           description?: string | null
+          form_kind?: string
+          generated_at?: string | null
+          generated_by_ai?: boolean
           id?: string
           is_published?: boolean
           questions?: Json
           response_count?: number | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          schema_version?: number
           status?: string
           tenant_id?: string
           title?: string
@@ -13900,6 +20855,59 @@ export type Database = {
           },
         ]
       }
+      tenant_ai_connections: {
+        Row: {
+          api_key_enc: string | null
+          created_at: string
+          created_by: string | null
+          endpoint_url: string | null
+          is_active: boolean
+          last_error: string | null
+          last_used_at: string | null
+          model: string | null
+          provider: string
+          tenant_id: string
+          updated_at: string
+          verified_at: string | null
+        }
+        Insert: {
+          api_key_enc?: string | null
+          created_at?: string
+          created_by?: string | null
+          endpoint_url?: string | null
+          is_active?: boolean
+          last_error?: string | null
+          last_used_at?: string | null
+          model?: string | null
+          provider: string
+          tenant_id: string
+          updated_at?: string
+          verified_at?: string | null
+        }
+        Update: {
+          api_key_enc?: string | null
+          created_at?: string
+          created_by?: string | null
+          endpoint_url?: string | null
+          is_active?: boolean
+          last_error?: string | null
+          last_used_at?: string | null
+          model?: string | null
+          provider?: string
+          tenant_id?: string
+          updated_at?: string
+          verified_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tenant_ai_connections_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: true
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tenant_capabilities: {
         Row: {
           capability: string
@@ -13968,7 +20976,7 @@ export type Database = {
           client_id: string
           created_at?: string
           created_by?: string | null
-          environment: string
+          environment?: string
           id?: string
           key_expiry?: string | null
           key_fingerprint?: string | null
@@ -14006,6 +21014,86 @@ export type Database = {
           },
         ]
       }
+      tenant_group_members: {
+        Row: {
+          group_id: string
+          invited_at: string
+          invited_by: string | null
+          responded_at: string | null
+          responded_by: string | null
+          status: string
+          tenant_id: string
+        }
+        Insert: {
+          group_id: string
+          invited_at?: string
+          invited_by?: string | null
+          responded_at?: string | null
+          responded_by?: string | null
+          status?: string
+          tenant_id: string
+        }
+        Update: {
+          group_id?: string
+          invited_at?: string
+          invited_by?: string | null
+          responded_at?: string | null
+          responded_by?: string | null
+          status?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tenant_group_members_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "tenant_groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tenant_group_members_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tenant_groups: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          name: string
+          owner_tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          name: string
+          owner_tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          name?: string
+          owner_tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tenant_groups_owner_tenant_id_fkey"
+            columns: ["owner_tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tenant_modules: {
         Row: {
           created_at: string
@@ -14031,6 +21119,63 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "tenant_modules_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tenant_printer_settings: {
+        Row: {
+          created_at: string | null
+          created_by: string | null
+          display_name: string
+          id: string
+          is_default: boolean | null
+          location: string | null
+          notes: string | null
+          orientation: string | null
+          paper_size: string | null
+          tenant_id: string
+          updated_at: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          created_by?: string | null
+          display_name: string
+          id?: string
+          is_default?: boolean | null
+          location?: string | null
+          notes?: string | null
+          orientation?: string | null
+          paper_size?: string | null
+          tenant_id: string
+          updated_at?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          created_by?: string | null
+          display_name?: string
+          id?: string
+          is_default?: boolean | null
+          location?: string | null
+          notes?: string | null
+          orientation?: string | null
+          paper_size?: string | null
+          tenant_id?: string
+          updated_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tenant_printer_settings_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tenant_printer_settings_tenant_id_fkey"
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
@@ -14109,6 +21254,66 @@ export type Database = {
           },
         ]
       }
+      tenant_registrations: {
+        Row: {
+          created_at: string
+          id: string
+          program: string
+          register_match: Json | null
+          registration_number: string | null
+          status: string
+          tenant_id: string
+          umbrella_tenant_id: string | null
+          updated_at: string
+          verification_method: string | null
+          verified_at: string | null
+          verified_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          program: string
+          register_match?: Json | null
+          registration_number?: string | null
+          status?: string
+          tenant_id: string
+          umbrella_tenant_id?: string | null
+          updated_at?: string
+          verification_method?: string | null
+          verified_at?: string | null
+          verified_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          program?: string
+          register_match?: Json | null
+          registration_number?: string | null
+          status?: string
+          tenant_id?: string
+          umbrella_tenant_id?: string | null
+          updated_at?: string
+          verification_method?: string | null
+          verified_at?: string | null
+          verified_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tenant_registrations_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tenant_registrations_umbrella_tenant_id_fkey"
+            columns: ["umbrella_tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tenant_settings: {
         Row: {
           created_at: string
@@ -14150,14 +21355,20 @@ export type Database = {
           deletion_requested_by: string | null
           id: string
           is_active: boolean
+          is_platform: boolean
           locale: string | null
           max_modules: number
           name: string
           org_status: string
           plan: Database["public"]["Enums"]["subscription_plan"]
           retention_expires_at: string | null
+          role_compliance_templates: Json | null
           slug: string
-          timezone: string | null
+          timezone: string
+          trial_ends_at: string | null
+          trial_expired_at: string | null
+          umbrella_fee_percent: number
+          umbrella_fee_schedule: Json | null
           updated_at: string
         }
         Insert: {
@@ -14168,14 +21379,20 @@ export type Database = {
           deletion_requested_by?: string | null
           id?: string
           is_active?: boolean
+          is_platform?: boolean
           locale?: string | null
           max_modules?: number
           name: string
           org_status?: string
           plan?: Database["public"]["Enums"]["subscription_plan"]
           retention_expires_at?: string | null
+          role_compliance_templates?: Json | null
           slug: string
-          timezone?: string | null
+          timezone?: string
+          trial_ends_at?: string | null
+          trial_expired_at?: string | null
+          umbrella_fee_percent?: number
+          umbrella_fee_schedule?: Json | null
           updated_at?: string
         }
         Update: {
@@ -14186,14 +21403,20 @@ export type Database = {
           deletion_requested_by?: string | null
           id?: string
           is_active?: boolean
+          is_platform?: boolean
           locale?: string | null
           max_modules?: number
           name?: string
           org_status?: string
           plan?: Database["public"]["Enums"]["subscription_plan"]
           retention_expires_at?: string | null
+          role_compliance_templates?: Json | null
           slug?: string
-          timezone?: string | null
+          timezone?: string
+          trial_ends_at?: string | null
+          trial_expired_at?: string | null
+          umbrella_fee_percent?: number
+          umbrella_fee_schedule?: Json | null
           updated_at?: string
         }
         Relationships: []
@@ -14293,6 +21516,33 @@ export type Database = {
           },
         ]
       }
+      timesheet_automation_log: {
+        Row: {
+          created_at: string
+          employee_id: string
+          id: string
+          kind: string
+          tenant_id: string
+          week_start: string
+        }
+        Insert: {
+          created_at?: string
+          employee_id: string
+          id?: string
+          kind: string
+          tenant_id: string
+          week_start: string
+        }
+        Update: {
+          created_at?: string
+          employee_id?: string
+          id?: string
+          kind?: string
+          tenant_id?: string
+          week_start?: string
+        }
+        Relationships: []
+      }
       timesheets: {
         Row: {
           created_at: string
@@ -14370,6 +21620,78 @@ export type Database = {
           },
         ]
       }
+      upload_scan_policy: {
+        Row: {
+          bucket: string
+          enforce_from: string
+          mode: string
+          note: string | null
+          updated_at: string
+        }
+        Insert: {
+          bucket: string
+          enforce_from?: string
+          mode?: string
+          note?: string | null
+          updated_at?: string
+        }
+        Update: {
+          bucket?: string
+          enforce_from?: string
+          mode?: string
+          note?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      upload_scans: {
+        Row: {
+          bucket: string
+          created_at: string
+          declared_type: string | null
+          detected_type: string | null
+          path: string
+          scan_detail: string | null
+          scan_engine: string | null
+          scan_status: Database["public"]["Enums"]["attachment_scan_status"]
+          scanned_at: string | null
+          sha256: string | null
+          size_bytes: number | null
+          submission_id: string | null
+          tenant_id: string | null
+        }
+        Insert: {
+          bucket: string
+          created_at?: string
+          declared_type?: string | null
+          detected_type?: string | null
+          path: string
+          scan_detail?: string | null
+          scan_engine?: string | null
+          scan_status?: Database["public"]["Enums"]["attachment_scan_status"]
+          scanned_at?: string | null
+          sha256?: string | null
+          size_bytes?: number | null
+          submission_id?: string | null
+          tenant_id?: string | null
+        }
+        Update: {
+          bucket?: string
+          created_at?: string
+          declared_type?: string | null
+          detected_type?: string | null
+          path?: string
+          scan_detail?: string | null
+          scan_engine?: string | null
+          scan_status?: Database["public"]["Enums"]["attachment_scan_status"]
+          scanned_at?: string | null
+          sha256?: string | null
+          size_bytes?: number | null
+          submission_id?: string | null
+          tenant_id?: string | null
+        }
+        Relationships: []
+      }
       user_presence: {
         Row: {
           id: string
@@ -14420,6 +21742,269 @@ export type Database = {
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
           user_id?: string
+        }
+        Relationships: []
+      }
+      usign_audit_events: {
+        Row: {
+          actor: string | null
+          actor_ip: string | null
+          created_at: string
+          detail: Json | null
+          envelope_id: string
+          event_type: string
+          id: string
+          recipient_id: string | null
+          tenant_id: string
+        }
+        Insert: {
+          actor?: string | null
+          actor_ip?: string | null
+          created_at?: string
+          detail?: Json | null
+          envelope_id: string
+          event_type: string
+          id?: string
+          recipient_id?: string | null
+          tenant_id: string
+        }
+        Update: {
+          actor?: string | null
+          actor_ip?: string | null
+          created_at?: string
+          detail?: Json | null
+          envelope_id?: string
+          event_type?: string
+          id?: string
+          recipient_id?: string | null
+          tenant_id?: string
+        }
+        Relationships: []
+      }
+      usign_envelopes: {
+        Row: {
+          business_entity_id: string | null
+          certificate_path: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          current_routing_order: number
+          doc_type: string | null
+          document_hash: string | null
+          expires_at: string | null
+          id: string
+          routing_type: string
+          seal_key_fingerprint: string | null
+          seal_signature: string | null
+          sealed_at: string | null
+          sealed_document_path: string | null
+          source_document_path: string | null
+          status: string
+          tenant_id: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          business_entity_id?: string | null
+          certificate_path?: string | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          current_routing_order?: number
+          doc_type?: string | null
+          document_hash?: string | null
+          expires_at?: string | null
+          id?: string
+          routing_type?: string
+          seal_key_fingerprint?: string | null
+          seal_signature?: string | null
+          sealed_at?: string | null
+          sealed_document_path?: string | null
+          source_document_path?: string | null
+          status?: string
+          tenant_id: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          business_entity_id?: string | null
+          certificate_path?: string | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          current_routing_order?: number
+          doc_type?: string | null
+          document_hash?: string | null
+          expires_at?: string | null
+          id?: string
+          routing_type?: string
+          seal_key_fingerprint?: string | null
+          seal_signature?: string | null
+          sealed_at?: string | null
+          sealed_document_path?: string | null
+          source_document_path?: string | null
+          status?: string
+          tenant_id?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      usign_fields: {
+        Row: {
+          created_at: string
+          envelope_id: string
+          field_type: string
+          height: number
+          id: string
+          page: number
+          pos_x: number
+          pos_y: number
+          recipient_id: string
+          required: boolean
+          tenant_id: string
+          value: string | null
+          width: number
+        }
+        Insert: {
+          created_at?: string
+          envelope_id: string
+          field_type: string
+          height: number
+          id?: string
+          page?: number
+          pos_x: number
+          pos_y: number
+          recipient_id: string
+          required?: boolean
+          tenant_id: string
+          value?: string | null
+          width: number
+        }
+        Update: {
+          created_at?: string
+          envelope_id?: string
+          field_type?: string
+          height?: number
+          id?: string
+          page?: number
+          pos_x?: number
+          pos_y?: number
+          recipient_id?: string
+          required?: boolean
+          tenant_id?: string
+          value?: string | null
+          width?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "usign_fields_envelope_id_fkey"
+            columns: ["envelope_id"]
+            isOneToOne: false
+            referencedRelation: "usign_envelopes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "usign_fields_recipient_id_fkey"
+            columns: ["recipient_id"]
+            isOneToOne: false
+            referencedRelation: "usign_recipients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      usign_recipients: {
+        Row: {
+          access_code_hash: string | null
+          access_token_hash: string | null
+          auth_method: string
+          created_at: string
+          decline_reason: string | null
+          email: string
+          envelope_id: string
+          id: string
+          name: string
+          recipient_role: string
+          routing_order: number
+          signed_at: string | null
+          signed_ip: string | null
+          status: string
+          tenant_id: string
+          token_expires_at: string | null
+          viewed_at: string | null
+        }
+        Insert: {
+          access_code_hash?: string | null
+          access_token_hash?: string | null
+          auth_method?: string
+          created_at?: string
+          decline_reason?: string | null
+          email: string
+          envelope_id: string
+          id?: string
+          name: string
+          recipient_role?: string
+          routing_order?: number
+          signed_at?: string | null
+          signed_ip?: string | null
+          status?: string
+          tenant_id: string
+          token_expires_at?: string | null
+          viewed_at?: string | null
+        }
+        Update: {
+          access_code_hash?: string | null
+          access_token_hash?: string | null
+          auth_method?: string
+          created_at?: string
+          decline_reason?: string | null
+          email?: string
+          envelope_id?: string
+          id?: string
+          name?: string
+          recipient_role?: string
+          routing_order?: number
+          signed_at?: string | null
+          signed_ip?: string | null
+          status?: string
+          tenant_id?: string
+          token_expires_at?: string | null
+          viewed_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "usign_recipients_envelope_id_fkey"
+            columns: ["envelope_id"]
+            isOneToOne: false
+            referencedRelation: "usign_envelopes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      usign_signing_authority: {
+        Row: {
+          created_at: string
+          id: string
+          is_active: boolean
+          key_fingerprint: string
+          private_key_secret_id: string
+          public_key_jwk: Json
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          key_fingerprint: string
+          private_key_secret_id: string
+          public_key_jwk: Json
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          key_fingerprint?: string
+          private_key_secret_id?: string
+          public_key_jwk?: Json
         }
         Relationships: []
       }
@@ -14764,10 +22349,72 @@ export type Database = {
           },
         ]
       }
+      webhook_deliveries: {
+        Row: {
+          attempts: number
+          created_at: string
+          delivered_at: string | null
+          endpoint_id: string
+          event_type: string
+          id: string
+          last_error: string | null
+          last_status_code: number | null
+          next_attempt_at: string
+          payload: Json
+          status: string
+          tenant_id: string
+        }
+        Insert: {
+          attempts?: number
+          created_at?: string
+          delivered_at?: string | null
+          endpoint_id: string
+          event_type: string
+          id?: string
+          last_error?: string | null
+          last_status_code?: number | null
+          next_attempt_at?: string
+          payload: Json
+          status?: string
+          tenant_id: string
+        }
+        Update: {
+          attempts?: number
+          created_at?: string
+          delivered_at?: string | null
+          endpoint_id?: string
+          event_type?: string
+          id?: string
+          last_error?: string | null
+          last_status_code?: number | null
+          next_attempt_at?: string
+          payload?: Json
+          status?: string
+          tenant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "webhook_deliveries_endpoint_id_fkey"
+            columns: ["endpoint_id"]
+            isOneToOne: false
+            referencedRelation: "webhook_endpoints"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "webhook_deliveries_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       webhook_endpoints: {
         Row: {
+          consecutive_failures: number
           created_at: string
           created_by: string | null
+          disabled_reason: string | null
           events: string[]
           id: string
           is_active: boolean
@@ -14777,8 +22424,10 @@ export type Database = {
           url: string
         }
         Insert: {
+          consecutive_failures?: number
           created_at?: string
           created_by?: string | null
+          disabled_reason?: string | null
           events?: string[]
           id?: string
           is_active?: boolean
@@ -14788,8 +22437,10 @@ export type Database = {
           url: string
         }
         Update: {
+          consecutive_failures?: number
           created_at?: string
           created_by?: string | null
+          disabled_reason?: string | null
           events?: string[]
           id?: string
           is_active?: boolean
@@ -15022,6 +22673,30 @@ export type Database = {
           },
         ]
       }
+      worker_mobile_pin_ip_attempts: {
+        Row: {
+          attempted_at: string
+          employee_id: string | null
+          id: number
+          ip_address: string
+          success: boolean
+        }
+        Insert: {
+          attempted_at?: string
+          employee_id?: string | null
+          id?: never
+          ip_address: string
+          success?: boolean
+        }
+        Update: {
+          attempted_at?: string
+          employee_id?: string | null
+          id?: never
+          ip_address?: string
+          success?: boolean
+        }
+        Relationships: []
+      }
       worker_mobile_sessions: {
         Row: {
           device_info: Json | null
@@ -15135,7 +22810,7 @@ export type Database = {
           category: string
           created_at: string
           description: string | null
-          employee_id: string
+          employee_id: string | null
           id: string
           priority: string
           resolution_notes: string | null
@@ -15151,7 +22826,7 @@ export type Database = {
           category?: string
           created_at?: string
           description?: string | null
-          employee_id: string
+          employee_id?: string | null
           id?: string
           priority?: string
           resolution_notes?: string | null
@@ -15167,7 +22842,7 @@ export type Database = {
           category?: string
           created_at?: string
           description?: string | null
-          employee_id?: string
+          employee_id?: string | null
           id?: string
           priority?: string
           resolution_notes?: string | null
@@ -15191,6 +22866,115 @@ export type Database = {
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      worker_timesheets: {
+        Row: {
+          created_at: string
+          employee_id: string
+          id: string
+          line_count: number
+          review_note: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: string
+          submitted_at: string | null
+          tenant_id: string
+          total_hours: number
+          updated_at: string
+          week_start: string
+        }
+        Insert: {
+          created_at?: string
+          employee_id: string
+          id?: string
+          line_count?: number
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          submitted_at?: string | null
+          tenant_id: string
+          total_hours?: number
+          updated_at?: string
+          week_start: string
+        }
+        Update: {
+          created_at?: string
+          employee_id?: string
+          id?: string
+          line_count?: number
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          submitted_at?: string | null
+          tenant_id?: string
+          total_hours?: number
+          updated_at?: string
+          week_start?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "worker_timesheets_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      worker_unavailability: {
+        Row: {
+          created_at: string
+          day_of_week: number | null
+          employee_id: string
+          end_date: string | null
+          end_time: string | null
+          id: string
+          is_recurring: boolean
+          reason: string | null
+          start_date: string | null
+          start_time: string | null
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          day_of_week?: number | null
+          employee_id: string
+          end_date?: string | null
+          end_time?: string | null
+          id?: string
+          is_recurring?: boolean
+          reason?: string | null
+          start_date?: string | null
+          start_time?: string | null
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          day_of_week?: number | null
+          employee_id?: string
+          end_date?: string | null
+          end_time?: string | null
+          id?: string
+          is_recurring?: boolean
+          reason?: string | null
+          start_date?: string | null
+          start_time?: string | null
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "worker_unavailability_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
             referencedColumns: ["id"]
           },
         ]
@@ -15339,6 +23123,157 @@ export type Database = {
       }
     }
     Functions: {
+      _anon_definer_functions: {
+        Args: never
+        Returns: {
+          proname: string
+        }[]
+      }
+      _auditor_live_assignment: {
+        Args: never
+        Returns: {
+          approved_at: string | null
+          approved_by: string | null
+          assigned_at: string
+          assigned_by: string | null
+          auditor_user_id: string
+          confirmed_by: string | null
+          created_at: string
+          expires_at: string | null
+          first_signed_in_at: string | null
+          id: string
+          result: string | null
+          result_confirmed_at: string | null
+          result_notes: string | null
+          result_submitted_at: string | null
+          result_submitted_by: string | null
+          status: string
+          tenant_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "auditor_assignments"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      _caller_delivery_entity: {
+        Args: { _participant_id: string }
+        Returns: string
+      }
+      _can_admin_tenant_auditors: {
+        Args: { _tenant_id: string }
+        Returns: boolean
+      }
+      _notify_tenant_managers: {
+        Args: {
+          _link: string
+          _msg: string
+          _tenant: string
+          _title: string
+          _type: string
+        }
+        Returns: number
+      }
+      _pcr_apply: {
+        Args: {
+          r: Database["public"]["Tables"]["profile_change_requests"]["Row"]
+        }
+        Returns: undefined
+      }
+      _pcr_mask_tail: { Args: { _v: string }; Returns: string }
+      _pcr_notify: {
+        Args: {
+          p_msg: string
+          p_tenant: string
+          p_title: string
+          p_type?: string
+          p_user: string
+        }
+        Returns: undefined
+      }
+      _permissive_true_write_policies: {
+        Args: never
+        Returns: {
+          cmd: string
+          policyname: string
+          tablename: string
+        }[]
+      }
+      _pii_key: { Args: never; Returns: string }
+      _pii_mask: { Args: { _v: string }; Returns: string }
+      _provision_entity_worker: {
+        Args: {
+          _email: string
+          _entity_id: string
+          _full_name: string
+          _user_id: string
+          _worker_role: string
+        }
+        Returns: string
+      }
+      _raise_shift_alert: {
+        Args: {
+          _client: string
+          _description: string
+          _employee: string
+          _severity: string
+          _shift: string
+          _tenant: string
+          _title: string
+          _type: string
+        }
+        Returns: boolean
+      }
+      _register_match: {
+        Args: { _number: string; _program: string }
+        Returns: Json
+      }
+      _rls_disabled_public_tables: {
+        Args: never
+        Returns: {
+          tablename: string
+        }[]
+      }
+      _so_notify: {
+        Args: {
+          p_link: string
+          p_msg: string
+          p_tenant: string
+          p_title: string
+          p_type: string
+          p_user: string
+        }
+        Returns: undefined
+      }
+      _tables_missing_auditor_block: {
+        Args: never
+        Returns: {
+          tablename: string
+        }[]
+      }
+      accept_entity_worker_invitation: {
+        Args: { _invitation_id: string }
+        Returns: Json
+      }
+      accounting_connection_status: { Args: never; Returns: Json }
+      acknowledge_fairness_alert: {
+        Args: {
+          _alert_id: string
+          _ndis_notified?: boolean
+          _resolution?: string
+        }
+        Returns: undefined
+      }
+      act_on_approval: {
+        Args: { _action: string; _instance_id: string; _notes?: string }
+        Returns: string
+      }
+      activate_roc_version: { Args: { _version: string }; Returns: Json }
+      add_business_days: {
+        Args: { _days: number; _from: string; _jurisdiction?: string }
+        Returns: string
+      }
       add_employee_qualification: {
         Args: {
           _employee_id: string
@@ -15363,7 +23298,41 @@ export type Database = {
         }
         Returns: undefined
       }
+      adm_privacy_paragraph: { Args: { _tenant: string }; Returns: string }
+      adm_register_defaults: {
+        Args: never
+        Returns: {
+          active: boolean
+          decision_kind: string
+          feature_key: string
+          feature_label: string
+          personal_information: string
+        }[]
+      }
       agent_record_error: { Args: { _agent_id: string }; Returns: Json }
+      ai_connection_status: { Args: never; Returns: Json }
+      ai_extraction_stats: { Args: { _flow: string }; Returns: Json }
+      apply_award_rate_schedule: {
+        Args: {
+          p_broken_shift: number
+          p_broken_shift_2br?: number
+          p_effective_from: string
+          p_effective_to: string
+          p_rates: Json
+          p_sleepover: number
+        }
+        Returns: Json
+      }
+      apply_due_profile_changes: { Args: never; Returns: number }
+      approve_family_request: {
+        Args: { _approve: boolean; _note?: string; _request_id: string }
+        Returns: Json
+      }
+      approve_pending_care_plan: {
+        Args: { _care_plan_id: string }
+        Returns: Json
+      }
+      approve_pending_hcp_prices: { Args: { _ids: string[] }; Returns: number }
       archive_old_events: { Args: never; Returns: Json }
       atomic_rate_check: {
         Args: {
@@ -15374,9 +23343,98 @@ export type Database = {
         }
         Returns: Json
       }
+      attach_pm_intake_file: {
+        Args: {
+          _file_mime?: string
+          _file_path: string
+          _file_size_bytes?: number
+          _intake_id: string
+        }
+        Returns: undefined
+      }
+      audit_entry_hash: {
+        Args: {
+          _action: string
+          _at: string
+          _entity_id: string
+          _entity_type: string
+          _new_data: Json
+          _prev: string
+          _tenant: string
+        }
+        Returns: string
+      }
+      auditor_begin_session: {
+        Args: never
+        Returns: {
+          assignment_id: string
+          effective_expires_at: string
+          expired: boolean
+          first_signed_in_at: string
+        }[]
+      }
+      auditor_mark_note_reviewed: {
+        Args: { _note_id: string }
+        Returns: undefined
+      }
+      auditor_submit_result: {
+        Args: { _notes: string; _result: string }
+        Returns: undefined
+      }
+      auditor_upsert_note: {
+        Args: {
+          _auditor_note: string
+          _finding: string
+          _note_id: string
+          _section_key: string
+          _target_id?: string
+          _target_type?: string
+        }
+        Returns: string
+      }
+      authorize_shift: {
+        Args: {
+          _approve: boolean
+          _note?: string
+          _role: string
+          _shift_id: string
+        }
+        Returns: Json
+      }
+      auto_validate_provider_registrations: { Args: never; Returns: Json }
+      bill_completed_shift: {
+        Args: { _actor?: string; _shift_id: string }
+        Returns: Json
+      }
+      bill_unbilled_completed_shifts: {
+        Args: { _limit?: number }
+        Returns: Json
+      }
+      broadcast_shift_offer: {
+        Args: {
+          p_employee_ids: string[]
+          p_expires_at?: string
+          p_note?: string
+          p_shift_id: string
+        }
+        Returns: Json
+      }
+      bump_webhook_failures: { Args: { _endpoint: string }; Returns: number }
       calculate_tenant_billing: { Args: { _tenant_id: string }; Returns: Json }
       can_roster_educator: {
         Args: { _employee_id: string; _shift_start: string }
+        Returns: Json
+      }
+      can_see_field: {
+        Args: { _entity: string; _field: string }
+        Returns: boolean
+      }
+      cancel_pm_payment_batch: {
+        Args: { _batch_id: string; _reason: string }
+        Returns: undefined
+      }
+      cancel_profile_change: {
+        Args: { p_id: string; p_reason?: string }
         Returns: Json
       }
       ccss_get_decrypted_private_key: {
@@ -15405,12 +23463,65 @@ export type Database = {
         Args: { _date?: string; _room_id: string }
         Returns: Json
       }
+      claim_auditor_access: { Args: never; Returns: string }
+      claim_client_access: { Args: never; Returns: string }
+      claim_family_access: { Args: never; Returns: string }
+      claim_gates_for: {
+        Args: { _tenant: string }
+        Returns: {
+          claim_window_days: number
+          created_at: string
+          price_cap_mode: string
+          remittance_days_after_funder_payment: number
+          require_attendance: boolean
+          require_funder_payment_before_remittance: boolean
+          tenant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "claim_gate_config"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      classification_config_key: {
+        Args: { _management_type: string; _program: string }
+        Returns: string
+      }
+      classify_umbrella_fee_tier: {
+        Args: { _description: string; _explicit: string; _item: string }
+        Returns: string
+      }
       cleanup_agent_memory: { Args: never; Returns: Json }
+      clear_ai_connection: { Args: never; Returns: undefined }
+      client_record_for_caller: { Args: { _client_id: string }; Returns: Json }
+      client_safety_flags: { Args: { _client_id: string }; Returns: Json }
+      clinical_source_rank: { Args: { _source: string }; Returns: number }
+      close_approval_for_entity: {
+        Args: { _entity_id: string; _entity_type: string; _status: string }
+        Returns: number
+      }
+      close_healed_ops_exceptions: { Args: never; Returns: Json }
+      complete_breach_assessment: {
+        Args: {
+          _breach_id: string
+          _is_eligible: boolean
+          _reasons: string
+          _serious_harm_factors?: string
+        }
+        Returns: string
+      }
       complete_manufacturing_order: {
         Args: { _order_id: string; _user_id: string }
         Returns: Json
       }
       compute_ccs_activity_band: { Args: { _hours: number }; Returns: string }
+      compute_fairness_metrics: {
+        Args: { _period_end?: string; _period_start?: string }
+        Returns: Json
+      }
       compute_intake_completeness: {
         Args: { _client_id: string }
         Returns: Json
@@ -15419,11 +23530,112 @@ export type Database = {
         Args: { _order_id: string; _user_id: string }
         Returns: Json
       }
+      confirm_worker_mapping: {
+        Args: { p_confirm: boolean; p_id: string }
+        Returns: Json
+      }
+      contractor_on_hold: { Args: { _provider: string }; Returns: boolean }
+      convert_pm_intake_to_invoice: {
+        Args: {
+          _due_date?: string
+          _intake_id: string
+          _invoice_date: string
+          _invoice_number: string
+          _matched_provider_id?: string
+          _participant_id: string
+          _provider_abn: string
+          _provider_name: string
+          _support_item_number?: string
+          _tax_amount?: number
+          _total: number
+        }
+        Returns: Json
+      }
+      convert_submission_to_client: {
+        Args: { _submission_id: string }
+        Returns: string
+      }
+      convert_submission_to_incident: {
+        Args: {
+          _client_id: string
+          _incident_type: string
+          _severity?: string
+          _submission_id: string
+        }
+        Returns: string
+      }
+      create_api_client: {
+        Args: { _name: string; _sandbox?: boolean; _scopes?: string[] }
+        Returns: Json
+      }
+      create_pm_invoice_intake: {
+        Args: {
+          _entity_id: string
+          _file_mime?: string
+          _file_path?: string
+          _file_size_bytes?: number
+          _participant_id?: string
+          _sender_email?: string
+          _source?: string
+        }
+        Returns: string
+      }
+      create_pm_payment_batch: {
+        Args: { _entity_id: string; _items: Json }
+        Returns: Json
+      }
+      create_sc_recommendation: {
+        Args: {
+          _disclosure_shown?: boolean
+          _excluded_options_note?: string
+          _options: Json
+          _options_reasoning: string
+          _participant_id: string
+          _service_category: string
+          _service_type: string
+        }
+        Returns: string
+      }
       create_shift_with_override: {
         Args: { _blocked_reasons: Json; _justification: string; _shift: Json }
         Returns: string
       }
+      create_tenant_group: { Args: { _name: string }; Returns: string }
+      current_user_is_auditor: { Args: never; Returns: boolean }
+      cutover_tenant_to_award: { Args: { p_tenant: string }; Returns: Json }
       dashboard_stats: { Args: { _tenant_id: string }; Returns: Json }
+      deactivate_mirror_client: {
+        Args: { _own_tenant: string; _participant_id: string }
+        Returns: undefined
+      }
+      dearmor: { Args: { "": string }; Returns: string }
+      decide_service_change_request: {
+        Args: {
+          _approve: boolean
+          _notes?: string
+          _override_reason?: string
+          _request_id: string
+        }
+        Returns: Json
+      }
+      decline_entity_worker_invitation: {
+        Args: { _invitation_id: string }
+        Returns: undefined
+      }
+      decrypt_care_plan_ndis: {
+        Args: { _care_plan_id: string }
+        Returns: string
+      }
+      decrypt_client_pii: {
+        Args: { _client_id: string }
+        Returns: {
+          aged_care_number: string
+          ndis_number: string
+        }[]
+      }
+      decrypt_employee_bank: { Args: { _employee_id: string }; Returns: string }
+      decrypt_entity_bank: { Args: { _entity_id: string }; Returns: string }
+      decrypt_ndis_claim_ndis: { Args: { _claim_id: string }; Returns: string }
       delete_email: {
         Args: { message_id: number; queue_name: string }
         Returns: boolean
@@ -15432,12 +23644,66 @@ export type Database = {
         Args: { _qualification_id: string }
         Returns: undefined
       }
-      email_queue_dispatch: { Args: never; Returns: undefined }
+      disengage_subcontractor: {
+        Args: { _entity_id: string; _participant_id: string }
+        Returns: Json
+      }
+      emit_ops_exception: {
+        Args: {
+          _actions?: Json
+          _cause: string
+          _deadline?: string
+          _entities?: Json
+          _group_key?: string
+          _impact?: Json
+          _rule_id?: string
+          _rule_version?: number
+          _severity: string
+          _source_id: string
+          _source_table: string
+          _tenant: string
+          _type: string
+        }
+        Returns: string
+      }
+      enable_upload_enforcement: {
+        Args: { _bucket: string; _force?: boolean }
+        Returns: string
+      }
+      encrypt_client_pii: {
+        Args: {
+          _aged_care_number: string
+          _client_id: string
+          _ndis_number: string
+        }
+        Returns: undefined
+      }
       enqueue_email: {
         Args: { payload: Json; queue_name: string }
         Returns: number
       }
+      enqueue_webhook_event: {
+        Args: { _event: string; _payload: Json; _tenant: string }
+        Returns: number
+      }
+      ensure_mirror_client: {
+        Args: { _own_tenant: string; _participant_id: string }
+        Returns: string
+      }
+      ensure_pm_invoice_review: {
+        Args: { _invoice_id: string }
+        Returns: string
+      }
+      ensure_provider_link: { Args: { _entity_id: string }; Returns: string }
+      escalate_overdue_approvals: { Args: never; Returns: number }
+      escalate_regulatory_deadlines: { Args: never; Returns: Json }
+      evaluate_change_request_gates: {
+        Args: { _request_id: string }
+        Returns: Json
+      }
       evaluate_system_health: { Args: { _tenant_id: string }; Returns: Json }
+      expire_stale_shift_offers: { Args: never; Returns: Json }
+      expire_trials: { Args: never; Returns: number }
       family_portal_update_health_record: {
         Args: { _enrolment_id: string; _patch: Json; _token: string }
         Returns: Json
@@ -15451,15 +23717,505 @@ export type Database = {
           user_id: string
         }[]
       }
+      feedback_submission_resolve: {
+        Args: { _id: string; _status: string }
+        Returns: undefined
+      }
+      file_belongs_to_my_tenant: { Args: { _name: string }; Returns: boolean }
+      form_submission_transition: {
+        Args: { _new_status: string; _note?: string; _submission_id: string }
+        Returns: undefined
+      }
+      funding_period_status: {
+        Args: { _care_plan_id: string; _on?: string }
+        Returns: Json
+      }
+      funding_periods_at_risk: { Args: { _on?: string }; Returns: Json }
+      gen_random_uuid: { Args: never; Returns: string }
+      gen_salt: { Args: { "": string }; Returns: string }
       generate_billing_snapshot: {
         Args: { _period_end: string; _period_start: string; _tenant_id: string }
         Returns: Json
+      }
+      generate_care_alerts: { Args: never; Returns: Json }
+      generate_funding_periods: {
+        Args: { _cadence?: string; _care_plan: string }
+        Returns: Json
+      }
+      get_ai_connection_secret: { Args: { _tenant_id: string }; Returns: Json }
+      get_claiming_context: { Args: { _program: string }; Returns: Json }
+      get_conflict_disclosure_register: {
+        Args: { _limit?: number; _participant_id?: string }
+        Returns: {
+          acknowledged_at: string
+          acknowledged_via: string
+          context_ref: string
+          created_by_name: string
+          disclosure_id: string
+          disclosure_text: string
+          disclosure_type: string
+          participant_id: string
+          participant_name: string
+          provider_affiliated: boolean
+          provider_id: string
+          provider_name: string
+          shown_at: string
+        }[]
+      }
+      get_entity_caseload_utilisation: {
+        Args: never
+        Returns: {
+          buckets: Json
+          care_plan_id: string
+          engaged_since: string
+          entity_id: string
+          entity_name: string
+          management_type: string
+          participant_id: string
+          participant_name: string
+          plan_end_date: string
+          plan_start_date: string
+          plan_status: string
+          plan_total_budget: number
+          service_kind: string
+        }[]
+      }
+      get_entity_family_requests: {
+        Args: never
+        Returns: {
+          client_id: string
+          family_name: string
+          id: string
+          participant_name: string
+          relationship: string
+          requested_at: string
+        }[]
+      }
+      get_entity_participant_budget: {
+        Args: { _participant_id: string }
+        Returns: {
+          allocated: number
+          bucket_id: string
+          category_code: string
+          category_name: string
+          committed: number
+          remaining: number
+          spent: number
+        }[]
+      }
+      get_entity_participant_detail: {
+        Args: { _participant_id: string }
+        Returns: {
+          participant_id: string
+          participant_name: string
+          plan_end: string
+          plan_start: string
+          plan_status: string
+          plan_type: string
+          service_kind: string
+          total_budget: number
+          upcoming_shifts: number
+        }[]
+      }
+      get_entity_participants: {
+        Args: never
+        Returns: {
+          engaged_since: string
+          entity_id: string
+          entity_name: string
+          participant_id: string
+          participant_name: string
+          service_kind: string
+        }[]
+      }
+      get_entity_worker_invitations: {
+        Args: { _entity_id: string }
+        Returns: {
+          email: string
+          expires_at: string
+          full_name: string
+          id: string
+          invited_at: string
+          status: string
+          worker_role: string
+        }[]
+      }
+      get_fairness_overview: {
+        Args: never
+        Returns: {
+          acknowledged_at: string
+          affiliated_value: number
+          alert_id: string
+          alert_message: string
+          alert_severity: string
+          alert_threshold: number
+          breached: boolean
+          computed_at: string
+          delta_pct: number
+          market_baseline_value: number
+          metric_id: string
+          metric_name: string
+          ndis_notified: boolean
+          non_affiliated_value: number
+          period_end: string
+          period_start: string
+          resolution: string
+          sample_size_affiliated: number
+          sample_size_non_affiliated: number
+          tenant_id: string
+        }[]
+      }
+      get_income_statement: { Args: { _fy_year: number }; Returns: Json }
+      get_my_coordination_billing: {
+        Args: never
+        Returns: {
+          coordinator_name: string
+          created_at: string
+          description: string
+          duration_minutes: number
+          entity_id: string
+          entry_id: string
+          invoice_id: string
+          invoice_number: string
+          invoice_status: string
+          participant_id: string
+          participant_name: string
+          status: string
+          support_item_number: string
+          total_amount: number
+          unit_price: number
+        }[]
+      }
+      get_my_entities: {
+        Args: never
+        Returns: {
+          entity_id: string
+          entity_type: string
+          legal_name: string
+          member_role: string
+          status: string
+          trading_name: string
+        }[]
+      }
+      get_my_entity_profile: {
+        Args: never
+        Returns: {
+          abn: string
+          active_participants: number
+          bank_details_on_file: boolean
+          can_edit: boolean
+          contact_email: string
+          entity_id: string
+          entity_type: string
+          has_own_workspace: boolean
+          legal_name: string
+          member_role: string
+          ndis_registration_id: string
+          onboarding_status: string
+          registered_address: string
+          status: string
+          team_members: number
+          trading_name: string
+          umbrella_tenant_name: string
+        }[]
+      }
+      get_my_onboarding: { Args: { _entity_id?: string }; Returns: Json }
+      get_my_participant_submissions: { Args: never; Returns: Json }
+      get_my_payslips: {
+        Args: never
+        Returns: {
+          approved_at: string
+          gross_pay: number
+          id: string
+          net_pay: number
+          period_end: string
+          period_start: string
+          run_status: string
+          super_amount: number
+          tax_amount: number
+          total_hours: number
+        }[]
+      }
+      get_my_provider_choices: {
+        Args: never
+        Returns: {
+          affiliated_options_count: number
+          coordinator_entity: string
+          created_at: string
+          disclosure_shown: boolean
+          options: Json
+          options_reasoning: string
+          recommendation_id: string
+          selected_at: string
+          selected_provider_id: string
+          selection_method: string
+          service_category: string
+          service_type: string
+        }[]
+      }
+      get_my_sc_recommendations: {
+        Args: never
+        Returns: {
+          affiliated_options_count: number
+          ai_quality_score: number
+          ai_quality_verdict: string
+          created_at: string
+          disclosure_shown: boolean
+          options: Json
+          options_count: number
+          options_reasoning: string
+          participant_id: string
+          participant_name: string
+          recommendation_id: string
+          selected_affiliated: boolean
+          selected_at: string
+          selected_provider_id: string
+          selected_provider_name: string
+          selection_method: string
+          service_category: string
+          service_type: string
+        }[]
+      }
+      get_my_subcontractor_claims: {
+        Args: never
+        Returns: {
+          created_at: string
+          gross_amount: number
+          hours: number
+          id: string
+          participant_name: string
+          remittance_amount: number
+          remittance_status: string
+          service_type: string
+          shift_date: string
+          status: string
+        }[]
+      }
+      get_my_team: {
+        Args: never
+        Returns: {
+          active: boolean
+          email: string
+          entity_id: string
+          entity_type: string
+          name: string
+          onboarding: string
+          ref_id: string
+          role: string
+          worker_kind: string
+        }[]
+      }
+      get_my_worker_invitations: {
+        Args: never
+        Returns: {
+          entity_id: string
+          entity_name: string
+          entity_type: string
+          expires_at: string
+          id: string
+          invited_at: string
+          worker_role: string
+        }[]
+      }
+      get_participant_care_log: {
+        Args: { _participant_id: string }
+        Returns: Json
+      }
+      get_participant_plan_statement: {
+        Args: { _from?: string; _participant_id: string; _to?: string }
+        Returns: Json
+      }
+      get_participant_submissions: {
+        Args: { _client_id: string }
+        Returns: Json
+      }
+      get_pending_remittances: {
+        Args: never
+        Returns: {
+          created_at: string
+          fee_tier: string
+          gross_amount: number
+          id: string
+          participant_name: string
+          platform_fee_amount: number
+          platform_fee_pct: number
+          remittance_amount: number
+          subcontractor_name: string
+        }[]
+      }
+      get_pm_intake_queue: {
+        Args: { _entity_id?: string }
+        Returns: {
+          created_at: string
+          due_date: string
+          extraction_error: string
+          extraction_status: string
+          file_mime: string
+          file_path: string
+          id: string
+          invoice_date: string
+          invoice_id: string
+          invoice_number: string
+          matched_provider_id: string
+          participant_id: string
+          participant_name: string
+          provider_abn: string
+          provider_name: string
+          rejected_reason: string
+          scan_status: string
+          source: string
+          status: string
+          support_item_number: string
+          tax_amount: number
+          total: number
+        }[]
+      }
+      get_pm_invoice_queue: {
+        Args: never
+        Returns: {
+          created_at: string
+          decision: string
+          invoice_id: string
+          invoice_number: string
+          invoice_total: number
+          participant_name: string
+          provider_affiliated: boolean
+          provider_name: string
+          review_id: string
+        }[]
+      }
+      get_pm_payable_invoices: {
+        Args: { _entity_id: string }
+        Returns: {
+          approved_at: string
+          due_date: string
+          invoice_date: string
+          invoice_id: string
+          invoice_number: string
+          participant_id: string
+          participant_name: string
+          provider_abn: string
+          provider_affiliated: boolean
+          provider_id: string
+          provider_name: string
+          suggested_bucket_id: string
+          suggested_bucket_name: string
+          total: number
+        }[]
+      }
+      get_pm_payment_batch_items: {
+        Args: { _batch_id: string }
+        Returns: {
+          amount: number
+          budget_category: string
+          invoice_id: string
+          invoice_number: string
+          participant_name: string
+          participant_reference: string
+          provider_abn: string
+          provider_name: string
+        }[]
+      }
+      get_pm_payment_batches: {
+        Args: { _entity_id: string }
+        Returns: {
+          batch_number: string
+          created_at: string
+          id: string
+          item_count: number
+          lines_without_budget_category: number
+          paid_at: string
+          payment_reference: string
+          status: string
+          total_amount: number
+        }[]
+      }
+      get_public_knowledge_article: {
+        Args: { _slug: string }
+        Returns: {
+          article_schema: Json
+          breadcrumb_schema: Json
+          category: string
+          content_html: string
+          excerpt: string
+          faq_schema: Json
+          hero_image_alt: string
+          key_takeaways: Json
+          local_business_schema: Json
+          meta_description: string
+          published_at: string
+          reading_time_min: number
+          seo_title: string
+          slug: string
+          table_of_contents: Json
+          title: string
+          url_path: string
+        }[]
       }
       get_qualification_document_path: {
         Args: { _qualification_id: string }
         Returns: {
           document_url: string
           expires_at: string
+        }[]
+      }
+      get_sc_audit_queue: {
+        Args: { _include_reviewed?: boolean }
+        Returns: {
+          affiliated_options_count: number
+          ai_quality_verdict: string
+          audit_finding: string
+          audit_note: string
+          audit_reviewed_at: string
+          created_at: string
+          disclosure_shown: boolean
+          entity_name: string
+          options_count: number
+          options_reasoning: string
+          participant_id: string
+          participant_name: string
+          recommendation_id: string
+          reviewed_by_name: string
+          risk_reason: string
+          selected_affiliated: boolean
+          selected_provider_name: string
+          selection_method: string
+          service_type: string
+        }[]
+      }
+      get_shifts_awaiting_authorization: {
+        Args: never
+        Returns: {
+          authorization_status: string
+          client_name: string
+          coordinator_done: boolean
+          employee_name: string
+          end_time: string
+          provider_done: boolean
+          provider_name: string
+          shift_date: string
+          shift_id: string
+          start_time: string
+          status: string
+          subcontractor_liability: boolean
+          unit_price: number
+        }[]
+      }
+      get_subcontractor_review_claims: {
+        Args: never
+        Returns: {
+          created_at: string
+          entity_id: string
+          entity_legal_name: string
+          entity_trading_name: string
+          hours: number
+          id: string
+          is_complex: boolean
+          participant_id: string
+          participant_name: string
+          service_type: string
+          shift_date: string
+          status: string
         }[]
       }
       get_tenant_plan: { Args: { _tenant_id: string }; Returns: Json }
@@ -15473,17 +24229,53 @@ export type Database = {
       }
       get_user_tenant_id: { Args: { _user_id: string }; Returns: string }
       global_search: {
-        Args: { _limit?: number; _query: string; _tenant_id: string }
+        Args: { _limit?: number; _q: string }
         Returns: {
-          entity_id: string
-          entity_type: string
+          id: string
+          kind: string
           route: string
           subtitle: string
           title: string
         }[]
       }
+      grant_client_consent: {
+        Args: {
+          _client_id: string
+          _consent_text_version?: string
+          _consent_type: string
+          _evidence_ref?: string
+          _expires_at?: string
+          _purpose?: string
+          _scope?: string[]
+          _share_with_entity_id?: string
+          _share_with_kind?: string
+          _share_with_name?: string
+          _source?: string
+          _supersedes?: string
+        }
+        Returns: string
+      }
+      group_rollup: {
+        Args: { _from?: string; _group_id: string; _to?: string }
+        Returns: Json
+      }
+      group_shared_metrics: { Args: never; Returns: Json }
+      has_active_consent: {
+        Args: {
+          _client_id: string
+          _consent_type: string
+          _scope_item?: string
+          _share_with_entity_id?: string
+          _share_with_kind?: string
+        }
+        Returns: boolean
+      }
       has_compliance_doc_access: {
         Args: { _doc_id: string; _email: string }
+        Returns: boolean
+      }
+      has_participant_consent: {
+        Args: { _client_id: string }
         Returns: boolean
       }
       has_role: {
@@ -15493,15 +24285,53 @@ export type Database = {
         }
         Returns: boolean
       }
+      holiday_coverage_gaps: {
+        Args: { _year?: number }
+        Returns: {
+          holidays: number
+          jurisdiction: string
+          yr: number
+        }[]
+      }
+      incident_notification_due: {
+        Args: {
+          _priority: number
+          _program: string
+          _reported_at: string
+          _tenant: string
+        }
+        Returns: string
+      }
       increment_usage: {
         Args: { _cost: number; _tenant_id: string }
         Returns: Json
       }
+      invite_tenant_to_group: {
+        Args: { _group_id: string; _tenant_slug: string }
+        Returns: Json
+      }
       is_childcare_manager: { Args: { _user_id: string }; Returns: boolean }
+      is_my_client: { Args: { _client_id: string }; Returns: boolean }
+      is_provider_affiliated: {
+        Args: { _provider_id: string }
+        Returns: boolean
+      }
+      is_registered_provider_admin: {
+        Args: { _uid?: string }
+        Returns: boolean
+      }
       is_reportable_incident: {
         Args: { _severity: string; _type: string }
         Returns: boolean
       }
+      is_tenant_staff: { Args: { _uid: string }; Returns: boolean }
+      is_valid_abn: { Args: { _abn: string }; Returns: boolean }
+      issue_api_token: {
+        Args: { _client_id: string; _client_secret: string }
+        Returns: Json
+      }
+      leave_tenant_group: { Args: { _group_id: string }; Returns: undefined }
+      link_my_employee_record: { Args: never; Returns: string }
       list_employee_qualifications: {
         Args: { _employee_id: string }
         Returns: {
@@ -15534,6 +24364,49 @@ export type Database = {
           qualification_type: Database["public"]["Enums"]["qualification_type_enum"]
         }[]
       }
+      list_participant_subcontractors: {
+        Args: { _participant_id?: string }
+        Returns: {
+          entity_id: string
+          kind: string
+          name: string
+          since: string
+          source: string
+        }[]
+      }
+      list_pending_tenant_registrations: {
+        Args: never
+        Returns: {
+          declared_at: string
+          program: string
+          register_match: Json
+          registration_number: string
+          tenant_id: string
+          tenant_name: string
+        }[]
+      }
+      list_public_knowledge_articles: {
+        Args: { _category?: string; _limit?: number; _q?: string }
+        Returns: {
+          category: string
+          excerpt: string
+          hero_image_alt: string
+          meta_description: string
+          published_at: string
+          reading_time_min: number
+          seo_title: string
+          slug: string
+          title: string
+        }[]
+      }
+      list_selectable_providers: {
+        Args: never
+        Returns: {
+          affiliated: boolean
+          entity_name: string
+          provider_id: string
+        }[]
+      }
       list_tenant_employees_for_auditor: {
         Args: { _tenant_id: string }
         Returns: {
@@ -15546,7 +24419,60 @@ export type Database = {
           schads_level: number
         }[]
       }
+      load_sah_classification_budget: {
+        Args: {
+          _care_management_pct?: number
+          _classification: number
+          _effective_from: string
+          _quarterly_budget: number
+        }
+        Returns: undefined
+      }
+      location_rollup: { Args: { _from?: string; _to?: string }; Returns: Json }
+      lodge_privacy_complaint: {
+        Args: {
+          _acting_for_individual?: boolean
+          _complainant_email?: string
+          _complainant_name?: string
+          _complainant_phone?: string
+          _desired_outcome?: string
+          _information_involved?: string
+          _is_anonymous?: boolean
+          _occurred_on?: string
+          _tenant_id: string
+          _what_happened: string
+        }
+        Returns: string
+      }
+      log_participant_note: {
+        Args: { _content: string; _note_type?: string; _participant_id: string }
+        Returns: string
+      }
+      lookup_provider_registration: {
+        Args: { _number: string; _program: string }
+        Returns: Json
+      }
+      map_atsi_status: { Args: { _raw: string }; Returns: string }
       mark_overdue_regulatory_notifications: { Args: never; Returns: number }
+      mark_pm_payment_batch_paid: {
+        Args: { _batch_id: string; _paid_at?: string; _reference: string }
+        Returns: Json
+      }
+      mark_remittance_paid: {
+        Args: { _remittance_id: string }
+        Returns: string
+      }
+      match_clients_by_pii: {
+        Args: { _aged: string; _ndis: string }
+        Returns: {
+          address: string
+          date_of_birth: string
+          id: string
+          name: string
+          segment: string
+          tenant_id: string
+        }[]
+      }
       match_user_by_email: {
         Args: { _email: string; _tenant_id: string }
         Returns: string
@@ -15565,6 +24491,10 @@ export type Database = {
           match_count: number
         }[]
       }
+      module_entitled_for_tenant: {
+        Args: { _module_id: string; _tenant_id: string }
+        Returns: boolean
+      }
       move_to_dlq: {
         Args: {
           dlq_name: string
@@ -15574,7 +24504,134 @@ export type Database = {
         }
         Returns: number
       }
+      my_employee_id: { Args: never; Returns: string }
+      my_pending_approvals: {
+        Args: never
+        Returns: {
+          approver_role: string
+          created_at: string
+          current_step: number
+          entity_id: string
+          entity_type: string
+          history: Json
+          id: string
+          sla_deadline: string
+          step_label: string
+          subject: string
+        }[]
+      }
+      ndis_admin_allocate: {
+        Args: { _by: string; _participant_id: string; _provider_id: string }
+        Returns: Json
+      }
+      ndis_admin_create_provider: {
+        Args: {
+          _abn: string
+          _entity_name: string
+          _kind: "subcontractor" | "marketplace" | "external"
+          _supplier_type: "organisation" | "sole_trader"
+        }
+        Returns: string
+      }
+      ndis_admin_end_allocation: {
+        Args: { _allocation_id: string }
+        Returns: Json
+      }
+      ndis_admin_link_user: {
+        Args: { _email: string; _provider_id: string }
+        Returns: Json
+      }
+      ndis_admin_overview: { Args: never; Returns: Json }
+      ndis_contractor_oversight: {
+        Args: never
+        Returns: {
+          active_participants: number
+          blocking_compliance_gaps: number
+          entity_name: string
+          liability_shifts: number
+          open_incidents: number
+          provider_id: string
+          shifts_30d: number
+          shifts_missing_notes_30d: number
+          status: string
+          worker_count: number
+        }[]
+      }
+      ndis_item_bucket_code: { Args: { _item: string }; Returns: string }
+      ndis_item_unit: { Args: { _item: string; _on?: string }; Returns: string }
+      ndis_price_cap: {
+        Args: {
+          _geography: string
+          _item_number: string
+          _service_date: string
+        }
+        Returns: number
+      }
+      ndis_provider_portal_data: { Args: { _user_id: string }; Returns: Json }
+      next_invoice_number: {
+        Args: { _prefix: string; _tenant: string }
+        Returns: string
+      }
+      notify_managers_of_audit: {
+        Args: { _audit_result_id: string }
+        Returns: number
+      }
+      notify_tenant_managers: {
+        Args: {
+          _link?: string
+          _message: string
+          _title: string
+          _type?: string
+        }
+        Returns: number
+      }
+      nudge_undeclared_registrations: {
+        Args: { _program?: string }
+        Returns: number
+      }
+      ops_policy_rule_for: {
+        Args: { _rule: string; _tenant: string }
+        Returns: {
+          created_at: string
+          enabled: boolean
+          params: Json
+          rule_id: string
+          tenant_id: string
+          updated_at: string
+          updated_by: string | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "ops_policy_rules"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      pgp_armor_headers: {
+        Args: { "": string }
+        Returns: Record<string, unknown>[]
+      }
+      plan_default_modules: { Args: { _plan: string }; Returns: string[] }
+      plan_max_modules: { Args: { _plan: string }; Returns: number }
+      portal_user_tenant: { Args: { _uid: string }; Returns: string }
+      privacy_obligations_due: {
+        Args: { _tenant?: string }
+        Returns: {
+          days_remaining: number
+          due_at: string
+          id: string
+          kind: string
+          overdue: boolean
+          reference: string
+          what: string
+        }[]
+      }
       process_pending_events: { Args: never; Returns: Json }
+      process_subcontractor_document_expiries: {
+        Args: never
+        Returns: undefined
+      }
       proda_get_decrypted_private_key: {
         Args: { _credential_id: string }
         Returns: string
@@ -15586,6 +24643,54 @@ export type Database = {
           _pem: string
           _public_key_jwk: Json
         }
+        Returns: undefined
+      }
+      provider_respond_audit_note: {
+        Args: { _note_id: string; _response: string; _response_status: string }
+        Returns: undefined
+      }
+      provision_sah_quarter_budget: {
+        Args: {
+          _classification: number
+          _client_id: string
+          _quarter_start: string
+        }
+        Returns: Json
+      }
+      provision_subcontractor_workspace: {
+        Args: { _entity_id: string }
+        Returns: string
+      }
+      prtcas_confirm_audit_result: {
+        Args: { _assignment_id: string }
+        Returns: undefined
+      }
+      prtcas_list_auditable_tenants: {
+        Args: never
+        Returns: {
+          id: string
+          name: string
+        }[]
+      }
+      prtcas_list_auditor_assignments: {
+        Args: never
+        Returns: {
+          assigned_at: string
+          auditor_email: string
+          auditor_name: string
+          auditor_user_id: string
+          id: string
+          result: string
+          result_confirmed_at: string
+          result_notes: string
+          result_submitted_at: string
+          status: string
+          tenant_id: string
+          tenant_name: string
+        }[]
+      }
+      prtcas_revoke_auditor: {
+        Args: { _assignment_id: string }
         Returns: undefined
       }
       prune_error_logs: { Args: never; Returns: undefined }
@@ -15601,25 +24706,533 @@ export type Database = {
         Args: { _order_id: string; _user_id: string }
         Returns: Json
       }
+      recompute_entity_onboarding: {
+        Args: { _entity_id: string }
+        Returns: undefined
+      }
+      record_ai_connection_check: {
+        Args: { _error?: string; _ok: boolean; _tenant_id: string }
+        Returns: undefined
+      }
+      record_ai_extraction_feedback: {
+        Args: {
+          _action: string
+          _care_plan_id?: string
+          _confidence?: number
+          _flow: string
+          _notes?: string
+        }
+        Returns: string
+      }
+      record_ai_field_review: {
+        Args: {
+          _confidence?: number
+          _fields: Json
+          _flow: string
+          _notes?: string
+          _ref_id: string
+        }
+        Returns: Json
+      }
+      record_conflict_disclosure: {
+        Args: {
+          _acknowledged_via?: string
+          _context_ref?: string
+          _disclosure_text: string
+          _disclosure_type: string
+          _participant_id: string
+          _provider_id?: string
+        }
+        Returns: string
+      }
+      record_contractor_fault: {
+        Args: {
+          _detail?: string
+          _employee?: string
+          _provider: string
+          _shift?: string
+          _tenant: string
+          _type: string
+        }
+        Returns: string
+      }
+      record_funder_payment: {
+        Args: { _paid_at?: string; _remittance_id: string }
+        Returns: string
+      }
+      record_onboarding_review: {
+        Args: { _decision: string; _entity_id: string; _notes?: string }
+        Returns: undefined
+      }
+      record_participant_provider_choice: {
+        Args: {
+          _method?: string
+          _provider_id: string
+          _recommendation_id: string
+        }
+        Returns: undefined
+      }
+      record_pm_invoice_decision: {
+        Args: { _decision: string; _invoice_id: string; _reasoning?: string }
+        Returns: undefined
+      }
+      record_sc_audit_finding: {
+        Args: { _finding: string; _note?: string; _recommendation_id: string }
+        Returns: undefined
+      }
+      record_sc_reasoning_feedback: {
+        Args: { _action: string; _notes?: string; _recommendation_id: string }
+        Returns: undefined
+      }
+      record_screening_verification: {
+        Args: {
+          _application_number?: string
+          _check_number?: string
+          _employee: string
+          _expiry?: string
+          _notes?: string
+          _outcome?: string
+          _risk_assessed_role?: string
+          _state: string
+        }
+        Returns: string
+      }
+      redeliver_webhook: { Args: { _delivery: string }; Returns: Json }
+      registration_workflow_status: { Args: never; Returns: Json }
+      reject_pending_care_plan: {
+        Args: { _care_plan_id: string; _notes: string }
+        Returns: undefined
+      }
+      reject_pending_hcp_prices: {
+        Args: { _ids: string[]; _notes: string }
+        Returns: number
+      }
+      reject_pm_invoice_intake: {
+        Args: { _intake_id: string; _reason: string }
+        Returns: undefined
+      }
+      release_contractor_faults: {
+        Args: { _note?: string; _provider: string }
+        Returns: number
+      }
+      release_quarantined_upload: {
+        Args: { _bucket: string; _path: string }
+        Returns: undefined
+      }
+      request_leave: {
+        Args: { _end: string; _reason?: string; _start: string; _type: string }
+        Returns: Json
+      }
+      request_service_change: {
+        Args: {
+          _care_plan_id?: string
+          _category_code?: string
+          _client_id: string
+          _current_value?: string
+          _estimated_cost?: number
+          _estimated_period?: string
+          _rationale?: string
+          _request_type: string
+          _requested_value: string
+          _requester_relationship?: string
+          _support_category?: string
+          _urgency?: string
+        }
+        Returns: string
+      }
+      require_final_report: {
+        Args: { _notification_id: string }
+        Returns: string
+      }
+      resolve_api_token: { Args: { _token: string }; Returns: Json }
+      resolve_client_by_ndis: { Args: { _ndis: string }; Returns: string }
+      resolve_engagement_classification: {
+        Args: { _as_of?: string; _care_plan_id: string }
+        Returns: {
+          care_plan_id: string
+          client_id: string
+          config_key: string
+          created_at: string
+          created_by: string | null
+          effective_from: string
+          effective_to: string | null
+          hcp_level: number | null
+          id: string
+          management_type: string | null
+          program: string
+          reason: string | null
+          sah_classification: number | null
+          status: string
+          support_coordination_level: number | null
+          tenant_id: string
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "engagement_classifications"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      resolve_engagement_config: {
+        Args: { _as_of?: string; _care_plan_id: string }
+        Returns: Json
+      }
+      resolve_invoice_participant: {
+        Args: { _invoice_id: string }
+        Returns: string
+      }
+      resolve_invoice_provider: {
+        Args: { _invoice_id: string }
+        Returns: string
+      }
+      resolve_ops_exception: {
+        Args: { _action: string; _exception: string; _note?: string }
+        Returns: Json
+      }
+      resolve_ops_exception_group: {
+        Args: { _action: string; _group_key: string; _note?: string }
+        Returns: Json
+      }
+      resolve_shift_engagement: { Args: { _shift_id: string }; Returns: Json }
+      respond_shift_offer: {
+        Args: { p_accept: boolean; p_offer_id: string }
+        Returns: Json
+      }
+      respond_to_group_invite: {
+        Args: { _accept: boolean; _group_id: string }
+        Returns: Json
+      }
+      review_leave: {
+        Args: { _approve: boolean; _leave_id: string; _note?: string }
+        Returns: Json
+      }
+      review_profile_change: {
+        Args: { p_approve: boolean; p_id: string; p_note?: string }
+        Returns: Json
+      }
+      review_subcontractor_claim: {
+        Args: {
+          _claim_id: string
+          _decision: string
+          _fee_pct?: number
+          _fee_tier?: string
+          _gross?: number
+          _note?: string
+        }
+        Returns: Json
+      }
+      review_timesheet: {
+        Args: { _approve: boolean; _note?: string; _timesheet_id: string }
+        Returns: Json
+      }
+      revoke_client_consent: {
+        Args: { _consent_id: string; _reason: string }
+        Returns: undefined
+      }
+      revoke_entity_worker_invitation: {
+        Args: { _invitation_id: string }
+        Returns: undefined
+      }
+      roc_version_for: {
+        Args: { _house: string; _on: string }
+        Returns: string
+      }
+      rollover_funding_period: { Args: { _period: string }; Returns: Json }
+      run_retention_sweep: { Args: never; Returns: Json }
+      run_rp_monthly_cycle: { Args: never; Returns: Json }
+      run_timesheet_automation: { Args: never; Returns: Json }
+      sah_carryover: {
+        Args: {
+          _client_id: string
+          _from_quarter_start: string
+          _to_quarter_start: string
+        }
+        Returns: Json
+      }
+      sah_price_cap: {
+        Args: { _on_date?: string; _service_code: string; _tenant_id: string }
+        Returns: number
+      }
+      sample_sc_recommendations_for_audit: {
+        Args: {
+          _baseline_pct?: number
+          _period_end?: string
+          _period_start?: string
+        }
+        Returns: Json
+      }
+      save_pm_intake_extraction: {
+        Args: {
+          _error?: string
+          _extraction?: Json
+          _intake_id: string
+          _status: string
+        }
+        Returns: undefined
+      }
+      scanner_is_working: {
+        Args: { _bucket: string; _within?: string }
+        Returns: boolean
+      }
+      seed_default_rates: { Args: { _tenant_id: string }; Returns: undefined }
+      set_ai_connection: {
+        Args: {
+          _api_key?: string
+          _endpoint_url?: string
+          _model?: string
+          _provider: string
+        }
+        Returns: Json
+      }
+      set_engagement_classification: {
+        Args: {
+          _care_plan_id: string
+          _effective_from?: string
+          _hcp_level?: number
+          _management_type?: string
+          _program: string
+          _reason?: string
+          _sah_classification?: number
+          _status?: string
+          _support_coordination_level?: number
+        }
+        Returns: string
+      }
+      set_firewall_mode: {
+        Args: {
+          _client_id: string
+          _mode: Database["public"]["Enums"]["firewall_mode"]
+        }
+        Returns: undefined
+      }
+      set_my_worker_active: {
+        Args: { _active: boolean; _ref_id: string; _worker_kind: string }
+        Returns: undefined
+      }
+      set_participant_engagement: {
+        Args: {
+          _entity_id: string
+          _participant_id: string
+          _service_kind: string
+        }
+        Returns: string
+      }
+      set_provider_register_source: {
+        Args: {
+          _format?: string
+          _is_active?: boolean
+          _program: string
+          _source_label: string
+          _url: string
+        }
+        Returns: undefined
+      }
       set_qualification_document_url: {
         Args: { _document_url: string; _qualification_id: string }
         Returns: undefined
+      }
+      set_tenant_plan: {
+        Args: { _plan: string; _tenant_id: string }
+        Returns: undefined
+      }
+      set_tenant_registration: {
+        Args: {
+          _program: string
+          _registration_number?: string
+          _status: string
+          _tenant_id?: string
+        }
+        Returns: undefined
+      }
+      shift_span: {
+        Args: { _end: string; _shift_date: string; _start: string }
+        Returns: unknown
+      }
+      start_approval_workflow: {
+        Args: {
+          _amount?: number
+          _entity_id: string
+          _entity_type: string
+          _subject?: string
+        }
+        Returns: string
+      }
+      statutory_claim_window_days: {
+        Args: { _delivered: string }
+        Returns: number
+      }
+      statutory_rollover_allowed: { Args: { _on?: string }; Returns: boolean }
+      submit_timesheet: { Args: { _week_start: string }; Returns: Json }
+      suggest_roster_fills: { Args: never; Returns: Json }
+      svc_client_pii: {
+        Args: { _client_id: string }
+        Returns: {
+          aged_care_number: string
+          ndis_number: string
+        }[]
+      }
+      svc_proda_claim_ndis: {
+        Args: { _ids: string[] }
+        Returns: {
+          id: string
+          ndis_number: string
+        }[]
+      }
+      sweep_ops_exceptions: { Args: never; Returns: Json }
+      sweep_overdue_shifts: { Args: never; Returns: Json }
+      sweep_unscanned_uploads: { Args: { _limit?: number }; Returns: number }
+      tenant_billable_seats: { Args: { _tenant_id: string }; Returns: number }
+      tenant_can_claim_directly: {
+        Args: { _program: string; _tenant_id: string }
+        Returns: boolean
       }
       tenant_has_capability: {
         Args: { _capability: string; _tenant_id: string }
         Returns: boolean
       }
+      tenant_jurisdiction: { Args: { _tenant: string }; Returns: string }
+      tenant_trial_status: { Args: { _tenant_id: string }; Returns: Json }
+      tenant_tz: { Args: { _tenant: string }; Returns: string }
+      umbrella_fee_fraction: { Args: never; Returns: number }
+      unattributed_upload_scans: {
+        Args: never
+        Returns: {
+          bucket: string
+          created_at: string
+          path: string
+          scan_status: string
+        }[]
+      }
+      unverified_price_claims: {
+        Args: { _tenant?: string }
+        Returns: {
+          id: string
+          service_date: string
+          support_item_number: string
+          total: number
+          unit_price: number
+        }[]
+      }
+      update_my_entity_contact: {
+        Args: {
+          _contact_email?: string
+          _entity_id: string
+          _registered_address?: string
+          _trading_name?: string
+        }
+        Returns: undefined
+      }
+      update_my_onboarding: {
+        Args: { _entity_id: string; _fields: Json }
+        Returns: undefined
+      }
+      upload_read_allowed: {
+        Args: { _bucket: string; _created: string; _name: string }
+        Returns: boolean
+      }
+      upload_scan_coverage: {
+        Args: never
+        Returns: {
+          bucket: string
+          infected: number
+          is_public: boolean
+          mode: string
+          objects: number
+          pending: number
+          scanned: number
+          unscanned: number
+        }[]
+      }
+      upsert_client_allergy: {
+        Args: {
+          _allergen: string
+          _client_id: string
+          _notes?: string
+          _reaction?: string
+          _severity?: string
+          _source?: string
+          _source_document_id?: string
+        }
+        Returns: string
+      }
+      usign_get_decrypted_private_key: { Args: never; Returns: string }
+      usign_set_signing_key: {
+        Args: { _key_fingerprint: string; _pem: string; _public_key_jwk: Json }
+        Returns: string
+      }
       validate_agent_scope: {
         Args: { _action_type: string; _agent_id: string; _entity_type?: string }
         Returns: Json
       }
+      validate_provider_registration: {
+        Args: { _program: string; _tenant_id: string }
+        Returns: string
+      }
       validate_shift_completion: { Args: { _shift_id: string }; Returns: Json }
+      verify_and_anchor_audit_chains: { Args: never; Returns: Json }
+      verify_audit_chain: {
+        Args: { _last_n?: number; _tenant: string }
+        Returns: Json
+      }
+      verify_payroll_schads: {
+        Args: { _run_id: string }
+        Returns: {
+          actual: number
+          compliant: boolean
+          employee_id: string
+          employee_name: string
+          expected: number
+          is_subcontractor: boolean
+          shortfall: number
+        }[]
+      }
+      verify_tenant_registration: {
+        Args: { _approve: boolean; _program: string; _tenant_id: string }
+        Returns: undefined
+      }
+      worker_compliance_gap: {
+        Args: { _employee: string; _on?: string }
+        Returns: string
+      }
+      worker_mobile_clock_in: {
+        Args: {
+          _lat?: number
+          _lng?: number
+          _session_token: string
+          _shift_id: string
+        }
+        Returns: string
+      }
+      worker_mobile_clock_out: {
+        Args: {
+          _lat?: number
+          _lng?: number
+          _notes?: string
+          _session_token: string
+          _shift_id: string
+        }
+        Returns: number
+      }
       worker_mobile_complete_setup: {
         Args: { _device_info?: Json; _pin_hash: string; _token: string }
         Returns: {
           employee_id: string
           expires_at: string
           session_token: string
+        }[]
+      }
+      worker_mobile_get_payslips: {
+        Args: { _session_token: string }
+        Returns: {
+          deductions: number
+          gross_salary: number
+          id: string
+          net_salary: number
+          paid_at: string
+          period_end: string
+          period_start: string
+          status: string
         }[]
       }
       worker_mobile_get_qualification_meta: {
@@ -15718,6 +25331,15 @@ export type Database = {
           remaining_attempts: number
         }[]
       }
+      worker_roster_conflicts: {
+        Args: {
+          _date: string
+          _employee_id: string
+          _end?: string
+          _start?: string
+        }
+        Returns: Json
+      }
     }
     Enums: {
       agent_session_status: "active" | "paused" | "closed"
@@ -15727,6 +25349,12 @@ export type Database = {
         | "manager"
         | "employee"
         | "viewer"
+        | "auditor"
+        | "family"
+        | "client"
+        | "partner"
+        | "provider"
+      attachment_scan_status: "pending" | "clean" | "infected" | "error"
       deal_stage:
         | "new"
         | "qualified"
@@ -15742,7 +25370,34 @@ export type Database = {
         | "software"
         | "training"
         | "other"
+        | "km_reimbursement"
+        | "participant_activity"
+        | "phone_data"
       expense_status: "draft" | "submitted" | "approved" | "rejected" | "posted"
+      feedback_involvement:
+        | "participant"
+        | "family_or_carer"
+        | "provider"
+        | "worker"
+        | "member_of_public"
+        | "other"
+      feedback_submission_type: "compliment" | "feedback" | "complaint"
+      firewall_mode:
+        | "standard"
+        | "affiliation_opt_out"
+        | "quarantined_coordination"
+      form_type:
+        | "enquiry"
+        | "reimbursement"
+        | "provider_invoice"
+        | "provider_registration"
+        | "feedback"
+        | "privacy_complaint"
+        | "incident"
+        | "plan_review"
+        | "whistleblower"
+        | "participant_referral"
+        | "ndis_intake"
       invoice_status:
         | "draft"
         | "sent"
@@ -15755,8 +25410,38 @@ export type Database = {
         | "approved"
       lead_status: "new" | "qualified" | "high_intent" | "converted"
       leave_status: "pending" | "approved" | "rejected"
-      leave_type: "annual" | "sick" | "personal" | "unpaid"
+      leave_type: "annual" | "sick" | "personal" | "unpaid" | "fdv"
       mo_status: "draft" | "confirmed" | "in_progress" | "done" | "cancelled"
+      ndis_gst_treatment: "gst_free" | "taxable" | "out_of_scope"
+      ndis_reportable_incident_category:
+        | "death"
+        | "serious_injury"
+        | "abuse_or_neglect"
+        | "unlawful_sexual_or_physical_contact"
+        | "sexual_misconduct"
+        | "unauthorised_restrictive_practice"
+      ndis_support_category:
+        | "core_daily_activities"
+        | "core_consumables"
+        | "core_social_community"
+        | "core_transport"
+        | "cb_support_coordination"
+        | "cb_improved_daily_living"
+        | "cb_improved_living_arrangements"
+        | "cb_increased_social_community"
+        | "cb_finding_keeping_job"
+        | "cb_improved_relationships"
+        | "cb_improved_health_wellbeing"
+        | "cb_improved_learning"
+        | "cb_improved_life_choices"
+        | "capital_assistive_technology"
+        | "capital_home_modifications"
+        | "capital_sda"
+      nominee_type:
+        | "plan_nominee"
+        | "correspondence_nominee"
+        | "guardian"
+        | "informal_support"
       onboarding_status:
         | "not_started"
         | "in_progress"
@@ -15771,6 +25456,7 @@ export type Database = {
         | "cash"
         | "check"
         | "other"
+      plan_management_type: "self_managed" | "plan_managed" | "ndia_managed"
       project_status:
         | "planning"
         | "active"
@@ -15813,7 +25499,12 @@ export type Database = {
         | "palliative_care"
       risk_level: "low" | "medium" | "high" | "critical"
       stock_movement_type: "in" | "out" | "adjustment"
-      subscription_plan: "free" | "professional" | "enterprise"
+      subscription_plan:
+        | "free"
+        | "starter"
+        | "professional"
+        | "business"
+        | "enterprise"
       task_priority: "low" | "medium" | "high" | "urgent"
       task_status: "todo" | "in_progress" | "review" | "done"
       ticket_priority: "low" | "medium" | "high" | "urgent"
@@ -15849,12 +25540,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -15878,11 +25569,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -15903,11 +25594,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -15928,11 +25619,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -15945,11 +25636,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+    : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -15968,7 +25659,13 @@ export const Constants = {
         "manager",
         "employee",
         "viewer",
+        "auditor",
+        "family",
+        "client",
+        "partner",
+        "provider",
       ],
+      attachment_scan_status: ["pending", "clean", "infected", "error"],
       deal_stage: [
         "new",
         "qualified",
@@ -15985,8 +25682,38 @@ export const Constants = {
         "software",
         "training",
         "other",
+        "km_reimbursement",
+        "participant_activity",
+        "phone_data",
       ],
       expense_status: ["draft", "submitted", "approved", "rejected", "posted"],
+      feedback_involvement: [
+        "participant",
+        "family_or_carer",
+        "provider",
+        "worker",
+        "member_of_public",
+        "other",
+      ],
+      feedback_submission_type: ["compliment", "feedback", "complaint"],
+      firewall_mode: [
+        "standard",
+        "affiliation_opt_out",
+        "quarantined_coordination",
+      ],
+      form_type: [
+        "enquiry",
+        "reimbursement",
+        "provider_invoice",
+        "provider_registration",
+        "feedback",
+        "privacy_complaint",
+        "incident",
+        "plan_review",
+        "whistleblower",
+        "participant_referral",
+        "ndis_intake",
+      ],
       invoice_status: [
         "draft",
         "sent",
@@ -16000,8 +25727,41 @@ export const Constants = {
       ],
       lead_status: ["new", "qualified", "high_intent", "converted"],
       leave_status: ["pending", "approved", "rejected"],
-      leave_type: ["annual", "sick", "personal", "unpaid"],
+      leave_type: ["annual", "sick", "personal", "unpaid", "fdv"],
       mo_status: ["draft", "confirmed", "in_progress", "done", "cancelled"],
+      ndis_gst_treatment: ["gst_free", "taxable", "out_of_scope"],
+      ndis_reportable_incident_category: [
+        "death",
+        "serious_injury",
+        "abuse_or_neglect",
+        "unlawful_sexual_or_physical_contact",
+        "sexual_misconduct",
+        "unauthorised_restrictive_practice",
+      ],
+      ndis_support_category: [
+        "core_daily_activities",
+        "core_consumables",
+        "core_social_community",
+        "core_transport",
+        "cb_support_coordination",
+        "cb_improved_daily_living",
+        "cb_improved_living_arrangements",
+        "cb_increased_social_community",
+        "cb_finding_keeping_job",
+        "cb_improved_relationships",
+        "cb_improved_health_wellbeing",
+        "cb_improved_learning",
+        "cb_improved_life_choices",
+        "capital_assistive_technology",
+        "capital_home_modifications",
+        "capital_sda",
+      ],
+      nominee_type: [
+        "plan_nominee",
+        "correspondence_nominee",
+        "guardian",
+        "informal_support",
+      ],
       onboarding_status: [
         "not_started",
         "in_progress",
@@ -16018,6 +25778,7 @@ export const Constants = {
         "check",
         "other",
       ],
+      plan_management_type: ["self_managed", "plan_managed", "ndia_managed"],
       project_status: [
         "planning",
         "active",
@@ -16063,7 +25824,13 @@ export const Constants = {
       ],
       risk_level: ["low", "medium", "high", "critical"],
       stock_movement_type: ["in", "out", "adjustment"],
-      subscription_plan: ["free", "professional", "enterprise"],
+      subscription_plan: [
+        "free",
+        "starter",
+        "professional",
+        "business",
+        "enterprise",
+      ],
       task_priority: ["low", "medium", "high", "urgent"],
       task_status: ["todo", "in_progress", "review", "done"],
       ticket_priority: ["low", "medium", "high", "urgent"],

@@ -1,0 +1,54 @@
+// Sections of the partner (/entity) workspace — Desktop design → Support Coordinator / Plan Manager.
+// One list drives both sidebars: the standalone workspace (tenant-less members) and AppSidebar
+// (members whose entity has its own tenant), so a section is added in exactly one place.
+
+export type EntitySectionId =
+  | "overview" | "participants" | "job-board" | "budgets" | "notes" | "providers"
+  | "billing" | "invoices" | "claims" | "ndia" | "submissions" | "rejections" | "remittance"
+  | "payments" | "statements" | "organisation" | "team";
+
+export interface EntitySection {
+  id: EntitySectionId;
+  label: string;
+  group: string;
+  title: string;
+  description: string;
+}
+
+export interface EntityCaps {
+  hasSC: boolean;
+  hasPM: boolean;
+  /** Owner/admin of an active plan-management entity (payment runs, intake). */
+  pmAdmin: boolean;
+  /** Owner/admin of any active entity (team management). */
+  owner: boolean;
+}
+
+const ALL: Array<EntitySection & { when: (c: EntityCaps) => boolean }> = [
+  { id: "overview", label: "Home", group: "Coordination", title: "Home", description: "New requests, work that needs you, and family requests across your caseload.", when: () => true },
+  { id: "participants", label: "Participants", group: "Coordination", title: "Participants", description: "Profile hub — plan, supports and funding for each participant engaged with you.", when: () => true },
+  { id: "job-board", label: "Job board approvals", group: "Coordination", title: "Job board approvals", description: "Nothing reaches the job board without your approval — client/family service requests, and services the current provider or subcontractor can’t deliver.", when: (c) => c.hasSC },
+  { id: "budgets", label: "Plan & budgets", group: "Coordination", title: "Plan & budgets", description: "Utilisation by support category with burn-rate alerts against the plan’s elapsed time.", when: () => true },
+  { id: "notes", label: "Case notes", group: "Coordination", title: "Case notes", description: "Progress notes for each participant, with your billable coordination time.", when: (c) => c.hasSC },
+  { id: "providers", label: "Provider directory", group: "Coordination", title: "Provider directory", description: "Registered providers you can recommend — options are presented to the participant, who chooses.", when: (c) => c.hasSC },
+  { id: "invoices", label: "Invoice intake", group: "Plan management", title: "Invoice intake", description: "Invoices arrive by email or upload — details are read and matched automatically, then staged for review.", when: (c) => c.pmAdmin },
+  { id: "claims", label: "Claims board", group: "Plan management", title: "Claims board", description: "Every invoice from intake to payment. Cards move by decision: review, payment run, payment.", when: (c) => c.hasPM },
+  { id: "ndia", label: "NDIA claims", group: "Plan management", title: "NDIA claims", description: "Claim approved invoices from the NDIA under your firm’s registration — lines are checked against the NDIS price limits before they can be exported.", when: (c) => c.pmAdmin },
+  { id: "submissions", label: "Submission queue", group: "Plan management", title: "Submission queue", description: "Exported claim files and the NDIA’s results for each line.", when: (c) => c.pmAdmin },
+  { id: "rejections", label: "Rejections", group: "Plan management", title: "Rejections", description: "Rejected lines with what the NDIA said and how to fix it.", when: (c) => c.pmAdmin },
+  { id: "remittance", label: "Remittance", group: "Plan management", title: "Remittance reconciliation", description: "NDIA payments matched to claims, and who to pay.", when: (c) => c.pmAdmin },
+  { id: "payments", label: "Payments", group: "Plan management", title: "Payments", description: "Payment runs for approved provider invoices.", when: (c) => c.pmAdmin },
+  { id: "statements", label: "Statements", group: "Plan management", title: "Statements", description: "Participant statements — plain-language, itemised, ready to send.", when: (c) => c.hasPM },
+  { id: "billing", label: "My billing", group: "Finance", title: "My billing", description: "Your support-coordination time, billed against each participant’s coordination budget.", when: (c) => c.hasSC },
+  { id: "organisation", label: "Organisation", group: "Organisation", title: "Organisation", description: "Your business details and agreement with Protector & Care.", when: () => true },
+  { id: "team", label: "Team", group: "Organisation", title: "Team", description: "Invite and manage the people who work in your portal.", when: (c) => c.owner },
+];
+
+export function entitySections(caps: EntityCaps): EntitySection[] {
+  return ALL.filter((s) => s.when(caps)).map(({ when: _when, ...s }) => s);
+}
+
+export function resolveEntitySection(requested: string | null, caps: EntityCaps): EntitySection {
+  const sections = entitySections(caps);
+  return sections.find((s) => s.id === requested) ?? sections[0];
+}

@@ -1,5 +1,5 @@
 -- Adds the 7th persona to the PRTCAS test-account set (see 20260725120000_seed_prtcas_test_accounts):
--- an external COMPLIANCE AUDITOR. Shared password: PrtcasTest!2026. Idempotent — re-running skips.
+-- an external COMPLIANCE AUDITOR. Password from the app.test_account_password GUC (never committed; the value once committed here was removed 2026-09-25 and every @prtcas.test account deleted from prod). Idempotent — re-running skips.
 --
 -- Auditor lifecycle in real use: a tenant raises a 'requested' auditor_assignment and ONLY PRTCAS
 -- (platform_admin, the main tenant) approves it to 'active'; auditor_begin_session() then mints the
@@ -15,10 +15,14 @@
 DO $$
 DECLARE
   v_platform uuid := '3db2f3f3-58b7-444b-a559-8bce95368eec';
-  v_pw       text := 'PrtcasTest!2026';
+  v_pw       text := nullif(current_setting('app.test_account_password', true), '');
   v_uid      uuid;
   v_admin    uuid;
 BEGIN
+  IF v_pw IS NULL OR length(v_pw) < 12 OR v_pw = 'Prtcas' || 'Test!2026' THEN
+    RAISE NOTICE 'Skipping test-account seed: set app.test_account_password (>=12 chars, not the retired value).';
+    RETURN;
+  END IF;
   -- Only seed test personas when test-account seeding is enabled (app.test_account_password set),
   -- consistent with the password-guarded 20260725120000 seed. On a fresh CI build / db reset the GUC
   -- is unset, so this skips — leaving no @prtcas.test accounts for the 20260726180000 rotation to

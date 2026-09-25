@@ -11,11 +11,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AlertCircle, Check, Lock } from "lucide-react";
 import { toast } from "sonner";
-import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
+import { usePlanSwitch } from "@/hooks/use-plan-switch";
 import { formatAud, billableQuantity, estimateBillCents, type PlanCode } from "@/lib/plan-schemas";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { startStripeCheckout } from "@/lib/stripe";
-import { useTrialStatus } from "@/components/TrialGate";
+import { switchDirection } from "@/lib/plan-change";
 
 // Billing tiers (subscriptions.plan_code) map onto the module tiers via the server-side
 // plan_code → tenants.plan mapping in payments-webhook (paid) and trial-set-plan (trial).
@@ -28,24 +28,11 @@ export default function SubscriptionSettings() {
   const { tenantId, roles } = useAuth();
   const qc = useQueryClient();
   const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
-  const { data: plans = [] } = useSubscriptionPlans();
   const [cancelOpen, setCancelOpen] = useState(false);
-  const trial = useTrialStatus();
-
-  const { data: sub } = useQuery({
-    queryKey: ["subscription", tenantId],
-    queryFn: async () => {
-      const { data } = await dbUntyped
-        .from("subscriptions")
-        .select("id, plan_code, billing_cycle, status, trial_ends_at, next_invoice_date, created_at, seats, seats_synced_at, stripe_subscription_id")
-        .eq("tenant_id", tenantId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      return data;
-    },
-    enabled: !!tenantId && isAdmin,
-  });
+  // Plan switching (trial / in-place Stripe change / checkout) lives in usePlanSwitch so this page
+  // and Apps & modules can't drift. Paying tenants used to be sent to a second Stripe Checkout here.
+  const { plans, sub, workers: liveWorkers, trial, switchPlan, switching, hasLiveStripe } = usePlanSwitch();
+  const changePlan = { mutate: switchPlan, isPending: switching };
 
   const currentPlan = useMemo(
     () => plans.find((p) => p.code === (sub?.plan_code as PlanCode)),
@@ -55,42 +42,6 @@ export default function SubscriptionSettings() {
   const inTrial = trial?.state === "trial";
   const expired = trial?.state === "expired";
   const trialEnds = trial?.endsAt ?? (sub?.trial_ends_at ? new Date(sub.trial_ends_at as string) : null);
-
-  // Trial: switch instantly with no card. Otherwise: Stripe Checkout, after which the
-  // payments-webhook sets subscriptions.plan_code + tenants.plan and the DB trigger re-allocates
-  // the tenant's modules. Enterprise stays contact-sales.
-  const changePlan = useMutation({
-    mutationFn: async (code: PlanCode) => {
-      if (code === "enterprise") {
-        window.location.href = "mailto:hello@prtcas.com.au?subject=Enterprise%20plan%20enquiry";
-        return { mode: "sales" as const };
-      }
-      if (inTrial) {
-        const { data, error } = await supabase.functions.invoke("trial-set-plan", { body: { plan_code: code } });
-        if (error) {
-          let detail = "";
-          try { detail = String((await (error as { context?: Response }).context?.clone().json())?.detail ?? ""); } catch { /* no body */ }
-          throw new Error(detail || error.message || "Could not switch plan");
-        }
-        if ((data as { error?: string } | null)?.error) throw new Error(String((data as { detail?: string }).detail || (data as { error?: string }).error));
-        return { mode: "trial" as const, plan: code };
-      }
-      const interval = sub?.billing_cycle === "annual" ? "year" : "month";
-      await startStripeCheckout({ kind: "subscription", plan_code: code, interval });
-      return { mode: "checkout" as const };
-    },
-    onSuccess: (r) => {
-      if (r?.mode === "trial") {
-        toast.success("Plan switched — free during your trial. Reloading your workspace…");
-        qc.invalidateQueries({ queryKey: ["subscription", tenantId] });
-        qc.invalidateQueries({ queryKey: ["trial-status", tenantId] });
-        // tenants.plan changed server-side → modules re-allocated; the auth context caches the
-        // tenant row, so a reload is the honest way to show the new sidebar.
-        setTimeout(() => window.location.reload(), 700);
-      }
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
 
   // "Add payment details" during the trial: checkout on the current (or cheapest) plan. Stripe
   // gets trial_end = the tenant's clock, so nothing is charged until the trial actually ends.
@@ -112,18 +63,6 @@ export default function SubscriptionSettings() {
       window.location.assign(data.url as string);
     },
     onError: (e: Error) => toast.error(e.message),
-  });
-
-  // Pricing v4: per-worker billing. The live count comes from the same DB function checkout and
-  // the invoice.upcoming webhook use, so this page shows exactly what the next invoice will bill.
-  const { data: liveWorkers } = useQuery({
-    queryKey: ["billable-seats", tenantId],
-    queryFn: async () => {
-      const { data, error } = await dbUntyped.rpc("tenant_billable_seats", { _tenant_id: tenantId });
-      if (error) throw error;
-      return Number(data ?? 0);
-    },
-    enabled: !!tenantId && isAdmin,
   });
 
   const syncSeats = useMutation({
@@ -157,6 +96,10 @@ export default function SubscriptionSettings() {
   const switchLabel = (code: PlanCode) => {
     if (code === sub?.plan_code) return "Current plan";
     if (code === "enterprise") return "Contact sales";
+    if (hasLiveStripe) {
+      if (code === sub?.pending_plan_code) return "Scheduled";
+      return switchDirection(sub?.plan_code, code) === "upgrade" ? "Upgrade — pro-rata today" : "Downgrade — next cycle";
+    }
     if (inTrial) return "Switch now — free during trial";
     return expired ? "Choose & add payment details" : "Switch to this plan";
   };
@@ -205,7 +148,7 @@ export default function SubscriptionSettings() {
                 <Button
                   size="sm"
                   className="w-full"
-                  disabled={p.code === sub?.plan_code || changePlan.isPending}
+                  disabled={p.code === sub?.plan_code || p.code === sub?.pending_plan_code || changePlan.isPending}
                   onClick={() => changePlan.mutate(p.code)}
                   data-testid={`switch-plan-${p.code}`}
                 >
@@ -338,6 +281,21 @@ export default function SubscriptionSettings() {
                   </dd>
                 </div>
               </dl>
+              {sub.pending_plan_code && (
+                <Alert data-testid="pending-plan-alert">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertTitle>
+                    Moving to {plans.find((p) => p.code === sub.pending_plan_code)?.display_name ?? sub.pending_plan_code}
+                    {sub.pending_plan_effective_at ? ` on ${new Date(sub.pending_plan_effective_at).toLocaleDateString("en-AU")}` : " at the end of this cycle"}
+                  </AlertTitle>
+                  <AlertDescription className="flex flex-wrap items-center gap-3">
+                    <span>You keep {currentPlan?.display_name ?? "your current plan"} until then.</span>
+                    <Button size="sm" variant="outline" disabled={changePlan.isPending} onClick={() => sub.plan_code && changePlan.mutate(sub.plan_code)}>
+                      Keep {currentPlan?.display_name ?? "current plan"}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
               {isPerWorker && hasStripe && (
                 <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                   <span>

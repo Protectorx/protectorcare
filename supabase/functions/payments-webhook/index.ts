@@ -3,6 +3,7 @@
 //   checkout.session.completed (mode=subscription)  → capture customer/subscription
 //   customer.subscription.created|updated           → sync subscriptions + tenants.plan
 //   customer.subscription.deleted                   → cancel → tenants.plan = free
+//   (plan switches on a live subscription: stripe-change-plan — never a second checkout)
 //   invoice.upcoming                                → recount billable workers, set quantity
 //                                                     (pricing v4 per-worker; no proration)
 // Setting tenants.plan fires trg_tenant_plan_sync_modules, which reallocates the
@@ -12,108 +13,14 @@ import Stripe from "npm:stripe@17.5.0";
 import { verifyStripeWebhook } from "../_shared/stripe.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { syncStripeSeatQuantity } from "../_shared/billing-seats.ts";
+import { handleSubscriptionEvent as syncSubscription } from "../_shared/billing-sync.ts";
+
+const handleSubscriptionEvent = (sub: Stripe.Subscription) => syncSubscription(sb, sub);
 
 let _sb: ReturnType<typeof createClient> | null = null;
 function sb() {
   if (!_sb) _sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   return _sb;
-}
-
-// billing plan_code → tenants.plan enum (free | starter | professional | business | enterprise)
-//
-// 'starter' used to fall through to 'free' here, which meant a customer who actually PAID for
-// Starter was entitled to the free module set — no compliance docs, no family portal, no claiming,
-// no rostering — despite all four being advertised on the tier. It now maps to its own tier.
-//
-// Pricing v3 adds 'business' (A$899) between Growth and Enterprise, and RETIRES multi_segment;
-// legacy multi_segment rows resolve to business, the nearest live tier, which carries the module
-// set Growth used to have.
-function tenantPlanForCode(
-  code: string,
-): "free" | "starter" | "professional" | "business" | "enterprise" {
-  switch (code) {
-    case "starter": return "starter";
-    case "professional": return "professional";   // bills as "Growth"
-    case "business": return "business";
-    case "multi_segment": return "business";      // retired tier
-    case "enterprise": return "enterprise";
-    default: return "free"; // unknown code → least privilege
-  }
-}
-
-function isoOrNull(unixSeconds: number | null | undefined): string | null {
-  return unixSeconds ? new Date(unixSeconds * 1000).toISOString() : null;
-}
-
-// Keep exactly one subscriptions row per tenant, then set tenants.plan.
-async function syncTenantSubscription(fields: {
-  tenant_id: string;
-  plan_code: string;
-  status: string;
-  stripe_customer_id?: string | null;
-  stripe_subscription_id?: string | null;
-  current_period_end?: string | null;
-  billing_cycle?: string | null;
-  seats?: number | null;
-}) {
-  const { data: existing } = await sb()
-    .from("subscriptions")
-    .select("id")
-    .eq("tenant_id", fields.tenant_id)
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  const payload: Record<string, unknown> = {
-    plan_code: fields.plan_code,
-    status: fields.status,
-    updated_at: new Date().toISOString(),
-  };
-  if (fields.stripe_customer_id !== undefined) payload.stripe_customer_id = fields.stripe_customer_id;
-  if (fields.stripe_subscription_id !== undefined) payload.stripe_subscription_id = fields.stripe_subscription_id;
-  if (fields.current_period_end !== undefined) payload.current_period_end = fields.current_period_end;
-  if (fields.billing_cycle) payload.billing_cycle = fields.billing_cycle;
-  if (fields.seats != null) { payload.seats = fields.seats; payload.seats_synced_at = new Date().toISOString(); }
-
-  if (existing) {
-    await sb().from("subscriptions").update(payload).eq("id", existing.id);
-  } else {
-    await sb().from("subscriptions").insert({ tenant_id: fields.tenant_id, ...payload });
-  }
-
-  // Set tenants.plan → triggers module reallocation. Only write when it changes
-  // (the trigger keys off a DISTINCT plan).
-  const nextPlan = fields.status === "active" || fields.status === "trialing"
-    ? tenantPlanForCode(fields.plan_code)
-    : "free";
-  await sb().from("tenants").update({ plan: nextPlan }).eq("id", fields.tenant_id).neq("plan", nextPlan);
-
-  // A live subscription lifts the trial paywall: clear the expiry stamp expire_trials() set.
-  if (fields.stripe_subscription_id && (fields.status === "active" || fields.status === "trialing" || fields.status === "past_due")) {
-    await sb().from("tenants").update({ trial_expired_at: null }).eq("id", fields.tenant_id).not("trial_expired_at", "is", null);
-  }
-}
-
-async function handleSubscriptionEvent(subObj: Stripe.Subscription) {
-  const tenantId = (subObj.metadata?.tenant_id as string) || "";
-  const item = subObj.items?.data?.[0];
-  const planCode = (subObj.metadata?.plan_code as string) ||
-    (item?.price?.metadata?.plan_code as string) || "";
-  if (!tenantId || !planCode) {
-    console.warn("subscription event missing tenant_id/plan_code", subObj.id);
-    return;
-  }
-  await syncTenantSubscription({
-    tenant_id: tenantId,
-    plan_code: planCode,
-    status: subObj.status,
-    stripe_customer_id: (subObj.customer as string) ?? null,
-    stripe_subscription_id: subObj.id,
-    current_period_end: isoOrNull(subObj.current_period_end),
-    billing_cycle: item?.price?.recurring?.interval === "year" ? "annual" : "monthly",
-    // Per-worker plans: the line-item quantity is the billed worker count.
-    seats: item?.quantity ?? null,
-  });
 }
 
 // Stripe fires invoice.upcoming a few days before each renewal. Recount the tenant's billable

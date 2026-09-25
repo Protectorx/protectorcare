@@ -5,7 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { MODULE_REGISTRY, CATEGORY_LABELS, APP_BUNDLES, resolveDependencies, type ERPModule, type ModuleCategory, type AppBundle } from "@/lib/modules";
 import { getModuleDetails } from "@/lib/module-details";
-import { PLATFORM_MODULES, isPremiumModule, canAccessPremium, type PlanTier } from "@/lib/module-tiers";
+import { PLATFORM_MODULES, getDefaultModulesForPlan, type PlanTier } from "@/lib/module-tiers";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -161,10 +161,14 @@ export default function AppStore() {
         </Button>
       );
     }
-    if (mod.isPaid && !canAccessPremium(tenantPlan as PlanTier)) {
+    // Gate on what the plan actually includes (the same list the DB enforces in
+    // module_entitled_for_tenant). `isPaid` only meant "Enterprise add-on", so every module Starter,
+    // Growth or Business includes but hadn't installed showed "Upgrade to Pro" — and modules the plan
+    // excludes showed Install, then failed on the RLS check.
+    if (!isPlatform && !getDefaultModulesForPlan(tenantPlan as PlanTier).includes(mod.id)) {
       return (
-        <Button size={size} variant="outline" className={`${h}`} onClick={() => navigate("/settings/subscription")} title="View plans to unlock premium modules">
-          <Crown className="h-3 w-3 mr-1" /> Upgrade to Pro
+        <Button size={size} variant="outline" className={`${h}`} onClick={() => navigate("/apps")} title="Not included in your plan — see which plans include it">
+          <Crown className="h-3 w-3 mr-1" /> Upgrade plan
         </Button>
       );
     }

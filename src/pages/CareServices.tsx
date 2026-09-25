@@ -106,6 +106,7 @@ export default function CareServices() {
         .from("subscriptions")
         .select("plan_code")
         .eq("tenant_id", tenant.id)
+        .eq("is_platform_billing", true)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();

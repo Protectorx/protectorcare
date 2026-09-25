@@ -20,6 +20,8 @@ export interface TrialStatus {
   state: TrialState;
   endsAt: Date | null;
   daysLeft: number;
+  /** A renewal payment failed: access continues until graceEndsAt while Stripe retries. */
+  graceEndsAt?: Date | null;
 }
 
 export function trialStatus(t: TrialInput | null | undefined, hasPaidSubscription: boolean, now: Date = new Date()): TrialStatus {
@@ -40,8 +42,15 @@ export function isTrialPathAllowed(pathname: string): boolean {
 }
 
 /** Server RPC payload → the same shape, so callers can prefer the server answer when present. */
-export function fromServerStatus(s: { state?: string; trial_ends_at?: string | null; days_left?: number } | null | undefined): TrialStatus | null {
+export interface ServerTrialStatus { state?: string; trial_ends_at?: string | null; days_left?: number; grace_ends_at?: string | null }
+
+export function fromServerStatus(s: ServerTrialStatus | null | undefined): TrialStatus | null {
   if (!s || !s.state) return null;
   const state = (["paid", "exempt", "trial", "expired"] as const).includes(s.state as TrialState) ? (s.state as TrialState) : "exempt";
-  return { state, endsAt: s.trial_ends_at ? new Date(s.trial_ends_at) : null, daysLeft: Number(s.days_left ?? 0) };
+  return {
+    state,
+    endsAt: s.trial_ends_at ? new Date(s.trial_ends_at) : null,
+    daysLeft: Number(s.days_left ?? 0),
+    graceEndsAt: s.grace_ends_at ? new Date(s.grace_ends_at) : null,
+  };
 }

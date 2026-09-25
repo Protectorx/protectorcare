@@ -202,7 +202,9 @@ Deno.serve(async (req) => {
     }
     if (!participantId && ["reimbursement", "plan_review", "provider_invoice"].includes(formType) && fields.ndis_number) {
       try {
-        const { data: cid } = await supabase.rpc("resolve_client_by_ndis", { _ndis: fields.ndis_number });
+        // Service role has no session, so the tenant must be explicit — resolve_client_by_ndis
+        // derived it from auth.uid() and always returned null here (the link never happened).
+        const { data: cid } = await supabase.rpc("svc_resolve_client_by_ndis", { _tenant_id: tenantId, _ndis: fields.ndis_number });
         if (cid) participantId = cid as string;
       } catch { /* best-effort match */ }
     }

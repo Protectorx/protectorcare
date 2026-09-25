@@ -1,0 +1,79 @@
+-- Portal access hardening (20260925150000). Runs in CI against a database built from migrations.
+
+\set ON_ERROR_STOP on
+begin;
+
+do $$
+declare
+  v_t uuid; v_worker uuid; v_mgr uuid; v_fam uuid; v_c1 uuid; v_c2 uuid; v_fu uuid; v_n int; v_s text;
+  fails text := '';
+begin
+  insert into public.tenants (name, slug) values ('Portal hardening', 'ph-' || substr(md5(random()::text),1,8)) returning id into v_t;
+  v_worker := gen_random_uuid(); v_mgr := gen_random_uuid(); v_fam := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  select u, 'ph-' || substr(md5(random()::text),1,12) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'
+    from unnest(array[v_worker, v_mgr, v_fam]) u;
+  insert into public.profiles (id, tenant_id, full_name) values (v_worker, v_t, 'Worker'), (v_mgr, v_t, 'Manager'), (v_fam, null, 'Family')
+    on conflict (id) do update set tenant_id = excluded.tenant_id;
+  insert into public.user_roles (user_id, role) values (v_worker, 'employee'), (v_mgr, 'manager') on conflict do nothing;
+  insert into public.clients (tenant_id, name, segment, status) values (v_t, 'PH Client 1', 'ndis', 'active') returning id into v_c1;
+  insert into public.clients (tenant_id, name, segment, status) values (v_t, 'PH Client 2', 'ndis', 'active') returning id into v_c2;
+
+  -- F1: a plaintext token is hashed and discarded on write; the resolver still finds it
+  insert into public.family_portal_users (tenant_id, client_id, name, email, access_token, user_id, is_active)
+  values (v_t, v_c1, 'Fam', 'fam@example.test', 'tok-ph-1', v_fam, true) returning id into v_fu;
+  select count(*) into v_n from public.family_portal_users where id = v_fu and access_token is null and access_token_hash is not null and expires_at is not null;
+  if v_n <> 1 then fails := fails || '[F1a token stored in plaintext] '; end if;
+  select count(*) into v_n from public.family_portal_user_from_token('tok-ph-1') where user_id = v_fu;  -- returns the row id as user_id
+  if v_n <> 1 then fails := fails || '[F1b resolver lost the hashed token] '; end if;
+
+  perform set_config('role', 'authenticated', true);
+
+  -- F2: a worker can read family rows (shift notifications) but not tokens, and cannot write
+  perform set_config('request.jwt.claims', json_build_object('sub', v_worker, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.family_portal_users where id = v_fu;
+  if v_n <> 1 then fails := fails || '[F2a worker cannot see family row] '; end if;
+  begin
+    execute 'select access_token_hash from public.family_portal_users limit 1';
+    fails := fails || '[F2b worker read token hash] ';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.family_portal_users (tenant_id, client_id, name, email, is_active) values (v_t, v_c2, 'Rogue', 'rogue@example.test', true);
+    fails := fails || '[F2c worker created family access] ';
+  exception when insufficient_privilege then null; when others then if sqlstate <> '42501' then fails := fails || '[F2c unexpected: ' || sqlerrm || '] '; end if; end;
+  update public.family_portal_users set email = 'rogue@example.test' where id = v_fu;
+  get diagnostics v_n = row_count;
+  if v_n <> 0 then fails := fails || '[F2d worker edited family access] '; end if;
+
+  -- F3: a manager can grant access
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  begin
+    insert into public.family_portal_users (tenant_id, client_id, name, email, is_active) values (v_t, v_c2, 'Aunt', 'aunt@example.test', true);
+  exception when others then fails := fails || '[F3 manager blocked: ' || sqlerrm || '] '; end;
+
+  -- P1: a family user files a pending request for their own client only
+  perform set_config('request.jwt.claims', json_build_object('sub', v_fam, 'role', 'authenticated')::text, true);
+  begin
+    insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, status)
+    values (v_t, v_c1, v_fam, 'family', 'service', 'pending');
+  exception when others then fails := fails || '[P1a own-client request blocked: ' || sqlerrm || '] '; end;
+  begin
+    insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, status)
+    values (v_t, v_c2, v_fam, 'family', 'service', 'pending');
+    fails := fails || '[P1b request for another client accepted] ';
+  exception when others then null; end;
+  begin
+    insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, status)
+    values (v_t, v_c1, v_fam, 'family', 'service', 'approved');
+    fails := fails || '[P1c pre-approved request accepted] ';
+  exception when others then null; end;
+
+  perform set_config('role', 'postgres', true);
+  reset role;
+  if fails <> '' then
+    raise exception 'PORTAL ACCESS REGRESSION FAILED: %', fails;
+  end if;
+  raise notice 'portal access regression: all checks passed';
+end $$;
+
+rollback;

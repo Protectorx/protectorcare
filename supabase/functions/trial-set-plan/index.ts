@@ -71,7 +71,7 @@ serveWithSentry("trial-set-plan", async (req) => {
 
   // One subscriptions row per tenant (same rule as payments-webhook).
   const { data: existing } = await admin
-    .from("subscriptions").select("id, stripe_subscription_id").eq("tenant_id", tenantId)
+    .from("subscriptions").select("id, stripe_subscription_id").eq("tenant_id", tenantId).eq("is_platform_billing", true)
     .order("created_at", { ascending: true }).limit(1).maybeSingle();
   const payload = {
     plan_code: tenantPlan === "free" ? null : planCode,
@@ -80,8 +80,10 @@ serveWithSentry("trial-set-plan", async (req) => {
     trial_ends_at: tenant?.trial_ends_at ?? null,
     updated_at: new Date().toISOString(),
   };
-  if (existing?.id) await admin.from("subscriptions").update(payload).eq("id", existing.id);
-  else await admin.from("subscriptions").insert({ tenant_id: tenantId, ...payload });
+  const { error: subErr } = existing?.id
+    ? await admin.from("subscriptions").update(payload).eq("id", existing.id)
+    : await admin.from("subscriptions").insert({ tenant_id: tenantId, is_platform_billing: true, ...payload });
+  if (subErr) return json({ error: "subscription_update_failed", detail: subErr.message }, 500);
 
   return json({ ok: true, plan: tenantPlan, plan_code: payload.plan_code, trial_ends_at: tenant?.trial_ends_at ?? null });
 });
