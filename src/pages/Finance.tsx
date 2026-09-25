@@ -5,6 +5,7 @@ import { InvoicePrintView } from "@/components/InvoicePrintView";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { Printer } from "lucide-react";
 import ShiftInvoiceGenerator from "@/components/finance/ShiftInvoiceGenerator";
+import BillingOps from "@/components/finance/BillingOps";
 import CreateInvoiceDialog from "@/components/finance/CreateInvoiceDialog";
 import InvoiceSettingsDialog, { useInvoiceSettings } from "@/components/finance/InvoiceSettingsDialog";
 import CatalogItemsManager from "@/components/finance/CatalogItemsManager";
@@ -318,7 +319,7 @@ export default function Finance() {
           </div>
 
           <Tabs defaultValue="invoices">
-            <TabsList className="w-full sm:w-auto"><TabsTrigger value="invoices">Invoices</TabsTrigger><TabsTrigger value="shifts">From Shifts</TabsTrigger><TabsTrigger value="payments">Payments</TabsTrigger><TabsTrigger value="banking"><Landmark className="h-4 w-4 mr-1 inline" />Banking</TabsTrigger><TabsTrigger value="super"><Package className="h-4 w-4 mr-1 inline" />Super</TabsTrigger></TabsList>
+            <TabsList className="w-full sm:w-auto"><TabsTrigger value="invoices">Invoices</TabsTrigger><TabsTrigger value="billing">Billing runs</TabsTrigger><TabsTrigger value="shifts">From Shifts</TabsTrigger><TabsTrigger value="payments">Payments</TabsTrigger><TabsTrigger value="banking"><Landmark className="h-4 w-4 mr-1 inline" />Banking</TabsTrigger><TabsTrigger value="super"><Package className="h-4 w-4 mr-1 inline" />Super</TabsTrigger></TabsList>
             <TabsContent value="invoices">
               <DataTable
                 data={invoices}
@@ -456,6 +457,9 @@ export default function Finance() {
                   },
                 ] as Column<any>[]}
               />
+            </TabsContent>
+            <TabsContent value="billing">
+              <BillingOps />
             </TabsContent>
             <TabsContent value="shifts">
               <ShiftInvoiceGenerator />
