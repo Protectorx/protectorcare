@@ -51,3 +51,6 @@ prtcas-sitemap-urls.json
 prtcas-sitemap-urls.csv
 prtcas-knowledge-hub-topics.json
 prtcas-knowledge-hub-topics.csv
+
+# Vercel CLI link metadata (vercel link) — machine-local
+.vercel/
