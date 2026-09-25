@@ -28,7 +28,7 @@ begin
   -- A PRTCAS subcontractor (provider entity on the subcontractor list).
   insert into ndis.providers (entity_name) values ('GreenLeaf Gardens') returning id into v_sub_provider;
   insert into public.business_entities (tenant_id, entity_type, legal_name, abn, status, provider_id)
-  values (v_t, 'provider', 'GreenLeaf Gardens Pty Ltd', '62 118 440 219', 'active', v_sub_provider) returning id into v_sub;
+  values (v_t, 'provider', 'GreenLeaf Gardens Pty Ltd', '51 824 753 556', 'active', v_sub_provider) returning id into v_sub;
 
   -- 1) the subcontractor invoicing the plan manager directly
   insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type) values (v_t, 'GL-DIRECT-1', 200, 200, 'payable') returning id into v_direct;
