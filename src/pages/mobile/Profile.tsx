@@ -4,6 +4,7 @@ import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Link, useNavigate } from "react-router-dom";
+import { PaySettingsCard } from "@/components/mobile/PaySettingsCard";
 import { LogOut, Loader2, FileCheck, ChevronRight, Receipt } from "lucide-react";
 
 interface SelfRow {
@@ -74,6 +75,8 @@ export default function Profile() {
         </Card>
       )}
 
+      <PaySettingsCard name={me?.full_name ?? "Worker"} />
+
       <Card className="mt-3">
         <Link to="/m/qualifications" className="flex items-center justify-between p-4 hover:bg-muted/30 rounded-lg">
           <div className="flex items-center gap-3">
@@ -115,7 +118,7 @@ export default function Profile() {
             <a className="underline" href="mailto:hello@prtcas.com.au">hello@prtcas.com.au</a>
           </p>
           <p className="text-muted-foreground text-xs">
-            To update your details, contact your manager.
+            For other changes to your details, contact your manager.
           </p>
         </CardContent>
       </Card>

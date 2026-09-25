@@ -382,6 +382,14 @@ export async function generateSchadsPayrollRun(
   // 3. Calculate per employee
   const entries: EmployeePayBreakdown[] = [];
 
+  // Voluntary salary-sacrifice super the worker chose (0 = none). One read for the whole run.
+  const sacrificePct = new Map<string, number>();
+  if (byEmployee.size) {
+    const { data: vs } = await supabase.from("employees").select("id, voluntary_super_pct").in("id", [...byEmployee.keys()]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const r of (vs ?? []) as any[]) sacrificePct.set(r.id, Number(r.voluntary_super_pct ?? 0));
+  }
+
   for (const [, emp] of byEmployee) {
     let totalGross = 0;
     let totalNormal = 0;
@@ -579,9 +587,10 @@ export async function generateSchadsPayrollRun(
     }
 
     totalGross = Math.round(totalGross * 100) / 100;
-    const tax = calculatePAYGTax(totalGross, periodsPerYear);
-    const superAmt = Math.round(totalGross * superRate * 100) / 100;
-    const net = Math.round((totalGross - tax) * 100) / 100;
+    const pay = applySalarySacrifice(totalGross, sacrificePct.get(emp.employeeId) ?? 0, superRate, periodsPerYear);
+    const tax = pay.tax;
+    const superAmt = pay.superTotal;
+    const net = pay.net;
 
     entries.push({
       employeeId: emp.employeeId,
@@ -601,9 +610,12 @@ export async function generateSchadsPayrollRun(
         taxMethod: "PAYG_FY2025-26",
         periodsPerYear,
         superRate,
+        salarySacrificePct: pay.sacrificePct,
+        salarySacrificeSuper: pay.sacrifice,
+        taxableGross: pay.taxable,
         // Effective PAYG rate for payslip display — the $ figure comes from tax_amount;
         // without this the payslip template falls back to a flat "20%".
-        taxRate: totalGross > 0 ? Math.round((tax / totalGross) * 10000) / 10000 : 0,
+        taxRate: pay.taxable > 0 ? Math.round((tax / pay.taxable) * 10000) / 10000 : 0,
         shifts: shiftBreakdowns,
       },
     });
@@ -858,3 +870,22 @@ function isoWeekKey(ymd: string): string {
   return `${date.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
+
+/** Voluntary salary-sacrifice choices offered to workers (percent of gross pay). */
+export const SALARY_SACRIFICE_OPTIONS = [0, 5, 10, 20] as const;
+
+/**
+ * Pay after a voluntary pre-tax salary-sacrifice super contribution. The sacrificed amount comes
+ * off taxable pay and goes to super on top of the employer's SG, which stays calculated on the
+ * full (pre-sacrifice) gross — employers can't reduce SG because of a sacrifice arrangement.
+ * Concessional-cap tracking is the worker's responsibility and isn't enforced here.
+ */
+export function applySalarySacrifice(gross: number, pct: number, superRate: number, periodsPerYear: number) {
+  const sacrificePct = (SALARY_SACRIFICE_OPTIONS as readonly number[]).includes(pct) ? pct : 0;
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const sacrifice = r2(gross * sacrificePct / 100);
+  const taxable = r2(gross - sacrifice);
+  const tax = calculatePAYGTax(taxable, periodsPerYear);
+  const sg = r2(gross * superRate);
+  return { sacrificePct, sacrifice, taxable, tax, sg, superTotal: r2(sg + sacrifice), net: r2(taxable - tax) };
+}

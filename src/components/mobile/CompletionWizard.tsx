@@ -7,9 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useDictation } from "@/hooks/use-dictation";
-import { useCompleteShift } from "@/hooks/use-worker-mobile";
+import { useCompleteShift, useTranslateNote } from "@/hooks/use-worker-mobile";
 import {
-  COMPLETION_STEPS, clearDraft, completionProblems, loadDraft, saveDraft, toCompletionPayload, type CompletionDraft,
+  COMPLETION_STEPS, DICTATION_LANGUAGES, clearDraft, completionProblems, loadDraft, saveDraft, toCompletionPayload, type CompletionDraft,
 } from "@/lib/worker-mobile";
 
 function Chips<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
@@ -33,6 +33,10 @@ export function CompletionWizard({ shiftId, clientName, onDone, onCancel }: { sh
   const [step, setStep] = useState(0);
   const complete = useCompleteShift();
   const speech = useDictation();
+  const translate = useTranslateNote();
+  const [lang, setLang] = useState("en");
+  const [original, setOriginal] = useState<string | null>(null);
+  const speechLang = DICTATION_LANGUAGES.find(([k]) => k === lang)?.[1] ?? "en-AU";
   const problems = completionProblems(d);
   const set = <K extends keyof CompletionDraft>(k: K, v: CompletionDraft[K]) => setD((p) => ({ ...p, [k]: v }));
 
@@ -57,11 +61,32 @@ export function CompletionWizard({ shiftId, clientName, onDone, onCancel }: { sh
           <Label htmlFor="wm-note">What support did you give {clientName}?</Label>
           <Textarea id="wm-note" rows={5} value={d.note} onChange={(e) => set("note", e.target.value)}
             placeholder="What you did together, how they went, anything the next worker should know." />
-          {speech.supported && (
-            <Button type="button" variant="outline" size="sm"
-              onClick={() => speech.listening ? speech.stop() : speech.start((t) => setD((p) => ({ ...p, note: `${p.note}${p.note ? " " : ""}${t}` })))}>
-              {speech.listening ? "Stop dictating" : "Dictate"}
+          <div className="flex flex-wrap items-center gap-2">
+            <select aria-label="Language you’re speaking or writing in" value={lang} onChange={(e) => setLang(e.target.value)}
+              className="min-h-9 border-2 border-border bg-background px-2 text-sm">
+              {DICTATION_LANGUAGES.map(([k, , l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            {speech.supported && (
+              <Button type="button" variant="outline" size="sm"
+                onClick={() => speech.listening ? speech.stop() : speech.start((t) => setD((p) => ({ ...p, note: `${p.note}${p.note ? " " : ""}${t}` })), speechLang)}>
+                {speech.listening ? "Stop dictating" : "Dictate"}
+              </Button>
+            )}
+            <Button type="button" variant="outline" size="sm" disabled={translate.isPending || d.note.trim().length < 3}
+              onClick={() => translate.mutate({ text: d.note, sourceLanguage: lang }, {
+                onSuccess: (r) => {
+                  if (!r.was_translated) return;
+                  setOriginal(d.note);
+                  set("note", r.translated_text);
+                },
+              })}>
+              {translate.isPending ? "Translating…" : "Translate to English"}
             </Button>
+          </div>
+          {original && (
+            <p className="text-xs text-muted-foreground">
+              Translated to English — check it reads right. <button type="button" className="underline" onClick={() => { set("note", original); setOriginal(null); }}>Undo</button>
+            </p>
           )}
         </div>
       )}

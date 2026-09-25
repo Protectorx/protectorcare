@@ -6,24 +6,26 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useMobileOffers, useRespondOffer, useUpcomingShifts } from "@/hooks/use-worker-mobile";
 import { groupByDay } from "@/lib/worker-mobile";
+import { WorkBoard } from "@/components/mobile/WorkBoard";
+import { LeaveSection } from "@/components/mobile/LeaveSection";
 
 const day = (iso: string) => format(new Date(`${iso}T00:00:00`), "EEE d MMM");
 const hhmm = (t: string | null) => t?.slice(0, 5) ?? "—";
 
 export default function Work() {
-  const [tab, setTab] = useState<"roster" | "offers">("roster");
+  const [tab, setTab] = useState<"roster" | "offers" | "board" | "leave">("roster");
   const offers = useMobileOffers();
   const n = offers.data?.length ?? 0;
   return (
     <div className="p-4 max-w-md mx-auto w-full">
       <header className="py-4 mb-2"><h1 className="text-2xl font-semibold">Work</h1></header>
-      <div role="tablist" className="mb-4 grid grid-cols-2 border-2 border-border">
-        {([["roster", "Roster"], ["offers", `Offers${n ? ` · ${n}` : ""}`]] as const).map(([k, l]) => (
+      <div role="tablist" className="mb-4 grid grid-cols-4 border-2 border-border">
+        {([["roster", "Roster"], ["offers", `Offers${n ? ` ${n}` : ""}`], ["board", "Board"], ["leave", "Leave"]] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)}
-            className={cn("min-h-11 text-sm font-bold", tab === k ? "bg-foreground text-background" : "bg-background")}>{l}</button>
+            className={cn("min-h-11 text-xs font-bold", tab === k ? "bg-foreground text-background" : "bg-background")}>{l}</button>
         ))}
       </div>
-      {tab === "roster" ? <Roster /> : <Offers />}
+      {tab === "roster" ? <Roster /> : tab === "offers" ? <Offers /> : tab === "board" ? <WorkBoard /> : <LeaveSection />}
     </div>
   );
 }
