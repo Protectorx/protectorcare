@@ -5,9 +5,10 @@ import { LockScreen } from "./LockScreen";
 import { markActive, shouldLock } from "@/lib/biometric-unlock";
 import { Navigate, Outlet, useLocation, useNavigate, Link } from "react-router-dom";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
-import { Loader2, Calendar, Briefcase, MessageSquare, User, Cloud, CloudOff } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { PWAInstallPrompt } from "./PWAInstallPrompt";
-import { cn } from "@/lib/utils";
+import { useWorkerBrand } from "@/hooks/use-worker-mobile";
+import "./worker-ds.css";
 
 const PUBLIC_MOBILE_PREFIXES = ["/m/setup", "/m/login"];
 
@@ -40,6 +41,7 @@ export function MobileLayout() {
   }, [session]);
 
   const online = useOnline();
+  const { data: brand } = useWorkerBrand();
   const { data: selfEmail = null } = useQuery({
     queryKey: ["wm-self-email", session?.token],
     enabled: !!session && locked,
@@ -81,10 +83,18 @@ export function MobileLayout() {
     };
   }, []);
 
+  const showNav = !!session && !isPublic && !location.pathname.startsWith("/m/shift/");
+
+  // The design's toast (dark bar above the tab bar) — sonner toasts restyled while the app is open.
+  useEffect(() => {
+    document.body.classList.add("wds-body");
+    return () => document.body.classList.remove("wds-body");
+  }, []);
+
   if (loading) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-background">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div className="wds" style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--color-neutral-600)" }} />
       </div>
     );
   }
@@ -93,43 +103,71 @@ export function MobileLayout() {
     return <Navigate to="/m/login" replace state={{ from: location.pathname }} />;
   }
 
-  const showNav = !!session && !isPublic;
+  const brandC = brand?.brand_color ?? null;
+  const brandVars: React.CSSProperties = brandC ? ({
+    "--color-accent": brandC,
+    "--color-accent-100": `color-mix(in oklch, ${brandC} 12%, var(--color-bg))`,
+    "--color-accent-300": `color-mix(in oklch, ${brandC} 32%, var(--color-bg))`,
+    "--color-accent-600": `color-mix(in oklch, ${brandC} 88%, black)`,
+    "--color-accent-700": `color-mix(in oklch, ${brandC} 75%, black)`,
+    "--color-accent-900": `color-mix(in oklch, ${brandC} 55%, black)`,
+  } as React.CSSProperties) : {};
+  const path = location.pathname;
 
   return (
-    <div className="min-h-dvh flex flex-col bg-background">
+    <div className="wds" style={{ position: "relative", height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden", ...brandVars }}>
       {showNav && (
-        <header className="sticky top-0 z-30 border-b-2 border-border bg-background">
-          <div className="mx-auto flex h-14 max-w-md items-center justify-between px-4">
-            <span className="text-[13px] font-extrabold uppercase tracking-[0.14em] text-primary">ProtectorCare</span>
+        <>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 20px 10px", borderBottom: "2px solid var(--color-divider)", paddingTop: "calc(12px + env(safe-area-inset-top))" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {brand?.logo_url
+                ? <img src={brand.logo_url} alt="" style={{ width: 24, height: 24, flex: "0 0 auto", objectFit: "contain" }} />
+                : <span aria-hidden style={{ width: 24, height: 24, flex: "0 0 auto", border: "1px dashed var(--color-neutral-400)" }} />}
+              <span style={{ fontFamily: "var(--font-heading)", fontSize: 13, letterSpacing: ".14em", textTransform: "uppercase", color: "var(--color-accent-700)", fontWeight: 600 }}>
+                {brand?.provider_name ?? "ProtectorCare"}
+              </span>
+            </div>
             <span
-              className={cn("flex h-9 w-9 items-center justify-center border-2", online ? "border-border text-muted-foreground" : "border-primary text-primary")}
               role="status"
-              aria-label={online ? "Online" : "Offline — changes will sync when you reconnect"}
-              title={online ? "Online" : "Offline — changes will sync when you reconnect"}
+              title={online ? "Online" : "Offline — changes saved to this device"}
+              aria-label={online ? "Online" : "Offline — changes saved to this device"}
+              style={{ background: "none", border: `2px solid ${online ? "var(--color-divider)" : "var(--color-text)"}`, color: online ? "var(--color-neutral-600)" : "var(--color-text)", width: 40, height: 36, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
             >
-              {online ? <Cloud className="h-4 w-4" /> : <CloudOff className="h-4 w-4" />}
+              {online ? (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m2 2 20 20" /><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193" /><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7 7 0 0 0 8.6 4.6" /></svg>
+              )}
             </span>
           </div>
-        </header>
+          {!online && (
+            <div style={{ background: "var(--color-neutral-800)", color: "var(--color-neutral-100)", fontSize: 12, padding: "7px 20px", display: "flex", justifyContent: "space-between" }}>
+              <span>Offline — changes saved to this device</span><span>Saved locally</span>
+            </div>
+          )}
+        </>
       )}
-      <main className={cn("flex-1", showNav && "pb-20")}>
+
+      <div style={showNav ? { flex: 1, overflow: "auto", padding: 20, display: "flex", flexDirection: "column" } : { flex: 1, overflow: "auto", display: "flex", flexDirection: "column" }}>
         <Outlet />
-      </main>
+      </div>
 
       {showNav && (
-        <nav className="fixed bottom-0 left-0 right-0 z-30 border-t-2 border-border bg-background pb-[env(safe-area-inset-bottom)]">
-          <div className="grid grid-cols-4 max-w-md mx-auto">
-            <NavTab to="/m/today" icon={<Calendar className="h-5 w-5" />} label="Today" active={location.pathname.startsWith("/m/today")} />
-            <NavTab to="/m/work" icon={<Briefcase className="h-5 w-5" />} label="Work" active={location.pathname.startsWith("/m/work")} />
-            <NavTab to="/m/messages" icon={<MessageSquare className="h-5 w-5" />} label="Messages" active={location.pathname.startsWith("/m/messages")} />
-            <NavTab to="/m/profile" icon={<User className="h-5 w-5" />} label="Profile" active={location.pathname.startsWith("/m/profile")} />
-          </div>
-        </nav>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", borderTop: "2px solid var(--color-divider)", background: "var(--color-bg)", paddingBottom: "env(safe-area-inset-bottom)" }}>
+          <NavTab to="/m/today" active={path.startsWith("/m/today")} label="Today"
+            icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2v4" /><path d="M16 2v4" /><rect width="18" height="18" x="3" y="4" rx="0" /><path d="M3 10h18" /></svg>} />
+          <NavTab to="/m/work" active={path.startsWith("/m/work")} label="Work"
+            icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /><rect width="20" height="14" x="2" y="6" rx="0" /></svg>} />
+          <NavTab to="/m/messages" active={path.startsWith("/m/messages")} label="Messages"
+            icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" /></svg>} />
+          <NavTab to="/m/profile" active={path.startsWith("/m/profile") || path.startsWith("/m/qualifications")} label="Profile"
+            icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></svg>} />
+        </div>
       )}
 
       {showNav && <PWAInstallPrompt />}
 
-      {showNav && locked && (
+      {!!session && !isPublic && locked && (
         <LockScreen
           email={selfEmail}
           onUnlock={(fresh) => { if (fresh) setSession(fresh); markActive(); setLocked(false); }}
@@ -140,19 +178,14 @@ export function MobileLayout() {
   );
 }
 
+const tabBase: React.CSSProperties = { display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 0 12px", background: "none", border: 0, borderTop: "3px solid transparent", cursor: "pointer", color: "var(--color-neutral-600)", fontFamily: "var(--font-body)", minHeight: 44, textDecoration: "none" };
+const tabOn: React.CSSProperties = { ...tabBase, color: "var(--color-accent-700)", borderTopColor: "var(--color-accent)", fontWeight: 600 };
+
 function NavTab({ to, icon, label, active }: { to: string; icon: React.ReactNode; label: string; active: boolean }) {
   return (
-    <Link
-      to={to}
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        "relative flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] transition-colors",
-        active ? "font-bold text-primary" : "text-muted-foreground hover:text-foreground",
-      )}
-    >
-      {active && <span aria-hidden className="absolute inset-x-0 -top-[2px] h-[3px] bg-primary" />}
+    <Link to={to} aria-current={active ? "page" : undefined} style={active ? tabOn : tabBase}>
       {icon}
-      <span>{label}</span>
+      <span style={{ fontSize: 11 }}>{label}</span>
     </Link>
   );
 }

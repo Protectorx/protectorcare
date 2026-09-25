@@ -1,0 +1,115 @@
+// Worker design → Check in (Worker.dc.html, "Check in"): the geofence map, where the worker is
+// relative to the client's service address, and the check-in button that unlocks inside the fence.
+// The design's "Simulate arrival (demo)" is replaced by the phone's real location.
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { Loader2 } from "lucide-react";
+import { useCheckIn, useShift } from "@/hooks/use-worker-mobile";
+import { distanceLabel, metresBetween, t12 } from "@/lib/worker-shift";
+
+const backBtnStyle: React.CSSProperties = { background: "none", border: 0, cursor: "pointer", color: "var(--color-text)", width: 36, height: 36, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0 };
+
+export function BackBar({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 20px", paddingTop: "calc(12px + env(safe-area-inset-top))", borderBottom: "2px solid var(--color-divider)" }}>
+      <button aria-label="Back" onClick={onBack} style={backBtnStyle}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></svg>
+      </button>
+      <div style={{ fontFamily: "var(--font-heading)", fontWeight: 700, fontSize: 16 }}>{title}</div>
+    </div>
+  );
+}
+
+type Fix = { lat: number; lng: number; acc: number } | "denied" | "unavailable" | null;
+
+function useWatchPosition(): Fix {
+  const [fix, setFix] = useState<Fix>(null);
+  useEffect(() => {
+    if (!("geolocation" in navigator)) { setFix("unavailable"); return; }
+    const id = navigator.geolocation.watchPosition(
+      (p) => setFix({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
+      (e) => setFix(e.code === 1 ? "denied" : "unavailable"),
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 },
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }, []);
+  return fix;
+}
+
+export default function CheckIn() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { data: shift, isLoading } = useShift(id);
+  const fix = useWatchPosition();
+  const checkIn = useCheckIn();
+
+  if (isLoading || !shift) {
+    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}><Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--color-neutral-600)" }} /></div>;
+  }
+
+  const c = shift.client;
+  const fenced = c.lat != null && c.lng != null;
+  const radius = c.radius_m || 100;
+  const here = fix && typeof fix === "object" ? fix : null;
+  const dist = fenced && here ? metresBetween(here, { lat: c.lat!, lng: c.lng! }) : null;
+  const inside = !fenced || (dist != null && dist <= radius);
+  const addrShort = c.address_short ?? c.address ?? "the service address";
+
+  // Worker dot: 75 px on the map = the geofence radius; clamp to the map edges when far away.
+  let dot = { left: "78%", top: "18%" };
+  if (fenced && here) {
+    const mPerDegLat = 111_320, mPerDegLng = 111_320 * Math.cos((c.lat! * Math.PI) / 180);
+    const dx = (here.lng - c.lng!) * mPerDegLng, dy = (here.lat - c.lat!) * mPerDegLat;
+    const scale = 75 / radius;
+    const px = Math.max(-170, Math.min(170, dx * scale)), py = Math.max(-125, Math.min(125, -dy * scale));
+    dot = { left: `calc(50% + ${px - 8}px)`, top: `calc(50% + ${py - 8}px)` };
+  } else if (!fenced) {
+    dot = { left: "calc(50% + 24px)", top: "calc(50% - 30px)" };
+  }
+
+  const geoTitle = !fenced ? "Ready to check in"
+    : fix === "denied" ? "Turn on location"
+    : fix === "unavailable" ? "Location unavailable"
+    : !here ? "Finding your location…"
+    : inside ? "You’ve arrived" : "Outside service area";
+  const geoTag = !fenced ? "No geofence" : dist == null ? "Locating" : inside ? `Within ${radius} m` : `${distanceLabel(dist)} away`;
+  const geoBody = !fenced
+    ? "This client has no service-address pin, so location isn’t checked. It’s recorded at check-in and check-out."
+    : fix === "denied" ? `Check-in needs your location for ${c.first ?? "the client"}’s service address. Allow location for this app in your phone’s settings.`
+    : inside && here ? `Location verified against ${c.first ?? "the client"}’s service address. You can check in now.`
+    : `Check-in unlocks when you’re within ${radius} m of ${addrShort}. Location is only recorded at check-in and check-out.`;
+
+  const doCheckIn = () => checkIn.mutate(shift.id, {
+    onSuccess: (r) => { if (r.ok) navigate(`/m/shift/${shift.id}/on`, { replace: true }); },
+  });
+
+  return (
+    <div data-screen-label="Check in" style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "auto" }}>
+      <BackBar title={`Check in — ${c.name ?? "Client"}`} onBack={() => navigate("/m/today")} />
+      <div style={{ position: "relative", height: 280, flex: "0 0 auto", background: "var(--color-neutral-100)", backgroundImage: "linear-gradient(var(--color-neutral-300) 1px, transparent 1px), linear-gradient(90deg, var(--color-neutral-300) 1px, transparent 1px)", backgroundSize: "28px 28px", overflow: "hidden", borderBottom: "2px solid var(--color-divider)" }}>
+        {fenced && <div style={{ position: "absolute", left: "50%", top: "50%", width: 150, height: 150, margin: "-75px 0 0 -75px", border: "2px solid var(--color-accent)", background: "color-mix(in oklch, var(--color-accent) 8%, transparent)" }} />}
+        <div style={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%,-50%)", width: 14, height: 14, background: "var(--color-text)" }} />
+        <div style={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, 14px)", fontSize: 10, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--color-neutral-700)", whiteSpace: "nowrap" }}>{addrShort}</div>
+        {(here || !fenced) && (
+          <div style={{ position: "absolute", width: 16, height: 16, left: dot.left, top: dot.top, transition: "left 1.2s ease, top 1.2s ease" }}>
+            <span style={{ position: "absolute", inset: 0, background: "var(--color-accent)", animation: "pcPulse 1.6s infinite" }} />
+            <span style={{ position: "absolute", inset: 0, background: "var(--color-accent)" }} />
+          </div>
+        )}
+      </div>
+      <div style={{ padding: "18px 20px", flex: 1, display: "flex", flexDirection: "column" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+          <div style={{ fontFamily: "var(--font-heading)", fontWeight: 700, fontSize: 18 }}>{geoTitle}</div>
+          <span className={`tag ${inside && (here || !fenced) ? "tag-accent" : "tag-outline"}`}>{geoTag}</span>
+        </div>
+        <div style={{ fontSize: 13, color: "var(--color-neutral-700)", marginTop: 6, lineHeight: 1.5 }}>{geoBody}</div>
+        <div style={{ marginTop: "auto", paddingTop: 16, paddingBottom: "env(safe-area-inset-bottom)" }}>
+          <button className="btn btn-primary btn-block" onClick={doCheckIn}
+            disabled={!inside || (fenced && !here) || checkIn.isPending} style={{ minHeight: 52 }}>
+            {checkIn.isPending ? "Checking in…" : `Check in — ${t12(shift.start_time)} shift`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -92,7 +92,9 @@ export function workerMobileError(e: unknown): string {
   }
   const map: Record<string, string> = {
     declaration_required: "Confirm the declaration to finish.",
-    note_too_short: "Write a little more in your note.",
+    note_too_short: "Write a little more in your progress note (step 2).",
+    missed_reason_required: "Say why the rostered supports weren’t delivered.",
+    invalid_supports: "Something went wrong with the supports list — try again.",
     incident_description_too_short: "Describe what happened in a little more detail.",
     invalid_km: "Check the kilometres.",
     shift_closed: "This shift is already closed.",
