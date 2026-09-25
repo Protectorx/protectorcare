@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Navigate, Outlet, useLocation, useNavigate, Link } from "react-router-dom";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
-import { Loader2, Calendar, User } from "lucide-react";
+import { Loader2, Calendar, Briefcase, User } from "lucide-react";
 import { PWAInstallPrompt } from "./PWAInstallPrompt";
 import { cn } from "@/lib/utils";
 
@@ -74,8 +74,9 @@ export function MobileLayout() {
 
       {showNav && (
         <nav className="fixed bottom-0 left-0 right-0 z-30 bg-card border-t border-border">
-          <div className="grid grid-cols-2 max-w-md mx-auto">
+          <div className="grid grid-cols-3 max-w-md mx-auto">
             <NavTab to="/m/today" icon={<Calendar className="h-5 w-5" />} label="Today" active={location.pathname.startsWith("/m/today")} />
+            <NavTab to="/m/work" icon={<Briefcase className="h-5 w-5" />} label="Work" active={location.pathname.startsWith("/m/work")} />
             <NavTab to="/m/profile" icon={<User className="h-5 w-5" />} label="Profile" active={location.pathname.startsWith("/m/profile")} />
           </div>
         </nav>

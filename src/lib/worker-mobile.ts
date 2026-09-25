@@ -1,0 +1,122 @@
+// Worker mobile app (/m) — Worker design: Today, Work (roster + offers) and the shift completion
+// wizard. The app signs in with a PIN-backed session token, so every call goes through the
+// worker_mobile_* functions (supabase/migrations/20260926140000_worker_mobile_app.sql).
+// Worker-facing copy never mentions AI (design handoff rule).
+
+export interface CompletionDraft {
+  note: string;
+  mood: "" | "good" | "okay" | "low";
+  meals: "" | "all" | "some" | "none";
+  mobility: "" | "usual" | "reduced";
+  incident: boolean;
+  incidentSeverity: "minor" | "moderate" | "reportable";
+  incidentType: string;
+  incidentDescription: string;
+  km: string;
+  declared: boolean;
+}
+
+export const EMPTY_DRAFT: CompletionDraft = {
+  note: "", mood: "", meals: "", mobility: "", incident: false, incidentSeverity: "minor", incidentType: "other",
+  incidentDescription: "", km: "", declared: false,
+};
+
+export const COMPLETION_STEPS = ["Note", "Wellbeing", "Travel & sign-off"] as const;
+
+/** Problems blocking each step (index-aligned with COMPLETION_STEPS). */
+export function completionProblems(d: CompletionDraft): string[][] {
+  const note = d.note.trim();
+  const km = d.km.trim() === "" ? null : Number(d.km);
+  return [
+    note.length < 20 ? ["Write at least a couple of sentences about the support you gave (20+ characters)."] : [],
+    d.incident && d.incidentDescription.trim().length < 20 ? ["Describe what happened (20+ characters)."] : [],
+    [
+      ...(km != null && (!Number.isFinite(km) || km < 0 || km > 1000) ? ["Kilometres must be between 0 and 1000."] : []),
+      ...(!d.declared ? ["Confirm the declaration."] : []),
+    ],
+  ];
+}
+
+export function toCompletionPayload(d: CompletionDraft) {
+  const wellbeing: Record<string, string> = {};
+  if (d.mood) wellbeing.mood = d.mood;
+  if (d.meals) wellbeing.meals = d.meals;
+  if (d.mobility) wellbeing.mobility = d.mobility;
+  return {
+    _note: d.note.trim(),
+    _wellbeing: wellbeing,
+    _km: d.km.trim() === "" ? null : Number(d.km),
+    _declared: d.declared,
+    _incident: d.incident ? { severity: d.incidentSeverity, type: d.incidentType, description: d.incidentDescription.trim() } : null,
+  };
+}
+
+// The wizard draft survives a reload or a dropped connection (design: offline capture must persist).
+const draftKey = (shiftId: string) => `pc.worker.completion.${shiftId}`;
+
+export function loadDraft(shiftId: string): CompletionDraft {
+  try {
+    const raw = localStorage.getItem(draftKey(shiftId));
+    return raw ? { ...EMPTY_DRAFT, ...(JSON.parse(raw) as Partial<CompletionDraft>) } : EMPTY_DRAFT;
+  } catch {
+    return EMPTY_DRAFT;
+  }
+}
+
+export function saveDraft(shiftId: string, d: CompletionDraft) {
+  try { localStorage.setItem(draftKey(shiftId), JSON.stringify(d)); } catch { /* storage unavailable — keep going */ }
+}
+
+export function clearDraft(shiftId: string) {
+  try { localStorage.removeItem(draftKey(shiftId)); } catch { /* ignore */ }
+}
+
+export interface CheckInResult { ok: boolean; attendance_id?: string; reason?: string; distance?: number; radius?: number }
+
+export function checkInMessage(r: CheckInResult): string | null {
+  if (r.ok) return null;
+  if (r.reason === "outside_geofence") {
+    return `You're ${r.distance} m from the client's address — check-in works within ${r.radius} m. Your coordinator has been told.`;
+  }
+  return "Check-in wasn't accepted.";
+}
+
+/** Server errors → what the worker can do about them. */
+export function workerMobileError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e ?? "");
+  if (msg.startsWith("compliance_blocked:")) return `You can't start shifts right now: ${msg.slice("compliance_blocked:".length)}. Contact your coordinator.`;
+  if (msg === "location_required") return "Turn on location to check in — this client's visits are checked against their address.";
+  if (msg.startsWith("outside_geofence:")) {
+    const [, dist, radius] = msg.split(":");
+    return `You're ${dist} m from the client's address — check-in works within ${radius} m.`;
+  }
+  const map: Record<string, string> = {
+    declaration_required: "Confirm the declaration to finish.",
+    note_too_short: "Write a little more in your note.",
+    incident_description_too_short: "Describe what happened in a little more detail.",
+    invalid_km: "Check the kilometres.",
+    shift_closed: "This shift is already closed.",
+    "Invalid or expired session": "Your session has ended — sign in again.",
+    "No open attendance to clock out": "You haven't checked in to this shift yet.",
+  };
+  return map[msg] ?? (msg || "Something went wrong — try again.");
+}
+
+// Best-effort location — the server decides whether it's required.
+export function getPosition(): Promise<{ lat: number | null; lng: number | null }> {
+  return new Promise((resolve) => {
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) return resolve({ lat: null, lng: null });
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => resolve({ lat: null, lng: null }),
+      { timeout: 8000, enableHighAccuracy: true },
+    );
+  });
+}
+
+/** Roster rows grouped by date, in the order given. */
+export function groupByDay<T extends { shift_date: string }>(rows: T[]): Array<[string, T[]]> {
+  const out = new Map<string, T[]>();
+  for (const r of rows) out.set(r.shift_date, [...(out.get(r.shift_date) ?? []), r]);
+  return [...out.entries()];
+}
