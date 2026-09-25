@@ -25,6 +25,7 @@ import { JobBoardApprovalsPanel } from "@/components/job-board/JobBoardApprovals
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { EntityWorkspaceLayout } from "@/components/workspace/EntityWorkspaceLayout";
 import { ScBudgetsSection, ScNotesSection, ScParticipantsSection, ScProvidersSection } from "@/components/entities/sc/ScSections";
+import { ScAgreementsSection, ScGoalsSection, ScOnboardingSection, ScReportsSection, ScRfsSection } from "@/components/entities/sc/ScWorkspaceSections";
 import { pickerParticipants, useEntityParticipants } from "@/hooks/use-entity-participant";
 import { PmClaimsBoard } from "@/components/entities/pm/PmClaimsBoard";
 import { pmClaimError } from "@/hooks/use-pm-ndia";
@@ -74,6 +75,7 @@ export default function EntityPortal() {
   const pmEntity = entities.find(
     (e) => e.entity_type === "plan_management" && e.status === "active" && ["owner", "admin"].includes(e.member_role),
   );
+  const scEntity = entities.find((e) => e.entity_type === "support_coordination" && e.status === "active");
   const ownedEntity = entities.find((e) => e.status === "active" && ["owner", "admin"].includes(e.member_role));
   const caps = { hasSC, hasPM, pmAdmin: !!pmEntity, owner: !!ownedEntity };
   const sections = entitySections(caps);
@@ -165,6 +167,12 @@ export default function EntityPortal() {
       {section.id === "providers" && (
         <ScProvidersSection participants={scPicker} onRecommend={(id, name) => setRecFor({ id, name })} />
       )}
+
+      {section.id === "rfs" && <ScRfsSection entityId={scEntity?.entity_id ?? null} />}
+      {section.id === "onboarding" && <ScOnboardingSection />}
+      {section.id === "goals" && <ScGoalsSection participants={scPicker} selected={scPid} onSelect={setSelectedPid} />}
+      {section.id === "reports" && <ScReportsSection participants={scPicker} selected={scPid} onSelect={setSelectedPid} />}
+      {section.id === "agreements" && <ScAgreementsSection onOpenParticipant={openParticipant} />}
 
       {section.id === "invoices" && pmEntity && <PmInvoiceIntakePanel entityId={pmEntity.entity_id} />}
 

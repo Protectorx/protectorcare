@@ -6,7 +6,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Loader2, Users } from "lucide-react";
+import { useReferToSc } from "@/hooks/use-sc-workspace";
 import { toast } from "sonner";
 
 interface Entity { id: string; entity_type: string; legal_name: string; trading_name: string | null; }
@@ -23,6 +25,7 @@ const entName = (e?: Entity) => e ? (e.trading_name || e.legal_name) : null;
 export default function ParticipantEngagementsTab() {
   const { tenant } = useAuth();
   const qc = useQueryClient();
+  const refer = useReferToSc();
 
   const { data: clients = [], isLoading: lc } = useQuery({
     queryKey: ["pe_clients", tenant?.id],
@@ -105,6 +108,17 @@ export default function ParticipantEngagementsTab() {
                   <SelectContent>{scEntities.map((e) => <SelectItem key={e.id} value={e.id}>{entName(e)}</SelectItem>)}</SelectContent>
                 </Select>
                 {eng.sc && <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-destructive" onClick={() => disengage.mutate({ participant_id: c.id, entity_id: eng.sc! })}>End</Button>}
+                {!eng.sc && scEntities.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-8 px-2 text-xs" disabled={refer.isPending}>Refer</Button></DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Send to the coordinator’s RFS inbox — they accept or decline</DropdownMenuLabel>
+                      {scEntities.map((e) => (
+                        <DropdownMenuItem key={e.id} onSelect={() => refer.mutate({ participantId: c.id, entityId: e.id })}>{entName(e)}</DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </div>
             </div>
           );
