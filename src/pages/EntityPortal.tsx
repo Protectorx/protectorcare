@@ -27,6 +27,7 @@ import { EntityWorkspaceLayout } from "@/components/workspace/EntityWorkspaceLay
 import { ScBudgetsSection, ScNotesSection, ScParticipantsSection, ScProvidersSection } from "@/components/entities/sc/ScSections";
 import { pickerParticipants, useEntityParticipants } from "@/hooks/use-entity-participant";
 import { PmClaimsBoard } from "@/components/entities/pm/PmClaimsBoard";
+import { PmNdiaClaimsSection, PmRejectionsSection, PmRemittanceSection, PmSubmissionsSection } from "@/components/entities/pm/PmNdiaSections";
 import { ParticipantPicker } from "@/components/entities/sc/ParticipantPicker";
 import { entitySections, resolveEntitySection, type EntitySectionId } from "@/lib/entity-sections";
 
@@ -191,6 +192,10 @@ export default function EntityPortal() {
         )
       )}
 
+      {section.id === "ndia" && <PmNdiaClaimsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
+      {section.id === "submissions" && <PmSubmissionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
+      {section.id === "rejections" && <PmRejectionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
+      {section.id === "remittance" && <PmRemittanceSection entityId={pmEntity?.entity_id ?? null} />}
       {section.id === "payments" && pmEntity && <PmPaymentRunPanel entityId={pmEntity.entity_id} />}
       {section.id === "billing" && <CoordinationBillingPanel />}
       {section.id === "organisation" && <EntityOrganisationPanel />}

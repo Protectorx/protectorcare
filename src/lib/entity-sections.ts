@@ -4,7 +4,8 @@
 
 export type EntitySectionId =
   | "overview" | "participants" | "job-board" | "budgets" | "notes" | "providers"
-  | "billing" | "invoices" | "claims" | "payments" | "statements" | "organisation" | "team";
+  | "billing" | "invoices" | "claims" | "ndia" | "submissions" | "rejections" | "remittance"
+  | "payments" | "statements" | "organisation" | "team";
 
 export interface EntitySection {
   id: EntitySectionId;
@@ -32,6 +33,10 @@ const ALL: Array<EntitySection & { when: (c: EntityCaps) => boolean }> = [
   { id: "providers", label: "Provider directory", group: "Coordination", title: "Provider directory", description: "Registered providers you can recommend — options are presented to the participant, who chooses.", when: (c) => c.hasSC },
   { id: "invoices", label: "Invoice intake", group: "Plan management", title: "Invoice intake", description: "Invoices arrive by email or upload — details are read and matched automatically, then staged for review.", when: (c) => c.pmAdmin },
   { id: "claims", label: "Claims board", group: "Plan management", title: "Claims board", description: "Every invoice from intake to payment. Cards move by decision: review, payment run, payment.", when: (c) => c.hasPM },
+  { id: "ndia", label: "NDIA claims", group: "Plan management", title: "NDIA claims", description: "Claim approved invoices from the NDIA under your firm’s registration — lines are checked against the NDIS price limits before they can be exported.", when: (c) => c.pmAdmin },
+  { id: "submissions", label: "Submission queue", group: "Plan management", title: "Submission queue", description: "Exported claim files and the NDIA’s results for each line.", when: (c) => c.pmAdmin },
+  { id: "rejections", label: "Rejections", group: "Plan management", title: "Rejections", description: "Rejected lines with what the NDIA said and how to fix it.", when: (c) => c.pmAdmin },
+  { id: "remittance", label: "Remittance", group: "Plan management", title: "Remittance reconciliation", description: "NDIA payments matched to claims, and who to pay.", when: (c) => c.pmAdmin },
   { id: "payments", label: "Payments", group: "Plan management", title: "Payments", description: "Payment runs for approved provider invoices.", when: (c) => c.pmAdmin },
   { id: "statements", label: "Statements", group: "Plan management", title: "Statements", description: "Participant statements — plain-language, itemised, ready to send.", when: (c) => c.hasPM },
   { id: "billing", label: "My billing", group: "Finance", title: "My billing", description: "Your support-coordination time, billed against each participant’s coordination budget.", when: (c) => c.hasSC },
