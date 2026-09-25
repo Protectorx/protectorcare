@@ -17,6 +17,9 @@ begin
   insert into public.profiles (id, tenant_id, full_name) values (v_mgr, v_t, 'BR Manager'), (v_emp, v_t, 'BR Worker')
     on conflict (id) do update set tenant_id = excluded.tenant_id;
   insert into public.user_roles (user_id, role) values (v_mgr, 'manager'), (v_emp, 'employee') on conflict do nothing;
+  -- claims are only accepted from verified registered providers
+  insert into public.tenant_registrations (tenant_id, program, status, verified_at)
+  values (v_t, 'ndis', 'registered', now()), (v_t, 'aged_care', 'registered', now());
 
   insert into public.clients (tenant_id, name, segment, status, plan_management_type) values (v_t, 'BR NDIA', 'ndis', 'active', 'ndia_managed') returning id into v_ndia;
   insert into public.clients (tenant_id, name, segment, status, plan_management_type) values (v_t, 'BR PM', 'ndis', 'active', 'plan_managed') returning id into v_pm;
