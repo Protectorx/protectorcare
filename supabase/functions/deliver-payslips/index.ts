@@ -48,11 +48,15 @@ serveWithSentry("deliver-payslips", async (req) => {
 
   const { data: run } = await admin
     .from("payroll_runs")
-    .select("id, tenant_id, run_number, period_start, period_end, approved_at")
+    .select("id, tenant_id, run_number, period_start, period_end, status, approved_at")
     .eq("id", runId)
     .eq("tenant_id", tenantId)
     .maybeSingle();
   if (!run) return json({ error: "run_not_found" }, 404);
+  // Same rule as generate-payslip: never send a payslip for a run whose figures can still change.
+  if (!["approved", "paid", "finalised"].includes(String(run.status)) || !run.approved_at) {
+    return json({ error: "payroll_run_not_finalised" }, 409);
+  }
 
   const { data: tenant } = await admin.from("tenants").select("name, legal_name, abn").eq("id", tenantId).maybeSingle();
   const tenantName = tenant?.name || "ProtectorCare";
