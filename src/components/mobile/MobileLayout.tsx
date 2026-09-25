@@ -5,7 +5,7 @@ import { LockScreen } from "./LockScreen";
 import { markActive, shouldLock } from "@/lib/biometric-unlock";
 import { Navigate, Outlet, useLocation, useNavigate, Link } from "react-router-dom";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
-import { Loader2, Calendar, Briefcase, MessageSquare, User } from "lucide-react";
+import { Loader2, Calendar, Briefcase, MessageSquare, User, Cloud, CloudOff } from "lucide-react";
 import { PWAInstallPrompt } from "./PWAInstallPrompt";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +39,7 @@ export function MobileLayout() {
     return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("pointerdown", onAct); };
   }, [session]);
 
+  const online = useOnline();
   const { data: selfEmail = null } = useQuery({
     queryKey: ["wm-self-email", session?.token],
     enabled: !!session && locked,
@@ -96,12 +97,27 @@ export function MobileLayout() {
 
   return (
     <div className="min-h-dvh flex flex-col bg-background">
+      {showNav && (
+        <header className="sticky top-0 z-30 border-b-2 border-border bg-background">
+          <div className="mx-auto flex h-14 max-w-md items-center justify-between px-4">
+            <span className="text-[13px] font-extrabold uppercase tracking-[0.14em] text-primary">ProtectorCare</span>
+            <span
+              className={cn("flex h-9 w-9 items-center justify-center border-2", online ? "border-border text-muted-foreground" : "border-primary text-primary")}
+              role="status"
+              aria-label={online ? "Online" : "Offline — changes will sync when you reconnect"}
+              title={online ? "Online" : "Offline — changes will sync when you reconnect"}
+            >
+              {online ? <Cloud className="h-4 w-4" /> : <CloudOff className="h-4 w-4" />}
+            </span>
+          </div>
+        </header>
+      )}
       <main className={cn("flex-1", showNav && "pb-20")}>
         <Outlet />
       </main>
 
       {showNav && (
-        <nav className="fixed bottom-0 left-0 right-0 z-30 bg-card border-t border-border">
+        <nav className="fixed bottom-0 left-0 right-0 z-30 border-t-2 border-border bg-background pb-[env(safe-area-inset-bottom)]">
           <div className="grid grid-cols-4 max-w-md mx-auto">
             <NavTab to="/m/today" icon={<Calendar className="h-5 w-5" />} label="Today" active={location.pathname.startsWith("/m/today")} />
             <NavTab to="/m/work" icon={<Briefcase className="h-5 w-5" />} label="Work" active={location.pathname.startsWith("/m/work")} />
@@ -128,13 +144,27 @@ function NavTab({ to, icon, label, active }: { to: string; icon: React.ReactNode
   return (
     <Link
       to={to}
+      aria-current={active ? "page" : undefined}
       className={cn(
-        "flex flex-col items-center justify-center gap-1 py-3 text-xs transition-colors",
-        active ? "text-primary" : "text-muted-foreground hover:text-foreground",
+        "relative flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] transition-colors",
+        active ? "font-bold text-primary" : "text-muted-foreground hover:text-foreground",
       )}
     >
+      {active && <span aria-hidden className="absolute inset-x-0 -top-[2px] h-[3px] bg-primary" />}
       {icon}
       <span>{label}</span>
     </Link>
   );
+}
+
+function useOnline() {
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, []);
+  return online;
 }
