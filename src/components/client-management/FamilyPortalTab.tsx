@@ -59,7 +59,8 @@ export default function FamilyPortalTab() {
     queryKey: ["family-portal-users"],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("family_portal_users")
-        .select("*, clients(name)")
+        // Explicit columns: token material is not selectable (hashed, column-revoked).
+        .select("id, tenant_id, client_id, user_id, name, email, relationship, is_active, last_login, approval_status, verified_at, revoked_at, expires_at, created_at, clients(name)")
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data || [];

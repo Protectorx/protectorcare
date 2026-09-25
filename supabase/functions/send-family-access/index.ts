@@ -14,6 +14,11 @@ const corsHeaders = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
+async function sha256Hex(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function esc(s: unknown): string {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -47,14 +52,24 @@ serveWithSentry("send-family-access", async (req) => {
 
   const { data: fu } = await admin
     .from("family_portal_users")
-    .select("id, tenant_id, email, name, access_token, revoked_at, is_active, clients(name)")
+    .select("id, tenant_id, email, name, revoked_at, is_active, clients(name)")
     .eq("id", fid).eq("tenant_id", tenantId).maybeSingle();
   if (!fu) return json({ error: "family_user_not_found" }, 404);
   if ((fu as any).revoked_at) return json({ error: "access_revoked" }, 409);
   const email = (fu as any).email as string | null;
-  const token = (fu as any).access_token as string | null;
   if (!email) return json({ error: "no_email_on_record" }, 400);
-  if (!token) return json({ error: "no_access_token" }, 400);
+  if ((fu as any).is_active === false) return json({ error: "access_inactive" }, 409);
+
+  // Tokens are stored only as a sha256 hash (a DB trigger hashes and discards any plaintext), so
+  // each send issues a fresh 90-day token — the previous link stops working, which is what a
+  // resend after a lost or forwarded email should do anyway.
+  const token = crypto.randomUUID();
+  const { error: rotErr } = await admin.from("family_portal_users").update({
+    access_token_hash: await sha256Hex(token),
+    access_token: null,
+    expires_at: new Date(Date.now() + 90 * 86400_000).toISOString(),
+  }).eq("id", fu.id);
+  if (rotErr) return json({ error: "token_issue_failed", detail: rotErr.message }, 500);
 
   const { data: tenant } = await admin.from("tenants").select("name").eq("id", tenantId).maybeSingle();
   const tenantName = (tenant as any)?.name || "ProtectorCare";
