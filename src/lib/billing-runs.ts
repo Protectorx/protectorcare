@@ -2,7 +2,7 @@
 
 export type RunType = "ndia_claim" | "plan_managed_invoices" | "self_managed_invoices" | "aged_care_statements";
 export type RunStatus = "queued" | "sent" | "completed" | "exceptions" | "cancelled";
-export type Route = "ndia_managed" | "plan_managed" | "self_managed" | "aged_care" | "unset" | "other";
+export type Route = "ndia_managed" | "plan_managed" | "self_managed" | "aged_care" | "other";
 
 export const RUN_TYPES: { type: RunType; label: string; route: Route; cadence: "week" | "month"; where: string | null; whereLabel: string }[] = [
   { type: "ndia_claim", label: "NDIA bulk claim", route: "ndia_managed", cadence: "week", where: "/client-management?tab=ndis_claims", whereLabel: "Claims" },
@@ -13,7 +13,7 @@ export const RUN_TYPES: { type: RunType; label: string; route: Route; cadence: "
 
 export const ROUTE_LABEL: Record<Route, string> = {
   ndia_managed: "NDIA-managed", plan_managed: "Plan-managed", self_managed: "Self-managed",
-  aged_care: "Aged care", unset: "Funding type not set", other: "Other",
+  aged_care: "Aged care", other: "Other",
 };
 
 export const RUN_STATUS_LABEL: Record<RunStatus, string> = {

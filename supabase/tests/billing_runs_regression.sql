@@ -5,7 +5,7 @@ begin;
 
 do $$
 declare
-  v_t uuid; v_mgr uuid; v_emp uuid; v_ndia uuid; v_pm uuid; v_sm uuid; v_aged uuid; v_unset uuid;
+  v_t uuid; v_mgr uuid; v_emp uuid; v_ndia uuid; v_pm uuid; v_sm uuid; v_aged uuid; v_pm2 uuid;
   v_s1 uuid; v_s2 uuid; v_s3 uuid; v_d date := current_date - 3; v_ov jsonb; v_j jsonb; v_run uuid; v_n int;
   fails text := '';
 begin
@@ -25,7 +25,7 @@ begin
   insert into public.clients (tenant_id, name, segment, status, plan_management_type) values (v_t, 'BR PM', 'ndis', 'active', 'plan_managed') returning id into v_pm;
   insert into public.clients (tenant_id, name, segment, status, plan_management_type) values (v_t, 'BR SM', 'ndis', 'active', 'self_managed') returning id into v_sm;
   insert into public.clients (tenant_id, name, segment, status) values (v_t, 'BR Aged', 'aged_care', 'active') returning id into v_aged;
-  insert into public.clients (tenant_id, name, segment, status) values (v_t, 'BR Unset', 'ndis', 'active') returning id into v_unset;
+  insert into public.clients (tenant_id, name, segment, status) values (v_t, 'BR PM Two', 'ndis', 'active') returning id into v_pm2;  -- plan_managed by default
 
   -- NDIA: a draft claim (and one for the plan-managed client, which an NDIA run must not take)
   insert into public.ndis_claims (tenant_id, client_id, support_item_number, total, claim_date, status)
@@ -42,32 +42,33 @@ begin
   -- aged care: a draft statement line
   insert into public.aged_care_claims (tenant_id, client_id, total, service_date_from, service_date_to, status)
   values (v_t, v_aged, 300, v_d, v_d, 'draft');
-  -- delivered but unbilled, for a client with no funding type
-  insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status) values (v_t, v_unset, v_d, '13:00', '16:00', 'completed');
+  -- delivered but not yet billed (plan-managed; the other plan-managed shift has its invoice)
+  insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status) values (v_t, v_pm2, v_d, '13:00', '16:00', 'completed');
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_ov := public.billing_ops_overview();
-  if (v_ov->'ready'->'ndia_claim'->>'value')::numeric <> 100 then fails := fails || '[O1 ndia ' || (v_ov->'ready'->'ndia_claim')::text || '] '; end if;
-  if (v_ov->'ready'->'plan_managed_invoices'->>'value')::numeric <> 200 then fails := fails || '[O2 pm ' || (v_ov->'ready'->'plan_managed_invoices')::text || '] '; end if;
-  if (v_ov->'ready'->'self_managed_invoices'->>'value')::numeric <> 50 then fails := fails || '[O3 sm ' || (v_ov->'ready'->'self_managed_invoices')::text || '] '; end if;
-  if (v_ov->'ready'->'aged_care_statements'->>'value')::numeric <> 300 then fails := fails || '[O4 aged ' || (v_ov->'ready'->'aged_care_statements')::text || '] '; end if;
-  if (v_ov->'self_managed_overdue'->>'count')::int <> 1 then fails := fails || '[O5 overdue ' || (v_ov->'self_managed_overdue')::text || '] '; end if;
-  if (v_ov->'unbilled'->'unset'->>'hours')::numeric <> 3.0 then fails := fails || '[O6 unbilled ' || (v_ov->'unbilled')::text || '] '; end if;
-  if (v_ov->'exceptions'->>'clients_without_funding_type')::int <> 1 then fails := fails || '[O7 unset clients] '; end if;
+  if (v_ov->'ready'->'ndia_claim'->>'value')::numeric is distinct from 100 then fails := fails || '[O1 ndia ' || coalesce((v_ov->'ready'->'ndia_claim')::text, 'null') || '] '; end if;
+  if (v_ov->'ready'->'plan_managed_invoices'->>'value')::numeric is distinct from 200 then fails := fails || '[O2 pm ' || coalesce((v_ov->'ready'->'plan_managed_invoices')::text, 'null') || '] '; end if;
+  if (v_ov->'ready'->'self_managed_invoices'->>'value')::numeric is distinct from 50 then fails := fails || '[O3 sm ' || coalesce((v_ov->'ready'->'self_managed_invoices')::text, 'null') || '] '; end if;
+  if (v_ov->'ready'->'aged_care_statements'->>'value')::numeric is distinct from 300 then fails := fails || '[O4 aged ' || coalesce((v_ov->'ready'->'aged_care_statements')::text, 'null') || '] '; end if;
+  if (v_ov->'self_managed_overdue'->>'count')::int is distinct from 1 then fails := fails || '[O5 overdue ' || coalesce((v_ov->'self_managed_overdue')::text, 'null') || '] '; end if;
+  if (v_ov->'unbilled'->'plan_managed'->>'hours')::numeric is distinct from 3.0 or (v_ov->'unbilled') ? 'self_managed' then
+    fails := fails || '[O6 unbilled ' || coalesce((v_ov->'unbilled')::text, 'null') || '] ';
+  end if;
 
   -- runs: NDIA takes only NDIA-managed claims; the same items can't be batched twice
   v_j := public.create_billing_run('ndia_claim', v_d - 7, current_date);
   v_run := (v_j->>'id')::uuid;
-  if (v_j->>'items')::int <> 1 or (v_j->>'value')::numeric <> 100 then fails := fails || '[R1 ndia run ' || v_j::text || '] '; end if;
+  if (v_j->>'items')::int is distinct from 1 or (v_j->>'value')::numeric is distinct from 100 then fails := fails || '[R1 ndia run ' || coalesce(v_j::text, 'null') || '] '; end if;
   begin
     perform public.create_billing_run('ndia_claim', v_d - 7, current_date);
     fails := fails || '[R2 double batch] ';
   exception when others then if sqlerrm <> 'nothing_to_bill' then fails := fails || '[R2 unexpected: ' || sqlerrm || '] '; end if; end;
   v_j := public.create_billing_run('plan_managed_invoices', v_d - 7, current_date);
-  if (v_j->>'value')::numeric <> 200 then fails := fails || '[R3 pm run ' || v_j::text || '] '; end if;
+  if (v_j->>'value')::numeric is distinct from 200 then fails := fails || '[R3 pm run ' || coalesce(v_j::text, 'null') || '] '; end if;
   v_j := public.create_billing_run('aged_care_statements', v_d - 7, current_date);
-  if (v_j->>'value')::numeric <> 300 then fails := fails || '[R4 aged run ' || v_j::text || '] '; end if;
+  if (v_j->>'value')::numeric is distinct from 300 then fails := fails || '[R4 aged run ' || coalesce(v_j::text, 'null') || '] '; end if;
   begin
     perform public.create_billing_run('self_managed_invoices', v_d, current_date + 1);
     fails := fails || '[R5 future period] ';
@@ -80,7 +81,7 @@ begin
   exception when others then if sqlerrm <> 'invalid_transition' then fails := fails || '[S1 unexpected: ' || sqlerrm || '] '; end if; end;
   perform public.set_billing_run_status(v_run, 'cancelled');
   v_j := public.create_billing_run('ndia_claim', v_d - 7, current_date);
-  if (v_j->>'items')::int <> 1 then fails := fails || '[S2 not released ' || v_j::text || '] '; end if;
+  if (v_j->>'items')::int is distinct from 1 then fails := fails || '[S2 not released ' || coalesce(v_j::text, 'null') || '] '; end if;
   v_run := (v_j->>'id')::uuid;
   perform public.set_billing_run_status(v_run, 'sent');
   perform public.set_billing_run_status(v_run, 'completed');

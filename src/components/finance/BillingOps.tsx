@@ -25,7 +25,7 @@ type Overview = {
   unbilled: Partial<Record<Route, { shifts: number; clients: number; hours: number }>>;
   ready: Record<RunType, Ready>;
   self_managed_overdue: { count: number; value: number; oldest_days: number | null };
-  exceptions: { rejected_claims: number; disputed_invoices: number; clients_without_funding_type: number };
+  exceptions: { rejected_claims: number; disputed_invoices: number };
 };
 type Run = {
   id: string; run_type: RunType; period_from: string; period_to: string; status: RunStatus;
@@ -78,7 +78,7 @@ export default function BillingOps() {
   if (isLoading) return <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
   if (!ov) return <p className="py-8 text-center text-sm text-muted-foreground">Only managers can see billing runs.</p>;
 
-  const exceptions = ov.exceptions.rejected_claims + ov.exceptions.disputed_invoices + ov.exceptions.clients_without_funding_type;
+  const exceptions = ov.exceptions.rejected_claims + ov.exceptions.disputed_invoices;
   const unbilled = Object.entries(ov.unbilled) as [Route, { shifts: number; clients: number; hours: number }][];
 
   return (
@@ -122,7 +122,7 @@ export default function BillingOps() {
               <ul className="divide-y text-sm">
                 {unbilled.map(([route, u]) => (
                   <li key={route} className="flex justify-between py-1.5">
-                    <span className={route === "unset" ? "text-destructive" : ""}>{ROUTE_LABEL[route] ?? route}</span>
+                    <span>{ROUTE_LABEL[route] ?? route}</span>
                     <span className="tabular-nums text-muted-foreground">{u.shifts} shifts · {u.hours} h · {u.clients} client{u.clients === 1 ? "" : "s"}</span>
                   </li>
                 ))}
@@ -140,10 +140,6 @@ export default function BillingOps() {
             <ul className="divide-y text-sm">
               <li className="flex justify-between py-1.5"><span>Rejected claims</span><span className="tabular-nums">{ov.exceptions.rejected_claims}</span></li>
               <li className="flex justify-between py-1.5"><span>Disputed or held invoices</span><span className="tabular-nums">{ov.exceptions.disputed_invoices}</span></li>
-              <li className="flex justify-between py-1.5">
-                <span>NDIS clients with no funding type (can’t be routed)</span>
-                <span className="tabular-nums">{ov.exceptions.clients_without_funding_type}</span>
-              </li>
             </ul>
           </CardContent>
         </Card>

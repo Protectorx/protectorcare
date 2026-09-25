@@ -11,8 +11,8 @@
 -- screens still do the submitting; the run is the batch, the audit trail and the status.
 --
 -- billing_ops_overview() gives the page its tiles: delivered shifts not yet billed per route, what
--- each route has ready, overdue self-managed invoices, and exceptions (rejections, disputes, and
--- NDIS clients with no funding type — they can't be routed).
+-- each route has ready, overdue self-managed invoices, and exceptions (rejected claims, disputed or
+-- held invoices).
 
 create table if not exists public.billing_runs (
   id           uuid primary key default gen_random_uuid(),
@@ -69,7 +69,7 @@ create or replace function public._billing_route(_client_id uuid)
 returns text language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
   select case
            when c.segment = 'aged_care' then 'aged_care'
-           when coalesce(c.segment, 'ndis') = 'ndis' then coalesce(c.plan_management_type::text, 'unset')
+           when coalesce(c.segment, 'ndis') = 'ndis' then c.plan_management_type::text
            else 'other' end
     from public.clients c where c.id = _client_id;
 $$;
@@ -172,9 +172,7 @@ begin
     'exceptions', jsonb_build_object(
       'rejected_claims', (select count(*) from public.ndis_claims where tenant_id = v_tenant and status = 'rejected')
                        + (select count(*) from public.aged_care_claims where tenant_id = v_tenant and status = 'rejected'),
-      'disputed_invoices', (select count(*) from public.invoices where tenant_id = v_tenant and deleted_at is null and status in ('disputed','hold','rejected')),
-      'clients_without_funding_type', (select count(*) from public.clients where tenant_id = v_tenant and coalesce(segment, 'ndis') = 'ndis'
-                                         and plan_management_type is null and coalesce(status, 'active') = 'active'))
+      'disputed_invoices', (select count(*) from public.invoices where tenant_id = v_tenant and deleted_at is null and status in ('disputed','hold','rejected')))
   );
 end; $$;
 revoke all on function public.billing_ops_overview() from public, anon;
