@@ -16,6 +16,7 @@ import { Inbox, Check, X, Loader2, Clock, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { REQUEST_TYPE_LABELS, REQUEST_STATUS_LABELS } from "@/lib/portal-requests";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { SendToJobBoardDialog, type ConvertibleRequest } from "@/components/job-board/SendToJobBoardDialog";
 
 const statusColors: Record<string, string> = {
   pending: "bg-warning/10 text-warning-emphasis",
@@ -64,6 +65,7 @@ const requesterEmail = (r: WorkerAccessRequest) => r.description?.match(EMAIL_RE
 
 /** `embedded`: rendered inside the Portals page, which supplies the heading. */
 export default function Requests({ embedded = false }: { embedded?: boolean } = {}) {
+  const [toJobBoard, setToJobBoard] = useState<ConvertibleRequest | null>(null);
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<string>("pending");
@@ -331,6 +333,11 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
                         )
                       ) : r.status === "pending" ? (
                         <div className="flex items-center justify-end gap-1">
+                          {isServiceRequest(r.portal) && (
+                            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setToJobBoard(toConvertible(r))}>
+                              Job board
+                            </Button>
+                          )}
                           <Button size="sm" variant="ghost" className="h-7 text-xs text-success" disabled={actionMutation.isPending}
                             onClick={() => actionMutation.mutate({ id: r.id, status: "approved" })}>
                             <Check className="h-3 w-3 mr-1" /> Approve
@@ -341,10 +348,17 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
                           </Button>
                         </div>
                       ) : r.status === "approved" ? (
-                        <Button size="sm" variant="ghost" className="h-7 text-xs text-info" disabled={actionMutation.isPending}
-                          onClick={() => actionMutation.mutate({ id: r.id, status: "actioned" })}>
-                          Mark actioned
-                        </Button>
+                        <div className="flex items-center justify-end gap-1">
+                          {isServiceRequest(r.portal) && (
+                            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setToJobBoard(toConvertible(r))}>
+                              Job board
+                            </Button>
+                          )}
+                          <Button size="sm" variant="ghost" className="h-7 text-xs text-info" disabled={actionMutation.isPending}
+                            onClick={() => actionMutation.mutate({ id: r.id, status: "actioned" })}>
+                            Mark actioned
+                          </Button>
+                        </div>
                       ) : (
                         <span className="text-muted-foreground text-xs">—</span>
                       )}
@@ -406,6 +420,18 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {toJobBoard && <SendToJobBoardDialog request={toJobBoard} onClose={() => setToJobBoard(null)} />}
     </div>
   );
+}
+
+// Service and extra-hours requests from clients/family can become job-board listings.
+function isServiceRequest(p: unknown): boolean {
+  const r = p as { request_type?: string; client_id?: string | null } | undefined;
+  return !!r && !!r.client_id && (r.request_type === "service" || r.request_type === "additional_hours");
+}
+
+function toConvertible(r: { id: string; client: string; portal?: unknown }): ConvertibleRequest {
+  const p = (r.portal ?? {}) as { request_type: string; payload: Record<string, unknown> | null; message: string | null };
+  return { id: r.id, request_type: p.request_type, payload: p.payload, message: p.message, clientName: r.client };
 }
