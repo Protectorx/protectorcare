@@ -16,6 +16,7 @@ import { usePortalUsers } from "@/hooks/use-portal-users";
 import { edgeFunctionFailed, edgeFunctionMessage } from "@/lib/edge-function-error";
 import { portalStats, type PortalKey, type PortalStatus, type PortalUserRow } from "@/lib/portal-users";
 import Requests from "@/pages/Requests";
+import { PmOnboardingInbox } from "@/components/portals/PmOnboardingInbox";
 import { cn } from "@/lib/utils";
 
 type TabKey = "requests" | PortalKey;
@@ -117,6 +118,8 @@ function PortalTab({ portal }: { portal: PortalKey }) {
         <Stat k="Paused / pending" v={stats.paused} sub={meta.pausedLabel} />
         <Stat k="Managed by" v={meta.managedBy[0]} sub={meta.managedBy[1]} />
       </div>
+
+      {portal === "pm" && <PmOnboardingInbox />}
 
       {portal === "client" || portal === "family" ? (
         <p className="border-l-2 border-primary pl-3 text-xs text-foreground/60">

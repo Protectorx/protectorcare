@@ -28,6 +28,7 @@ import { ScBudgetsSection, ScNotesSection, ScParticipantsSection, ScProvidersSec
 import { ScAgreementsSection, ScGoalsSection, ScOnboardingSection, ScReportsSection, ScRfsSection } from "@/components/entities/sc/ScWorkspaceSections";
 import { pickerParticipants, useEntityParticipants } from "@/hooks/use-entity-participant";
 import { PmClaimsBoard } from "@/components/entities/pm/PmClaimsBoard";
+import { PmOnboardSection, PmValidationSection } from "@/components/entities/pm/PmWorkspaceSections";
 import { pmClaimError } from "@/hooks/use-pm-ndia";
 import { PmNdiaClaimsSection, PmRejectionsSection, PmRemittanceSection, PmSubmissionsSection } from "@/components/entities/pm/PmNdiaSections";
 import { ParticipantPicker } from "@/components/entities/sc/ParticipantPicker";
@@ -174,6 +175,8 @@ export default function EntityPortal() {
       {section.id === "reports" && <ScReportsSection participants={scPicker} selected={scPid} onSelect={setSelectedPid} />}
       {section.id === "agreements" && <ScAgreementsSection onOpenParticipant={openParticipant} />}
 
+      {section.id === "pmonboard" && <PmOnboardSection entityId={pmEntity?.entity_id ?? null} />}
+      {section.id === "validation" && <PmValidationSection entityId={pmEntity?.entity_id ?? null} />}
       {section.id === "invoices" && pmEntity && <PmInvoiceIntakePanel entityId={pmEntity.entity_id} />}
 
       {section.id === "claims" && (
