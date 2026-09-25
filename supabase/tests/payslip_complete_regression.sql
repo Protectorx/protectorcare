@@ -51,6 +51,12 @@ begin
   exception when others then if sqlerrm <> 'invalid_super_pct' then fails := fails || '[S1a unexpected: ' || sqlerrm || '] '; end if; end;
   perform public.set_my_voluntary_super(5);
   if (public.get_my_voluntary_super()->>'pct')::int <> 5 then fails := fails || '[S1b pct not saved] '; end if;
+  -- the guard still refuses the same change made directly, bypassing the audited path
+  begin
+    update public.employees set voluntary_super_pct = 20 where id = v_emp;
+    get diagnostics v_n = row_count;
+    if v_n > 0 then fails := fails || '[S1c direct update allowed] '; end if;
+  exception when others then null; end;
 
   perform set_config('role', 'postgres', true); reset role;
 

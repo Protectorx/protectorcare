@@ -45,6 +45,25 @@ begin
     'salary_sacrifice',round(v_sacrifice,2),'taxable_gross',round(v_gross - v_sacrifice,2),'reimbursements',round(v_reimb,2));
 end; $$;
 
+-- The worker field guard stops workers editing their own bank/super/employment fields directly.
+-- Extra super is the worker's own election, so it is allowed — but ONLY through
+-- set_my_voluntary_super (validated, audit-logged), which marks the transaction; a direct UPDATE
+-- of the same columns is still refused.
+create or replace function public.employees_worker_field_guard()
+returns trigger language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_emp uuid := public.my_employee_id();
+        safe text[] := array['phone','email','address','emergency_contact_name','emergency_contact_phone','emergency_contact_relationship','updated_at'];
+begin
+  if v_emp is null or v_emp <> new.id or public.is_tenant_staff(auth.uid()) then return new; end if;
+  if current_setting('app.voluntary_super_rpc', true) = 'on' then
+    safe := safe || array['voluntary_super_pct', 'voluntary_super_changed_at'];
+  end if;
+  if (to_jsonb(old) - safe) is distinct from (to_jsonb(new) - safe) then
+    raise exception 'workers can self-edit only contact details; bank, super and employment changes need a manager or a change request';
+  end if;
+  return new;
+end; $$;
+
 -- Web portal: the signed-in worker's own extra-super choice.
 create or replace function public.set_my_voluntary_super(_pct integer)
 returns jsonb language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
@@ -55,7 +74,9 @@ begin
   if _pct is null or _pct not in (0, 5, 10, 20) then raise exception 'invalid_super_pct'; end if;
   select voluntary_super_pct, tenant_id into v_old, v_tenant from public.employees where id = v_emp for update;
   if v_old is distinct from _pct then
+    perform set_config('app.voluntary_super_rpc', 'on', true);
     update public.employees set voluntary_super_pct = _pct, voluntary_super_changed_at = now() where id = v_emp;
+    perform set_config('app.voluntary_super_rpc', 'off', true);
     insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
     values (v_tenant, auth.uid(), 'voluntary_super_changed', 'employee', v_emp,
             jsonb_build_object('pct', v_old), jsonb_build_object('pct', _pct, 'via', 'worker_portal'));
