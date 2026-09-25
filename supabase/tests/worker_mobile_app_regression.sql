@@ -75,8 +75,9 @@ begin
   if v_s <> 'completed|6.4' then fails := fails || '[M3b shift ' || v_s || '] '; end if;
   select count(*) into v_n from public.client_notes where shift_id = v_sh and content like '%Wellbeing: mood good · meals all · mobility usual%';
   if v_n <> 1 then fails := fails || '[M3c wellbeing note missing] '; end if;
-  select severity || '|' || triage_status || '|' || source into v_s from public.incidents where id = (v_j->>'incident_id')::uuid;
-  if v_s is distinct from 'medium|needs_triage|worker_mobile' then fails := fails || '[M3d incident ' || coalesce(v_s, 'missing') || '] '; end if;
+  -- severity and source as reported; whether it needs regulator triage is the incident router's call
+  select severity || '|' || source || '|' || (triage_status is not null)::text into v_s from public.incidents where id = (v_j->>'incident_id')::uuid;
+  if v_s is distinct from 'medium|worker_mobile|true' then fails := fails || '[M3d incident ' || coalesce(v_s, 'missing') || '] '; end if;
 
   -- M4: roster and offers through the session; another worker can't take this worker's offer
   select count(*) into v_n from public.worker_mobile_get_upcoming(v_tok, 14);

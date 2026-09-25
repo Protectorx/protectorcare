@@ -35,6 +35,7 @@ import SetupWelcome from "./pages/mobile/SetupWelcome";
 import SetupPin from "./pages/mobile/SetupPin";
 import MobileLogin from "./pages/mobile/Login";
 const MobileToday = lazy(() => import("./pages/mobile/Today"));
+const MobileWork = lazy(() => import("./pages/mobile/Work"));
 const MobileProfile = lazy(() => import("./pages/mobile/Profile"));
 const MobileQualifications = lazy(() => import("./pages/mobile/MyQualifications"));
 const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
@@ -389,6 +390,7 @@ const App = () => (
                     <Route path="setup/:token/pin" element={<SetupPin />} />
                     <Route path="login" element={<MobileLogin />} />
                     <Route path="today" element={<LP><MobileToday /></LP>} />
+                    <Route path="work" element={<LP><MobileWork /></LP>} />
                     <Route path="profile" element={<LP><MobileProfile /></LP>} />
                     <Route path="qualifications" element={<LP><MobileQualifications /></LP>} />
                   </Route>

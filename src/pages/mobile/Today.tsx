@@ -1,13 +1,16 @@
+// Worker design → Today: alerts (screening, expiring documents, cancellation pay), today's shifts,
+// geofenced check-in and the completion wizard.
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Calendar, MapPin, CheckCircle2 } from "lucide-react";
+import { Loader2, Calendar, MapPin, CheckCircle2, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
-import { toast } from "sonner";
+import { CompletionWizard } from "@/components/mobile/CompletionWizard";
+import { useCheckIn, useMobileAlerts } from "@/hooks/use-worker-mobile";
 
 interface ShiftRow {
   id: string;
@@ -21,23 +24,13 @@ interface ShiftRow {
   client_address: string | null;
 }
 
-// Best-effort geolocation — never blocks clocking if permission is denied/unavailable.
-function getPosition(): Promise<{ lat: number | null; lng: number | null }> {
-  return new Promise((resolve) => {
-    if (typeof navigator === "undefined" || !("geolocation" in navigator)) return resolve({ lat: null, lng: null });
-    navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      () => resolve({ lat: null, lng: null }),
-      { timeout: 8000, enableHighAccuracy: true },
-    );
-  });
-}
+const money = (n: number | null) => (n == null ? null : n.toLocaleString("en-AU", { style: "currency", currency: "AUD" }));
 
 export default function Today() {
   const { session } = useWorkerSession();
-  const qc = useQueryClient();
   const [completing, setCompleting] = useState<string | null>(null);
-  const [note, setNote] = useState("");
+  const checkIn = useCheckIn();
+  const alerts = useMobileAlerts();
 
   const { data: shifts, isLoading } = useQuery({
     queryKey: ["worker-mobile-shifts-today", session?.employee_id],
@@ -50,39 +43,9 @@ export default function Today() {
     enabled: !!session,
   });
 
-  const clockIn = useMutation({
-    mutationFn: async (shiftId: string) => {
-      const pos = await getPosition();
-      // Cast: worker_mobile_clock_in post-dates the generated Supabase types.
-      const { error } = await (supabase.rpc as unknown as (
-        fn: string, args: Record<string, unknown>,
-      ) => Promise<{ error: unknown }>)("worker_mobile_clock_in", {
-        _session_token: session!.token, _shift_id: shiftId, _lat: pos.lat, _lng: pos.lng,
-      });
-      if (error) throw error;
-    },
-    onSuccess: () => { toast.success("Clocked in"); qc.invalidateQueries({ queryKey: ["worker-mobile-shifts-today"] }); },
-    onError: () => toast.error("Couldn't clock in — try again."),
-  });
-
-  const clockOut = useMutation({
-    mutationFn: async ({ shiftId, notes }: { shiftId: string; notes: string }) => {
-      const pos = await getPosition();
-      // Cast: worker_mobile_clock_out post-dates the generated Supabase types.
-      const { error } = await (supabase.rpc as unknown as (
-        fn: string, args: Record<string, unknown>,
-      ) => Promise<{ error: unknown }>)("worker_mobile_clock_out", {
-        _session_token: session!.token, _shift_id: shiftId, _lat: pos.lat, _lng: pos.lng, _notes: notes,
-      });
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      toast.success("Shift completed");
-      setCompleting(null); setNote("");
-      qc.invalidateQueries({ queryKey: ["worker-mobile-shifts-today"] });
-    },
-    onError: () => toast.error("Couldn't complete the shift — try again."),
-  });
+  const a = alerts.data;
+  const expiring = a?.documents ?? [];
+  const cancelPay = (a?.cancellations ?? []).filter((c) => c.status === "pending");
 
   return (
     <div className="p-4 max-w-md mx-auto w-full">
@@ -90,6 +53,32 @@ export default function Today() {
         <h1 className="text-2xl font-semibold">Today</h1>
         <p className="text-sm text-muted-foreground">{format(new Date(), "EEEE, d MMMM")}</p>
       </header>
+
+      {a?.compliance_gap && (
+        <div role="alert" className="mb-3 border-2 border-destructive p-3 text-sm">
+          <div className="flex items-center gap-1.5 font-bold text-destructive"><AlertTriangle className="h-4 w-4" /> You can’t start shifts</div>
+          <p className="mt-1">{a.compliance_gap.replace(/^the worker's /, "your ")}. Contact your coordinator.</p>
+        </div>
+      )}
+      {expiring.length > 0 && (
+        <Link to="/m/qualifications" className="mb-3 block border-2 border-border p-3 text-sm">
+          <div className="font-bold">{expiring.some((d) => d.days < 0) ? "Documents expired" : "Documents expiring soon"}</div>
+          <p className="mt-0.5 text-muted-foreground">
+            {expiring.slice(0, 3).map((d) => `${d.name} ${d.days < 0 ? "expired" : `in ${d.days} day${d.days === 1 ? "" : "s"}`}`).join(" · ")} — tap to upload a renewal.
+          </p>
+        </Link>
+      )}
+      {cancelPay.length > 0 && (
+        <div className="mb-3 border-2 border-border p-3 text-sm">
+          <div className="font-bold">Cancellation pay</div>
+          {cancelPay.slice(0, 3).map((c) => (
+            <p key={`${c.shift_date}-${c.client}`} className="mt-0.5 text-muted-foreground">
+              {format(new Date(`${c.shift_date}T00:00:00`), "EEE d MMM")}{c.client ? ` · ${c.client}` : ""}: {c.hours ?? "—"} h
+              {c.amount_estimate != null ? ` (about ${money(c.amount_estimate)})` : ""} — you’ll be paid for this short-notice cancellation.
+            </p>
+          ))}
+        </div>
+      )}
 
       {isLoading && (
         <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
@@ -100,7 +89,7 @@ export default function Today() {
           <CardContent className="py-12 flex flex-col items-center text-center">
             <Calendar className="h-10 w-10 text-muted-foreground mb-3" />
             <p className="font-medium">No shifts today.</p>
-            <p className="text-sm text-muted-foreground">Take it easy.</p>
+            <p className="text-sm text-muted-foreground">Check Work for your roster and new offers.</p>
           </CardContent>
         </Card>
       )}
@@ -127,7 +116,7 @@ export default function Today() {
               )}
 
               {shift.notes && (
-                <p className="text-sm border-t border-border pt-2 mt-2">{shift.notes}</p>
+                <p className="text-sm border-t border-border pt-2 mt-2 whitespace-pre-line">{shift.notes}</p>
               )}
 
               <div className="pt-2">
@@ -137,38 +126,20 @@ export default function Today() {
                   </div>
                 ) : shift.status === "in_progress" ? (
                   completing === shift.id ? (
-                    <div className="space-y-2">
-                      <Textarea
-                        placeholder="Service note — what support did you provide?"
-                        value={note}
-                        onChange={(e) => setNote(e.target.value)}
-                        rows={3}
-                      />
-                      <div className="flex gap-2">
-                        <Button variant="outline" className="flex-1" onClick={() => { setCompleting(null); setNote(""); }}>
-                          Cancel
-                        </Button>
-                        <Button
-                          className="flex-1"
-                          disabled={clockOut.isPending || note.trim().length < 5}
-                          onClick={() => clockOut.mutate({ shiftId: shift.id, notes: note })}
-                        >
-                          {clockOut.isPending ? "Saving…" : "Complete shift"}
-                        </Button>
-                      </div>
-                    </div>
+                    <CompletionWizard shiftId={shift.id} clientName={shift.client_name ?? "the client"}
+                      onDone={() => setCompleting(null)} onCancel={() => setCompleting(null)} />
                   ) : (
-                    <Button className="w-full" onClick={() => { setCompleting(shift.id); setNote(""); }}>
-                      Clock out &amp; complete
+                    <Button className="w-full" onClick={() => setCompleting(shift.id)}>
+                      Finish shift
                     </Button>
                   )
                 ) : (
                   <Button
                     className="w-full"
-                    disabled={clockIn.isPending}
-                    onClick={() => clockIn.mutate(shift.id)}
+                    disabled={checkIn.isPending || !!a?.compliance_gap}
+                    onClick={() => checkIn.mutate(shift.id)}
                   >
-                    {clockIn.isPending ? "Clocking in…" : "Clock in"}
+                    {checkIn.isPending ? "Checking location…" : "Check in"}
                   </Button>
                 )}
               </div>
