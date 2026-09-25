@@ -82,6 +82,7 @@ jobs:
             ops_inbox_regression.sql \
             cancellation_regression.sql \
             job_board_regression.sql \
+            job_board_flow_regression.sql \
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \

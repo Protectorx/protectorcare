@@ -99,6 +99,10 @@ const ERRORS: Record<string, string> = {
   offer_expired: "The response window for this offer has passed.",
   subcontractor_not_active: "Your subcontractor agreement isn’t active, so you can’t take on new clients.",
   read_only: "Read-only access — changes are disabled.",
+  not_a_service_request: "Only service and extra-hours requests can go to the job board.",
+  request_has_no_client: "This request isn’t linked to a client.",
+  request_closed: "This request has already been closed.",
+  already_listed: "This request is already on the job board.",
 };
 export const jobBoardError = (e: unknown) => {
   const msg = e instanceof Error ? e.message : String(e);
@@ -185,6 +189,36 @@ export function useRaiseListing() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["job-approvals"] });
       toast.success("Listing raised — it reaches the job board once the support coordinator approves it");
+    },
+    onError: (e) => toast.error(jobBoardError(e)),
+  });
+}
+
+/** Prefill for turning a client/family portal request into a listing. */
+export function listingDraftFromRequest(r: { request_type: string; payload: Record<string, unknown> | null; message: string | null }) {
+  const p = r.payload ?? {};
+  const hours = Number(p.hours);
+  if (r.request_type === "additional_hours") {
+    return { serviceSummary: Number.isFinite(hours) && hours > 0 ? `Extra ${hours} h/week of support` : "Extra hours of support", hoursPerVisit: null as number | null, frequency: "weekly" as Frequency };
+  }
+  const service = typeof p.service === "string" ? p.service.trim() : "";
+  return { serviceSummary: (service || r.message?.trim() || "Service request").slice(0, 200), hoursPerVisit: Number.isFinite(hours) && hours > 0 && hours <= 24 ? hours : null, frequency: null as Frequency | null };
+}
+
+export function useConvertRequestToListing() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { requestId: string; serviceSummary: string; frequency: Frequency | null; hoursPerVisit: number | null; startsOn: string | null; details: string | null }) => {
+      const { error } = await dbRpc<string>("convert_portal_request_to_listing", {
+        _request_id: v.requestId, _service_summary: v.serviceSummary, _frequency: v.frequency,
+        _hours_per_visit: v.hoursPerVisit, _starts_on: v.startsOn, _details: v.details,
+      });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["portal_requests"] });
+      qc.invalidateQueries({ queryKey: ["job-approvals"] });
+      toast.success("Sent to the job board — the support coordinator approves it before any subcontractor sees it");
     },
     onError: (e) => toast.error(jobBoardError(e)),
   });
