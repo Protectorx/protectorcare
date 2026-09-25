@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useNavigate } from "react-router-dom";
@@ -19,7 +19,7 @@ import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
 import { SegmentSwitcher } from "@/components/SegmentSwitcher";
 import { cn } from "@/lib/utils";
 
-type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "platform";
+type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "portals" | "platform";
 type SidebarGroupDef = { key: GroupKey; label: string; categories: ModuleCategory[] };
 
 // Group order and labels follow the Desktop design (Provider / Tenant Admin sidebars).
@@ -31,6 +31,8 @@ const SIDEBAR_GROUPS: SidebarGroupDef[] = [
   { key: "operations", label: "Operations", categories: ["operations"] },
   { key: "communications", label: "Communications", categories: ["communications"] },
   { key: "ai", label: "AI & Automation", categories: ["ai"] },
+  // No registry modules — holds the subcontractor's "My portals" (Desktop design).
+  { key: "portals", label: "Portals", categories: [] },
   { key: "platform", label: "Platform", categories: ["platform"] },
 ];
 
@@ -64,6 +66,7 @@ interface NavCtx {
   /** A PRTCAS subcontractor (provider entity) working in its own, post-approval tenant. */
   isSubcontractor: boolean;
   showOpsInbox: boolean;
+  showAiConnection: boolean;
 }
 
 // Non-module destinations, placed in the design's groups. `lead` items render above the group's
@@ -92,6 +95,8 @@ const FIXED_LINKS: FixedLink[] = [
   // Subcontractor workspace (Desktop design → Subcontractor role).
   { id: "sub-clients", label: "My clients", icon: Users, route: "/provider-portal/clients", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-shifts", label: "Shifts & schedule", icon: CalendarDays, route: "/provider-portal/shifts", group: "care", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-care-notes", label: "Care notes & wellbeing", icon: NotebookPen, route: "/provider-portal/care-notes", group: "care", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-compliance", label: "Compliance documents", icon: FileCheck2, route: "/provider-portal/compliance", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-invoices", label: "Invoices to PRTCAS", icon: ReceiptText, route: "/provider-portal/invoices", group: "finance", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-remittance", label: "Remittance", icon: Banknote, route: "/provider-portal/remittance", group: "finance", lead: true, show: (c) => c.isSubcontractor },
   { id: "prtcas-approvals", label: "PRTCAS Approvals", icon: ShieldCheck, route: "/prtcas-approvals", group: "care", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
@@ -101,6 +106,9 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "requests", label: "Portal Requests", icon: Inbox, route: "/requests", group: "care", show: umbrella },
   { id: "billing-ops", label: "Billing Ops", icon: Banknote, route: "/admin/billing-ops", group: "finance", lead: true, show: umbrella },
   { id: "subcontractor-claims", label: "Subcontractor Claims", icon: HandCoins, route: "/admin/subcontractor-claims", group: "finance", lead: true, show: umbrella },
+  { id: "sub-workers", label: "My workers", icon: UserCog, route: "/provider-portal/workers", group: "hr", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-portals", label: "My portals", icon: DoorOpen, route: "/provider-portal/portals", group: "portals", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-api", label: "API / MCP connections", icon: Plug, route: "/settings/ai-connection", group: "platform", lead: true, show: (c) => c.isSubcontractor && c.isAdmin && c.showAiConnection },
   { id: "timesheet-approvals", label: "Timesheet Approvals", icon: Timer, route: "/admin/timesheet-approvals", group: "hr", lead: true, show: (c) => c.isManagerPlus },
   { id: "profile-change-approvals", label: "Profile Change Approvals", icon: ShieldCheck, route: "/admin/profile-change-approvals", group: "hr", lead: true, show: (c) => umbrella(c) && c.isAdmin },
   { id: "form-submissions", label: "Form Submissions", icon: ClipboardCheck, route: "/admin/submissions", group: "operations", lead: true, show: umbrella },
@@ -173,7 +181,7 @@ export function AppSidebar() {
   // Umbrella staff aren't entity members, so get_my_entities returns [] for them.
   const { data: myEntities } = useQuery({
     queryKey: ["sidebar_my_entities", user?.id],
-    queryFn: async () => { const { data, error } = await dbRpc<Array<{ entity_id: string; entity_type: string }>>("get_my_entities"); if (error) throw error; return data ?? []; },
+    queryFn: async () => { const { data, error } = await dbRpc<Array<{ entity_id: string; entity_type: string; member_role: string }>>("get_my_entities"); if (error) throw error; return data ?? []; },
     enabled: !!user,
   });
   const isEntityMember = (myEntities?.length ?? 0) > 0;
@@ -273,6 +281,7 @@ export function AppSidebar() {
   const roleTitle = (() => {
     if (devBypass) return "Live Preview";
     const entityType = myEntities?.[0]?.entity_type;
+    if (myEntities?.[0]?.member_role === "field_worker") return "Support worker";
     if (entityType && ENTITY_ROLE_TITLES[entityType]) return ENTITY_ROLE_TITLES[entityType];
     if (isPrtcasOperator) return prtcasView ? "PRTCAS Platform Admin" : "Tenant Admin";
     if (isAdmin) return "Tenant Admin";
@@ -286,7 +295,10 @@ export function AppSidebar() {
     isPlatformAdmin,
     isPlatformRole,
     isEntityMember,
-    isSubcontractor: !!tenant && (myEntities ?? []).some((e) => e.entity_type === "provider"),
+    // Owners/admins only — get_my_entities also returns the provider for its field workers.
+    isSubcontractor: !!tenant && (myEntities ?? []).some((e) => e.entity_type === "provider" && e.member_role !== "field_worker"),
+    // /settings/ai-connection is ModuleRoute-gated on "mcp".
+    showAiConnection: devBypass || isModuleEnabled("mcp"),
     showOpsInbox: devBypass || isReadOnly || isModuleEnabled("manager-dashboard"),
   };
 

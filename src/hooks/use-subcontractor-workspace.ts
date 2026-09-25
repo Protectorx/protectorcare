@@ -41,6 +41,7 @@ export interface SubWorker {
   /** Screening state recorded from an NDISWSD verification; only `cleared` + unexpired may be rostered. */
   screening: "current" | "expired" | "pending" | "none";
   screening_expiry: string | null;
+  check_number: string | null;
 }
 
 export interface SubClaim {
@@ -133,12 +134,12 @@ export function useSubWorkers() {
       const [emp, scr] = await Promise.all([
         dbUntyped.from("employees").select("id, full_name, position")
           .eq("tenant_id", tenant!.id).eq("is_active", true).is("deleted_at", null).order("full_name"),
-        dbUntyped.from("screening_records").select("employee_id, state, expiry_date").eq("tenant_id", tenant!.id),
+        dbUntyped.from("screening_records").select("employee_id, state, expiry_date, check_number").eq("tenant_id", tenant!.id),
       ]);
       if (emp.error) throw emp.error;
       if (scr.error) throw scr.error;
-      const byEmp = new Map<string, { state: string; expiry_date: string | null }>(
-        (scr.data ?? []).map((r: { employee_id: string; state: string; expiry_date: string | null }) => [r.employee_id, r]),
+      const byEmp = new Map<string, { state: string; expiry_date: string | null; check_number: string | null }>(
+        (scr.data ?? []).map((r: { employee_id: string; state: string; expiry_date: string | null; check_number: string | null }) => [r.employee_id, r]),
       );
       const today = todayIso();
       return (emp.data ?? []).map((e: { id: string; full_name: string; position: string | null }) => {
@@ -148,7 +149,7 @@ export function useSubWorkers() {
           : r.state === "cleared"
             ? (r.expiry_date && r.expiry_date < today ? "expired" : "current")
             : "pending";
-        return { id: e.id, full_name: e.full_name, position: e.position, screening, screening_expiry: r?.expiry_date ?? null };
+        return { id: e.id, full_name: e.full_name, position: e.position, screening, screening_expiry: r?.expiry_date ?? null, check_number: r?.check_number ?? null };
       });
     },
   });
@@ -202,4 +203,41 @@ export function groupClaimsByMonth(claims: SubClaim[]): ClaimMonth[] {
         paid: rows.length > 0 && rows.every((r) => r.status === "rejected" || r.remittance_status === "paid"),
       };
     });
+}
+
+export interface MyProviderEntity {
+  entity_id: string;
+  entity_type: string;
+  legal_name: string;
+  trading_name: string | null;
+  member_role: string;
+}
+
+/** The provider (subcontractor) entity the caller owns or administers. */
+export function useMyProviderEntity() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["sidebar_my_entities", user?.id, "provider"],
+    enabled: !!user,
+    queryFn: async (): Promise<MyProviderEntity | null> => {
+      const { data, error } = await dbRpc<MyProviderEntity[]>("get_my_entities");
+      if (error) throw error;
+      return (data ?? []).find((e) => e.entity_type === "provider" && e.member_role !== "field_worker") ?? null;
+    },
+  });
+}
+
+export type DocHealth = { label: string; tone: "accent" | "neutral" | "outline"; daysLeft: number | null };
+
+/** Compliance-document state for the PRTCAS agreement; reminders fire at 90 / 30 / 7 days. */
+export function docHealth(doc: { status: string; expires_at: string | null; file_path: string | null } | undefined, today = todayIso()): DocHealth {
+  if (!doc || !doc.file_path) return { label: "Missing", tone: "accent", daysLeft: null };
+  const daysLeft = doc.expires_at
+    ? Math.round((Date.parse(`${doc.expires_at}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000)
+    : null;
+  if (daysLeft != null && daysLeft < 0) return { label: "Expired — cannot deliver", tone: "accent", daysLeft };
+  if (doc.status === "rejected") return { label: "Rejected — re-upload", tone: "accent", daysLeft };
+  if (doc.status !== "verified") return { label: "Awaiting PRTCAS verification", tone: "outline", daysLeft };
+  if (daysLeft != null && daysLeft <= 90) return { label: `${daysLeft} days — renew soon`, tone: "accent", daysLeft };
+  return { label: "Current", tone: "neutral", daysLeft };
 }

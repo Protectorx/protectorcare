@@ -17,7 +17,7 @@ interface Props {
  *  which exists only after PRTCAS approval — a tenant-less (pre-approval) provider is sent back to
  *  the standalone /provider-portal. */
 export function SubcontractorShell({ title, description, actions, children }: Props) {
-  const { user, tenant, isLoading } = useAuth();
+  const { user, tenant, roles, isLoading } = useAuth();
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
@@ -26,7 +26,10 @@ export function SubcontractorShell({ title, description, actions, children }: Pr
     );
   }
   if (!user) return <Navigate to="/login?next=/provider-portal" replace />;
-  if (!tenant) return <Navigate to="/provider-portal" replace />;
+  // Workspace management is for the subcontractor's owner/admins; its field workers use the
+  // worker app and the read-only portal overview.
+  const isManager = roles.some((r) => r === "company_admin" || r === "manager" || r === "platform_admin");
+  if (!tenant || !isManager) return <Navigate to="/provider-portal" replace />;
 
   return (
     <AppLayout>

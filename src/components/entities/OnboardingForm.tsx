@@ -13,8 +13,8 @@ import { toast } from "sonner";
 import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
 import { errorId, fieldA11y } from "@/lib/form-feedback";
 
-type Requirement = { doc_type: string; label: string; is_required: boolean; has_expiry: boolean; sort_order: number };
-type Doc = { id: string; doc_type: string; file_path: string | null; reference_no: string | null; issued_at: string | null; expires_at: string | null; status: string };
+export type Requirement = { doc_type: string; label: string; is_required: boolean; has_expiry: boolean; sort_order: number };
+export type Doc = { id: string; doc_type: string; file_path: string | null; reference_no: string | null; issued_at: string | null; expires_at: string | null; status: string };
 type Entity = {
   id: string; entity_type: string; legal_name: string | null; trading_name: string | null; abn: string | null;
   contact_email: string | null; ndis_registration_id: string | null; registered_address: string | null;
@@ -161,7 +161,7 @@ function Field({ label, v, on, ro, id, err, placeholder }: {
   );
 }
 
-function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: string; req: Requirement; doc?: Doc; readOnly: boolean; onDone: () => void }) {
+export function DocRow({ entityId, req, doc, readOnly, onDone }: { entityId: string; req: Requirement; doc?: Doc; readOnly: boolean; onDone: () => void }) {
   const [ref, setRef] = useState(doc?.reference_no ?? "");
   const [issued, setIssued] = useState(doc?.issued_at ?? "");
   const [expires, setExpires] = useState(doc?.expires_at ?? "");

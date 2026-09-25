@@ -93,6 +93,10 @@ const SubClients = lazy(() => import("./pages/subcontractor/SubClients"));
 const SubShifts = lazy(() => import("./pages/subcontractor/SubShifts"));
 const SubInvoices = lazy(() => import("./pages/subcontractor/SubInvoices"));
 const SubRemittance = lazy(() => import("./pages/subcontractor/SubRemittance"));
+const SubCareNotes = lazy(() => import("./pages/subcontractor/SubCareNotes"));
+const SubCompliance = lazy(() => import("./pages/subcontractor/SubCompliance"));
+const SubWorkers = lazy(() => import("./pages/subcontractor/SubWorkers"));
+const SubPortals = lazy(() => import("./pages/subcontractor/SubPortals"));
 const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
 const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals"));
 // PRTCAS NDIS public marketing site
@@ -495,6 +499,10 @@ const App = () => (
                   <Route path="/provider-portal/shifts" element={<PortalMfaGate><LP><SubShifts /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/invoices" element={<PortalMfaGate><LP><SubInvoices /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/remittance" element={<PortalMfaGate><LP><SubRemittance /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/care-notes" element={<PortalMfaGate><LP><SubCareNotes /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/compliance" element={<PortalMfaGate><LP><SubCompliance /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/workers" element={<PortalMfaGate><LP><SubWorkers /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/portals" element={<PortalMfaGate><LP><SubPortals /></LP></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agreedService, groupClaimsByMonth, shiftHours, type SubClaim, type SubShift } from "@/hooks/use-subcontractor-workspace";
+import { agreedService, docHealth, groupClaimsByMonth, shiftHours, type SubClaim, type SubShift } from "@/hooks/use-subcontractor-workspace";
 
 const shift = (o: Partial<SubShift>): SubShift => ({
   id: "s", client_id: "c1", employee_id: null, shift_date: "2026-08-12", start_time: "08:00", end_time: "10:00",
@@ -48,4 +48,18 @@ describe("groupClaimsByMonth", () => {
     const [m] = groupClaimsByMonth([claim({ status: "rejected" })]);
     expect(m).toMatchObject({ rejected: 1, paid: true });
   });
+});
+
+describe("docHealth", () => {
+  const today = "2026-08-15";
+  const doc = (o: Partial<{ status: string; expires_at: string | null; file_path: string | null }>) =>
+    ({ status: "verified", expires_at: null, file_path: "e/x.pdf", ...o });
+  it("flags a missing document", () => expect(docHealth(undefined, today).label).toBe("Missing"));
+  it("counts down inside the 90-day reminder window", () =>
+    expect(docHealth(doc({ expires_at: "2026-09-30" }), today)).toMatchObject({ label: "46 days — renew soon", tone: "accent", daysLeft: 46 }));
+  it("is current outside the window", () => expect(docHealth(doc({ expires_at: "2027-02-14" }), today).label).toBe("Current"));
+  it("blocks delivery once expired, even if verified", () =>
+    expect(docHealth(doc({ expires_at: "2026-08-01" }), today).label).toBe("Expired — cannot deliver"));
+  it("waits on PRTCAS for an unverified upload", () =>
+    expect(docHealth(doc({ status: "pending", expires_at: "2027-01-01" }), today).label).toBe("Awaiting PRTCAS verification"));
 });
