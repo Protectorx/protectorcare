@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Building2, Receipt, AlertTriangle, Check, X, HelpCircle } from "lucide-react";
+import { Loader2, Building2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import ScRecommendationDialog from "@/components/entities/ScRecommendationDialog";
 import OnboardingForm, { type Onboarding } from "@/components/entities/OnboardingForm";
@@ -26,12 +26,12 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 import { EntityWorkspaceLayout } from "@/components/workspace/EntityWorkspaceLayout";
 import { ScBudgetsSection, ScNotesSection, ScParticipantsSection, ScProvidersSection } from "@/components/entities/sc/ScSections";
 import { pickerParticipants, useEntityParticipants } from "@/hooks/use-entity-participant";
+import { PmClaimsBoard } from "@/components/entities/pm/PmClaimsBoard";
+import { ParticipantPicker } from "@/components/entities/sc/ParticipantPicker";
 import { entitySections, resolveEntitySection, type EntitySectionId } from "@/lib/entity-sections";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
-type InvoiceRow = { review_id: string; invoice_id: string; invoice_number: string | null; invoice_total: number | null; participant_name: string | null; provider_name: string | null; provider_affiliated: boolean; decision: string; created_at: string };
 
-const money = (n: number | null) => (n == null ? "—" : n.toLocaleString(undefined, { style: "currency", currency: "AUD" }));
 
 /**
  * Scoped PM/SC partner portal. An entity member ("partner" role, tenant-less) sees ONLY the
@@ -45,7 +45,7 @@ export default function EntityPortal() {
   const [params, setParams] = useSearchParams();
   const [selectedPid, setSelectedPid] = useState<string | null>(null);
   const [recFor, setRecFor] = useState<{ id: string; name: string } | null>(null);
-  const [approveFor, setApproveFor] = useState<InvoiceRow | null>(null);
+  const [approveFor, setApproveFor] = useState<{ invoice_id: string } | null>(null);
   const [reason, setReason] = useState("");
   const [statementFor, setStatementFor] = useState<{ id: string; name: string | null } | null>(null);
 
@@ -87,20 +87,19 @@ export default function EntityPortal() {
   const scPicker = pickerParticipants(participants, "sc");
   const pid = selectedPid ?? allPicker[0]?.id ?? null;
   const scPid = selectedPid && scPicker.some((p) => p.id === selectedPid) ? selectedPid : scPicker[0]?.id ?? null;
+  const pmPicker = pickerParticipants(participants, "pm");
+  const pmPid = selectedPid && pmPicker.some((p) => p.id === selectedPid) ? selectedPid : pmPicker[0]?.id ?? null;
   const openParticipant = (id: string) => { setSelectedPid(id); go("participants"); };
-
-  const { data: pmQueue = [], isLoading: lq } = useQuery({
-    queryKey: ["pm_invoice_queue"],
-    queryFn: async () => { const { data, error } = await dbRpc<InvoiceRow[]>("get_pm_invoice_queue"); if (error) throw new Error(error.message); return data ?? []; },
-    enabled: !!user && hasPM,
-  });
 
   const decide = useMutation({
     mutationFn: async ({ invoiceId, decision, reasoning }: { invoiceId: string; decision: string; reasoning?: string }) => {
       const { error } = await dbRpc("record_pm_invoice_decision", { _invoice_id: invoiceId, _decision: decision, _reasoning: reasoning ?? null });
       if (error) throw new Error(error.message);
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["pm_invoice_queue"] }); setApproveFor(null); setReason(""); toast.success("Decision recorded"); },
+    onSuccess: () => {
+      for (const key of ["pm_invoice_queue", "pm_board_payable", "pm_board_batches", "pm_board_run_items"]) qc.invalidateQueries({ queryKey: [key] });
+      setApproveFor(null); setReason(""); toast.success("Decision recorded");
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -165,35 +164,31 @@ export default function EntityPortal() {
         <ScProvidersSection participants={scPicker} onRecommend={(id, name) => setRecFor({ id, name })} />
       )}
 
-      {section.id === "invoices" && (
-        <div className="space-y-6">
-          {/* Receiving other providers' invoices — the step that feeds the review queue below. */}
-          {pmEntity && <PmInvoiceIntakePanel entityId={pmEntity.entity_id} />}
-          <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Receipt className="h-4 w-4" /> Invoice review <Badge variant="secondary">{pmQueue.filter((i) => i.decision === "pending").length} pending</Badge></CardTitle></CardHeader>
-            <CardContent className="p-0 divide-y">
-              {lq ? <div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-              : pmQueue.length === 0 ? <p className="px-4 py-8 text-center text-sm text-muted-foreground">No invoices to review. Invoices for your plan-managed participants appear here as they're raised.</p>
-              : pmQueue.map((inv) => (
-                <div key={inv.review_id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{inv.invoice_number || "Invoice"} · {money(inv.invoice_total)}
-                      {inv.provider_affiliated && <Badge variant="outline" className="ml-1 text-[10px] border-warning text-warning-emphasis"><AlertTriangle className="h-3 w-3 mr-0.5" /> Affiliated</Badge>}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground truncate">{inv.participant_name || "Participant"}{inv.provider_name ? ` · ${inv.provider_name}` : ""}</p>
-                  </div>
-                  {inv.decision === "pending" ? (
-                    <div className="flex gap-1 shrink-0">
-                      <Button size="sm" className="h-7 text-xs" aria-label="Approve" onClick={() => { if (inv.provider_affiliated) { setApproveFor(inv); setReason(""); } else { decide.mutate({ invoiceId: inv.invoice_id, decision: "approved" }); } }}><Check className="h-3.5 w-3.5" /></Button>
-                      <Button size="sm" variant="outline" className="h-7 text-xs" aria-label="Query" onClick={() => decide.mutate({ invoiceId: inv.invoice_id, decision: "queried" })}><HelpCircle className="h-3.5 w-3.5" /></Button>
-                      <Button size="sm" variant="outline" className="h-7 text-xs text-destructive" aria-label="Reject" onClick={() => decide.mutate({ invoiceId: inv.invoice_id, decision: "rejected" })}><X className="h-3.5 w-3.5" /></Button>
-                    </div>
-                  ) : <Badge variant={inv.decision === "approved" ? "default" : "secondary"} className="capitalize shrink-0">{inv.decision}</Badge>}
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
+      {section.id === "invoices" && pmEntity && <PmInvoiceIntakePanel entityId={pmEntity.entity_id} />}
+
+      {section.id === "claims" && (
+        <PmClaimsBoard
+          entityId={pmEntity?.entity_id ?? null}
+          canDecide={!!pmEntity}
+          deciding={decide.isPending}
+          onDecide={(card, decision) => {
+            if (!card.invoiceId) return;
+            // Approving an affiliated provider's invoice needs a written disclosure first.
+            if (decision === "approved" && card.affiliated) { setApproveFor({ invoice_id: card.invoiceId }); setReason(""); return; }
+            decide.mutate({ invoiceId: card.invoiceId, decision });
+          }}
+        />
+      )}
+
+      {section.id === "statements" && (
+        pmPicker.length === 0 ? <p className="text-sm text-muted-foreground">No plan-managed participants yet.</p> : (
+          <div>
+            <ParticipantPicker participants={pmPicker} value={pmPid} onChange={setSelectedPid} />
+            <Button className="min-h-[42px]" disabled={!pmPid} onClick={() => pmPid && setStatementFor({ id: pmPid, name: pmPicker.find((p) => p.id === pmPid)?.name ?? null })}>
+              Build statement
+            </Button>
+          </div>
+        )
       )}
 
       {section.id === "payments" && pmEntity && <PmPaymentRunPanel entityId={pmEntity.entity_id} />}

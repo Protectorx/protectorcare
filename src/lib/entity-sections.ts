@@ -4,7 +4,7 @@
 
 export type EntitySectionId =
   | "overview" | "participants" | "job-board" | "budgets" | "notes" | "providers"
-  | "billing" | "invoices" | "payments" | "organisation" | "team";
+  | "billing" | "invoices" | "claims" | "payments" | "statements" | "organisation" | "team";
 
 export interface EntitySection {
   id: EntitySectionId;
@@ -30,8 +30,10 @@ const ALL: Array<EntitySection & { when: (c: EntityCaps) => boolean }> = [
   { id: "budgets", label: "Plan & budgets", group: "Coordination", title: "Plan & budgets", description: "Utilisation by support category with burn-rate alerts against the plan’s elapsed time.", when: () => true },
   { id: "notes", label: "Case notes", group: "Coordination", title: "Case notes", description: "Progress notes for each participant, with your billable coordination time.", when: (c) => c.hasSC },
   { id: "providers", label: "Provider directory", group: "Coordination", title: "Provider directory", description: "Registered providers you can recommend — options are presented to the participant, who chooses.", when: (c) => c.hasSC },
-  { id: "invoices", label: "Invoice intake", group: "Plan management", title: "Invoice intake", description: "Provider invoices for your plan-managed participants — read, matched and staged for your review.", when: (c) => c.hasPM },
+  { id: "invoices", label: "Invoice intake", group: "Plan management", title: "Invoice intake", description: "Invoices arrive by email or upload — details are read and matched automatically, then staged for review.", when: (c) => c.pmAdmin },
+  { id: "claims", label: "Claims board", group: "Plan management", title: "Claims board", description: "Every invoice from intake to payment. Cards move by decision: review, payment run, payment.", when: (c) => c.hasPM },
   { id: "payments", label: "Payments", group: "Plan management", title: "Payments", description: "Payment runs for approved provider invoices.", when: (c) => c.pmAdmin },
+  { id: "statements", label: "Statements", group: "Plan management", title: "Statements", description: "Participant statements — plain-language, itemised, ready to send.", when: (c) => c.hasPM },
   { id: "billing", label: "My billing", group: "Finance", title: "My billing", description: "Your support-coordination time, billed against each participant’s coordination budget.", when: (c) => c.hasSC },
   { id: "organisation", label: "Organisation", group: "Organisation", title: "Organisation", description: "Your business details and agreement with Protector & Care.", when: () => true },
   { id: "team", label: "Team", group: "Organisation", title: "Team", description: "Invite and manage the people who work in your portal.", when: (c) => c.owner },
