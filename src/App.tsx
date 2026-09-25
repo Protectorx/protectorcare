@@ -47,6 +47,7 @@ const SahBudgets = lazy(() => import("./pages/SahBudgets"));
 const CareServices = lazy(() => import("./pages/CareServices"));
 const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications"));
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
+const AppsModules = lazy(() => import("./pages/AppsModules"));
 const IntegrationStatus = lazy(() => import("./pages/IntegrationStatus"));
 const AppStore = lazy(() => import("./pages/AppStore"));
 const Admin = lazy(() => import("./pages/Admin"));
@@ -471,6 +472,8 @@ const App = () => (
                   <Route path="/settings/sah-budgets" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><SahBudgets /></ModuleRoute>} />
                   <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
+                  {/* Apps & modules (Desktop design → Tenant Admin): plan cards, plan detail, switch confirmation. */}
+                  <Route path="/apps" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><AppsModules /></ModuleRoute>} />
                   <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
                   <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStoreRoute /></ModuleRoute>} />
                   <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />

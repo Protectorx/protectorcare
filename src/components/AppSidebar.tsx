@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -121,6 +121,7 @@ const FIXED_LINKS: FixedLink[] = [
   // The SEO Knowledge Hub publishes to the ONE shared public website, so it belongs to the platform
   // operator (PRTCAS) alone — not to every tenant admin. Matches the route + edge-function gates.
   { id: "knowledge-admin", label: "Knowledge Hub (SEO)", icon: BookOpenText, route: "/knowledge-admin", group: "communications", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isPlatformAdmin },
+  { id: "apps-modules", label: "Apps & modules", icon: Boxes, route: "/apps", group: "platform", lead: true, show: (c) => c.isAdmin },
   { id: "api-integrations", label: "API & Integrations", icon: Webhook, route: "/api-integrations", group: "platform", show: (c) => umbrella(c) && c.isAdmin },
   { id: "audit-reports", label: "Audit Reports", icon: FileSearch, route: "/audit-reports", group: "platform", prtcasOnly: true, show: umbrella },
   { id: "regulatory-notifications", label: "Regulatory Notices", icon: Landmark, route: "/regulatory-notifications", group: "platform", prtcasOnly: true, show: umbrella },
