@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, CalendarDays, Users, UserX, ArrowRight, AlertCircle } from "lucide-react";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { RosterWeek } from "@/components/planning/RosterWeek";
+import { CapacityWeek } from "@/components/planning/CapacityWeek";
 
 // Org-wide roster OVERVIEW. Shift creation/editing lives in Client Management → Rostering
 // (per-client tools); this module is the read-first schedule across every client + worker so a
@@ -50,7 +51,7 @@ function fmtTime(t: string | null): string {
 export default function Planning() {
   const { tenantId } = useAuth();
   const [range, setRange] = useState<"today" | "week" | "all">("week");
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const [view, setView] = useState<"grid" | "capacity" | "list">("grid");
 
   const today = new Date().toISOString().split("T")[0];
   const weekEnd = useMemo(() => {
@@ -94,13 +95,13 @@ export default function Planning() {
       />
 
       <div role="tablist" className="flex gap-2">
-        {([["grid", "Week"], ["list", "List"]] as const).map(([k, l]) => (
+        {([["grid", "Week"], ["capacity", "Capacity"], ["list", "List"]] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={view === k} onClick={() => setView(k)}
             className={`rounded-md border px-3 py-1.5 text-sm font-medium ${view === k ? "bg-primary text-primary-foreground" : "bg-background"}`}>{l}</button>
         ))}
       </div>
 
-      {view === "grid" ? <RosterWeek /> : (<>
+      {view === "grid" ? <RosterWeek /> : view === "capacity" ? <CapacityWeek /> : (<>
       {/* Summary strip */}
       <div className="grid gap-4 sm:grid-cols-3">
         <Card><CardContent className="flex items-center gap-3 p-4">
