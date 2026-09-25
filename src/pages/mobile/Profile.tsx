@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { Button } from "@/components/ui/button";
@@ -16,6 +18,8 @@ interface SelfRow {
 interface PayslipRow {
   id: string; period_start: string; period_end: string;
   gross_salary: number | null; net_salary: number | null; status: string | null; paid_at: string | null;
+  /** "entry" = a pay-run payslip that can be opened in full; "manual" = a figures-only record. */
+  kind?: "entry" | "manual";
 }
 const money = (n: number | null) => n == null ? "—" : new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(n));
 const fmtD = (d: string | null) => { if (!d) return "—"; const dt = new Date(d); return isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-AU", { day: "numeric", month: "short" }); };
@@ -37,6 +41,30 @@ export default function Profile() {
     },
     enabled: !!session,
   });
+
+  const [opening, setOpening] = useState<string | null>(null);
+  // Open the full payslip (the same one the web portal prints). The window is opened first, inside
+  // the tap, so the phone's pop-up blocker allows it.
+  const viewPayslip = async (id: string) => {
+    if (!session) return;
+    const w = window.open("", "_blank");
+    setOpening(id);
+    try {
+      const { data, error } = await supabase.functions.invoke("generate-payslip", {
+        body: { payroll_entry_id: id, worker_session_token: session.token },
+      });
+      const html = (data as { html?: string } | null)?.html;
+      if (error || !html) throw new Error("unavailable");
+      if (!w) { toast.error("Allow pop-ups to view your payslip."); return; }
+      w.document.write(html);
+      w.document.close();
+    } catch {
+      w?.close();
+      toast.error("Couldn’t open that payslip — try again.");
+    } finally {
+      setOpening(null);
+    }
+  };
 
   const { data: payslips = [] } = useQuery({
     queryKey: ["worker-mobile-payslips", session?.employee_id],
@@ -100,9 +128,16 @@ export default function Profile() {
                     <p className="text-sm font-medium">{fmtD(p.period_start)} – {fmtD(p.period_end)}</p>
                     <p className="text-xs text-muted-foreground capitalize">{p.status ?? "—"}{p.paid_at ? ` · paid ${fmtD(p.paid_at)}` : ""}</p>
                   </div>
-                  <div className="text-right">
-                    <p className="text-sm font-semibold">{money(p.net_salary)}</p>
-                    <p className="text-[10px] text-muted-foreground">net · gross {money(p.gross_salary)}</p>
+                  <div className="flex items-center gap-2">
+                    <div className="text-right">
+                      <p className="text-sm font-semibold">{money(p.net_salary)}</p>
+                      <p className="text-[10px] text-muted-foreground">net · gross {money(p.gross_salary)}</p>
+                    </div>
+                    {p.kind === "entry" && (
+                      <Button size="sm" variant="outline" className="h-8 px-2 text-xs" disabled={opening === p.id} onClick={() => viewPayslip(p.id)}>
+                        {opening === p.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "View"}
+                      </Button>
+                    )}
                   </div>
                 </li>
               ))}

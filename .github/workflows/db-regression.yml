@@ -85,6 +85,7 @@ jobs:
             job_board_flow_regression.sql \
             worker_mobile_app_regression.sql \
             worker_mobile_more_regression.sql \
+            payslip_complete_regression.sql \
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \

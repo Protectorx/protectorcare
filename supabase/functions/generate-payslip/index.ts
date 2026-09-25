@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
-import { buildPayslipHtml } from "../_shared/payslip.ts";
+import { buildPayslipHtml, payslipDataFromEntry } from "../_shared/payslip.ts";
 
 // CORS — inlined; the previous `@supabase/supabase-js@2.98.0/cors`
 // subpath does not exist as a real export and was a latent
@@ -20,47 +20,23 @@ serveWithSentry("generate-payslip", async (req: Request) => {
   }
 
   try {
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const json = (status: number, payload: unknown) =>
+      new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseKey);
 
-    const token = authHeader.replace("Bearer ", "");
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-    if (authError || !user) {
-      return new Response(JSON.stringify({ error: "Invalid token" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const { payroll_entry_id } = await req.json();
-    if (!payroll_entry_id) {
-      return new Response(JSON.stringify({ error: "payroll_entry_id required" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const body = await req.json().catch(() => ({}));
+    const { payroll_entry_id, worker_session_token } = body as { payroll_entry_id?: string; worker_session_token?: string };
+    if (!payroll_entry_id) return json(400, { error: "payroll_entry_id required" });
 
     const { data: entry, error: entryErr } = await supabase
       .from("payroll_entries")
-      .select("*, employees(full_name, department, schads_level), payroll_runs(run_number, period_start, period_end, status)")
+      .select("*, employees(full_name, department, schads_level, super_fund_name), payroll_runs(run_number, period_start, period_end, status, approved_at)")
       .eq("id", payroll_entry_id)
       .single();
-
-    if (entryErr || !entry) {
-      return new Response(JSON.stringify({ error: "Payroll entry not found" }), {
-        status: 404,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    if (entryErr || !entry) return json(404, { error: "Payroll entry not found" });
 
     // Refuse to generate payslips for runs that haven't been
     // approved/finalised yet. A draft payslip is just a preview, and
@@ -68,96 +44,60 @@ serveWithSentry("generate-payslip", async (req: Request) => {
     // that may still change.
     const runStatus = (entry.payroll_runs as { status?: string } | null)?.status;
     if (!runStatus || !["approved", "paid", "finalised"].includes(runStatus)) {
-      return new Response(JSON.stringify({ error: "payroll_run_not_finalised" }), {
-        status: 409,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return json(409, { error: "payroll_run_not_finalised" });
     }
 
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("tenant_id")
-      .eq("id", user.id)
-      .single();
+    // Who is asking. Payroll data is sensitive: same-tenant membership is NOT enough (a support
+    // worker could enumerate payroll_entry_id and read colleagues' pay). Allowed: an admin/manager
+    // in the entry's tenant, or the employee whose payslip it is — signed in on the web, or through
+    // the mobile app's PIN session (validated here; the app has no Supabase login).
+    let auditUserId: string | null = null;
+    if (typeof worker_session_token === "string" && worker_session_token) {
+      const { data: rows } = await supabase.rpc("worker_mobile_validate_session", { _session_token: worker_session_token });
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (!row?.employee_id || row.tenant_id !== entry.tenant_id || row.employee_id !== entry.employee_id) {
+        return json(403, { error: "Access denied" });
+      }
+      const { data: emp } = await supabase.from("employees").select("user_id").eq("id", row.employee_id).maybeSingle();
+      auditUserId = emp?.user_id ?? null;
+    } else {
+      const authHeader = req.headers.get("Authorization");
+      if (!authHeader) return json(401, { error: "Unauthorized" });
+      const { data: { user }, error: authError } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
+      if (authError || !user) return json(401, { error: "Invalid token" });
 
-    if (!profile || profile.tenant_id !== entry.tenant_id) {
-      return new Response(JSON.stringify({ error: "Access denied" }), {
-        status: 403,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      const { data: profile } = await supabase.from("profiles").select("tenant_id").eq("id", user.id).single();
+      if (!profile || profile.tenant_id !== entry.tenant_id) return json(403, { error: "Access denied" });
+
+      const [{ data: roles }, { data: selfEmp }] = await Promise.all([
+        supabase.from("user_roles").select("role, tenant_id").eq("user_id", user.id),
+        supabase.from("employees").select("id").eq("user_id", user.id).eq("tenant_id", entry.tenant_id).maybeSingle(),
+      ]);
+      const isPayrollAdmin = (roles ?? []).some(
+        (r: { role: string; tenant_id: string | null }) =>
+          (r.tenant_id === entry.tenant_id || r.tenant_id == null) &&
+          ["platform_admin", "company_admin", "manager"].includes(r.role),
+      );
+      const isOwnPayslip = !!selfEmp && selfEmp.id === entry.employee_id;
+      if (!isPayrollAdmin && !isOwnPayslip) return json(403, { error: "Access denied" });
+      auditUserId = user.id;
     }
 
-    // Payroll data is sensitive. Same-tenant membership is NOT enough — without
-    // this gate any authenticated tenant member (e.g. a support worker) could
-    // enumerate payroll_entry_id and read colleagues' gross/net pay, tax, super
-    // and SCHADS level (BOLA/IDOR). Allow only an admin/manager role in the
-    // entry's tenant, or the employee whose own payslip this is.
-    const [{ data: roles }, { data: selfEmp }] = await Promise.all([
-      supabase.from("user_roles").select("role, tenant_id").eq("user_id", user.id),
-      supabase
-        .from("employees")
-        .select("id")
-        .eq("user_id", user.id)
-        .eq("tenant_id", entry.tenant_id)
-        .maybeSingle(),
-    ]);
-    const isPayrollAdmin = (roles ?? []).some(
-      (r: { role: string; tenant_id: string | null }) =>
-        (r.tenant_id === entry.tenant_id || r.tenant_id == null) &&
-        ["platform_admin", "company_admin", "manager"].includes(r.role),
-    );
-    const isOwnPayslip = !!selfEmp && selfEmp.id === entry.employee_id;
-    if (!isPayrollAdmin && !isOwnPayslip) {
-      return new Response(JSON.stringify({ error: "Access denied" }), {
-        status: 403,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const { data: tenantData } = await supabase
-      .from("tenants")
-      .select("name")
-      .eq("id", entry.tenant_id)
-      .single();
-
-    const tenantName = tenantData?.name || "ProtectorCare";
-    const empName = entry.employees?.full_name || "Employee";
-    const empDept = entry.employees?.department || "";
-    const schadsLevel = entry.employees?.schads_level || (entry.breakdown_json as any)?.schadsLevel || "-";
-    const run = entry.payroll_runs || {};
-    const breakdown = (entry.breakdown_json as any) || {};
-
-    const html = buildPayslipHtml({
-      tenantName,
-      empName,
-      empDept,
-      schadsLevel,
-      runNumber: run.run_number || "-",
-      periodStart: run.period_start || "",
-      periodEnd: run.period_end || "",
-      totalHours: Number(entry.total_hours),
-      overtimeHours: Number(entry.overtime_hours),
-      grossPay: Number(entry.gross_pay),
-      taxAmount: Number(entry.tax_amount),
-      superAmount: Number(entry.super_amount),
-      netPay: Number(entry.net_pay),
-      taxRate: breakdown.taxRate || 0.20,
-      superRate: breakdown.superRate || 0.12,
-      shifts: breakdown.shifts || [],
-    });
+    const { data: tenantData } = await supabase.from("tenants").select("name, legal_name, abn").eq("id", entry.tenant_id).single();
+    const data = payslipDataFromEntry({ entry, run: entry.payroll_runs, tenant: tenantData, employee: entry.employees });
+    const html = buildPayslipHtml(data);
+    const empName = data.empName;
+    const run = (entry.payroll_runs as { run_number?: string } | null) || {};
 
     await supabase.from("audit_logs").insert({
       tenant_id: entry.tenant_id,
-      user_id: user.id,
+      user_id: auditUserId,
       action: "payslip_generated",
       entity_type: "payroll_entry",
       entity_id: payroll_entry_id,
     });
 
-    return new Response(JSON.stringify({ html, employee_name: empName, run_number: run.run_number }), {
-      status: 200,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json(200, { html, employee_name: empName, run_number: run.run_number });
   } catch (err) {
     console.error("Payslip generation error:", err);
     return new Response(JSON.stringify({ error: "Internal server error" }), {
