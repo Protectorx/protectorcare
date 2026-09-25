@@ -44,7 +44,7 @@ export function AppLayout({ children }: AppLayoutProps) {
         <div className="min-h-screen flex w-full">
           <AppSidebar />
           <div className="flex-1 flex flex-col min-w-0">
-            <header className="h-14 flex items-center justify-between border-b bg-card px-3 sm:px-4 shrink-0">
+            <header className="h-14 flex items-center justify-between border-b-2 bg-background px-3 sm:px-7 shrink-0">
               <div className="flex items-center gap-2">
                 {/* Desktop: collapses the sidebar to its icon rail / expands it (also Ctrl/Cmd+B).
                     Mobile: opens the sidebar drawer. */}
@@ -75,7 +75,7 @@ export function AppLayout({ children }: AppLayoutProps) {
               </div>
             )}
             {/* data-scroll-reset: ScrollToTop resets this too, should a layout ever constrain it. */}
-            <main data-scroll-reset className="flex-1 overflow-auto p-4 sm:p-6 bg-background">
+            <main data-scroll-reset className="flex-1 overflow-auto p-4 sm:px-7 sm:py-[22px] bg-background">
               {children}
             </main>
           </div>

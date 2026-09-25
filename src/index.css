@@ -59,9 +59,10 @@
 
     --radius: 0rem;
 
-    /* Modernist has no dark chrome — the sidebar joins the light surface family,
-       separated by the 2px structural divider. */
-    --sidebar-background: 0 2% 92%;
+    /* Modernist has no dark chrome — the sidebar sits on the page colour, separated by the
+       2px structural divider (Desktop design). The active row lifts to neutral-100. */
+    --sidebar-background: 0 4% 95%;  /* #f3f2f2 */
+    --sidebar-active: 0 22% 96%;     /* neutral-100 #f8f4f4 */
     --sidebar-foreground: 20 5% 12%;
     --sidebar-primary: 8 100% 34%;   /* accent-700 #ae1800 — the link/active colour */
     --sidebar-primary-foreground: 0 4% 95%;
@@ -106,7 +107,8 @@
     --border: 20 3% 42%;
     --input: 20 3% 42%;
     --ring: 8 85% 55%;
-    --sidebar-background: 20 4% 14%;
+    --sidebar-background: 20 5% 10%;
+    --sidebar-active: 20 4% 17%;
     --sidebar-foreground: 0 4% 93%;
     --sidebar-primary: 8 85% 58%;
     --sidebar-primary-foreground: 20 5% 10%;

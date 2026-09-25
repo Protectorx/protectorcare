@@ -1,11 +1,12 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Building2, LogOut, ChevronDown, ChevronRight, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { NavLink } from "@/components/NavLink";
 import {
-  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent,
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem,
   SidebarFooter, SidebarRail, useSidebar,
 } from "@/components/ui/sidebar";
@@ -15,11 +16,13 @@ import { getModulesByCategory, MODULE_REGISTRY, type ModuleCategory } from "@/li
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
-import { Separator } from "@/components/ui/separator";
 import { SegmentSwitcher } from "@/components/SegmentSwitcher";
+import { cn } from "@/lib/utils";
 
-type SidebarGroupDef = { key: string; label: string; categories: ModuleCategory[] };
+type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "platform";
+type SidebarGroupDef = { key: GroupKey; label: string; categories: ModuleCategory[] };
 
+// Group order and labels follow the Desktop design (Provider / Tenant Admin sidebars).
 const SIDEBAR_GROUPS: SidebarGroupDef[] = [
   { key: "care", label: "Care Operations", categories: ["care"] },
   { key: "finance", label: "Finance", categories: ["finance"] },
@@ -51,14 +54,60 @@ const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations"]);
 // tenant-admin destination; entitlement is enforced server-side on tenant_modules.
 const PLATFORM_ONLY_QUICK_LINKS = new Set<string>([]);
 
-// Fixed (non-module) destinations this sidebar renders. Kept next to SIDEBAR_ROUTES so a new
-// hardcoded link is added in one place.
-const FIXED_SIDEBAR_ROUTES = [
-  "/entity", "/provider-portal", "/ops-inbox", "/api-integrations", "/prtcas-approvals",
-  "/knowledge-admin", "/requests", "/admin/timesheet-approvals", "/admin/profile-change-approvals",
-  "/admin/submissions", "/admin/billing-ops", "/admin/subcontractor-claims", "/audit-reports",
-  "/regulatory-notifications", "/admin/ndis-providers",
+// Who is looking at the sidebar — computed once per render and handed to each fixed link's gate.
+interface NavCtx {
+  isManagerPlus: boolean;
+  isAdmin: boolean;
+  isPlatformAdmin: boolean;
+  isPlatformRole: boolean;
+  isEntityMember: boolean;
+  showOpsInbox: boolean;
+}
+
+// Non-module destinations, placed in the design's groups. `lead` items render above the group's
+// modules, the rest below. `prtcasOnly` items are platform operations: hidden from tenant admins
+// and from a PRTCAS admin who has switched to the tenant view ("Signed in as").
+interface FixedLink {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  route: string;
+  group: GroupKey;
+  lead?: boolean;
+  prtcasOnly?: boolean;
+  show: (c: NavCtx) => boolean;
+}
+
+// Umbrella-operator functions stay hidden from subcontractors (entity members) — these are
+// ProtectorCare's, not theirs; a subcontractor must never review other subcontractors' applications.
+const umbrella = (c: NavCtx) => c.isManagerPlus && !c.isEntityMember;
+
+const FIXED_LINKS: FixedLink[] = [
+  // Subcontractors (business_entity members) get their engaged-participant workspace (participants,
+  // budgets, family-request approvals, PM invoice queue, SC recs) — served by the membership-scoped,
+  // engagement-gated RPCs. Providers see allocated participants at /provider-portal; PM/SC at /entity.
+  { id: "engaged", label: "Engaged participants", icon: HeartHandshake, route: "/entity", group: "care", lead: true, show: (c) => c.isEntityMember },
+  { id: "prtcas-approvals", label: "PRTCAS Approvals", icon: ShieldCheck, route: "/prtcas-approvals", group: "care", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
+  // /ops-inbox is ModuleRoute-gated on manager-dashboard — hidden when that module is disabled.
+  { id: "ops-inbox", label: "Ops Inbox", icon: AlertTriangle, route: "/ops-inbox", group: "care", lead: true, show: (c) => umbrella(c) && c.showOpsInbox },
+  // The design's "Portals" destination: family/client portal requests. Not a MODULE_REGISTRY entry.
+  { id: "requests", label: "Portal Requests", icon: Inbox, route: "/requests", group: "care", show: umbrella },
+  { id: "billing-ops", label: "Billing Ops", icon: Banknote, route: "/admin/billing-ops", group: "finance", lead: true, show: umbrella },
+  { id: "subcontractor-claims", label: "Subcontractor Claims", icon: HandCoins, route: "/admin/subcontractor-claims", group: "finance", lead: true, show: umbrella },
+  { id: "timesheet-approvals", label: "Timesheet Approvals", icon: Timer, route: "/admin/timesheet-approvals", group: "hr", lead: true, show: (c) => c.isManagerPlus },
+  { id: "profile-change-approvals", label: "Profile Change Approvals", icon: ShieldCheck, route: "/admin/profile-change-approvals", group: "hr", lead: true, show: (c) => umbrella(c) && c.isAdmin },
+  { id: "form-submissions", label: "Form Submissions", icon: ClipboardCheck, route: "/admin/submissions", group: "operations", lead: true, show: umbrella },
+  // The SEO Knowledge Hub publishes to the ONE shared public website, so it belongs to the platform
+  // operator (PRTCAS) alone — not to every tenant admin. Matches the route + edge-function gates.
+  { id: "knowledge-admin", label: "Knowledge Hub (SEO)", icon: BookOpenText, route: "/knowledge-admin", group: "communications", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isPlatformAdmin },
+  { id: "api-integrations", label: "API & Integrations", icon: Webhook, route: "/api-integrations", group: "platform", show: (c) => umbrella(c) && c.isAdmin },
+  { id: "audit-reports", label: "Audit Reports", icon: FileSearch, route: "/audit-reports", group: "platform", prtcasOnly: true, show: umbrella },
+  { id: "regulatory-notifications", label: "Regulatory Notices", icon: Landmark, route: "/regulatory-notifications", group: "platform", prtcasOnly: true, show: umbrella },
+  { id: "ndis-providers", label: "NDIS Providers", icon: Building2, route: "/admin/ndis-providers", group: "platform", prtcasOnly: true, show: (c) => c.isPlatformRole },
 ];
+
+// Registry modules that are PRTCAS platform operations in the design's restricted list.
+const PRTCAS_ONLY_MODULE_IDS = new Set(["monitoring"]);
 
 // Every destination the sidebar can link to. NavLink matches the LONGEST route covering the
 // current path, so only one item is ever highlighted — plain prefix matching lit up "Settings &
@@ -66,13 +115,38 @@ const FIXED_SIDEBAR_ROUTES = [
 const SIDEBAR_ROUTES: string[] = Array.from(new Set([
   ...MODULE_REGISTRY.map((m) => m.route),
   ...TENANT_QUICK_LINKS.map((l) => l.route),
-  ...FIXED_SIDEBAR_ROUTES,
+  ...FIXED_LINKS.map((l) => l.route),
+  "/provider-portal",
 ]));
 
 // Modules that are real features but NOT top-level sidebar destinations. Family portal access is
 // managed inside a client's record (Client Management → Family Portal tab), so the standalone tile
 // (which linked staff OUT to the public token-entry page) is hidden from the sidebar body.
 const SIDEBAR_HIDDEN_MODULE_IDS = new Set(["family-portal"]);
+
+const ENTITY_ROLE_TITLES: Record<string, string> = {
+  support_coordination: "Support Coordination",
+  plan_management: "Plan Management",
+  provider: "Subcontractor",
+};
+
+// "Signed in as" choice for PRTCAS admins. A per-viewer convenience only — the route gates, not
+// this toggle, decide what anyone can open.
+type WorkspaceView = "prtcas" | "tenant";
+const VIEW_STORAGE_KEY = "pc:workspace-view";
+function readWorkspaceView(): WorkspaceView {
+  try {
+    return localStorage.getItem(VIEW_STORAGE_KEY) === "tenant" ? "tenant" : "prtcas";
+  } catch {
+    return "prtcas";
+  }
+}
+
+// Modernist nav row: flush-left 13px/600 label, 3px accent left rule + lifted surface when active.
+const NAV_ITEM_CLASS =
+  "h-auto min-h-9 rounded-none border-l-[3px] border-transparent px-[15px] py-2 text-[13px] font-semibold text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground group-data-[collapsible=icon]:border-l-0";
+const NAV_ACTIVE_CLASS = "border-primary bg-sidebar-active text-sidebar-primary hover:bg-sidebar-active hover:text-sidebar-primary";
+const GROUP_LABEL_CLASS = "px-[18px] pt-4 pb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-sidebar-muted";
 
 function isDevBypass(): boolean {
   if (typeof window === "undefined") return false;
@@ -89,40 +163,21 @@ export function AppSidebar() {
   // The compliance/legal-docs store is restricted to registered-provider tenant admins.
   const { eligible: canSeeComplianceDocs } = useComplianceDocsAccess();
 
-  // Subcontractors (business_entity members) get a link to their engaged-participant workspace
-  // (participants, budgets, family-request approvals, PM invoice queue, SC recs) — served by the
-  // membership-scoped, engagement-gated RPCs at /entity. Umbrella staff aren't members, so they
-  // never see it (get_my_entities returns []).
+  // Umbrella staff aren't entity members, so get_my_entities returns [] for them.
   const { data: myEntities } = useQuery({
     queryKey: ["sidebar_my_entities", user?.id],
     queryFn: async () => { const { data, error } = await dbRpc<Array<{ entity_id: string; entity_type: string }>>("get_my_entities"); if (error) throw error; return data ?? []; },
     enabled: !!user,
   });
   const isEntityMember = (myEntities?.length ?? 0) > 0;
-  // Providers see their allocated participants at /provider-portal; PM/SC at /entity.
   const engagedRoute = (myEntities ?? []).some((e) => e.entity_type === "provider") ? "/provider-portal" : "/entity";
   const devBypass = isDevBypass();
   const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
-  const location = useLocation();
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(readWorkspaceView);
   const navigate = useNavigate();
   const tenantMenuRef = useRef<HTMLDivElement>(null);
 
-  // Determine which sidebar group contains the active route
-  const getActiveGroup = (): string | null => {
-    for (const group of SIDEBAR_GROUPS) {
-      const modules = group.categories.flatMap((c) => getModulesByCategory(c));
-      if (modules.some((m) => location.pathname === m.route || location.pathname.startsWith(m.route + "/"))) {
-        return group.key;
-      }
-    }
-    return null;
-  };
-  const [openCategory, setOpenCategory] = useState<string | null>(getActiveGroup);
-
-  const getInitials = (name: string | null) => {
-    if (!name) return "??";
-    return name.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
-  };
+  const href = (route: string) => (devBypass ? `${route}?dev_bypass=true` : route);
 
   const getRoleLabel = () => {
     if (devBypass) return "Demo User";
@@ -135,11 +190,8 @@ export function AppSidebar() {
   };
 
   const tenantName = devBypass ? "ProtectorCare Demo" : (tenant?.name || "ProtectorCare");
-  const tenantPlan = devBypass
-    ? "Live Preview"
-    : tenant?.plan
-      ? `${tenant.plan.charAt(0).toUpperCase() + tenant.plan.slice(1)} Plan`
-      : "Enterprise Platform";
+  const planName = tenant?.plan ? tenant.plan.charAt(0).toUpperCase() + tenant.plan.slice(1) : null;
+  const tenantPlan = devBypass ? "Live Preview" : planName ? `${planName} Plan` : "Enterprise Platform";
 
   const handleTenantMenuLeave = useCallback((e: React.MouseEvent) => {
     const related = e.relatedTarget;
@@ -187,8 +239,6 @@ export function AppSidebar() {
   // 'discuss' (Team Chat) is coming_soon — don't show workers a dead-end link.
   const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings"]);
 
-  // Managers/admins see the portal-requests queue (family/client requests).
-  // It is not a MODULE_REGISTRY entry, so it is wired in directly here.
   const isManagerPlus =
     devBypass ||
     roles.includes("manager") ||
@@ -198,15 +248,51 @@ export function AppSidebar() {
   const isAdmin =
     devBypass || roles.includes("company_admin") || roles.includes("platform_admin");
 
-  // The SEO Knowledge Hub publishes to the ONE shared public website, so it belongs to the platform
-  // operator (PRTCAS) alone — not to every tenant admin. Matches the route + edge-function gates.
+  const isPlatformRole = devBypass || roles.includes("platform_admin");
   const isPlatformAdmin = isAdmin && (devBypass || !!tenant?.is_platform);
+
+  // PRTCAS operators may switch to the tenant-admin view; everyone else is always tenant-scoped.
+  const isPrtcasOperator = isPlatformRole || isPlatformAdmin;
+  const prtcasView = isPrtcasOperator && workspaceView === "prtcas";
+  const chooseView = (view: WorkspaceView) => {
+    setWorkspaceView(view);
+    try {
+      localStorage.setItem(VIEW_STORAGE_KEY, view);
+    } catch {
+      // Storage blocked (private window) — the choice simply lasts for this page load.
+    }
+  };
+
+  const roleTitle = (() => {
+    if (devBypass) return "Live Preview";
+    const entityType = myEntities?.[0]?.entity_type;
+    if (entityType && ENTITY_ROLE_TITLES[entityType]) return ENTITY_ROLE_TITLES[entityType];
+    if (isPrtcasOperator) return prtcasView ? "PRTCAS Platform Admin" : "Tenant Admin";
+    if (isAdmin) return "Tenant Admin";
+    if (roles.includes("manager")) return "Provider Operations";
+    return getRoleLabel();
+  })();
+
+  const navCtx: NavCtx = {
+    isManagerPlus,
+    isAdmin,
+    isPlatformAdmin,
+    isPlatformRole,
+    isEntityMember,
+    showOpsInbox: devBypass || isReadOnly || isModuleEnabled("manager-dashboard"),
+  };
+
+  const fixedLinksFor = (group: GroupKey, lead: boolean) =>
+    FIXED_LINKS.filter((l) => l.group === group && !!l.lead === lead)
+      .filter((l) => l.show(navCtx))
+      .filter((l) => !l.prtcasOnly || prtcasView)
+      .map((l) => (l.id === "engaged" ? { ...l, route: engagedRoute } : l));
 
   // Groups whose routes are all gated to MANAGER_ROLES. Hide them entirely from
   // non-manager staff (e.g. viewers) so they don't see links that would just
   // redirect back to '/'. Managers/admins (isManagerPlus, incl. dev bypass) and
   // auditors (read-only, review everything) still see them.
-  const MANAGER_ONLY_GROUPS = new Set(["finance", "hr", "platform"]);
+  const MANAGER_ONLY_GROUPS = new Set<GroupKey>(["finance", "hr", "platform"]);
 
   // Route-gate parity (audit fix): these tiles' ROUTES demand roles beyond `manager`, but the
   // tiles rendered for managers anyway — clicking one ejected the user from the app (the old
@@ -223,65 +309,53 @@ export function AppSidebar() {
     return true;
   };
 
+  const renderLink = (key: string, label: string, Icon: LucideIcon, route: string) => (
+    <SidebarMenuItem key={key}>
+      <SidebarMenuButton asChild tooltip={label}>
+        <NavLink
+          to={href(route)}
+          className={NAV_ITEM_CLASS}
+          activeClassName={NAV_ACTIVE_CLASS}
+          siblingRoutes={SIDEBAR_ROUTES}
+        >
+          {/* Icons carry the collapsed rail; the expanded list is text-only, per the design. */}
+          {collapsed && <Icon className="h-3.5 w-3.5 shrink-0" />}
+          {!collapsed && <span>{label}</span>}
+        </NavLink>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+
   const renderGroup = (group: SidebarGroupDef) => {
-    if (MANAGER_ONLY_GROUPS.has(group.key) && !isManagerPlus && !isReadOnly) {
-      return null;
-    }
-    const modules = group.categories.flatMap((c) => getModulesByCategory(c));
-    const visible = modules
+    const managerOnly = MANAGER_ONLY_GROUPS.has(group.key) && !isManagerPlus && !isReadOnly;
+    const modules = managerOnly ? [] : group.categories
+      .flatMap((c) => getModulesByCategory(c))
       // Auditors (read-only) see every installed module regardless of whether the
       // tenant has it enabled, so they can review everything.
       .filter((m) => m.status === "installed" && (isReadOnly || isModuleEnabled(m.id)))
       .filter((m) => !TENANT_MENU_IDS.includes(m.id))
       .filter((m) => !SIDEBAR_HIDDEN_MODULE_IDS.has(m.id))
+      .filter((m) => !PRTCAS_ONLY_MODULE_IDS.has(m.id) || prtcasView || isReadOnly)
       // Compliance/legal-docs store: registered-provider tenant admins only.
       .filter((m) => m.id !== "compliance-docs" || canSeeComplianceDocs || devBypass)
       .filter((m) => !isWorkerOnly || WORKER_ALLOWED_IDS.has(m.id))
       .filter((m) => tileMatchesRouteGate(m.id));
-    if (visible.length === 0) return null;
+    const lead = fixedLinksFor(group.key, true);
+    const trail = fixedLinksFor(group.key, false);
+    if (lead.length + modules.length + trail.length === 0) return null;
 
-    const isOpen = openCategory === group.key;
-
-    // Collapsed (icon rail): the group accordion has no header to click, so every group's icons
-    // are shown; otherwise the rail would only show the one group that happened to be open.
+    // Flat, always-open groups (design): the header is a label, not an accordion trigger. In the
+    // collapsed icon rail the labels drop out and every group's icons stay visible.
     return (
-      <SidebarGroup key={group.key}>
-        <Collapsible open={collapsed || isOpen} onOpenChange={(open) => setOpenCategory(open ? group.key : null)}>
-          {!collapsed && (
-            <CollapsibleTrigger className="w-full">
-              <div className="flex items-center justify-between px-2 py-1 rounded-md hover:bg-sidebar-accent transition-colors cursor-pointer">
-                <span className="text-sidebar-muted text-[10px] uppercase tracking-wider font-semibold">
-                  {group.label}
-                </span>
-                <ChevronRight className={`h-3 w-3 text-sidebar-muted transition-transform duration-200 ${isOpen ? "rotate-90" : ""}`} />
-              </div>
-            </CollapsibleTrigger>
-          )}
-          <CollapsibleContent>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {visible.map((item) => {
-                  const to = devBypass ? `${item.route}?dev_bypass=true` : item.route;
-                  return (
-                    <SidebarMenuItem key={item.id}>
-                      <SidebarMenuButton asChild tooltip={item.name}>
-                        <NavLink
-                          to={to}
-                          className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                          activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                          siblingRoutes={SIDEBAR_ROUTES}
-                        >
-                          <item.icon className="h-3.5 w-3.5 shrink-0" />
-                          {!collapsed && <span>{item.name}</span>}
-                        </NavLink>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  );
-                })}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </CollapsibleContent>
-        </Collapsible>
+      <SidebarGroup key={group.key} className="p-0">
+        {!collapsed && <div className={GROUP_LABEL_CLASS}>{group.label}</div>}
+        <SidebarGroupContent>
+          <SidebarMenu className="gap-0">
+            {lead.map((l) => renderLink(l.id, l.label, l.icon, l.route))}
+            {modules.map((m) => renderLink(m.id, m.name, m.icon, m.route))}
+            {trail.map((l) => renderLink(l.id, l.label, l.icon, l.route))}
+          </SidebarMenu>
+        </SidebarGroupContent>
       </SidebarGroup>
     );
   };
@@ -289,249 +363,54 @@ export function AppSidebar() {
   return (
     <Sidebar
       collapsible="icon"
-      className="border-r-0"
+      className="border-r-2 border-sidebar-border"
     >
-      <SidebarContent className="px-1.5 pt-1.5">
-        {isEntityMember && (
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="Engaged participants">
-                    <NavLink
-                      to={devBypass ? `${engagedRoute}?dev_bypass=true` : engagedRoute}
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>Engaged participants</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                {isManagerPlus && (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton asChild tooltip="Timesheet Approvals">
-                      <NavLink
-                        to="/admin/timesheet-approvals"
-                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                        siblingRoutes={SIDEBAR_ROUTES}
-                      >
-                        <Timer className="h-3.5 w-3.5 shrink-0" />
-                        {!collapsed && <span>Timesheet Approvals</span>}
-                      </NavLink>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+      {!collapsed && (
+        <SidebarHeader className="gap-0 border-b-2 border-sidebar-border px-[18px] pt-[18px] pb-3.5">
+          <div className="text-xs font-semibold uppercase tracking-[0.14em] text-sidebar-primary truncate">
+            {tenantName}
+          </div>
+          <div className="mt-1 text-base font-bold leading-tight truncate">{roleTitle}</div>
+        </SidebarHeader>
+      )}
+
+      <SidebarContent className="gap-0 py-2">
+        {!collapsed && isPrtcasOperator && (
+          <div role="radiogroup" aria-label="Signed in as">
+            <div className={GROUP_LABEL_CLASS}>Signed in as</div>
+            {([
+              ["prtcas", "PRTCAS platform admin"],
+              ["tenant", `Tenant admin (${tenantName})`],
+            ] as const).map(([view, label]) => {
+              const active = workspaceView === view;
+              return (
+                <button
+                  key={view}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => chooseView(view)}
+                  className={cn(
+                    "flex w-full min-h-8 items-center gap-2 border-l-[3px] px-[15px] py-[7px] text-left text-xs",
+                    active
+                      ? "border-primary bg-sidebar-active font-bold text-sidebar-primary"
+                      : "border-transparent font-semibold text-sidebar-muted hover:bg-sidebar-accent",
+                  )}
+                >
+                  <span className="truncate">{label}</span>
+                  {active && <span className="ml-auto text-[10px]" aria-hidden="true">●</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {!collapsed && planName && isManagerPlus && !isEntityMember && !devBypass && (
+          <div className={GROUP_LABEL_CLASS}>{planName} plan — features follow billing</div>
         )}
         {SIDEBAR_GROUPS.map(renderGroup)}
-        {/* Umbrella-operator functions (approving subcontractors, SEO, portal requests, form
-            submissions, billing ops). Hidden from subcontractors — these are ProtectorCare's, not
-            theirs; a subcontractor must never review other subcontractors' applications. */}
-        {isManagerPlus && !isEntityMember && (
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {/* /ops-inbox is ModuleRoute-gated on manager-dashboard — hide the link when disabled. */}
-                {(devBypass || isReadOnly || isModuleEnabled("manager-dashboard")) && (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton asChild tooltip="Ops Inbox">
-                      <NavLink
-                        to={devBypass ? "/ops-inbox?dev_bypass=true" : "/ops-inbox"}
-                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                        siblingRoutes={SIDEBAR_ROUTES}
-                      >
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        {!collapsed && <span>Ops Inbox</span>}
-                      </NavLink>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )}
-                {isAdmin && (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton asChild tooltip="API & Integrations">
-                      <NavLink
-                        to="/api-integrations"
-                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                        siblingRoutes={SIDEBAR_ROUTES}
-                      >
-                        <Webhook className="h-3.5 w-3.5 shrink-0" />
-                        {!collapsed && <span>API & Integrations</span>}
-                      </NavLink>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )}
-                {isAdmin && (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton asChild tooltip="PRTCAS Approvals">
-                      <NavLink
-                        to={devBypass ? "/prtcas-approvals?dev_bypass=true" : "/prtcas-approvals"}
-                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                        siblingRoutes={SIDEBAR_ROUTES}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                        {!collapsed && <span>PRTCAS Approvals</span>}
-                      </NavLink>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )}
-                {isPlatformAdmin && (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton asChild tooltip="Knowledge Hub (SEO)">
-                      <NavLink
-                        to={devBypass ? "/knowledge-admin?dev_bypass=true" : "/knowledge-admin"}
-                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                        siblingRoutes={SIDEBAR_ROUTES}
-                      >
-                        <BookOpenText className="h-3.5 w-3.5 shrink-0" />
-                        {!collapsed && <span>Knowledge Hub (SEO)</span>}
-                      </NavLink>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )}
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="Portal Requests">
-                    <NavLink
-                      to={devBypass ? "/requests?dev_bypass=true" : "/requests"}
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <Inbox className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>Portal Requests</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="Timesheet Approvals">
-                    <NavLink
-                      to="/admin/timesheet-approvals"
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <Timer className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>Timesheet Approvals</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                {isAdmin && (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton asChild tooltip="Profile Change Approvals">
-                      <NavLink
-                        to="/admin/profile-change-approvals"
-                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                        activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                        siblingRoutes={SIDEBAR_ROUTES}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                        {!collapsed && <span>Profile Change Approvals</span>}
-                      </NavLink>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )}
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="Form Submissions">
-                    <NavLink
-                      to="/admin/submissions"
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>Form Submissions</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="Billing Ops">
-                    <NavLink
-                      to="/admin/billing-ops"
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <Banknote className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>Billing Ops</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="Subcontractor Claims">
-                    <NavLink
-                      to="/admin/subcontractor-claims"
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <HandCoins className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>Subcontractor Claims</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                {/* Previously orphaned pages — reachable only by URL until these links were added. */}
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="Audit Reports">
-                    <NavLink
-                      to="/audit-reports"
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <FileSearch className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>Audit Reports</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="Regulatory Notices">
-                    <NavLink
-                      to="/regulatory-notifications"
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <Landmark className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>Regulatory Notices</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        )}
-        {(devBypass || roles.includes("platform_admin")) && (
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild tooltip="NDIS Providers">
-                    <NavLink
-                      to="/admin/ndis-providers"
-                      className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                      activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                      siblingRoutes={SIDEBAR_ROUTES}
-                    >
-                      <Building2 className="h-3.5 w-3.5 shrink-0" />
-                      {!collapsed && <span>NDIS Providers</span>}
-                    </NavLink>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        )}
       </SidebarContent>
 
-      <SidebarFooter className="mt-auto border-t border-sidebar-border p-1.5">
+      <SidebarFooter className="mt-auto gap-0 border-t-2 border-sidebar-border p-0">
         <div
           ref={tenantMenuRef}
           onMouseLeave={handleTenantMenuLeave}
@@ -539,90 +418,73 @@ export function AppSidebar() {
         >
           <Collapsible open={tenantMenuOpen} onOpenChange={setTenantMenuOpen}>
             <CollapsibleContent>
-              <div className="space-y-1 rounded-lg border border-sidebar-border bg-sidebar p-1 shadow-lg">
-                {/* User info */}
-                <div className="flex items-center gap-2 px-2 py-1.5">
-                  <div className="h-5 w-5 rounded-full bg-sidebar-primary flex items-center justify-center text-[9px] font-semibold text-sidebar-primary-foreground shrink-0">
-                    {devBypass ? "DM" : getInitials(profile?.full_name)}
-                  </div>
-                  <div className="flex flex-col min-w-0 flex-1">
-                    <span className="text-[11px] font-medium text-sidebar-accent-foreground truncate">
-                      {devBypass ? "Demo User" : (profile?.full_name || "User")}
-                    </span>
-                    <span className="text-[9px] text-sidebar-muted">{getRoleLabel()}</span>
-                  </div>
-                </div>
-                <Separator className="bg-sidebar-muted/30" />
-                {/* Quick links */}
-                <SidebarMenu>
-                  {TENANT_QUICK_LINKS
-                    .filter((item) => isAdmin || !ADMIN_ONLY_QUICK_LINKS.has(item.id))
-                    .filter((item) => tenant?.is_platform || !PLATFORM_ONLY_QUICK_LINKS.has(item.id))
-                    .map((item) => {
-                    const to = devBypass ? `${item.route}?dev_bypass=true` : item.route;
-                    return (
-                      <SidebarMenuItem key={item.id}>
-                        <SidebarMenuButton asChild>
-                          <NavLink
-                            to={to}
-                            className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground rounded-md transition-colors text-[13px] py-1.5"
-                            activeClassName="bg-sidebar-accent text-sidebar-primary font-medium"
-                            siblingRoutes={SIDEBAR_ROUTES}
-                            onClick={() => setTenantMenuOpen(false)}
-                          >
-                            <item.icon className="h-3.5 w-3.5 shrink-0" />
-                            <span>{item.label}</span>
-                          </NavLink>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    );
-                  })}
-                </SidebarMenu>
-                <Separator className="bg-sidebar-muted/30" />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start gap-2 text-xs text-sidebar-muted hover:text-destructive hover:bg-destructive/10 h-7"
-                  onClick={handleLogout}
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Sign Out
-                </Button>
-              </div>
+              <SidebarMenu className="gap-0 border-b-2 border-sidebar-border py-1">
+                {TENANT_QUICK_LINKS
+                  .filter((item) => isAdmin || !ADMIN_ONLY_QUICK_LINKS.has(item.id))
+                  .filter((item) => tenant?.is_platform || !PLATFORM_ONLY_QUICK_LINKS.has(item.id))
+                  .map((item) => (
+                    <SidebarMenuItem key={item.id}>
+                      <SidebarMenuButton asChild>
+                        <NavLink
+                          to={href(item.route)}
+                          className={NAV_ITEM_CLASS}
+                          activeClassName={NAV_ACTIVE_CLASS}
+                          siblingRoutes={SIDEBAR_ROUTES}
+                          onClick={() => setTenantMenuOpen(false)}
+                        >
+                          <item.icon className="h-3.5 w-3.5 shrink-0" />
+                          <span>{item.label}</span>
+                        </NavLink>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+              </SidebarMenu>
             </CollapsibleContent>
             <CollapsibleTrigger className="w-full">
               <div
-                className={`flex items-center gap-2 rounded-lg p-2 hover:bg-sidebar-accent transition-colors cursor-pointer ${
-                  collapsed ? "justify-center" : ""
-                }`}
+                className={cn(
+                  "flex items-center gap-2 px-[18px] pt-3.5 pb-1 text-left hover:bg-sidebar-accent transition-colors",
+                  collapsed && "justify-center px-2 pb-3.5",
+                )}
                 title={collapsed ? tenantName : undefined}
               >
-                <div className="h-7 w-7 rounded-lg bg-sidebar-primary flex items-center justify-center shrink-0">
-                  <Building2 className="h-3.5 w-3.5 text-sidebar-primary-foreground" />
-                </div>
-                {!collapsed && (
+                {collapsed ? (
+                  <Building2 className="h-4 w-4 shrink-0" />
+                ) : (
                   <>
-                    <div className="flex flex-col text-left flex-1 min-w-0">
-                      <span className="text-xs font-semibold text-sidebar-accent-foreground truncate">
-                        {tenantName}
+                    <div className="flex flex-col flex-1 min-w-0">
+                      <span className="text-xs font-semibold truncate">
+                        {devBypass ? "Demo User" : (profile?.full_name || "User")}
                       </span>
-                      <span className="text-[10px] text-sidebar-muted">{tenantPlan}</span>
+                      <span className="mt-0.5 text-[11px] text-sidebar-muted truncate">
+                        {tenantName} · {tenantPlan}
+                      </span>
                     </div>
                     <ChevronDown
-                      className={`h-3.5 w-3.5 shrink-0 text-sidebar-muted transition-transform duration-200 ${tenantMenuOpen ? "rotate-180" : ""}`}
+                      aria-label="Settings menu"
+                      className={`h-3.5 w-3.5 shrink-0 text-sidebar-muted transition-transform duration-200 ${tenantMenuOpen ? "" : "rotate-180"}`}
                     />
                   </>
                 )}
               </div>
             </CollapsibleTrigger>
-            {/* Segment switcher is its OWN dropdown button, so it must sit OUTSIDE the trigger
-                button above — nesting a <button> inside the trigger <button> is invalid DOM. */}
-            {!collapsed && (
-              <div className="px-2 pb-1">
-                <SegmentSwitcher />
-              </div>
-            )}
           </Collapsible>
+          {/* Segment switcher and sign-out are their own buttons, so they sit OUTSIDE the trigger
+              button above — nesting a <button> inside the trigger <button> is invalid DOM. */}
+          {!collapsed && (
+            <div className="flex flex-wrap items-center gap-2 px-[18px] pt-2.5 pb-3.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-9 justify-start gap-2 px-2.5 text-xs"
+                onClick={handleLogout}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign out
+              </Button>
+              <SegmentSwitcher />
+            </div>
+          )}
         </div>
       </SidebarFooter>
       {/* Click/drag handle on the sidebar's edge — a second, always-visible way to collapse/expand. */}

@@ -67,7 +67,9 @@ export function ModuleHeader({
   const heading = title ?? mod?.name;
 
   return (
-    <div className={cn("flex flex-wrap items-start justify-between gap-3", className)}>
+    // Page headers (h1) close with the 2px structural rule from the Desktop design; nested h2
+    // section headers stay unruled.
+    <div className={cn("flex flex-wrap items-end justify-between gap-3", Heading === "h1" && "border-b-2 border-border pb-3.5", className)}>
       <div className="min-w-0">
         {breadcrumbs && breadcrumbs.length > 0 && (
           <Breadcrumb className="mb-1">
@@ -91,16 +93,16 @@ export function ModuleHeader({
         {kicker && (
           <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary mb-1">{kicker}</p>
         )}
-        <Heading className="text-2xl font-extrabold tracking-tight flex flex-wrap items-center gap-2">
+        <Heading className="text-[26px] font-bold tracking-tight flex flex-wrap items-center gap-2">
           {Icon && <Icon className={cn("h-6 w-6 shrink-0", iconClassName)} aria-hidden="true" />}
           <span>{heading}</span>
           {meta}
         </Heading>
         {description != null && description !== false && (
           typeof description === "string" ? (
-            <p className="text-sm text-muted-foreground max-w-[74ch]">{description}</p>
+            <p className="mt-[3px] text-[13px] text-muted-foreground max-w-[74ch]">{description}</p>
           ) : (
-            <div className="text-sm text-muted-foreground max-w-[74ch]">{description}</div>
+            <div className="mt-[3px] text-[13px] text-muted-foreground max-w-[74ch]">{description}</div>
           )
         )}
       </div>
