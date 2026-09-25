@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useNavigate } from "react-router-dom";
@@ -61,6 +61,8 @@ interface NavCtx {
   isPlatformAdmin: boolean;
   isPlatformRole: boolean;
   isEntityMember: boolean;
+  /** A PRTCAS subcontractor (provider entity) working in its own, post-approval tenant. */
+  isSubcontractor: boolean;
   showOpsInbox: boolean;
 }
 
@@ -87,6 +89,11 @@ const FIXED_LINKS: FixedLink[] = [
   // budgets, family-request approvals, PM invoice queue, SC recs) — served by the membership-scoped,
   // engagement-gated RPCs. Providers see allocated participants at /provider-portal; PM/SC at /entity.
   { id: "engaged", label: "Engaged participants", icon: HeartHandshake, route: "/entity", group: "care", lead: true, show: (c) => c.isEntityMember },
+  // Subcontractor workspace (Desktop design → Subcontractor role).
+  { id: "sub-clients", label: "My clients", icon: Users, route: "/provider-portal/clients", group: "care", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-shifts", label: "Shifts & schedule", icon: CalendarDays, route: "/provider-portal/shifts", group: "care", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-invoices", label: "Invoices to PRTCAS", icon: ReceiptText, route: "/provider-portal/invoices", group: "finance", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-remittance", label: "Remittance", icon: Banknote, route: "/provider-portal/remittance", group: "finance", lead: true, show: (c) => c.isSubcontractor },
   { id: "prtcas-approvals", label: "PRTCAS Approvals", icon: ShieldCheck, route: "/prtcas-approvals", group: "care", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
   // /ops-inbox is ModuleRoute-gated on manager-dashboard — hidden when that module is disabled.
   { id: "ops-inbox", label: "Ops Inbox", icon: AlertTriangle, route: "/ops-inbox", group: "care", lead: true, show: (c) => umbrella(c) && c.showOpsInbox },
@@ -279,6 +286,7 @@ export function AppSidebar() {
     isPlatformAdmin,
     isPlatformRole,
     isEntityMember,
+    isSubcontractor: !!tenant && (myEntities ?? []).some((e) => e.entity_type === "provider"),
     showOpsInbox: devBypass || isReadOnly || isModuleEnabled("manager-dashboard"),
   };
 
