@@ -37,7 +37,7 @@ begin
   v_j := public.update_service_agreement_draft(v_sa,
     '[{"description":"Self-care","hours":100,"unit_price":70},{"description":"Transport","amount":3000}]'::jsonb,
     current_date, current_date + 365, 'first');
-  if (v_j->>'total_value')::numeric <> 10000 then fails := fails || '[D2 total ' || v_j::text || '] '; end if;
+  if (v_j->>'total_value')::numeric is distinct from 10000 then fails := fails || '[D2 total ' || coalesce(v_j::text, 'null') || '] '; end if;
   begin
     perform public.update_service_agreement_draft(v_sa, '[]'::jsonb, current_date, current_date - 1, null);
     fails := fails || '[D3 end before start accepted] ';
@@ -61,7 +61,7 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select threshold, pct_used into v_s, v_v from public.service_agreement_register() where id = v_sa;
-  if v_s <> 'over_80' or v_v <> 86.0 then fails := fails || '[R1 register ' || coalesce(v_s, 'null') || '/' || coalesce(v_v::text, 'null') || '] '; end if;
+  if v_s is distinct from 'over_80' or v_v is distinct from 86.0 then fails := fails || '[R1 register ' || coalesce(v_s, 'null') || '/' || coalesce(v_v::text, 'null') || '] '; end if;
 
   perform set_config('role', 'postgres', true); reset role;
   update public.funding_buckets set spent_amount = 11000, committed_amount = 0 where id = v_b;
@@ -82,7 +82,7 @@ begin
   perform public.record_service_agreement_signed(v_var, 'client-docs/' || v_t || '/' || v_c || '/v2.pdf', 'v2.pdf');
   perform set_config('role', 'postgres', true); reset role;
   select string_agg(version || ':' || status, ',' order by version) into v_s from public.service_agreements where client_id = v_c;
-  if v_s <> '1:superseded,2:signed' then fails := fails || '[V3 chain ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from '1:superseded,2:signed' then fails := fails || '[V3 chain ' || coalesce(v_s, 'null') || '] '; end if;
   if exists (select 1 from public.service_agreements where id = v_var and (alert_80_at is not null or alert_100_at is not null)) then
     fails := fails || '[V4 55% should not alert] ';
   end if;

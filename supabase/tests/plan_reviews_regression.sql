@@ -47,11 +47,11 @@ begin
   v_j := public.run_plan_review_triggers();
   select status, reason, evidence into v_s, v_reason, v_ev from public.plan_reviews where care_plan_id = v_pa;
   if v_s is distinct from 'preparing' or v_reason is distinct from 'due_60' then fails := fails || '[T1 due review ' || coalesce(v_s, 'null') || '] '; end if;
-  if (v_ev->'delivery'->>'shifts')::int <> 1 or (v_ev->'delivery'->>'hours')::numeric <> 2.0 or (v_ev->'delivery'->>'cancelled')::int <> 1 then
+  if (v_ev->'delivery'->>'shifts')::int is distinct from 1 or (v_ev->'delivery'->>'hours')::numeric is distinct from 2.0 or (v_ev->'delivery'->>'cancelled')::int is distinct from 1 then
     fails := fails || '[E1 delivery ' || coalesce((v_ev->'delivery')::text, 'null') || '] ';
   end if;
-  if (v_ev->'goals'->0->>'linked_notes')::int <> 1 then fails := fails || '[E2 goals ' || coalesce((v_ev->'goals')::text, 'null') || '] '; end if;
-  if (v_ev->'incidents'->>'total')::int <> 1 or (v_ev->'incidents'->'by_severity'->>'low')::int <> 1 then
+  if (v_ev->'goals'->0->>'linked_notes')::int is distinct from 1 then fails := fails || '[E2 goals ' || coalesce((v_ev->'goals')::text, 'null') || '] '; end if;
+  if (v_ev->'incidents'->>'total')::int is distinct from 1 or (v_ev->'incidents'->'by_severity'->>'low')::int is distinct from 1 then
     fails := fails || '[E3 incidents ' || coalesce((v_ev->'incidents')::text, 'null') || '] ';
   end if;
   select status into v_s from public.plan_reviews where care_plan_id = v_pb;
@@ -73,7 +73,7 @@ begin
   -- starting the suggested review builds its evidence; status flow; closed can't be reopened
   v_r := public.start_plan_review(v_pb);
   select status into v_s from public.plan_reviews where id = v_r;
-  if v_s <> 'preparing' then fails := fails || '[S1 start ' || v_s || '] '; end if;
+  if v_s is distinct from 'preparing' then fails := fails || '[S1 start ' || coalesce(v_s, 'null') || '] '; end if;
   perform public.set_plan_review_status(v_r, 'ready');
   perform public.set_plan_review_status(v_r, 'submitted');
   perform public.set_plan_review_status(v_r, 'closed');

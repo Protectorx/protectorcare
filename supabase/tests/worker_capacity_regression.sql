@@ -40,7 +40,7 @@ begin
 
   perform public.set_worker_capacity(v_a, 8);
   select status into v_s from public.worker_capacity_week(v_wk) where employee_id = v_a;
-  if v_s <> 'over' then fails := fails || '[C2 over ' || v_s || '] '; end if;
+  if v_s is distinct from 'over' then fails := fails || '[C2 over ' || coalesce(v_s, 'null') || '] '; end if;
   begin
     perform public.set_worker_capacity(v_a, 200);
     fails := fails || '[C3 accepted 200 h] ';
@@ -50,7 +50,7 @@ begin
   perform set_config('role', 'postgres', true); reset role;
   perform public.suggest_roster_fills();
   select message into v_msg from public.notifications where user_id = v_mgr and title like 'Unfilled shift%' order by created_at desc limit 1;
-  if v_msg not like '%1 with open capacity: Bob Open.%' then fails := fails || '[M1 ' || coalesce(v_msg, 'null') || '] '; end if;
+  if v_msg is null or v_msg not like '%1 with open capacity: Bob Open.%' then fails := fails || '[M1 ' || coalesce(v_msg, 'null') || '] '; end if;
 
   -- workers can't see capacity
   perform set_config('role', 'authenticated', true);
