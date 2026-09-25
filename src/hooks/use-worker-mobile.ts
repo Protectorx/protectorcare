@@ -5,8 +5,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { checkInMessage, getPosition, workerMobileError, type CheckInResult } from "@/lib/worker-mobile";
 
-// These functions post-date the generated Supabase types.
-const rpc = supabase.rpc as unknown as <T>(fn: string, args: Record<string, unknown>) => Promise<{ data: T | null; error: { message: string } | null }>;
+// These functions post-date the generated Supabase types. Bound: supabase.rpc uses `this`, and an
+// unbound copy threw on every call, so the roster, offers, alerts and check-in never loaded.
+type UntypedRpc = <T>(fn: string, args: Record<string, unknown>) => Promise<{ data: T | null; error: { message: string } | null }>;
+export const rpc = supabase.rpc.bind(supabase) as unknown as UntypedRpc;
 
 async function call<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await rpc<T>(fn, args);
