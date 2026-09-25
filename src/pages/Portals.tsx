@@ -1,0 +1,214 @@
+// Portals — Desktop design → Tenant Admin → Portals. One place to see every portal this tenant
+// runs and who can reach it: Portal Requests plus the Worker, Client, Family, Support Coordinator,
+// Plan Manager and Subcontractor portals. Tabs are query-driven (?tab=) so they deep-link.
+import { Link, useSearchParams } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Helmet } from "react-helmet-async";
+import { Button } from "@/components/ui/button";
+import { ModuleHeader } from "@/components/ModuleHeader";
+import { Tag, type TagTone } from "@/components/workspace/primitives";
+import { WorkerMobileInviteButton } from "@/components/employees/WorkerMobileInviteButton";
+import { supabase } from "@/integrations/supabase/client";
+import { dbUntyped } from "@/integrations/supabase/db";
+import { useAuth } from "@/contexts/AuthContext";
+import { usePortalUsers } from "@/hooks/use-portal-users";
+import { edgeFunctionFailed, edgeFunctionMessage } from "@/lib/edge-function-error";
+import { portalStats, type PortalKey, type PortalStatus, type PortalUserRow } from "@/lib/portal-users";
+import Requests from "@/pages/Requests";
+import { cn } from "@/lib/utils";
+
+type TabKey = "requests" | PortalKey;
+
+const TABS: Array<{ key: TabKey; label: string }> = [
+  { key: "requests", label: "Portal Requests" },
+  { key: "worker", label: "Worker portal" },
+  { key: "client", label: "Client portal" },
+  { key: "family", label: "Family portal" },
+  { key: "sc", label: "Support Coordinator portal" },
+  { key: "pm", label: "Plan Manager portal" },
+  { key: "sub", label: "Subcontractor portal" },
+];
+
+const META: Record<PortalKey, { title: string; description: string; managedBy: [string, string]; pausedLabel: string }> = {
+  worker: {
+    title: "Worker portal",
+    description: "Shift check-in, geofence validation, notes and timesheet submission. This tenant manages who has access — invite from here; deactivate a worker from their employee record.",
+    managedBy: ["Tenant", "this tenant only"], pausedLabel: "deactivated",
+  },
+  client: {
+    title: "Client portal",
+    description: "Schedule, budgets and statements, requests and consents for participants and aged-care clients. Access follows the client record; invite a client once they have an email on file.",
+    managedBy: ["Tenant", "this tenant only"], pausedLabel: "client inactive",
+  },
+  family: {
+    title: "Family portal",
+    description: "Nominated family members and authorised representatives — access exists only where the client has consented, and only to what the consent covers.",
+    managedBy: ["Tenant", "managers approve"], pausedLabel: "awaiting consent or suspended",
+  },
+  sc: {
+    title: "Support Coordinator portal",
+    description: "In-house coordinators (by caseload) and support-coordination firms engaged with your participants — requests, approvals, caseloads and reports.",
+    managedBy: ["Tenant", "in-house + engaged firms"], pausedLabel: "onboarding or paused",
+  },
+  pm: {
+    title: "Plan Manager portal",
+    description: "Plan-management firms linked to your participants — invoice approval, claims and remittance. Each firm is independent and claims from the NDIA itself.",
+    managedBy: ["Tenant", "engaged firms"], pausedLabel: "onboarding or paused",
+  },
+  sub: {
+    title: "Subcontractor portal",
+    description: "Unregistered providers under the PRTCAS umbrella — they invoice PRTCAS only and see only the clients they brought on. Cross-servicing happens only through the job board, with the client's consent.",
+    managedBy: ["PRTCAS", "umbrella — only PRTCAS onboards"], pausedLabel: "onboarding or paused",
+  },
+};
+
+const TONE: Record<PortalStatus, TagTone> = { Active: "accent", Invited: "outline", Pending: "outline", Suspended: "neutral", "No access": "neutral" };
+
+export default function Portals() {
+  const [params, setParams] = useSearchParams();
+  const requested = params.get("tab") as TabKey | null;
+  const tab: TabKey = TABS.some((t) => t.key === requested) ? requested! : "requests";
+
+  return (
+    <div className="space-y-5">
+      <Helmet><title>Portals — ProtectorCare</title></Helmet>
+      <ModuleHeader title="Portals" description="Every portal this organisation runs — requests raised in them, and who has access." />
+      <div role="tablist" className="flex flex-wrap gap-0 border-b-2 border-border" data-testid="portal-tabs">
+        {TABS.map((t) => {
+          const active = t.key === tab;
+          return (
+            <button
+              key={t.key}
+              role="tab"
+              aria-selected={active}
+              type="button"
+              onClick={() => setParams(t.key === "requests" ? {} : { tab: t.key })}
+              className={cn(
+                "-mb-[2px] min-h-[42px] border-2 border-border px-4 text-[13px] font-bold",
+                active ? "border-b-background bg-background text-primary" : "bg-sidebar-active text-foreground/60 hover:text-foreground",
+              )}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+      {tab === "requests" ? <Requests embedded /> : <PortalTab portal={tab} />}
+    </div>
+  );
+}
+
+function PortalTab({ portal }: { portal: PortalKey }) {
+  const meta = META[portal];
+  const { data: rows = [], isLoading, error } = usePortalUsers(portal);
+  const stats = portalStats(rows);
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-lg font-bold">{meta.title}</h2>
+        <p className="mt-0.5 max-w-3xl text-[13px] text-foreground/60">{meta.description}</p>
+      </div>
+
+      <div className="grid grid-cols-2 border-2 border-border lg:grid-cols-4 [&>*]:border-border [&>*:nth-child(odd)]:border-r-2 lg:[&>*:not(:last-child)]:border-r-2 [&>*:nth-child(-n+2)]:border-b-2 lg:[&>*]:border-b-0">
+        <Stat k="Active" v={stats.active} sub="have portal access" />
+        <Stat k="Invited" v={stats.invited} sub="not yet accepted" />
+        <Stat k="Paused / pending" v={stats.paused} sub={meta.pausedLabel} />
+        <Stat k="Managed by" v={meta.managedBy[0]} sub={meta.managedBy[1]} />
+      </div>
+
+      {portal === "client" || portal === "family" ? (
+        <p className="border-l-2 border-primary pl-3 text-xs text-foreground/60">
+          Portal access for a client and their consented family is set up from the client record (Client Management → the client → Family Portal).
+        </p>
+      ) : null}
+
+      {error ? <p className="text-sm text-destructive">Couldn't load portal users: {(error as Error).message}</p>
+        : isLoading ? <p className="text-sm text-muted-foreground">Loading…</p>
+        : rows.length === 0 ? <p className="border-2 border-dashed border-border p-6 text-center text-sm text-muted-foreground">No one has access to this portal yet.</p>
+        : <PortalTable portal={portal} rows={rows} />}
+    </div>
+  );
+}
+
+function Stat({ k, v, sub }: { k: string; v: number | string; sub: string }) {
+  return (
+    <div className="bg-card px-4 py-3">
+      <div className="text-[10px] uppercase tracking-[0.1em] text-primary">{k}</div>
+      <div className="mt-1 text-[24px] font-bold leading-none">{v}</div>
+      <div className="mt-1 text-[11px] text-foreground/50">{sub}</div>
+    </div>
+  );
+}
+
+function PortalTable({ portal, rows }: { portal: PortalKey; rows: PortalUserRow[] }) {
+  return (
+    <div className="overflow-x-auto border-2 border-border">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b-2 border-border text-left text-[11px] uppercase tracking-[0.08em] text-foreground/50">
+            <th className="px-3 py-2">User</th>
+            <th className="px-3 py-2">Relationship / role</th>
+            <th className="px-3 py-2">Access</th>
+            <th className="px-3 py-2">Status</th>
+            <th className="px-3 py-2" />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className="border-b border-border last:border-0">
+              <td className="px-3 py-2 font-bold">{r.name}</td>
+              <td className="px-3 py-2 text-foreground/70">{r.role}</td>
+              <td className="px-3 py-2 text-[12px] text-foreground/60">{r.access}</td>
+              <td className="px-3 py-2"><Tag tone={TONE[r.status]}>{r.status}</Tag></td>
+              <td className="px-3 py-2 text-right"><RowAction portal={portal} row={r} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RowAction({ portal, row }: { portal: PortalKey; row: PortalUserRow }) {
+  const qc = useQueryClient();
+  const { hasRole } = useAuth();
+  const isManager = hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin");
+
+  const inviteClient = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await supabase.functions.invoke("portal-invite", { body: { kind: "client", record_id: row.refId } });
+      if (edgeFunctionFailed(error, data)) throw new Error(await edgeFunctionMessage(error, data, "The portal invite could not be sent"));
+    },
+    onSuccess: () => { toast.success(`Portal invite sent to ${row.name}`); qc.invalidateQueries({ queryKey: ["portal-users", "client"] }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const setFamilyActive = useMutation({
+    mutationFn: async (active: boolean) => {
+      const { error } = await dbUntyped.from("family_portal_users").update({ is_active: active, updated_at: new Date().toISOString() }).eq("id", row.id);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: (_d, active) => { toast.success(active ? `${row.name} can use the family portal again` : `${row.name}'s access suspended`); qc.invalidateQueries({ queryKey: ["portal-users"] }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  if (portal === "worker" && row.status !== "Suspended") {
+    return row.status === "Active" ? null : <WorkerMobileInviteButton employeeId={row.refId} size="sm" />;
+  }
+  if (portal === "client") {
+    if (row.status === "No access" && isManager && !row.access.startsWith("No email")) {
+      return <Button size="sm" variant="outline" disabled={inviteClient.isPending} onClick={() => inviteClient.mutate()}>Invite</Button>;
+    }
+    return <Link to="/client-management" className="text-xs underline">Client records</Link>;
+  }
+  if (portal === "family" && isManager && !row.access.startsWith("Revoked")) {
+    return row.status === "Suspended"
+      ? <Button size="sm" variant="outline" disabled={setFamilyActive.isPending} onClick={() => setFamilyActive.mutate(true)}>Reactivate</Button>
+      : row.status === "Active" || row.status === "Invited"
+      ? <Button size="sm" variant="outline" disabled={setFamilyActive.isPending} onClick={() => setFamilyActive.mutate(false)}>Suspend</Button>
+      : <Link to="/client-management" className="text-xs underline">Review in client record</Link>;
+  }
+  return null;
+}

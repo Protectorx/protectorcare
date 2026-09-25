@@ -62,7 +62,8 @@ interface UnifiedRow {
 const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 const requesterEmail = (r: WorkerAccessRequest) => r.description?.match(EMAIL_RE)?.[0] ?? null;
 
-export default function Requests() {
+/** `embedded`: rendered inside the Portals page, which supplies the heading. */
+export default function Requests({ embedded = false }: { embedded?: boolean } = {}) {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<string>("pending");
@@ -260,7 +261,7 @@ export default function Requests() {
 
   return (
     <div className="space-y-6">
-      <ModuleHeader
+      {!embedded && <ModuleHeader
         icon={Inbox}
         title="Portal Requests"
         description={<>
@@ -268,7 +269,7 @@ export default function Requests() {
           worker-portal access requests.
           {pendingCount > 0 && <span className="ml-1 font-medium text-warning-emphasis">{pendingCount} pending.</span>}
         </>}
-      />
+      />}
 
       <Tabs value={statusFilter} onValueChange={setStatusFilter}>
         <TabsList>

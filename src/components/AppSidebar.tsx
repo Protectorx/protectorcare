@@ -108,8 +108,8 @@ const FIXED_LINKS: FixedLink[] = [
   // /ops-inbox is ModuleRoute-gated on manager-dashboard — hidden when that module is disabled.
   { id: "ops-inbox", label: "Ops Inbox", icon: AlertTriangle, route: "/ops-inbox", group: "care", lead: true, show: (c) => umbrella(c) && c.showOpsInbox },
   { id: "job-board-approvals", label: "Job board approvals", icon: ClipboardCheck, route: "/job-board-approvals", group: "care", lead: true, show: umbrella },
-  // The design's "Portals" destination: family/client portal requests. Not a MODULE_REGISTRY entry.
-  { id: "requests", label: "Portal Requests", icon: Inbox, route: "/requests", group: "care", show: umbrella },
+  // The design's "Portals" destination: portal requests plus who can reach each portal.
+  { id: "portals", label: "Portals", icon: Inbox, route: "/portals", group: "portals", lead: true, show: umbrella },
   { id: "billing-ops", label: "Billing Ops", icon: Banknote, route: "/admin/billing-ops", group: "finance", lead: true, show: umbrella },
   { id: "subcontractor-claims", label: "Subcontractor Claims", icon: HandCoins, route: "/admin/subcontractor-claims", group: "finance", lead: true, show: umbrella },
   { id: "sub-workers", label: "My workers", icon: UserCog, route: "/provider-portal/workers", group: "hr", lead: true, show: (c) => c.isSubcontractor },
