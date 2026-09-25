@@ -8,7 +8,7 @@ begin;
 do $$
 declare
   v_t uuid; v_c uuid; v_c2 uuid; v_emp uuid; v_other uuid; v_tok text; v_tok2 text; v_sh uuid; v_sh2 uuid; v_sh3 uuid; v_open uuid;
-  v_offer uuid; v_doc uuid; v_n int; v_s text; v_j jsonb;
+  v_offer uuid; v_doc uuid; v_n int; v_s text; v_j jsonb; v_local timestamp;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('WM Co', 'wm-' || substr(md5(random()::text),1,8), 'starter') returning id into v_t;
@@ -22,10 +22,12 @@ begin
   insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, status, expiry_date, blocks_shifts)
   values (v_t, v_other, 'worker_screening', 'NDIS Worker Screening', 'valid', current_date + 365, true);
 
+  -- Shifts around "now" in the tenant's timezone, so check-in falls inside the shift window.
+  v_local := (now() at time zone public.tenant_tz(v_t)) - interval '30 minutes';
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
-  values (v_t, v_c, v_emp, current_date, '09:00', '11:00', 'scheduled') returning id into v_sh;
+  values (v_t, v_c, v_emp, v_local::date, v_local::time, (v_local + interval '2 hours')::time, 'scheduled') returning id into v_sh;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
-  values (v_t, v_c2, v_emp, current_date, '13:00', '15:00', 'scheduled') returning id into v_sh2;
+  values (v_t, v_c2, v_emp, (v_local + interval '3 hours')::date, (v_local + interval '3 hours')::time, (v_local + interval '4 hours')::time, 'scheduled') returning id into v_sh2;
   -- an unfilled shift offered to the worker
   insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status)
   values (v_t, v_c2, current_date + 2, '09:00', '10:00', 'scheduled') returning id into v_open;
@@ -73,6 +75,8 @@ begin
            '{"severity":"moderate","type":"behavioural","description":"Became distressed by noise at the library; calmed with a quiet break."}'::jsonb);
   select status || '|' || coalesce(mileage_km::text, '') into v_s from public.client_shifts where id = v_sh;
   if v_s <> 'completed|6.4' then fails := fails || '[M3b shift ' || v_s || '] '; end if;
+  select count(*) into v_n from public.km_reimbursements where shift_id = v_sh and distance_km = 6.4 and total_amount = round(6.4 * public.ato_km_rate(current_date), 2);
+  if v_n <> 1 then fails := fails || '[M3e km not reimbursed] '; end if;
   select count(*) into v_n from public.client_notes where shift_id = v_sh and content like '%Wellbeing: mood good · meals all · mobility usual%';
   if v_n <> 1 then fails := fails || '[M3c wellbeing note missing] '; end if;
   -- severity and source as reported; whether it needs regulator triage is the incident router's call

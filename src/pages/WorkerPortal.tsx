@@ -43,6 +43,7 @@ import MessagingCenter from "@/components/MessagingCenter";
 import MessagingLauncher from "@/components/MessagingLauncher";
 import { checkGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
 import { hasBlockingExpiredDocuments } from "@/lib/document-compliance";
+import { withinShiftWindow } from "@/lib/worker-mobile";
 import WorkerSupportTickets from "@/components/WorkerSupportTickets";
 import { format, isToday, isTomorrow, parseISO, differenceInMinutes } from "date-fns";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -846,6 +847,11 @@ export default function WorkerPortal() {
   const checkIn = useMutation({
     mutationFn: async ({ clientId, shiftId }: { clientId: string; shiftId?: string }) => {
       if (!currentEmployee) throw new Error("No employee record linked");
+      // Same window the server enforces; checked here so an offline check-in isn't queued only to be refused.
+      const sh = shiftId ? (myShifts as any[]).find((x: any) => x.id === shiftId) : null;
+      if (sh && !withinShiftWindow(sh.shift_date, sh.start_time, sh.end_time)) {
+        throw new Error("Check-in opens 2 hours before the shift starts and closes 2 hours after it ends.");
+      }
       const loc = await getLocation();
       if (!loc) throw new Error("Location access is required for check-in. Please enable GPS.");
 

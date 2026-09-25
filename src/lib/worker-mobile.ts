@@ -96,6 +96,7 @@ export function workerMobileError(e: unknown): string {
     incident_description_too_short: "Describe what happened in a little more detail.",
     invalid_km: "Check the kilometres.",
     shift_closed: "This shift is already closed.",
+    outside_shift_window: "Check-in opens 2 hours before the shift starts and closes 2 hours after it ends.",
     "Invalid or expired session": "Your session has ended — sign in again.",
     "No open attendance to clock out": "You haven't checked in to this shift yet.",
   };
@@ -172,3 +173,16 @@ export function leaveProblems(v: { type: string; from?: Date; to?: Date }, today
 }
 
 export const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * Mirrors the server's check-in window (tg_attendance_roster_guard): from 2 hours before the rostered
+ * start to 2 hours after the rostered end. Device-local time — the server has the final say.
+ */
+export function withinShiftWindow(shiftDate: string, start: string | null, end: string | null, now = new Date()): boolean {
+  if (!start || !end) return true;
+  const s = new Date(`${shiftDate}T${start.slice(0, 5)}:00`);
+  const e = new Date(`${shiftDate}T${end.slice(0, 5)}:00`);
+  if (e <= s) e.setDate(e.getDate() + 1);
+  const pad = 2 * 60 * 60 * 1000;
+  return now.getTime() >= s.getTime() - pad && now.getTime() <= e.getTime() + pad;
+}
