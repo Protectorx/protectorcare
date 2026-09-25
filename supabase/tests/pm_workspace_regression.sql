@@ -30,11 +30,11 @@ begin
   insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type) values (v_t, 'INV-PMW-1', 300, 300, 'payable') returning id into v_inv;
   insert into public.pm_invoice_reviews (tenant_id, invoice_id, participant_id, entity_id, decision)
   values (v_t, v_inv, v_p, v_e, 'pending') on conflict (invoice_id) do update set decision = 'pending', entity_id = excluded.entity_id, participant_id = excluded.participant_id;
-  insert into public.invoice_line_items (invoice_id, tenant_id, description, quantity, unit_price, subtotal, support_item_number, service_date) values
-    (v_inv, v_t, 'Within cap', 1, 67.56, 67.56, '99_PMW_TEST_1', current_date),
-    (v_inv, v_t, 'Over cap',   1, 80.00, 80.00, '99_PMW_TEST_1', current_date),
-    (v_inv, v_t, 'Unknown',    1, 50.00, 50.00, '99_PMW_NOPE_9', current_date),
-    (v_inv, v_t, 'No item',    1, 10.00, 10.00, null, current_date);
+  insert into public.invoice_line_items (invoice_id, tenant_id, description, quantity, unit_price, support_item_number, service_date) values
+    (v_inv, v_t, 'Within cap', 1, 67.56, '99_PMW_TEST_1', current_date),
+    (v_inv, v_t, 'Over cap',   1, 80.00, '99_PMW_TEST_1', current_date),
+    (v_inv, v_t, 'Unknown',    1, 50.00, '99_PMW_NOPE_9', current_date),
+    (v_inv, v_t, 'No item',    1, 10.00, null, current_date);
 
   -- N1: the firm's admin was told about the invoice to review
   select count(*) into v_n from public.notifications where user_id = v_admin and link = '/entity?s=claims';
