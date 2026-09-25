@@ -15,6 +15,7 @@ import "./index.css";
 import "./lib/error-logger"; // Initialize global error handlers (in-memory buffer)
 import { initErrorMonitoring } from "./lib/errorMonitoring";
 import { startSyncEngine } from "./lib/offline/sync-engine";
+import { registerSW } from "virtual:pwa-register";
 
 // Initialize dark mode from localStorage before render to prevent flash
 const savedTheme = localStorage.getItem("theme");
@@ -34,6 +35,13 @@ const isInIframe = (() => {
 })();
 if (isInIframe) {
   navigator.serviceWorker?.getRegistrations().then(regs => regs.forEach(r => r.unregister()));
+} else {
+  // Register the service worker through the plugin's helper rather than the bare
+  // registerSW.js snippet: with registerType "autoUpdate" this one also reloads the page the
+  // moment a newer worker takes control. Without it, a device that had cached a broken
+  // build (the first Vercel deployment shipped without env vars and rendered blank) kept
+  // showing that cached shell after the fix until the user reloaded twice (2026-09-25).
+  registerSW({ immediate: true });
 }
 
 // Render with a last-resort fallback so a boot crash never leaves a blank page.
