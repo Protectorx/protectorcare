@@ -1,0 +1,106 @@
+-- Care-plan intake chain (20260927120000). Runs in CI against a database built from migrations.
+
+\set ON_ERROR_STOP on
+begin;
+
+do $$
+declare
+  v_t uuid; v_c uuid; v_c2 uuid; v_admin uuid; v_mgr uuid; v_p1 uuid; v_p2 uuid; v_p3 uuid; v_fam uuid;
+  v_j jsonb; v_sa uuid; v_n int; v_s text; v_v numeric;
+  fails text := '';
+begin
+  insert into public.tenants (name, slug, plan) values ('CI Co', 'ci-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
+  v_admin := gen_random_uuid(); v_mgr := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  select u, 'ci-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'
+    from unnest(array[v_admin, v_mgr]) u;
+  insert into public.profiles (id, tenant_id, full_name) values (v_admin, v_t, 'CI Admin'), (v_mgr, v_t, 'CI Manager')
+    on conflict (id) do update set tenant_id = excluded.tenant_id;
+  insert into public.user_roles (user_id, role) values (v_admin, 'company_admin'), (v_mgr, 'manager') on conflict do nothing;
+
+  insert into public.clients (tenant_id, name, segment, status, email, phone)
+  values (v_t, 'CI Client', 'ndis', 'active', 'ci.client@example.test', '0400000000') returning id into v_c;
+  insert into public.clients (tenant_id, name, segment, status) values (v_t, 'CI Client Two', 'ndis', 'active') returning id into v_c2;
+  insert into public.family_portal_users (tenant_id, client_id, email, name, relationship)
+  values (v_t, v_c, 'ci.family@example.test', 'CI Family', 'parent') returning id into v_fam;
+
+  insert into public.care_plans (tenant_id, client_id, segment, plan_type, plan_start_date, plan_end_date, total_budget, review_status)
+  values (v_t, v_c, 'ndis', 'ndis', current_date, current_date + 365, 20000, 'pending_review') returning id into v_p1;
+  insert into public.care_plan_supports (tenant_id, care_plan_id, support_category, item_code, description, allocated_hours, unit_price, allocated_amount, review_status)
+  values (v_t, v_p1, 'Core', '01_011_0107_1_1', 'Assistance with self-care', 100, 70.23, 7023, 'pending_review'),
+         (v_t, v_p1, 'Capacity', '15_056_0128_1_3', 'Community participation', 50, 70.23, null, 'pending_review');
+  insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_p1, current_date + 7, '09:00', '11:00', 'draft');
+  insert into public.care_plans (tenant_id, client_id, segment, plan_type, plan_start_date, plan_end_date, total_budget, review_status)
+  values (v_t, v_c2, 'ndis', 'ndis', current_date, current_date + 365, 5000, 'pending_review') returning id into v_p2;
+  insert into public.care_plans (tenant_id, client_id, segment, plan_type, plan_start_date, plan_end_date, total_budget, review_status)
+  values (v_t, v_c2, 'ndis', 'ndis', current_date, current_date + 365, 1000, 'active') returning id into v_p3;
+
+  -- manager (not admin) sees the preview but cannot approve
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  select count(*), max(agreement_value) filter (where care_plan_id = v_p1) into v_n, v_v
+    from public.care_plan_approval_preview(array[v_p1, v_p2, v_p3]);
+  if v_n <> 2 then fails := fails || '[V1 preview rows ' || v_n || '] '; end if;
+  if v_v is distinct from 10534.50 then fails := fails || '[V2 preview value ' || coalesce(v_v::text, 'null') || '] '; end if;
+  v_j := public.approve_pending_care_plans(array[v_p1]);
+  if (v_j->0->>'ok')::boolean or v_j->0->>'error' <> 'admin_role_required' then fails := fails || '[A1 manager approved ' || v_j::text || '] '; end if;
+
+  -- admin approves all: p1 and p2 succeed, p3 (already active) is reported, not fatal
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  v_j := public.approve_pending_care_plans(array[v_p1, v_p2, v_p3]);
+  if jsonb_array_length(v_j) <> 3 then fails := fails || '[B1 results ' || v_j::text || '] '; end if;
+  if not (v_j->0->>'ok')::boolean or (v_j->0->>'shifts_activated')::int <> 1 then fails := fails || '[B2 p1 ' || (v_j->0)::text || '] '; end if;
+  if not (v_j->1->>'ok')::boolean then fails := fails || '[B3 p2 ' || (v_j->1)::text || '] '; end if;
+  if (v_j->2->>'ok')::boolean or v_j->2->>'error' <> 'not_pending_review' then fails := fails || '[B4 p3 ' || (v_j->2)::text || '] '; end if;
+  select string_agg(x->>'kind', ',' order by x->>'kind') into v_s from jsonb_array_elements(v_j->0->'portal_invites') x;
+  if v_s is distinct from 'client,family' then fails := fails || '[B5 invites ' || coalesce(v_s, 'null') || '] '; end if;
+  if (v_j->0->'portal_invites'->0->>'phone') is distinct from '0400000000' then fails := fails || '[B6 phone] '; end if;
+
+  v_sa := (v_j->0->>'service_agreement_id')::uuid;
+  select total_value, jsonb_array_length(lines), status into v_v, v_n, v_s from public.service_agreements where id = v_sa;
+  if v_v is distinct from 10534.50 or v_n <> 2 or v_s <> 'draft' then
+    fails := fails || '[S1 agreement ' || coalesce(v_v::text, 'null') || '/' || coalesce(v_n, -1) || '/' || coalesce(v_s, 'null') || '] ';
+  end if;
+  -- p2 had no supports: the agreement falls back to the plan budget
+  select total_value into v_v from public.service_agreements where care_plan_id = v_p2;
+  if v_v is distinct from 5000.00 then fails := fails || '[S2 fallback ' || coalesce(v_v::text, 'null') || '] '; end if;
+
+  -- live plan (manual entry) drafts via the staff RPC; again is idempotent
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  if public.draft_service_agreement_for_plan(v_p3) is distinct from public.draft_service_agreement_for_plan(v_p3) then
+    fails := fails || '[L1 not idempotent] ';
+  end if;
+  if jsonb_array_length(public.client_portal_invite_candidates(v_c2)) <> 0 then
+    fails := fails || '[L2 client without email should have no candidates] ';
+  end if;
+
+  -- send, then sign: the signed copy lands in client_documents where onboarding looks
+  v_j := public.send_service_agreement(v_sa);
+  if v_j->>'status' <> 'sent' then fails := fails || '[G1 send ' || v_j::text || '] '; end if;
+  begin
+    perform public.record_service_agreement_signed(v_sa, 'client-docs/' || gen_random_uuid() || '/x.pdf', 'x.pdf');
+    fails := fails || '[G2 foreign path accepted] ';
+  exception when others then if sqlerrm <> 'invalid_file_path' then fails := fails || '[G2 unexpected: ' || sqlerrm || '] '; end if; end;
+  v_j := public.record_service_agreement_signed(v_sa, 'client-docs/' || v_t || '/' || v_c || '/signed.pdf', 'Signed.pdf');
+  perform set_config('role', 'postgres', true); reset role;
+  if not exists (select 1 from public.client_documents where id = (v_j->>'document_id')::uuid
+                  and document_type = 'service_agreement' and status = 'signed' and client_id = v_c) then
+    fails := fails || '[G3 signed document not filed] ';
+  end if;
+  if (select status from public.service_agreements where id = v_sa) <> 'signed' then fails := fails || '[G4 not signed] '; end if;
+
+  -- direct writes are refused
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  begin
+    update public.service_agreements set total_value = 1 where id = v_sa;
+    fails := fails || '[W1 direct update allowed] ';
+  exception when insufficient_privilege then null; end;
+  perform set_config('role', 'postgres', true); reset role;
+
+  if fails <> '' then raise exception 'care plan intake regression failed: %', fails; end if;
+  raise notice 'care plan intake regression: all checks passed';
+end $$;
+
+rollback;

@@ -88,6 +88,7 @@ jobs:
             payslip_complete_regression.sql \
             fix_first_hardening_regression.sql \
             roster_flags_regression.sql \
+            care_plan_intake_regression.sql \
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
