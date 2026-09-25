@@ -28,7 +28,7 @@ begin
   values (v_t, v_c, 'ndis', 'ndis', current_date, current_date + 365, 20000, 'pending_review') returning id into v_p1;
   insert into public.care_plan_supports (tenant_id, care_plan_id, support_category, item_code, description, allocated_hours, unit_price, allocated_amount, review_status)
   values (v_t, v_p1, 'Core', '01_011_0107_1_1', 'Assistance with self-care', 100, 70.23, 7023, 'pending_review'),
-         (v_t, v_p1, 'Capacity', '15_056_0128_1_3', 'Community participation', 50, 70.23, null, 'pending_review');
+         (v_t, v_p1, 'Capacity', '15_056_0128_1_3', 'Community participation', 50, 70.23, 3511.50, 'pending_review');
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status)
   values (v_t, v_c, v_p1, current_date + 7, '09:00', '11:00', 'draft');
   insert into public.care_plans (tenant_id, client_id, segment, plan_type, plan_start_date, plan_end_date, total_budget, review_status)
