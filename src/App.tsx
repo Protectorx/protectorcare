@@ -97,6 +97,8 @@ const SubCareNotes = lazy(() => import("./pages/subcontractor/SubCareNotes"));
 const SubCompliance = lazy(() => import("./pages/subcontractor/SubCompliance"));
 const SubWorkers = lazy(() => import("./pages/subcontractor/SubWorkers"));
 const SubPortals = lazy(() => import("./pages/subcontractor/SubPortals"));
+const SubJobs = lazy(() => import("./pages/subcontractor/SubJobs"));
+const JobBoardApprovals = lazy(() => import("./pages/JobBoardApprovals"));
 const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
 const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals"));
 // PRTCAS NDIS public marketing site
@@ -473,6 +475,8 @@ const App = () => (
                   <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStoreRoute /></ModuleRoute>} />
                   <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />
                   <Route path="/requests" element={<ModuleRoute roles={MANAGER_ROLES}><Requests /></ModuleRoute>} />
+                  {/* Any signed-in tenant user; get_job_board_approvals returns only participants they coordinate. */}
+                  <Route path="/job-board-approvals" element={<ModuleRoute><JobBoardApprovals /></ModuleRoute>} />
                   <Route path="/workflows" element={<ModuleRoute moduleId="workflows" roles={MANAGER_ROLES}><Workflows /></ModuleRoute>} />
 
                   {/* ── Care Operations ── */}
@@ -503,6 +507,7 @@ const App = () => (
                   <Route path="/provider-portal/compliance" element={<PortalMfaGate><LP><SubCompliance /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/workers" element={<PortalMfaGate><LP><SubWorkers /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/portals" element={<PortalMfaGate><LP><SubPortals /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/jobs" element={<PortalMfaGate><LP><SubJobs /></LP></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />

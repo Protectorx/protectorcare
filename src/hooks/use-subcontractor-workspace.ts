@@ -17,6 +17,8 @@ export interface MirrorClient {
   status: string | null;
   segment: string | null;
   suburb: string | null;
+  /** The participant in the PRTCAS tenant this mirror stands for (job-board listings use it). */
+  source_participant_id: string;
 }
 
 export interface SubShift {
@@ -90,14 +92,14 @@ export function useMirrorClients() {
     queryFn: async (): Promise<MirrorClient[]> => {
       const { data, error } = await dbUntyped
         .from("clients")
-        .select("id, name, status, segment, city")
+        .select("id, name, status, segment, city, source_participant_id")
         .eq("tenant_id", tenant!.id)
         .not("source_participant_id", "is", null)
         .is("deleted_at", null)
         .order("name");
       if (error) throw error;
-      return (data ?? []).map((c: { id: string; name: string; status: string | null; segment: string | null; city: string | null }) => ({
-        id: c.id, name: c.name, status: c.status, segment: c.segment, suburb: c.city,
+      return (data ?? []).map((c: { id: string; name: string; status: string | null; segment: string | null; city: string | null; source_participant_id: string }) => ({
+        id: c.id, name: c.name, status: c.status, segment: c.segment, suburb: c.city, source_participant_id: c.source_participant_id,
       }));
     },
   });

@@ -29,6 +29,7 @@ import PmInvoiceIntakePanel from "@/components/entities/PmInvoiceIntakePanel";
 import PmPaymentRunPanel from "@/components/entities/PmPaymentRunPanel";
 import ParticipantStatementDialog from "@/components/entities/ParticipantStatementDialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { JobBoardApprovalsPanel } from "@/components/job-board/JobBoardApprovalsPanel";
 
 type EntityRow = { entity_id: string; entity_type: string; legal_name: string; trading_name: string | null; status: string; member_role: string };
 type ParticipantRow = { participant_id: string; participant_name: string | null; service_kind: string; entity_id: string; entity_name: string | null; engaged_since: string | null };
@@ -144,6 +145,7 @@ export default function EntityPortal() {
             {pmEntity && <TabsTrigger value="payments">Payments</TabsTrigger>}
             {hasSC && <TabsTrigger value="recommendations">Recommendations</TabsTrigger>}
             {hasSC && <TabsTrigger value="billing">My billing</TabsTrigger>}
+            {hasSC && <TabsTrigger value="job-board">Job board</TabsTrigger>}
             <TabsTrigger value="organisation">Organisation</TabsTrigger>
             {ownedEntity && <TabsTrigger value="team">Team</TabsTrigger>}
           </TabsList>
@@ -248,6 +250,15 @@ export default function EntityPortal() {
           {hasSC && (
           <TabsContent value="billing" className="mt-4">
             <CoordinationBillingPanel />
+          </TabsContent>
+          )}
+          {hasSC && (
+          <TabsContent value="job-board" className="mt-4">
+            <JobBoardApprovalsPanel
+              participants={participants
+                .filter((p) => p.service_kind === "sc")
+                .map((p) => ({ id: p.participant_id, name: p.participant_name ?? "Participant" }))}
+            />
           </TabsContent>
           )}
 

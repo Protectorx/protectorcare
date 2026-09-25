@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useNavigate } from "react-router-dom";
@@ -95,6 +95,7 @@ const FIXED_LINKS: FixedLink[] = [
   // Subcontractor workspace (Desktop design → Subcontractor role).
   { id: "sub-clients", label: "My clients", icon: Users, route: "/provider-portal/clients", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-shifts", label: "Shifts & schedule", icon: CalendarDays, route: "/provider-portal/shifts", group: "care", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-jobs", label: "Job board", icon: BriefcaseBusiness, route: "/provider-portal/jobs", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-care-notes", label: "Care notes & wellbeing", icon: NotebookPen, route: "/provider-portal/care-notes", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-compliance", label: "Compliance documents", icon: FileCheck2, route: "/provider-portal/compliance", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-invoices", label: "Invoices to PRTCAS", icon: ReceiptText, route: "/provider-portal/invoices", group: "finance", lead: true, show: (c) => c.isSubcontractor },
@@ -102,6 +103,7 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "prtcas-approvals", label: "PRTCAS Approvals", icon: ShieldCheck, route: "/prtcas-approvals", group: "care", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
   // /ops-inbox is ModuleRoute-gated on manager-dashboard — hidden when that module is disabled.
   { id: "ops-inbox", label: "Ops Inbox", icon: AlertTriangle, route: "/ops-inbox", group: "care", lead: true, show: (c) => umbrella(c) && c.showOpsInbox },
+  { id: "job-board-approvals", label: "Job board approvals", icon: ClipboardCheck, route: "/job-board-approvals", group: "care", lead: true, show: umbrella },
   // The design's "Portals" destination: family/client portal requests. Not a MODULE_REGISTRY entry.
   { id: "requests", label: "Portal Requests", icon: Inbox, route: "/requests", group: "care", show: umbrella },
   { id: "billing-ops", label: "Billing Ops", icon: Banknote, route: "/admin/billing-ops", group: "finance", lead: true, show: umbrella },
