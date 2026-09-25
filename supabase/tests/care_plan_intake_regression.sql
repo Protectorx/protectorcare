@@ -44,22 +44,22 @@ begin
   if v_n <> 2 then fails := fails || '[V1 preview rows ' || v_n || '] '; end if;
   if v_v is distinct from 10534.50 then fails := fails || '[V2 preview value ' || coalesce(v_v::text, 'null') || '] '; end if;
   v_j := public.approve_pending_care_plans(array[v_p1]);
-  if (v_j->0->>'ok')::boolean or v_j->0->>'error' <> 'admin_role_required' then fails := fails || '[A1 manager approved ' || v_j::text || '] '; end if;
+  if (v_j->0->>'ok')::boolean or v_j->0->>'error' is distinct from 'admin_role_required' then fails := fails || '[A1 manager approved ' || coalesce(v_j::text, 'null') || '] '; end if;
 
   -- admin approves all: p1 and p2 succeed, p3 (already active) is reported, not fatal
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   v_j := public.approve_pending_care_plans(array[v_p1, v_p2, v_p3]);
-  if jsonb_array_length(v_j) <> 3 then fails := fails || '[B1 results ' || v_j::text || '] '; end if;
-  if not (v_j->0->>'ok')::boolean or (v_j->0->>'shifts_activated')::int <> 1 then fails := fails || '[B2 p1 ' || (v_j->0)::text || '] '; end if;
-  if not (v_j->1->>'ok')::boolean then fails := fails || '[B3 p2 ' || (v_j->1)::text || '] '; end if;
-  if (v_j->2->>'ok')::boolean or v_j->2->>'error' <> 'not_pending_review' then fails := fails || '[B4 p3 ' || (v_j->2)::text || '] '; end if;
+  if jsonb_array_length(v_j) is distinct from 3 then fails := fails || '[B1 results ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->0->>'ok')::boolean is not true or (v_j->0->>'shifts_activated')::int is distinct from 1 then fails := fails || '[B2 p1 ' || coalesce((v_j->0)::text, 'null') || '] '; end if;
+  if (v_j->1->>'ok')::boolean is not true then fails := fails || '[B3 p2 ' || coalesce((v_j->1)::text, 'null') || '] '; end if;
+  if (v_j->2->>'ok')::boolean or v_j->2->>'error' is distinct from 'not_pending_review' then fails := fails || '[B4 p3 ' || coalesce((v_j->2)::text, 'null') || '] '; end if;
   select string_agg(x->>'kind', ',' order by x->>'kind') into v_s from jsonb_array_elements(v_j->0->'portal_invites') x;
   if v_s is distinct from 'client,family' then fails := fails || '[B5 invites ' || coalesce(v_s, 'null') || '] '; end if;
   if (v_j->0->'portal_invites'->0->>'phone') is distinct from '0400000000' then fails := fails || '[B6 phone] '; end if;
 
   v_sa := (v_j->0->>'service_agreement_id')::uuid;
   select total_value, jsonb_array_length(lines), status into v_v, v_n, v_s from public.service_agreements where id = v_sa;
-  if v_v is distinct from 10534.50 or v_n <> 2 or v_s <> 'draft' then
+  if v_v is distinct from 10534.50 or v_n <> 2 or v_s is distinct from 'draft' then
     fails := fails || '[S1 agreement ' || coalesce(v_v::text, 'null') || '/' || coalesce(v_n, -1) || '/' || coalesce(v_s, 'null') || '] ';
   end if;
   -- p2 had no supports: the agreement falls back to the plan budget
@@ -71,13 +71,13 @@ begin
   if public.draft_service_agreement_for_plan(v_p3) is distinct from public.draft_service_agreement_for_plan(v_p3) then
     fails := fails || '[L1 not idempotent] ';
   end if;
-  if jsonb_array_length(public.client_portal_invite_candidates(v_c2)) <> 0 then
+  if jsonb_array_length(public.client_portal_invite_candidates(v_c2)) is distinct from 0 then
     fails := fails || '[L2 client without email should have no candidates] ';
   end if;
 
   -- send, then sign: the signed copy lands in client_documents where onboarding looks
   v_j := public.send_service_agreement(v_sa);
-  if v_j->>'status' <> 'sent' then fails := fails || '[G1 send ' || v_j::text || '] '; end if;
+  if v_j->>'status' is distinct from 'sent' then fails := fails || '[G1 send ' || coalesce(v_j::text, 'null') || '] '; end if;
   begin
     perform public.record_service_agreement_signed(v_sa, 'client-docs/' || gen_random_uuid() || '/x.pdf', 'x.pdf');
     fails := fails || '[G2 foreign path accepted] ';
@@ -88,7 +88,7 @@ begin
                   and document_type = 'service_agreement' and status = 'signed' and client_id = v_c) then
     fails := fails || '[G3 signed document not filed] ';
   end if;
-  if (select status from public.service_agreements where id = v_sa) <> 'signed' then fails := fails || '[G4 not signed] '; end if;
+  if (select status from public.service_agreements where id = v_sa) is distinct from 'signed' then fails := fails || '[G4 not signed] '; end if;
 
   -- direct writes are refused
   perform set_config('role', 'authenticated', true);

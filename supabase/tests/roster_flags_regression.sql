@@ -64,7 +64,7 @@ begin
 
   -- P2: publish succeeds, records the week, notifies the worker
   v_j := public.publish_roster_week(v_wk, 'Week ready');
-  if (v_j->>'workers_notified')::int <> 1 then fails := fails || '[P2 notified ' || (v_j->>'workers_notified') || '] '; end if;
+  if (v_j->>'workers_notified')::int is distinct from 1 then fails := fails || '[P2 notified ' || coalesce((v_j->>'workers_notified'), 'null') || '] '; end if;
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.roster_publications where tenant_id = v_t and week_start = v_wk;
   if v_n <> 1 then fails := fails || '[P3 publication not recorded] '; end if;
