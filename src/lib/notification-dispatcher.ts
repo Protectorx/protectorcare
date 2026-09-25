@@ -13,7 +13,8 @@ const ENTITY_ROUTE: Record<string, string> = {
   incident: "/manager-dashboard",
   compliance: "/compliance-docs", document: "/documents",
   timesheet: "/timesheets", leave: "/time-off", expense: "/expenses",
-  appointment: "/appointments", enrolment: "/childcare", booking: "/childcare",
+  // Childcare workspace is not open yet ("coming soon"), so its notifications land on the dashboard.
+  appointment: "/appointments", enrolment: "/dashboard", booking: "/dashboard",
   employee: "/hr",
 };
 

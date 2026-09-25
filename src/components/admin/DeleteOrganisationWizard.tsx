@@ -40,7 +40,8 @@ export function DeleteOrganisationWizard() {
       { table: "employees", label: "Employees" },
       { table: "invoices", label: "Invoices" },
       { table: "payroll_runs", label: "Payroll runs" },
-      { table: "documents", label: "Documents" },
+      { table: "client_documents", label: "Client documents" },
+      { table: "document_compliance", label: "Worker compliance documents" },
     ];
     (async () => {
       setImpactLoading(true);
@@ -95,7 +96,7 @@ export function DeleteOrganisationWizard() {
   };
 
   const handleExportAndReturn = () => {
-    navigate("/data-migration?tab=export");
+    navigate("/data-exchange");
   };
 
   const handleSkipExport = () => {
