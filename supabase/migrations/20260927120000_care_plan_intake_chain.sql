@@ -69,8 +69,10 @@ begin
    where s.care_plan_id = _care_plan_id and coalesce(s.review_status, 'active') = 'active';
   if v_total = 0 then v_total := coalesce(p.total_budget, 0); end if;
 
+  -- Any live version in the plan's chain counts (a signed variation supersedes the original).
   select id into v_id from public.service_agreements
-   where care_plan_id = _care_plan_id and parent_id is null and status in ('draft','sent','signed') limit 1;
+   where care_plan_id = _care_plan_id and status in ('draft','sent','signed')
+   order by version desc, created_at desc limit 1;
   if v_id is null then
     insert into public.service_agreements (tenant_id, client_id, care_plan_id, start_date, end_date, total_value, lines, created_by)
     values (p.tenant_id, p.client_id, p.id, p.plan_start_date, p.plan_end_date, v_total, v_lines, _by)
@@ -78,7 +80,7 @@ begin
   else
     update public.service_agreements set lines = v_lines, total_value = v_total, start_date = p.plan_start_date,
            end_date = p.plan_end_date, updated_at = now()
-     where id = v_id and status = 'draft';
+     where id = v_id and status = 'draft' and parent_id is null;
   end if;
   return v_id;
 end; $$;
