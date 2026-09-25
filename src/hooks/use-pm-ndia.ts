@@ -6,7 +6,7 @@ import { downloadCsv } from "@/lib/csv";
 import { generateBulkCsv, parsePaymentOutcomes } from "@/lib/ndis-bulk-claim";
 import { outcomesPayload, parseCsv, toBulkRows, type PmExportRow, type PmNdiaClaim } from "@/lib/pm-ndia";
 
-export interface PmPayee { invoice_id: string; via_prtcas_subcontractor: boolean; payee_name: string | null }
+export interface PmPayee { invoice_id: string; via_prtcas_subcontractor: boolean; payee_name: string | null; must_bill_via_prtcas: boolean }
 export interface PmReview {
   review_id: string; invoice_id: string; invoice_number: string | null; invoice_total: number | null;
   participant_name: string | null; provider_name: string | null; provider_affiliated: boolean; decision: string; created_at: string;
@@ -41,6 +41,7 @@ const ERRORS: Array<[RegExp, string]> = [
   [/^participant_ndis_number_missing$/, "A participant on these lines has no NDIS number on record."],
   [/^claims_not_exportable$/, "Some lines are no longer drafts — refresh and try again."],
   [/^not_cancellable$/, "Only drafts and rejected lines can be closed."],
+  [/^subcontractor_must_bill_via_prtcas$/, "This provider is a PRTCAS subcontractor — it must bill through PRTCAS, so this invoice can’t be approved, paid or claimed. Send it back."],
 ];
 export const pmClaimError = (e: unknown) => {
   const msg = e instanceof Error ? e.message : String(e);

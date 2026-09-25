@@ -16,7 +16,7 @@ async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> 
 interface Props {
   /** Plan-management entity the caller administers; without it only the review lane data is visible. */
   entityId: string | null;
-  onDecide: (card: BoardCard, decision: "approved" | "queried" | "rejected") => void;
+  onDecide: (card: BoardCard, decision: "approved" | "queried" | "rejected", reasoning?: string) => void;
   deciding: boolean;
   /** Only the firm's owners/admins may record a decision (record_pm_invoice_decision). */
   canDecide: boolean;
@@ -29,6 +29,9 @@ interface Props {
  */
 export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide }: Props) {
   const reviews = useQuery({ queryKey: ["pm_invoice_queue"], queryFn: () => rpc<ReviewItem[]>("get_pm_invoice_queue") });
+  // A PRTCAS subcontractor must bill through PRTCAS; its direct invoice can only be sent back.
+  const payees = useQuery({ queryKey: ["pm_payees", entityId], enabled: !!entityId, queryFn: () => rpc<Array<{ invoice_id: string; must_bill_via_prtcas: boolean }>>("get_pm_invoice_payees", { _entity_id: entityId }) });
+  const redirect = new Set((payees.data ?? []).filter((p) => p.must_bill_via_prtcas).map((p) => p.invoice_id));
   const intake = useQuery({ queryKey: ["pm_board_intake", entityId], enabled: !!entityId, queryFn: () => rpc<IntakeItem[]>("get_pm_intake_queue", { _entity_id: entityId }) });
   const payable = useQuery({ queryKey: ["pm_board_payable", entityId], enabled: !!entityId, queryFn: () => rpc<PayableItem[]>("get_pm_payable_invoices", { _entity_id: entityId }) });
   const batches = useQuery({ queryKey: ["pm_board_batches", entityId], enabled: !!entityId, queryFn: () => rpc<Batch[]>("get_pm_payment_batches", { _entity_id: entityId }) });
@@ -74,7 +77,18 @@ export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide }: Props
                   <div className="text-[13px] font-semibold leading-snug">{c.title}</div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">{c.sub}</div>
                   {c.tag && <Tag tone={c.tone} className="mt-2">{c.tag}</Tag>}
-                  {c.reviewId && canDecide && (
+                  {c.invoiceId && redirect.has(c.invoiceId) && (
+                    <Tag tone="accent" className="mt-2">PRTCAS subcontractor — must bill through PRTCAS</Tag>
+                  )}
+                  {c.reviewId && canDecide && c.invoiceId && redirect.has(c.invoiceId) && (
+                    <div className="mt-2.5">
+                      <Button variant="outline" className="h-8 px-2.5 text-xs" disabled={deciding}
+                        onClick={() => onDecide(c, "rejected", "Provider is a PRTCAS subcontractor — it must invoice PRTCAS, and PRTCAS invoices the plan manager.")}>
+                        Send back — bill via PRTCAS
+                      </Button>
+                    </div>
+                  )}
+                  {c.reviewId && canDecide && !(c.invoiceId && redirect.has(c.invoiceId)) && (
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                       <Button className="h-8 px-2.5 text-xs" disabled={deciding} onClick={() => onDecide(c, "approved")}>Approve</Button>
                       {lane.id === "awaiting_approval" && (

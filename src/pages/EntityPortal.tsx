@@ -98,7 +98,7 @@ export default function EntityPortal() {
       if (error) throw new Error(error.message);
     },
     onSuccess: () => {
-      for (const key of ["pm_invoice_queue", "pm_board_payable", "pm_board_batches", "pm_board_run_items"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["pm_invoice_queue", "pm_board_payable", "pm_board_batches", "pm_board_run_items", "pm_payees"]) qc.invalidateQueries({ queryKey: [key] });
       setApproveFor(null); setReason(""); toast.success("Decision recorded");
     },
     onError: (e: Error) => toast.error(e.message),
@@ -172,11 +172,11 @@ export default function EntityPortal() {
           entityId={pmEntity?.entity_id ?? null}
           canDecide={!!pmEntity}
           deciding={decide.isPending}
-          onDecide={(card, decision) => {
+          onDecide={(card, decision, reasoning) => {
             if (!card.invoiceId) return;
             // Approving an affiliated provider's invoice needs a written disclosure first.
             if (decision === "approved" && card.affiliated) { setApproveFor({ invoice_id: card.invoiceId }); setReason(""); return; }
-            decide.mutate({ invoiceId: card.invoiceId, decision });
+            decide.mutate({ invoiceId: card.invoiceId, decision, reasoning });
           }}
         />
       )}

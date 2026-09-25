@@ -34,6 +34,7 @@ function SubHead({ children }: { children: React.ReactNode }) {
  *  pays the subcontractor), otherwise the provider in full. */
 function PayeeTag({ payee }: { payee: PmPayee | undefined }) {
   if (!payee) return <span className="text-xs text-muted-foreground">—</span>;
+  if (payee.must_bill_via_prtcas) return <Tag tone="accent">PRTCAS subcontractor — must bill through PRTCAS</Tag>;
   return payee.via_prtcas_subcontractor
     ? <Tag tone="outline">Pay {payee.payee_name ?? "PRTCAS"} — PRTCAS subcontractor</Tag>
     : <Tag tone="neutral">Pay {payee.payee_name ?? "provider"} in full</Tag>;
@@ -202,7 +203,7 @@ export function PmNdiaClaimsSection({ entityId, canAct }: { entityId: string | n
   const payeeBy = useMemo(() => new Map((payees.data ?? []).map((p) => [p.invoice_id, p])), [payees.data]);
   const approved = (reviews.data ?? []).filter((r) => r.decision === "approved");
   const claimable = new Set(claimableInvoiceIds(approved.map((r) => r.invoice_id), claims.data ?? []));
-  const ready = approved.filter((r) => claimable.has(r.invoice_id));
+  const ready = approved.filter((r) => claimable.has(r.invoice_id) && !payeeBy.get(r.invoice_id)?.must_bill_via_prtcas);
   const drafts = (claims.data ?? []).filter((c) => c.status === "draft");
   const selected = drafts.filter((d) => picked.has(d.id)).map((d) => d.id);
 
