@@ -25,8 +25,9 @@ begin
 
   -- Monday: late shift to 23:00; Tuesday: 06:00 start → 7 h rest (block)
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
-  values (v_t, v_c, v_emp, v_wk, '17:00', '23:00', 'scheduled'),
-         (v_t, v_c, v_emp, v_wk + 1, '06:00', '07:30', 'scheduled') returning id into v_late;
+  values (v_t, v_c, v_emp, v_wk, '17:00', '23:00', 'scheduled');
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+  values (v_t, v_c, v_emp, v_wk + 1, '06:00', '07:30', 'scheduled') returning id into v_late;
   -- Wednesday: 4 engagements (block) that also span > 12 h (block)
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status) values
     (v_t, v_c, v_emp, v_wk + 2, '06:00', '08:00', 'scheduled'),
