@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useTenantSubscription } from "@/hooks/use-plan-switch";
 import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationWizard";
 import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
@@ -19,6 +19,8 @@ import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { dbUntyped } from "@/integrations/supabase/db";
+import { isValidAbn } from "@/lib/form-feedback";
 import { toast } from "sonner";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import type { Database } from "@/integrations/supabase/types";
@@ -56,6 +58,19 @@ export default function SettingsPage() {
 
   // Tenant settings
   const [tenantName, setTenantName] = useState(tenant?.name || "");
+  // Employer legal name + ABN — printed on every payslip (Fair Work Regulations 3.46).
+  const [legalName, setLegalName] = useState("");
+  const [abn, setAbn] = useState("");
+  const { data: employer } = useQuery({
+    queryKey: ["tenant-employer", tenant?.id],
+    enabled: !!tenant?.id,
+    queryFn: async () => {
+      const { data } = await dbUntyped.from("tenants").select("legal_name, abn").eq("id", tenant!.id).maybeSingle();
+      return (data ?? null) as { legal_name: string | null; abn: string | null } | null;
+    },
+  });
+  useEffect(() => { if (employer) { setLegalName(employer.legal_name ?? ""); setAbn(employer.abn ?? ""); } }, [employer]);
+  const abnInvalid = abn.trim() !== "" && !isValidAbn(abn);
   const [savingTenant, setSavingTenant] = useState(false);
 
   // Invite
@@ -96,8 +111,12 @@ export default function SettingsPage() {
     if (!tenant) return;
     setSavingTenant(true);
     try {
-      await updateMutation("tenants", tenant.id, { name: tenantName, updated_at: new Date().toISOString() });
-      toast.success("Company name updated");
+      if (abnInvalid) { toast.error("That ABN isn't valid — check the 11 digits."); setSavingTenant(false); return; }
+      await updateMutation("tenants", tenant.id, {
+        name: tenantName, legal_name: legalName.trim() || null, abn: abn.replace(/\s+/g, "") || null,
+        updated_at: new Date().toISOString(),
+      });
+      toast.success("Company details updated");
     } catch { toast.error("Failed to update company"); }
     setSavingTenant(false);
   };
@@ -235,6 +254,16 @@ export default function SettingsPage() {
               <CardHeader><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Company Settings</CardTitle><CardDescription>Manage your organization details</CardDescription></CardHeader>
               <CardContent className="space-y-4">
                 <div className="space-y-2"><Label>Company Name</Label><Input value={tenantName} onChange={(e) => setTenantName(e.target.value)} /></div>
+                <div className="space-y-2">
+                  <Label htmlFor="legal-name">Legal entity name</Label>
+                  <Input id="legal-name" value={legalName} onChange={(e) => setLegalName(e.target.value)} placeholder="As registered with the ABR, if different" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="abn">ABN</Label>
+                  <Input id="abn" inputMode="numeric" value={abn} onChange={(e) => setAbn(e.target.value)} placeholder="11 digits" aria-invalid={abnInvalid} />
+                  {abnInvalid ? <p className="text-xs text-destructive">That ABN fails the ATO check — look at the digits again.</p>
+                    : <p className="text-xs text-muted-foreground">Printed on payslips, which must show the employer’s name and ABN.</p>}
+                </div>
                 <div className="space-y-2"><Label>Slug</Label><Input value={tenant?.slug || ""} disabled className="bg-muted" /><p className="text-xs text-muted-foreground">Slug cannot be changed after creation</p></div>
                 <div className="space-y-2">
                   <Label>Plan</Label>

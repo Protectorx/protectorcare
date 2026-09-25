@@ -15,6 +15,10 @@ export interface SuperRecordInput {
   employeeId: string;
   employeeName: string;
   superAmount: number;
+  /** Employer super guarantee part of superAmount (SuperStream contribution type SG). */
+  sgAmount?: number;
+  /** Salary-sacrificed part of superAmount (contribution type salary sacrifice). */
+  salarySacrificeAmount?: number;
   fundName: string;
   fundAbn: string;
   memberNumber: string;
@@ -142,6 +146,8 @@ export async function createAndSubmitSuperBatch(
     employeeId: r.employee_id,
     employeeName: r.employees?.full_name || "Unknown",
     superAmount: Number(r.super_amount),
+    sgAmount: r.sg_amount != null ? Number(r.sg_amount) : Number(r.super_amount) - Number(r.salary_sacrifice_amount ?? 0),
+    salarySacrificeAmount: Number(r.salary_sacrifice_amount ?? 0),
     fundName: r.fund_name || "",
     fundAbn: r.fund_abn || "",
     memberNumber: r.member_number || "",

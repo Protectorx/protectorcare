@@ -1,5 +1,11 @@
 // Shared payslip HTML builder, used by generate-payslip (view/print) and
-// deliver-payslips (email on pay day). Kept dependency-free.
+// deliver-payslips (email on pay day). Kept dependency-free (no Deno globals) so
+// the unit tests can import it directly.
+//
+// Fair Work Regulations 3.46 — a payslip must show: employer name and ABN, employee
+// name, pay period, date of payment, gross and net pay, each loading/allowance/penalty
+// and the rates and hours behind them, each deduction with who it was paid to, and
+// the super contribution with the fund it goes to. Every one of those is below.
 
 export function escapeHtml(s: unknown): string {
   return String(s ?? "")
@@ -12,12 +18,15 @@ export function escapeHtml(s: unknown): string {
 
 export interface PayslipData {
   tenantName: string;
+  employerLegalName?: string | null;
+  employerAbn?: string | null;
   empName: string;
   empDept: string;
   schadsLevel: number | string;
   runNumber: string;
   periodStart: string;
   periodEnd: string;
+  paymentDate?: string | null;
   totalHours: number;
   overtimeHours: number;
   grossPay: number;
@@ -26,34 +35,127 @@ export interface PayslipData {
   netPay: number;
   taxRate: number;
   superRate: number;
+  // deno-lint-ignore no-explicit-any
   shifts: any[];
+  /** Pre-tax voluntary super (salary sacrifice), from breakdown_json. */
+  salarySacrificeSuper?: number;
+  salarySacrificePct?: number;
+  /** Non-taxable reimbursements added to net pay (e.g. km travel). */
+  reimbursements?: Record<string, number>;
+  superFundName?: string | null;
+}
+
+export interface PayslipLine { date: string; description: string; hours: number | null; rate: number | null; amount: number }
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * Normalise payroll breakdown rows into printable lines. The engine writes several shapes: worked
+ * shifts (date/hours/total), broken-shift allowances, paid leave (leave_pay), cancelled-shift pay
+ * (amount) and the weekly 38h overtime top-up (topup_amount). Every one is money the worker is
+ * owed, so every one must appear — none may be dropped or printed as NaN.
+ */
+// deno-lint-ignore no-explicit-any
+export function payslipLines(rows: any[]): PayslipLine[] {
+  const out: PayslipLine[] = [];
+  for (const s of rows ?? []) {
+    if (!s || typeof s !== "object") continue;
+    if (s.leave) {
+      const annual = num(s.annual_leave_hours) ?? 0;
+      const other = num(s.other_paid_leave_hours) ?? 0;
+      const parts = [
+        annual ? `annual ${annual}h incl. ${num(s.annual_leave_loading_pct) ?? 17.5}% loading` : null,
+        other ? `other paid leave ${other}h` : null,
+      ].filter(Boolean).join("; ");
+      out.push({ date: "", description: `Paid leave${parts ? ` — ${parts}` : ""}`, hours: annual + other || null, rate: num(s.base_rate), amount: num(s.leave_pay) ?? 0 });
+    } else if (s.cancelled_shift_pay) {
+      out.push({ date: "", description: "Cancelled-shift pay (short-notice cancellation)", hours: num(s.hours), rate: null, amount: num(s.amount) ?? 0 });
+    } else if (s.adjustment === "weekly_38h_ot_topup") {
+      out.push({ date: "", description: "Overtime — weekly hours over 38", hours: num(s.missing_ot_hours), rate: null, amount: num(s.topup_amount) ?? 0 });
+    } else if (s.brokenShiftTier) {
+      out.push({ date: String(s.date ?? ""), description: `Broken-shift allowance (${s.brokenShiftTier} break${s.brokenShiftTier > 1 ? "s" : ""})`, hours: null, rate: null, amount: num(s.total) ?? 0 });
+    } else {
+      const extras = [
+        s.dayType && s.dayType !== "weekday" ? String(s.dayType).replace(/_/g, " ") : null,
+        num(s.overtime) ? "incl. overtime" : null,
+        s.method === "flat_rate" ? "flat rate" : null,
+      ].filter(Boolean).join(", ");
+      out.push({
+        date: String(s.date ?? ""),
+        description: `Ordinary hours${extras ? ` (${extras})` : ""}`,
+        hours: num(s.hours),
+        rate: num(s.effectiveRate) ?? num(s.baseRate) ?? num(s.rate),
+        amount: num(s.total) ?? num(s.amount) ?? 0,
+      });
+    }
+  }
+  return out;
+}
+
+const REIMBURSEMENT_LABEL: Record<string, string> = { km_travel: "Travel reimbursement (km)" };
+
+export interface SummaryRow { label: string; amount: number; kind: "plus" | "minus" | "total" | "info"; note?: string }
+
+/** The money story from gross to net, then super. */
+export function payslipSummary(d: PayslipData): SummaryRow[] {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const sacrifice = d.salarySacrificeSuper ?? 0;
+  const reimb = Object.entries(d.reimbursements ?? {}).filter(([, v]) => Number(v) > 0);
+  const fund = d.superFundName || "your nominated fund (or the employer's default fund)";
+  const rows: SummaryRow[] = [{ label: "Gross pay", amount: d.grossPay, kind: "total" }];
+  if (sacrifice > 0) {
+    rows.push({ label: `Salary sacrifice to super${d.salarySacrificePct ? ` (${d.salarySacrificePct}%)` : ""}`, amount: sacrifice, kind: "minus", note: `Paid to ${fund}` });
+    rows.push({ label: "Taxable pay", amount: r2(d.grossPay - sacrifice), kind: "total" });
+  }
+  rows.push({ label: "PAYG tax withheld", amount: d.taxAmount, kind: "minus", note: "Paid to the ATO" });
+  for (const [k, v] of reimb) rows.push({ label: REIMBURSEMENT_LABEL[k] ?? k.replace(/_/g, " "), amount: Number(v), kind: "plus", note: "Not taxed" });
+  rows.push({ label: "Net pay", amount: d.netPay, kind: "total" });
+  rows.push({ label: `Super guarantee (${(d.superRate * 100).toFixed(1)}%)`, amount: r2(d.superAmount - sacrifice), kind: "info", note: `Paid by your employer to ${fund}, on top of your pay` });
+  if (sacrifice > 0) rows.push({ label: "Total super this pay", amount: d.superAmount, kind: "info", note: "Super guarantee + salary sacrifice" });
+  return rows;
 }
 
 export function buildPayslipHtml(d: PayslipData): string {
-  const fmt = (n: number) => "$" + n.toFixed(2);
+  const fmt = (n: number) => (n < 0 ? "-$" : "$") + Math.abs(n).toFixed(2);
   const e = escapeHtml;
-  const shiftRows = d.shifts.slice(0, 20).map((s: any) =>
+  const td = "padding:4px 8px;border-bottom:1px solid #eee";
+  const lineRows = payslipLines(d.shifts).map((l) =>
     "<tr>" +
-      "<td style=\"padding:4px 8px;border-bottom:1px solid #eee\">" + e(s.date || "-") + "</td>" +
-      "<td style=\"padding:4px 8px;border-bottom:1px solid #eee\">" + Number(s.hours).toFixed(1) + "h</td>" +
-      "<td style=\"padding:4px 8px;border-bottom:1px solid #eee\">" + e(s.dayType || "weekday") + "</td>" +
-      "<td style=\"padding:4px 8px;border-bottom:1px solid #eee\">" + (s.baseRate ? fmt(s.baseRate) : s.rate ? fmt(s.rate) : "-") + "/hr</td>" +
-      "<td style=\"padding:4px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:600\">" + fmt(s.total) + "</td>" +
-    "</tr>"
-  ).join("");
+      `<td style="${td}">${e(l.date || "—")}</td>` +
+      `<td style="${td}">${e(l.description)}</td>` +
+      `<td style="${td};text-align:right">${l.hours != null ? l.hours.toFixed(2) + "h" : "—"}</td>` +
+      `<td style="${td};text-align:right">${l.rate != null ? fmt(l.rate) + "/hr" : "—"}</td>` +
+      `<td style="${td};text-align:right;font-weight:600">${fmt(l.amount)}</td>` +
+    "</tr>").join("");
+  const emptyRow = "<tr><td colspan=\"5\" style=\"padding:8px;text-align:center;color:#9ca3af\">No detailed pay lines recorded for this period</td></tr>";
 
-  const emptyShiftRow = "<tr><td colspan=\"5\" style=\"padding:8px;text-align:center;color:#9ca3af\">No detailed shift data available</td></tr>";
+  const summaryRows = payslipSummary(d).map((r) => {
+    const sign = r.kind === "minus" ? "−" : r.kind === "plus" ? "+" : "";
+    const weight = r.kind === "total" ? "font-weight:700" : "";
+    const color = r.kind === "minus" ? "color:#b91c1c" : r.kind === "info" ? "color:#4b5563" : "";
+    return "<tr>" +
+      `<td style="${td};${weight}">${e(r.label)}${r.note ? `<div style="font-size:11px;color:#6b7280;font-weight:400">${e(r.note)}</div>` : ""}</td>` +
+      `<td style="${td};text-align:right;${weight};${color}">${sign}${fmt(r.amount)}</td>` +
+    "</tr>";
+  }).join("");
+
+  const employer = d.employerLegalName && d.employerLegalName !== d.tenantName ? `${d.employerLegalName} (trading as ${d.tenantName})` : d.tenantName;
 
   return [
     "<!DOCTYPE html>",
     "<html>",
     "<head>",
     "<meta charset=\"utf-8\">",
+    "<title>Payslip " + e(d.runNumber) + " — " + e(d.empName) + "</title>",
     "<style>",
     "  body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; margin: 0; padding: 20px; font-size: 13px; }",
     "  .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; border-bottom: 3px solid #ec3013; padding-bottom: 16px; }",
     "  .company { font-size: 20px; font-weight: 700; color: #ec3013; }",
-    "  .badge { background: #fde4df; color: #ec3013; padding: 3px 10px; border-radius: 0; font-size: 11px; font-weight: 600; }",
+    "  .badge { background: #fde4df; color: #ec3013; padding: 3px 10px; font-size: 11px; font-weight: 600; }",
     "  .section { margin-bottom: 16px; }",
     "  .section-title { font-weight: 700; font-size: 14px; color: #374151; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-bottom: 8px; }",
     "  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }",
@@ -61,18 +163,15 @@ export function buildPayslipHtml(d: PayslipData): string {
     "  .field-value { font-weight: 600; font-size: 14px; }",
     "  table { width: 100%; border-collapse: collapse; }",
     "  th { background: #f3f4f6; padding: 6px 8px; text-align: left; font-size: 11px; text-transform: uppercase; color: #6b7280; }",
-    "  .summary { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 16px; margin-top: 16px; }",
-    "  .summary-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px; text-align: center; }",
-    "  .summary-value { font-size: 18px; font-weight: 700; }",
-    "  .net-pay { color: #059669; font-size: 22px; }",
     "  .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center; }",
+    "  @media print { body { padding: 0; } }",
     "</style>",
     "</head>",
     "<body>",
     "  <div class=\"header\">",
     "    <div>",
-    "      <div class=\"company\">" + e(d.tenantName) + "</div>",
-    "      <div style=\"color:#6b7280;margin-top:4px\">Pay Statement</div>",
+    "      <div class=\"company\">" + e(employer) + "</div>",
+    "      <div style=\"color:#6b7280;margin-top:4px\">" + (d.employerAbn ? "ABN " + e(d.employerAbn) : "ABN not recorded") + "</div>",
     "    </div>",
     "    <div style=\"text-align:right\">",
     "      <div class=\"badge\">PAYSLIP</div>",
@@ -80,54 +179,69 @@ export function buildPayslipHtml(d: PayslipData): string {
     "    </div>",
     "  </div>",
     "  <div class=\"section\">",
-    "    <div class=\"section-title\">Employee Details</div>",
+    "    <div class=\"section-title\">Employee</div>",
     "    <div class=\"grid\">",
-    "      <div class=\"field\"><div class=\"field-label\">Name</div><div class=\"field-value\">" + e(d.empName) + "</div></div>",
-    "      <div class=\"field\"><div class=\"field-label\">Department</div><div class=\"field-value\">" + e(d.empDept || "-") + "</div></div>",
-    "      <div class=\"field\"><div class=\"field-label\">SCHADS Level</div><div class=\"field-value\">Level " + e(d.schadsLevel) + "</div></div>",
-    "      <div class=\"field\"><div class=\"field-label\">Pay Period</div><div class=\"field-value\">" + e(d.periodStart) + " to " + e(d.periodEnd) + "</div></div>",
+    "      <div><div class=\"field-label\">Name</div><div class=\"field-value\">" + e(d.empName) + "</div></div>",
+    "      <div><div class=\"field-label\">Classification</div><div class=\"field-value\">SCHADS Level " + e(d.schadsLevel) + (d.empDept ? " · " + e(d.empDept) : "") + "</div></div>",
+    "      <div><div class=\"field-label\">Pay period</div><div class=\"field-value\">" + e(d.periodStart) + " to " + e(d.periodEnd) + "</div></div>",
+    "      <div><div class=\"field-label\">Payment date</div><div class=\"field-value\">" + e(d.paymentDate || "—") + "</div></div>",
     "    </div>",
     "  </div>",
     "  <div class=\"section\">",
-    "    <div class=\"section-title\">Shift Breakdown</div>",
+    "    <div class=\"section-title\">Earnings</div>",
     "    <table>",
-    "      <thead><tr><th>Date</th><th>Hours</th><th>Day Type</th><th>Rate</th><th style=\"text-align:right\">Amount</th></tr></thead>",
-    "      <tbody>" + (shiftRows || emptyShiftRow) + "</tbody>",
+    "      <thead><tr><th>Date</th><th>Description</th><th style=\"text-align:right\">Hours</th><th style=\"text-align:right\">Rate</th><th style=\"text-align:right\">Amount</th></tr></thead>",
+    "      <tbody>" + (lineRows || emptyRow) + "</tbody>",
     "    </table>",
+    "    <div style=\"margin-top:6px;font-size:11px;color:#6b7280\">Total hours " + d.totalHours.toFixed(2) + "h · overtime " + d.overtimeHours.toFixed(2) + "h. Rates shown include any penalty or loading that applied.</div>",
     "  </div>",
     "  <div class=\"section\">",
-    "    <div class=\"section-title\">Hours Summary</div>",
-    "    <div class=\"grid\">",
-    "      <div class=\"field\"><div class=\"field-label\">Total Hours</div><div class=\"field-value\">" + d.totalHours.toFixed(1) + "h</div></div>",
-    "      <div class=\"field\"><div class=\"field-label\">Overtime Hours</div><div class=\"field-value\">" + d.overtimeHours.toFixed(1) + "h</div></div>",
-    "    </div>",
-    "  </div>",
-    "  <div class=\"summary\">",
-    "    <div class=\"section-title\" style=\"border:none;margin:0 0 12px 0\">Pay Summary</div>",
-    "    <div class=\"summary-grid\">",
-    "      <div>",
-    "        <div class=\"field-label\">Gross Pay</div>",
-    "        <div class=\"summary-value\">" + fmt(d.grossPay) + "</div>",
-    "      </div>",
-    "      <div>",
-    "        <div class=\"field-label\">Tax (PAYG " + (d.taxRate * 100).toFixed(0) + "%)</div>",
-    "        <div class=\"summary-value\" style=\"color:#dc2626\">-" + fmt(d.taxAmount) + "</div>",
-    "      </div>",
-    "      <div>",
-    "        <div class=\"field-label\">Super (SG " + (d.superRate * 100).toFixed(1) + "%)</div>",
-    "        <div class=\"summary-value\" style=\"color:#6b7280\">" + fmt(d.superAmount) + "</div>",
-    "      </div>",
-    "      <div>",
-    "        <div class=\"field-label\">Net Pay</div>",
-    "        <div class=\"summary-value net-pay\">" + fmt(d.netPay) + "</div>",
-    "      </div>",
-    "    </div>",
+    "    <div class=\"section-title\">Pay summary</div>",
+    "    <table>" + summaryRows + "</table>",
     "  </div>",
     "  <div class=\"footer\">",
-    "    This payslip was generated by " + e(d.tenantName) + " on " + new Date().toLocaleDateString("en-AU") + ".<br>",
-    "    Superannuation is paid in addition to net pay. Tax amounts are indicative - refer to your annual PAYG summary for final figures.",
+    "    Issued by " + e(employer) + " on " + new Date().toLocaleDateString("en-AU") + ".<br>",
+    "    Super guarantee is paid by your employer in addition to your pay. Your official income statement is available in myGov after 30 June.",
     "  </div>",
     "</body>",
     "</html>",
   ].join("\n");
+}
+
+/** Build PayslipData from a payroll entry and its context (shared by both functions). */
+export function payslipDataFromEntry(input: {
+  // deno-lint-ignore no-explicit-any
+  entry: any; run: any;
+  tenant: { name?: string | null; legal_name?: string | null; abn?: string | null } | null;
+  employee: { full_name?: string | null; department?: string | null; schads_level?: number | null; super_fund_name?: string | null } | null;
+}): PayslipData {
+  const { entry, run, tenant, employee } = input;
+  // deno-lint-ignore no-explicit-any
+  const b = (entry?.breakdown_json as any) || {};
+  const paid = run?.approved_at ? new Date(run.approved_at).toISOString().slice(0, 10) : null;
+  return {
+    tenantName: tenant?.name || "ProtectorCare",
+    employerLegalName: tenant?.legal_name ?? null,
+    employerAbn: tenant?.abn ?? null,
+    empName: employee?.full_name || "Employee",
+    empDept: employee?.department || "",
+    schadsLevel: employee?.schads_level ?? b.schadsLevel ?? "-",
+    runNumber: run?.run_number || "-",
+    periodStart: run?.period_start || "",
+    periodEnd: run?.period_end || "",
+    paymentDate: paid,
+    totalHours: Number(entry?.total_hours) || 0,
+    overtimeHours: Number(entry?.overtime_hours) || 0,
+    grossPay: Number(entry?.gross_pay) || 0,
+    taxAmount: Number(entry?.tax_amount) || 0,
+    superAmount: Number(entry?.super_amount) || 0,
+    netPay: Number(entry?.net_pay) || 0,
+    taxRate: Number(b.taxRate) || 0,
+    superRate: Number(b.superRate) || 0.12,
+    shifts: Array.isArray(b.shifts) ? b.shifts : [],
+    salarySacrificeSuper: Number(b.salarySacrificeSuper) || 0,
+    salarySacrificePct: Number(b.salarySacrificePct) || 0,
+    reimbursements: b.reimbursements && typeof b.reimbursements === "object" ? b.reimbursements : {},
+    superFundName: employee?.super_fund_name ?? null,
+  };
 }

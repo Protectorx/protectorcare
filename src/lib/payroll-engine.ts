@@ -754,6 +754,9 @@ export async function generateSchadsPayrollRun(
       payroll_entry_id: entryId || null,
       payroll_run_id: run.id,
       super_amount: e.superAmount,
+      // Separate contribution types for the clearing house: employer SG vs salary sacrifice.
+      salary_sacrifice_amount: Number(e.breakdownJson?.salarySacrificeSuper ?? 0),
+      sg_amount: Math.round((e.superAmount - Number(e.breakdownJson?.salarySacrificeSuper ?? 0)) * 100) / 100,
       due_date: superDueDate,
     };
   });

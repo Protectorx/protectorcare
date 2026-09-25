@@ -6,7 +6,7 @@
 // (process-email-queue → AWS SES). Until SES is configured, payslips are
 // enqueued but not sent.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { buildPayslipHtml } from "../_shared/payslip.ts";
+import { buildPayslipHtml, payslipDataFromEntry } from "../_shared/payslip.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const SENDER_DOMAIN = "notify.prtcas.com.au";
@@ -48,18 +48,22 @@ serveWithSentry("deliver-payslips", async (req) => {
 
   const { data: run } = await admin
     .from("payroll_runs")
-    .select("id, tenant_id, run_number, period_start, period_end")
+    .select("id, tenant_id, run_number, period_start, period_end, status, approved_at")
     .eq("id", runId)
     .eq("tenant_id", tenantId)
     .maybeSingle();
   if (!run) return json({ error: "run_not_found" }, 404);
+  // Same rule as generate-payslip: never send a payslip for a run whose figures can still change.
+  if (!["approved", "paid", "finalised"].includes(String(run.status)) || !run.approved_at) {
+    return json({ error: "payroll_run_not_finalised" }, 409);
+  }
 
-  const { data: tenant } = await admin.from("tenants").select("name").eq("id", tenantId).maybeSingle();
+  const { data: tenant } = await admin.from("tenants").select("name, legal_name, abn").eq("id", tenantId).maybeSingle();
   const tenantName = tenant?.name || "ProtectorCare";
 
   const { data: entries } = await admin
     .from("payroll_entries")
-    .select("id, total_hours, overtime_hours, gross_pay, tax_amount, super_amount, net_pay, breakdown_json, employees(full_name, email, department, schads_level)")
+    .select("id, total_hours, overtime_hours, gross_pay, tax_amount, super_amount, net_pay, breakdown_json, employees(full_name, email, department, schads_level, super_fund_name)")
     .eq("payroll_run_id", runId)
     .eq("tenant_id", tenantId);
 
@@ -68,25 +72,7 @@ serveWithSentry("deliver-payslips", async (req) => {
     const emp = (e as any).employees;
     const email = emp?.email as string | undefined;
     if (!email) { skippedNoEmail++; continue; }
-    const breakdown = (e.breakdown_json as any) || {};
-    const html = buildPayslipHtml({
-      tenantName,
-      empName: emp.full_name || "Employee",
-      empDept: emp.department || "",
-      schadsLevel: emp.schads_level ?? breakdown.schadsLevel ?? "-",
-      runNumber: run.run_number || "-",
-      periodStart: run.period_start || "",
-      periodEnd: run.period_end || "",
-      totalHours: Number(e.total_hours),
-      overtimeHours: Number(e.overtime_hours),
-      grossPay: Number(e.gross_pay),
-      taxAmount: Number(e.tax_amount),
-      superAmount: Number(e.super_amount),
-      netPay: Number(e.net_pay),
-      taxRate: breakdown.taxRate || 0.20,
-      superRate: breakdown.superRate || 0.12,
-      shifts: breakdown.shifts || [],
-    });
+    const html = buildPayslipHtml(payslipDataFromEntry({ entry: e, run, tenant, employee: emp }));
     const messageId = crypto.randomUUID();
     const idempotencyKey = `payslip-${e.id}`;
     const { error: enqErr } = await admin.rpc("enqueue_email", {

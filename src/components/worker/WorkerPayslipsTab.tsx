@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -11,7 +11,11 @@ import { Loader2, Wallet, Download, FileText, Printer, Info } from "lucide-react
 import { toast } from "sonner";
 
 type Payslip = { id: string; period_start: string; period_end: string; gross_pay: number; tax_amount: number; super_amount: number; net_pay: number; total_hours: number; run_status: string; approved_at: string | null };
-type Income = { fy_year: number; from: string; to: string; gross: number; tax_withheld: number; super: number; net: number; run_count: number };
+type Income = {
+  fy_year: number; from: string; to: string; gross: number; tax_withheld: number; super: number; net: number; run_count: number;
+  salary_sacrifice?: number; taxable_gross?: number; reimbursements?: number;
+};
+const SUPER_OPTIONS = [0, 5, 10, 20] as const;
 
 const AUD = (n: number | null | undefined) => n == null ? "—" : new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(n));
 const fmt = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -36,6 +40,18 @@ export default function WorkerPayslipsTab({ employeeId }: { employeeId?: string;
     queryKey: ["income_statement", employeeId, fy],
     queryFn: async (): Promise<Income | null> => { const { data, error } = await dbRpc<Income>("get_income_statement", { _fy_year: fy }); if (error) throw error; return (data ?? null) as Income | null; },
     enabled: !!employeeId,
+  });
+
+  const qc = useQueryClient();
+  const { data: extraSuper } = useQuery({
+    queryKey: ["my_voluntary_super", employeeId],
+    enabled: !!employeeId,
+    queryFn: async () => { const { data, error } = await dbRpc<{ pct: number; fund: string | null }>("get_my_voluntary_super"); if (error) throw error; return data; },
+  });
+  const setSuper = useMutation({
+    mutationFn: async (pct: number) => { const { error } = await dbRpc("set_my_voluntary_super", { _pct: pct }); if (error) throw new Error(error.message); return pct; },
+    onSuccess: (pct) => { qc.invalidateQueries({ queryKey: ["my_voluntary_super"] }); toast.success(pct ? `Extra super set to ${pct}% from your next pay` : "Extra super turned off from your next pay"); },
+    onError: () => toast.error("Couldn’t change your extra super — try again."),
   });
 
   const fyOptions = useMemo(() => { const c = currentFy(); return [c, c - 1, c - 2]; }, []);
@@ -66,8 +82,11 @@ export default function WorkerPayslipsTab({ employeeId }: { employeeId?: string;
       <p class="p">${fmt(income.from)} to ${fmt(income.to)} · ${income.run_count} pay run(s)</p>
       <table>
         <tr><td>Gross income</td><td class="r">${AUD(income.gross)}</td></tr>
+        ${Number(income.salary_sacrifice) > 0 ? `<tr><td>Salary sacrificed to super (reportable employer super)</td><td class="r">${AUD(income.salary_sacrifice)}</td></tr>
+        <tr><td>Taxable gross</td><td class="r">${AUD(income.taxable_gross)}</td></tr>` : ""}
         <tr><td>PAYG tax withheld</td><td class="r">${AUD(income.tax_withheld)}</td></tr>
-        <tr><td>Superannuation</td><td class="r">${AUD(income.super)}</td></tr>
+        <tr><td>Superannuation (incl. salary sacrifice)</td><td class="r">${AUD(income.super)}</td></tr>
+        ${Number(income.reimbursements) > 0 ? `<tr><td>Travel reimbursements (not taxed)</td><td class="r">${AUD(income.reimbursements)}</td></tr>` : ""}
         <tr class="tot"><td>Net paid</td><td class="r">${AUD(income.net)}</td></tr>
       </table>
       <div class="disc">${DISCLAIMER}</div>
@@ -104,9 +123,33 @@ export default function WorkerPayslipsTab({ employeeId }: { employeeId?: string;
               </div>
             ))}
           </div>
+          {Number(income?.salary_sacrifice) > 0 && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Includes {AUD(income!.salary_sacrifice)} salary-sacrificed to super — reported to the ATO as reportable employer super. Taxable gross {AUD(income!.taxable_gross)}.
+            </p>
+          )}
           <div className="mt-3 flex items-start gap-2 rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-[11px] text-warning-emphasis">
             <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
             <span>{DISCLAIMER}</span>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Extra super</CardTitle>
+          <CardDescription>
+            Put part of your pay into super before tax (salary sacrifice){extraSuper?.fund ? ` — paid to ${extraSuper.fund}` : ""}. Starts from your next pay run and lowers your take-home pay. Check your concessional cap before choosing a high amount.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div role="radiogroup" aria-label="Extra super" className="grid grid-cols-4 gap-2 max-w-md">
+            {SUPER_OPTIONS.map((pct) => (
+              <Button key={pct} type="button" role="radio" aria-checked={extraSuper?.pct === pct} variant={extraSuper?.pct === pct ? "default" : "outline"}
+                disabled={setSuper.isPending || !extraSuper} onClick={() => setSuper.mutate(pct)}>
+                {pct === 0 ? "None" : `+${pct}%`}
+              </Button>
+            ))}
           </div>
         </CardContent>
       </Card>
