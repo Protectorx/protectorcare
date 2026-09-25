@@ -5,7 +5,7 @@
 export type EntitySectionId =
   | "overview" | "rfs" | "participants" | "job-board" | "budgets" | "goals" | "notes" | "reports" | "providers"
   | "agreements" | "onboarding"
-  | "billing" | "invoices" | "claims" | "ndia" | "submissions" | "rejections" | "remittance"
+  | "billing" | "pmonboard" | "invoices" | "validation" | "claims" | "ndia" | "submissions" | "rejections" | "remittance"
   | "payments" | "statements" | "organisation" | "team";
 
 export interface EntitySection {
@@ -37,7 +37,9 @@ const ALL: Array<EntitySection & { when: (c: EntityCaps) => boolean }> = [
   { id: "providers", label: "Provider directory", group: "Coordination", title: "Provider directory", description: "Registered providers you can recommend — options are presented to the participant, who chooses.", when: (c) => c.hasSC },
   { id: "agreements", label: "Agreements & consents", group: "Coordination", title: "Agreements & consents", description: "Service agreements and consent instruments across your caseload.", when: (c) => c.hasSC },
   { id: "onboarding", label: "Onboarding board", group: "Coordination", title: "Onboarding board", description: "Referral → consent → agreement → service booking → active.", when: (c) => c.hasSC },
+  { id: "pmonboard", label: "Onboard client", group: "Plan management", title: "Onboard client", description: "Bring a plan-managed client on — send their NDIS plan to the provider, who confirms the record and loads the budgets.", when: (c) => c.pmAdmin },
   { id: "invoices", label: "Invoice intake", group: "Plan management", title: "Invoice intake", description: "Invoices arrive by email or upload — details are read and matched automatically, then staged for review.", when: (c) => c.pmAdmin },
+  { id: "validation", label: "Validation", group: "Plan management", title: "Validation", description: "Every invoice line checked against the NDIS Pricing Arrangements in force on its service date — before you approve or claim.", when: (c) => c.pmAdmin },
   { id: "claims", label: "Claims board", group: "Plan management", title: "Claims board", description: "Every invoice from intake to payment. Cards move by decision: review, payment run, payment.", when: (c) => c.hasPM },
   { id: "ndia", label: "NDIA claims", group: "Plan management", title: "NDIA claims", description: "Claim approved invoices from the NDIA under your firm’s registration — lines are checked against the NDIS price limits before they can be exported.", when: (c) => c.pmAdmin },
   { id: "submissions", label: "Submission queue", group: "Plan management", title: "Submission queue", description: "Exported claim files and the NDIA’s results for each line.", when: (c) => c.pmAdmin },
