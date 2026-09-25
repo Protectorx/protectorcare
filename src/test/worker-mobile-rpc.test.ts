@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 // supabase.rpc reads `this.rest`; the worker app's helper must call it bound to the client.
 vi.mock("@/integrations/supabase/client", () => {
   class FakeClient {
-    rest = { rpc: vi.fn(async (fn: string) => ({ data: [{ fn }], error: null })) };
+    rest = { rpc: vi.fn(async (fn: string, _args?: Record<string, unknown>) => ({ data: [{ fn, n: Object.keys(_args ?? {}).length }], error: null })) };
     rpc(fn: string, args: Record<string, unknown>) { return this.rest.rpc(fn, args); }
   }
   return { supabase: new FakeClient() };
