@@ -80,6 +80,17 @@ begin
 
   perform set_config('role', 'postgres', true); reset role;
 
+  -- C1: a shift that started (tenant time) can be completed before its rostered end; one that
+  -- starts tomorrow can't.
+  begin
+    update public.client_shifts set status = 'completed', completed_at = now() where id = v_sh;
+  exception when others then fails := fails || '[C1a early finish refused: ' || sqlerrm || '] '; end;
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
+    values (v_t, v_c, v_emp, (now() at time zone public.tenant_tz(v_t))::date + 1, '09:00', '10:00', 'completed');
+    fails := fails || '[C1b future shift completed] ';
+  exception when others then null; end;
+
   if fails <> '' then
     raise exception 'FIX-FIRST HARDENING REGRESSION FAILED: %', fails;
   end if;

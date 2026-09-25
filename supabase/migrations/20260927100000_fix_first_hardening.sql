@@ -409,3 +409,21 @@ begin
             jsonb_build_object('type', case when _type = 'fdv' then 'confidential' else _type end, 'start', _start, 'end', _end));
   return jsonb_build_object('id', v_id, 'status', 'pending');
 end; $$;
+
+-- ═══ 6. completing a shift: tenant timezone, and from the shift's start ═════════════════════════
+-- The old check read the rostered END time as UTC: a Sydney shift ending 11:00 couldn't be completed
+-- until 21:00, and a worker who finished early couldn't complete at all. A shift is "future" when it
+-- hasn't started yet (15 minutes' grace), in the tenant's own timezone.
+create or replace function public.client_shifts_completion_date_check() returns trigger
+language plpgsql set search_path to 'public' as $$
+declare shift_start timestamptz;
+begin
+  if new.status = 'completed' and (tg_op = 'INSERT' or old.status is distinct from 'completed') then
+    shift_start := (new.shift_date::timestamp + coalesce(new.start_time, '00:00'::time)) at time zone public.tenant_tz(new.tenant_id);
+    if shift_start > now() + interval '15 minutes' then
+      raise exception 'Cannot mark a future-dated shift as completed (shift on %)', new.shift_date
+        using errcode = '22000';
+    end if;
+  end if;
+  return new;
+end; $$;
