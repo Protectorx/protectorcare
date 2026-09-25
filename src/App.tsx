@@ -48,6 +48,7 @@ const CareServices = lazy(() => import("./pages/CareServices"));
 const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications"));
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
 const AppsModules = lazy(() => import("./pages/AppsModules"));
+const Portals = lazy(() => import("./pages/Portals"));
 const IntegrationStatus = lazy(() => import("./pages/IntegrationStatus"));
 const AppStore = lazy(() => import("./pages/AppStore"));
 const Admin = lazy(() => import("./pages/Admin"));
@@ -478,6 +479,8 @@ const App = () => (
                   <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStoreRoute /></ModuleRoute>} />
                   <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />
                   <Route path="/requests" element={<ModuleRoute roles={MANAGER_ROLES}><Requests /></ModuleRoute>} />
+                  {/* Portals (Desktop design → Tenant Admin): requests + who can reach each portal. */}
+                  <Route path="/portals" element={<ModuleRoute roles={MANAGER_ROLES}><Portals /></ModuleRoute>} />
                   {/* Any signed-in tenant user; get_job_board_approvals returns only participants they coordinate. */}
                   <Route path="/job-board-approvals" element={<ModuleRoute><JobBoardApprovals /></ModuleRoute>} />
                   <Route path="/workflows" element={<ModuleRoute moduleId="workflows" roles={MANAGER_ROLES}><Workflows /></ModuleRoute>} />
