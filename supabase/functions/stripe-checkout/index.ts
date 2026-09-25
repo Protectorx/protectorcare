@@ -59,8 +59,27 @@ serveWithSentry("stripe-checkout", async (req) => {
     const { data: { user }, error: authErr } = await admin.auth.getUser(bearer);
     if (authErr || !user) return json({ error: "Unauthorized" }, 401);
 
+    // Buying for the tenant is an admin act (stripe-portal already required this; checkout didn't,
+    // so any employee could start a subscription on the tenant's behalf).
+    const isAdmin = (await admin.rpc("has_role", { _user_id: user.id, _role: "company_admin" })).data === true ||
+      (await admin.rpc("has_role", { _user_id: user.id, _role: "platform_admin" })).data === true;
+    if (!isAdmin) return json({ error: "admin_only" }, 403);
+
     const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
     if (!tenantId) return json({ error: "No tenant" }, 403);
+
+    // A tenant with a live subscription changes plan in place (stripe-change-plan). A second
+    // checkout would create a second subscription and bill twice.
+    const { data: liveSub } = await admin
+      .from("subscriptions")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("is_platform_billing", true)
+      .not("stripe_subscription_id", "is", null)
+      .in("status", ["active", "trialing", "past_due"])
+      .limit(1)
+      .maybeSingle();
+    if (liveSub) return json({ error: "already_subscribed" }, 409);
 
     const planCode = String(body.plan_code || "");
     const interval = body.interval === "year" ? "year" : "month";

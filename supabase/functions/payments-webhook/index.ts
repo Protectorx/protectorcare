@@ -3,6 +3,7 @@
 //   checkout.session.completed (mode=subscription)  → capture customer/subscription
 //   customer.subscription.created|updated           → sync subscriptions + tenants.plan
 //   customer.subscription.deleted                   → cancel → tenants.plan = free
+//   (plan switches on a live subscription: stripe-change-plan — never a second checkout)
 //   invoice.upcoming                                → recount billable workers, set quantity
 //                                                     (pricing v4 per-worker; no proration)
 // Setting tenants.plan fires trg_tenant_plan_sync_modules, which reallocates the
@@ -55,38 +56,60 @@ async function syncTenantSubscription(fields: {
   current_period_end?: string | null;
   billing_cycle?: string | null;
   seats?: number | null;
+  has_schedule?: boolean;
 }) {
   const { data: existing } = await sb()
     .from("subscriptions")
-    .select("id")
+    .select("id, status, stripe_subscription_id, pending_plan_code")
     .eq("tenant_id", fields.tenant_id)
+    .eq("is_platform_billing", true) // never a customer's recurring contract (same table)
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
+
+  // One row per tenant, but a tenant can briefly hold two Stripe subscriptions (a retried checkout,
+  // or the old checkout-to-switch-plan path). An event for a subscription that is NOT the recorded
+  // one must never take a live tenant down: cancelling the stray duplicate used to reset
+  // tenants.plan to free while the real subscription kept billing.
+  const live = (s: unknown) => s === "active" || s === "trialing" || s === "past_due";
+  if (existing?.stripe_subscription_id && fields.stripe_subscription_id &&
+      existing.stripe_subscription_id !== fields.stripe_subscription_id &&
+      live(existing.status) && !live(fields.status)) {
+    console.warn("ignoring non-live event for a superseded subscription", { tenant: fields.tenant_id, sub: fields.stripe_subscription_id });
+    return;
+  }
 
   const payload: Record<string, unknown> = {
     plan_code: fields.plan_code,
     status: fields.status,
     updated_at: new Date().toISOString(),
   };
+  // A scheduled downgrade (stripe-change-plan) is done once the subscription is on that plan, or
+  // when no schedule remains (released or cancelled).
+  if (existing?.pending_plan_code && (existing.pending_plan_code === fields.plan_code || fields.has_schedule === false)) {
+    payload.pending_plan_code = null;
+    payload.pending_plan_effective_at = null;
+  }
   if (fields.stripe_customer_id !== undefined) payload.stripe_customer_id = fields.stripe_customer_id;
   if (fields.stripe_subscription_id !== undefined) payload.stripe_subscription_id = fields.stripe_subscription_id;
   if (fields.current_period_end !== undefined) payload.current_period_end = fields.current_period_end;
   if (fields.billing_cycle) payload.billing_cycle = fields.billing_cycle;
   if (fields.seats != null) { payload.seats = fields.seats; payload.seats_synced_at = new Date().toISOString(); }
 
-  if (existing) {
-    await sb().from("subscriptions").update(payload).eq("id", existing.id);
-  } else {
-    await sb().from("subscriptions").insert({ tenant_id: fields.tenant_id, ...payload });
-  }
+  // Write errors must fail the webhook (500) so Stripe retries — they used to be ignored, leaving
+  // tenants.plan out of step with what the customer pays for.
+  const { error: subErr } = existing
+    ? await sb().from("subscriptions").update(payload).eq("id", existing.id)
+    : await sb().from("subscriptions").insert({ tenant_id: fields.tenant_id, is_platform_billing: true, ...payload });
+  if (subErr) throw new Error(`subscriptions write failed: ${subErr.message}`);
 
   // Set tenants.plan → triggers module reallocation. Only write when it changes
   // (the trigger keys off a DISTINCT plan).
   const nextPlan = fields.status === "active" || fields.status === "trialing"
     ? tenantPlanForCode(fields.plan_code)
     : "free";
-  await sb().from("tenants").update({ plan: nextPlan }).eq("id", fields.tenant_id).neq("plan", nextPlan);
+  const { error: planErr } = await sb().from("tenants").update({ plan: nextPlan }).eq("id", fields.tenant_id).neq("plan", nextPlan);
+  if (planErr) throw new Error(`tenants.plan write failed: ${planErr.message}`);
 
   // A live subscription lifts the trial paywall: clear the expiry stamp expire_trials() set.
   if (fields.stripe_subscription_id && (fields.status === "active" || fields.status === "trialing" || fields.status === "past_due")) {
@@ -97,8 +120,20 @@ async function syncTenantSubscription(fields: {
 async function handleSubscriptionEvent(subObj: Stripe.Subscription) {
   const tenantId = (subObj.metadata?.tenant_id as string) || "";
   const item = subObj.items?.data?.[0];
-  const planCode = (subObj.metadata?.plan_code as string) ||
-    (item?.price?.metadata?.plan_code as string) || "";
+  // The billed price is the truth: a plan switched by stripe-change-plan or in the Stripe portal
+  // changes the price, and subscription metadata can lag it. Metadata is only the fallback.
+  let pricedCode = "";
+  if (item?.price?.id) {
+    const { data: p } = await sb()
+      .from("subscription_plans")
+      .select("code")
+      .or(`stripe_price_monthly_id.eq.${item.price.id},stripe_price_annual_id.eq.${item.price.id}`)
+      .limit(1)
+      .maybeSingle();
+    pricedCode = (p?.code as string) || "";
+  }
+  const planCode = pricedCode || (item?.price?.metadata?.plan_code as string) ||
+    (subObj.metadata?.plan_code as string) || "";
   if (!tenantId || !planCode) {
     console.warn("subscription event missing tenant_id/plan_code", subObj.id);
     return;
@@ -113,6 +148,7 @@ async function handleSubscriptionEvent(subObj: Stripe.Subscription) {
     billing_cycle: item?.price?.recurring?.interval === "year" ? "annual" : "monthly",
     // Per-worker plans: the line-item quantity is the billed worker count.
     seats: item?.quantity ?? null,
+    has_schedule: !!subObj.schedule,
   });
 }
 

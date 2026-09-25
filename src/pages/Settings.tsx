@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { useTenantSubscription } from "@/hooks/use-plan-switch";
 import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationWizard";
 import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
 import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
@@ -566,21 +567,9 @@ function SubscriptionBillingTab() {
   // AI/agents ship with Enterprise (and any tenant where the ai module is on).
   const aiIncluded = isModuleEnabled("ai");
 
-  const { data: subscription } = useQuery({
-    queryKey: ["my-subscription", tenantId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("subscriptions")
-        .select("*")
-        .eq("tenant_id", tenantId!)
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false })
-        .limit(1);
-      if (error) throw error;
-      return data?.[0] || null;
-    },
-    enabled: !!tenantId,
-  });
+  // The tenant's own PRTCAS plan — not its customer contracts, which share the subscriptions table
+  // (this used to show whichever row was newest, often a customer's contract).
+  const { data: subscription } = useTenantSubscription();
 
   const { data: installedModules = [] } = useQuery({
     queryKey: ["billing-modules", tenantId],
@@ -814,30 +803,23 @@ function SubscriptionBillingTab() {
           <CardContent>
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
-                <p className="text-muted-foreground">Name</p>
-                <p className="font-medium">{subscription.name || "—"}</p>
+                <p className="text-muted-foreground">Plan</p>
+                <p className="font-medium capitalize">{subscription.plan_code === "professional" ? "Growth" : subscription.plan_code || "Free"}</p>
               </div>
               <div>
                 <p className="text-muted-foreground">Status</p>
                 <Badge variant={subscription.status === "active" ? "default" : "secondary"}>{subscription.status}</Badge>
               </div>
               <div>
-                <p className="text-muted-foreground">Interval</p>
-                <p className="font-medium capitalize">{subscription.recurring_interval || "—"}</p>
+                <p className="text-muted-foreground">Billing cycle</p>
+                <p className="font-medium capitalize">{subscription.billing_cycle || "—"}</p>
               </div>
               <div>
-                <p className="text-muted-foreground">Amount</p>
-                <p className="font-medium">${Number(subscription.recurring_amount || 0).toFixed(2)}</p>
-              </div>
-              <div>
-                <p className="text-muted-foreground">Start Date</p>
-                <p className="font-medium">{subscription.start_date || "—"}</p>
-              </div>
-              <div>
-                <p className="text-muted-foreground">Next Renewal</p>
-                <p className="font-medium">{subscription.next_invoice_date || "—"}</p>
+                <p className="text-muted-foreground">Next invoice</p>
+                <p className="font-medium">{subscription.current_period_end ? new Date(subscription.current_period_end).toLocaleDateString("en-AU") : "—"}</p>
               </div>
             </div>
+            <Button size="sm" variant="outline" className="mt-4" onClick={() => navigate("/settings/subscription")}>Manage subscription</Button>
           </CardContent>
         </Card>
       )}

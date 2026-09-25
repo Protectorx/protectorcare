@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { dbUntyped } from "@/integrations/supabase/db";
 import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
 import { generateSubscriptionInvoices } from "@/lib/automations/subscriptions-finance";
 import { onSubscriptionChurnRisk } from "@/lib/automations/subscriptions-crm";
@@ -26,7 +27,10 @@ export default function Subscriptions() {
   const { data: subs = [], isLoading } = useQuery({
     queryKey: ["subscriptions", tenantId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("subscriptions").select("*").is("deleted_at", null).order("created_at", { ascending: false });
+      // Customer contracts only — the tenant's own PRTCAS plan lives in this table too and used to
+      // appear here (and in MRR).
+      const { data, error } = await dbUntyped.from("subscriptions").select("*").eq("is_platform_billing", false).is("deleted_at", null).order("created_at", { ascending: false });
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
