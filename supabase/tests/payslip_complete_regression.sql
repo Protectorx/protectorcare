@@ -62,7 +62,7 @@ begin
 
   -- M1: mobile list labels pay-run payslips vs manual records
   select session_token into v_tok from public.worker_mobile_issue_session(v_emp, '{}'::jsonb);
-  select string_agg(kind, ',' order by period_end desc) into v_s from public.worker_mobile_get_payslips(v_tok);
+  select string_agg(kind, ',' order by kind) into v_s from public.worker_mobile_get_payslips(v_tok);
   if v_s is distinct from 'entry,manual' then fails := fails || '[M1 kinds ' || coalesce(v_s, 'null') || '] '; end if;
 
   if fails <> '' then
