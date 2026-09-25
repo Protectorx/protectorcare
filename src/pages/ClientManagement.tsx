@@ -35,6 +35,7 @@ import FamilyPortalTab from "@/components/client-management/FamilyPortalTab";
 import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
 import ServiceAgreementsRegister from "@/components/client-management/ServiceAgreementsRegister";
+import PlanReviewsTab from "@/components/client-management/PlanReviewsTab";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
 import { CareMinutesTab } from "@/components/client-management/CareMinutesTab";
@@ -105,6 +106,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "change_requests", label: "Change Requests", icon: GitPullRequestArrow },
       { id: "care_plans", label: "Care Plans", icon: Heart },
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
+      { id: "plan_reviews", label: "Plan Reviews", icon: CalendarClock },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
       { id: "restrictive_practices", label: "Restrictive Practices", icon: Shield },
       { id: "emar", label: "eMAR", icon: Pill },
@@ -244,6 +246,7 @@ export default function ClientManagement() {
       case "clients": return <ClientsTab segment={legacySegment} />;
       case "care_plans": return <CarePlansTab segment={legacySegment} />;
       case "review_queue": return <ClientReviewQueue />;
+      case "plan_reviews": return <PlanReviewsTab />;
       case "note_review": return <NoteQualityReview />;
       case "hcp_upload": return <HcpPriceUploader />;
       case "contacts": return <ClientContactsTab />;

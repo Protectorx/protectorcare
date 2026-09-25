@@ -90,6 +90,7 @@ jobs:
             roster_flags_regression.sql \
             care_plan_intake_regression.sql \
             service_agreement_register_regression.sql \
+            plan_reviews_regression.sql \
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
