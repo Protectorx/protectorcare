@@ -4,10 +4,11 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Link, useNavigate } from "react-router-dom";
 import { PaySettingsCard } from "@/components/mobile/PaySettingsCard";
-import { LogOut, Loader2, FileCheck, ChevronRight, Receipt } from "lucide-react";
+import { LogOut, Loader2, ChevronRight } from "lucide-react";
+import { AccentCard, Kicker, ListRow, Section, Tag } from "@/components/mobile/kit";
+import { useMobileAlerts } from "@/hooks/use-worker-mobile";
 
 interface SelfRow {
   employee_id: string;
@@ -42,6 +43,8 @@ export default function Profile() {
     enabled: !!session,
   });
 
+  const alerts = useMobileAlerts();
+  const [showPayslips, setShowPayslips] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
   // Open the full payslip (the same one the web portal prints). The window is opened first, inside
   // the tap, so the phone's pop-up blocker allows it.
@@ -81,103 +84,104 @@ export default function Profile() {
     enabled: !!session,
   });
 
-  return (
-    <div className="p-4 max-w-md mx-auto w-full">
-      <header className="py-4 mb-2">
-        <h1 className="text-2xl font-semibold">Profile</h1>
-      </header>
+  const docs = alerts.data?.documents ?? [];
+  const gap = alerts.data?.compliance_gap ?? null;
+  const expiringCount = docs.filter((d) => d.days >= 0).length;
+  const expiredCount = docs.filter((d) => d.days < 0).length;
+  const soonest = [...docs].sort((x, y) => x.days - y.days)[0];
 
+  return (
+    <div className="mx-auto w-full max-w-md px-4 pb-4 pt-5">
       {isLoading && (
-        <div className="flex justify-center py-12">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </div>
+        <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       )}
 
       {me && (
-        <Card>
-          <CardContent className="pt-4 space-y-4">
-            <Field label="Name" value={me.full_name ?? "—"} />
-            <Field label="Email" value={me.email ?? "—"} />
-            <Field label="Role" value={me.job_position ?? "Support worker"} />
-          </CardContent>
-        </Card>
+        <header className="mb-4">
+          <h1 className="text-3xl font-extrabold tracking-tight">{me.full_name ?? "Your profile"}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{me.job_position ?? "Support worker"}</p>
+          {me.email && <p className="text-xs text-muted-foreground">{me.email}</p>}
+        </header>
       )}
 
-      <PaySettingsCard name={me?.full_name ?? "Worker"} />
-
-      <Card className="mt-3">
-        <Link to="/m/qualifications" className="flex items-center justify-between p-4 hover:bg-muted/30 rounded-lg">
-          <div className="flex items-center gap-3">
-            <FileCheck className="h-5 w-5 text-muted-foreground" />
-            <span className="font-medium">My qualifications</span>
+      <Link to="/m/qualifications" className="block border-2 border-border">
+        <AccentCard tone={gap || expiredCount ? "danger" : "accent"} className="bg-transparent">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <Kicker>My compliance</Kicker>
+              <div className="mt-1 font-bold">
+                {gap ? "Action needed before your next shift"
+                  : expiredCount ? `${expiredCount} expired · ${expiringCount} expiring`
+                  : expiringCount ? `${expiringCount} expiring soon`
+                  : "All documents current"}
+              </div>
+              {(gap || soonest) && (
+                <div className="mt-0.5 text-xs font-semibold text-primary">
+                  {gap ? gap.replace(/^the worker's /, "Your ")
+                    : soonest.days < 0 ? `${soonest.name} expired` : `${soonest.name} expires in ${soonest.days} day${soonest.days === 1 ? "" : "s"}`}
+                </div>
+              )}
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0" />
           </div>
-          <ChevronRight className="h-4 w-4 text-muted-foreground" />
-        </Link>
-      </Card>
+        </AccentCard>
+      </Link>
 
-      <Card className="mt-3">
-        <CardContent className="pt-4">
-          <div className="flex items-center gap-2 mb-2 font-medium"><Receipt className="h-5 w-5 text-muted-foreground" /> Payslips</div>
-          {payslips.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No payslips yet. They appear here after each pay run — SCHADS-calculated and verified.</p>
-          ) : (
-            <ul className="space-y-2">
-              {payslips.map((p) => (
-                <li key={p.id} className="flex items-center justify-between border-b border-border pb-2 last:border-0 last:pb-0">
-                  <div>
-                    <p className="text-sm font-medium">{fmtD(p.period_start)} – {fmtD(p.period_end)}</p>
-                    <p className="text-xs text-muted-foreground capitalize">{p.status ?? "—"}{p.paid_at ? ` · paid ${fmtD(p.paid_at)}` : ""}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="text-right">
-                      <p className="text-sm font-semibold">{money(p.net_salary)}</p>
-                      <p className="text-[10px] text-muted-foreground">net · gross {money(p.gross_salary)}</p>
+      <Section title="Employee file">
+        <ListRow to="/m/qualifications" label="Qualifications"
+          badge={expiringCount + expiredCount > 0 ? <Tag tone="warn">{expiringCount + expiredCount} {expiredCount ? "need renewal" : "expiring"}</Tag> : undefined} />
+        <ListRow onClick={() => setShowPayslips((v) => !v)} label="Pay slips"
+          detail={payslips.length ? `${payslips.length} on file` : "None yet"} />
+        {showPayslips && (
+          <div className="border-b border-border py-2">
+            {payslips.length === 0 ? (
+              <p className="py-2 text-sm text-muted-foreground">No payslips yet. They appear here after each pay run.</p>
+            ) : (
+              <ul>
+                {payslips.map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-3 py-2">
+                    <div>
+                      <p className="text-sm font-bold">{fmtD(p.period_start)} – {fmtD(p.period_end)}</p>
+                      <p className="text-xs capitalize text-muted-foreground">{p.status ?? "—"}{p.paid_at ? ` · paid ${fmtD(p.paid_at)}` : ""}</p>
                     </div>
-                    {p.kind === "entry" && (
-                      <Button size="sm" variant="outline" className="h-8 px-2 text-xs" disabled={opening === p.id} onClick={() => viewPayslip(p.id)}>
-                        {opening === p.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "View"}
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+                    <div className="flex items-center gap-2">
+                      <div className="text-right">
+                        <p className="text-sm font-bold tabular-nums">{money(p.net_salary)}</p>
+                        <p className="text-[10px] text-muted-foreground">net · gross {money(p.gross_salary)}</p>
+                      </div>
+                      {p.kind === "entry" && (
+                        <Button size="sm" variant="outline" className="h-8 px-2 text-xs" disabled={opening === p.id} onClick={() => viewPayslip(p.id)}>
+                          {opening === p.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "View"}
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </Section>
 
-      <Card className="mt-3">
-        <CardContent className="pt-4 text-sm space-y-1">
-          <p>
-            Need help? Email{" "}
-            <a className="underline" href="mailto:hello@prtcas.com.au">hello@prtcas.com.au</a>
-          </p>
-          <p className="text-muted-foreground text-xs">
-            For other changes to your details, contact your manager.
-          </p>
-        </CardContent>
-      </Card>
+      <Section title="Pay, bank & super">
+        <PaySettingsCard name={me?.full_name ?? "Worker"} />
+      </Section>
+
+      <Section title="Help">
+        <p className="text-sm">Email <a className="font-bold text-primary underline underline-offset-2" href="mailto:hello@prtcas.com.au">hello@prtcas.com.au</a></p>
+        <p className="mt-1 text-xs text-muted-foreground">For other changes to your details, contact your manager.</p>
+      </Section>
 
       <Button
-        variant="destructive"
-        size="lg"
-        className="w-full mt-6"
+        variant="outline"
+        className="mt-6 w-full justify-start"
         onClick={() => {
           signOut();
           navigate("/m/login", { replace: true });
         }}
       >
-        <LogOut className="h-4 w-4 mr-2" /> Sign out
+        <LogOut className="mr-2 h-4 w-4" /> Sign out
       </Button>
-    </div>
-  );
-}
-
-function Field({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="text-sm font-medium">{value}</p>
     </div>
   );
 }
