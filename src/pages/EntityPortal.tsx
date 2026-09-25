@@ -27,6 +27,7 @@ import { EntityWorkspaceLayout } from "@/components/workspace/EntityWorkspaceLay
 import { ScBudgetsSection, ScNotesSection, ScParticipantsSection, ScProvidersSection } from "@/components/entities/sc/ScSections";
 import { pickerParticipants, useEntityParticipants } from "@/hooks/use-entity-participant";
 import { PmClaimsBoard } from "@/components/entities/pm/PmClaimsBoard";
+import { pmClaimError } from "@/hooks/use-pm-ndia";
 import { PmNdiaClaimsSection, PmRejectionsSection, PmRemittanceSection, PmSubmissionsSection } from "@/components/entities/pm/PmNdiaSections";
 import { ParticipantPicker } from "@/components/entities/sc/ParticipantPicker";
 import { entitySections, resolveEntitySection, type EntitySectionId } from "@/lib/entity-sections";
@@ -101,7 +102,7 @@ export default function EntityPortal() {
       for (const key of ["pm_invoice_queue", "pm_board_payable", "pm_board_batches", "pm_board_run_items", "pm_payees"]) qc.invalidateQueries({ queryKey: [key] });
       setApproveFor(null); setReason(""); toast.success("Decision recorded");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(pmClaimError(e)),
   });
 
   if (!isLoading && !user) return <Navigate to="/login" replace />;
