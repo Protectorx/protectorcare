@@ -8,7 +8,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, Stethoscope, GitPullRequestArrow } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, Stethoscope, GitPullRequestArrow, FileSignature } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
@@ -34,6 +34,7 @@ import ShiftOffersTab from "@/components/client-management/ShiftOffersTab";
 import FamilyPortalTab from "@/components/client-management/FamilyPortalTab";
 import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
+import ServiceAgreementsRegister from "@/components/client-management/ServiceAgreementsRegister";
 import NoteQualityReview from "@/components/client-management/NoteQualityReview";
 import RestrictivePracticeTab from "@/components/client-management/RestrictivePracticeTab";
 import { CareMinutesTab } from "@/components/client-management/CareMinutesTab";
@@ -126,6 +127,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "hcp_upload", label: "HCP Price Upload", icon: Upload },
       { id: "ndis_bookings", label: "Bookings", icon: FileText, ndisOnly: true },
       { id: "ndis_claims", label: "Claims", icon: Receipt, ndisOnly: true },
+      { id: "agreements", label: "Service Agreements", icon: FileSignature },
       { id: "budget_reports", label: "Budget Reports", icon: DollarSign },
       { id: "contacts", label: "Contacts", icon: Contact },
       { id: "consent", label: "Consent", icon: ShieldCheck },
@@ -264,6 +266,7 @@ export default function ClientManagement() {
       case "dex": return <DexReportTab />;
       case "ndis_bookings": return <NDISServiceBookings />;
       case "ndis_claims": return <NDISClaimsManager />;
+      case "agreements": return <ServiceAgreementsRegister />;
       case "budget_reports": return <BudgetReports />;
       case "skills": return <CarerSkillsTab />;
       case "checklists": return <ComplianceChecklistManager />;

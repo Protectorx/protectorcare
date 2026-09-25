@@ -89,6 +89,7 @@ jobs:
             fix_first_hardening_regression.sql \
             roster_flags_regression.sql \
             care_plan_intake_regression.sql \
+            service_agreement_register_regression.sql \
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
