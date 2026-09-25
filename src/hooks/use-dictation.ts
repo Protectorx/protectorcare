@@ -20,12 +20,12 @@ export function useDictation() {
   const ref = useRef<Recognition | null>(null);
   const Ctor = recognitionCtor();
 
-  const start = useCallback((onText: (text: string) => void) => {
+  const start = useCallback((onText: (text: string) => void, lang = "en-AU") => {
     if (!Ctor) return;
     const r = new Ctor();
     r.continuous = true;
     r.interimResults = false;
-    r.lang = "en-AU";
+    r.lang = lang;
     r.onresult = (e) => {
       const last = e.results[e.results.length - 1];
       const text = last?.[0]?.transcript?.trim();

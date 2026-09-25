@@ -120,3 +120,55 @@ export function groupByDay<T extends { shift_date: string }>(rows: T[]): Array<[
   for (const r of rows) out.set(r.shift_date, [...(out.get(r.shift_date) ?? []), r]);
   return [...out.entries()];
 }
+
+// ── part 2 ────────────────────────────────────────────────────────────────────────────────────
+export const BOARD_STAGES = [
+  { key: "offered", label: "Offered" },
+  { key: "accepted", label: "Accepted" },
+  { key: "in_progress", label: "In progress" },
+  { key: "submitted", label: "Submitted" },
+  { key: "paid", label: "Paid" },
+] as const;
+
+export const LEAVE_TYPES: Array<[string, string]> = [
+  ["annual", "Annual leave"], ["personal", "Personal / carer’s leave"], ["sick", "Sick leave"],
+  ["unpaid", "Unpaid leave"], ["fdv", "Family & domestic violence leave"],
+];
+
+/** Languages offered for dictation; the note is then translated to English for the record. */
+export const DICTATION_LANGUAGES: Array<[string, string, string]> = [
+  // [ISO 639-1 for translation, BCP-47 for speech recognition, label]
+  ["en", "en-AU", "English"], ["vi", "vi-VN", "Tiếng Việt"], ["zh", "zh-CN", "中文"], ["ar", "ar-SA", "العربية"],
+  ["hi", "hi-IN", "हिन्दी"], ["ne", "ne-NP", "नेपाली"], ["pa", "pa-IN", "ਪੰਜਾਬੀ"], ["tl", "fil-PH", "Filipino"],
+  ["es", "es-ES", "Español"], ["el", "el-GR", "Ελληνικά"], ["it", "it-IT", "Italiano"], ["ko", "ko-KR", "한국어"],
+];
+
+export const SUPER_OPTIONS = [0, 5, 10, 20] as const;
+
+export function bankProblems(v: { bsb: string; account: string; name: string }): string[] {
+  const out: string[] = [];
+  if (!/^\d{3}-?\d{3}$/.test(v.bsb.trim())) out.push("BSB is 6 digits, like 062-000.");
+  if (!/^\d{5,10}$/.test(v.account.trim())) out.push("Account number is 5–10 digits.");
+  if (v.name.trim().length < 2) out.push("Enter the account name.");
+  return out;
+}
+
+export function superProblems(v: { fund: string; member: string; usi: string }): string[] {
+  const out: string[] = [];
+  if (v.fund.trim().length < 2) out.push("Enter your super fund’s name.");
+  if (v.member.trim().length < 3) out.push("Enter your member number.");
+  if (v.usi.trim() && !/^[A-Za-z0-9]{9,20}$/.test(v.usi.trim())) out.push("The USI is 9–20 letters and numbers.");
+  return out;
+}
+
+export function leaveProblems(v: { type: string; from?: Date; to?: Date }, today = new Date()): string[] {
+  const out: string[] = [];
+  if (!v.type) out.push("Choose the type of leave.");
+  if (!v.from) out.push("Pick the dates.");
+  const d0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  // Sick and FDV leave can be recorded after the fact; planned leave can't start in the past.
+  if (v.from && v.from < d0 && !["sick", "fdv", "personal"].includes(v.type)) out.push("Planned leave can’t start in the past.");
+  return out;
+}
+
+export const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

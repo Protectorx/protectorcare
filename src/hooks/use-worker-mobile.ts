@@ -112,3 +112,102 @@ export function useCompleteShift() {
     onError: (e) => toast.error(workerMobileError(e)),
   });
 }
+
+// ── part 2: pay settings, change requests, leave, board, messages, translation ──────────────────
+export interface PaySettings {
+  voluntary_super_pct: number; voluntary_super_changed_at: string | null; has_bank: boolean; bank_mask: string | null;
+  super_fund_name: string | null; hire_date: string | null; employment_type: string | null; pending_changes: string[];
+}
+export interface MobileLeave { id: string; type: string; status: string; start_date: string; end_date: string; reason: string | null; created_at: string }
+export interface BoardItem { stage: "offered" | "accepted" | "in_progress" | "submitted" | "paid"; ref_id: string; shift_date: string; start_time: string | null; end_time: string | null; label: string }
+export interface MobileThread { id: string; title: string; last_message: string | null; last_at: string; unread: number }
+export interface MobileMessage { id: string; mine: boolean; sender_name: string; body: string | null; created_at: string }
+
+export function usePaySettings() {
+  const token = useToken();
+  return useQuery({ queryKey: ["wm-pay", token], enabled: !!token, queryFn: () => call<PaySettings>("worker_mobile_get_pay_settings", { _session_token: token }) });
+}
+
+export function useSetVoluntarySuper() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (pct: number) => call<{ pct: number }>("worker_mobile_set_voluntary_super", { _session_token: token, _pct: pct }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["wm-pay"] }); toast.success(r.pct ? `Extra super set to ${r.pct}% from your next pay` : "Extra super turned off from your next pay"); },
+    onError: (e) => toast.error(workerMobileError(e)),
+  });
+}
+
+export function useRequestProfileChange() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { section: "bank" | "super"; changes: Record<string, string> }) =>
+      call<string>("worker_mobile_request_profile_change", { _session_token: token, _section: v.section, _changes: v.changes }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-pay"] }); toast.success("Sent — your manager approves the change before it’s used for pay"); },
+    onError: (e) => toast.error(workerMobileError(e)),
+  });
+}
+
+export function useMobileLeave() {
+  const token = useToken();
+  return useQuery({ queryKey: ["wm-leave", token], enabled: !!token, queryFn: async () => (await call<MobileLeave[]>("worker_mobile_get_leave", { _session_token: token })) ?? [] });
+}
+
+export function useRequestLeave() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { type: string; start: string; end: string; reason: string }) =>
+      call<string>("worker_mobile_request_leave", { _session_token: token, _type: v.type, _start: v.start, _end: v.end, _reason: v.reason || null }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-leave"] }); toast.success("Leave requested — you’ll be told when it’s approved"); },
+    onError: (e) => toast.error(workerMobileError(e)),
+  });
+}
+
+export function useWorkBoard() {
+  const token = useToken();
+  return useQuery({ queryKey: ["wm-board", token], enabled: !!token, queryFn: async () => (await call<BoardItem[]>("worker_mobile_get_board", { _session_token: token })) ?? [] });
+}
+
+export function useThreads() {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-threads", token], enabled: !!token, refetchInterval: 30_000, retry: false,
+    queryFn: async () => (await call<MobileThread[]>("worker_mobile_get_threads", { _session_token: token })) ?? [],
+  });
+}
+
+export function useThreadMessages(threadId: string | null) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-messages", token, threadId], enabled: !!token && !!threadId, refetchInterval: 15_000,
+    queryFn: async () => ((await call<MobileMessage[]>("worker_mobile_get_messages", { _session_token: token, _thread_id: threadId })) ?? []).slice().reverse(),
+  });
+}
+
+export function useSendMessage() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { threadId: string | null; body: string }) =>
+      call<string>("worker_mobile_send_message", { _session_token: token, _thread_id: v.threadId, _body: v.body }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-threads"] }); qc.invalidateQueries({ queryKey: ["wm-messages"] }); },
+    onError: (e) => toast.error(workerMobileError(e)),
+  });
+}
+
+/** Translate a note to English (source language auto-detected unless given). */
+export function useTranslateNote() {
+  const token = useToken();
+  return useMutation({
+    mutationFn: async (v: { text: string; sourceLanguage?: string }) => {
+      const { data, error } = await supabase.functions.invoke("speech-translate", {
+        body: { text: v.text, source_language: v.sourceLanguage && v.sourceLanguage !== "en" ? v.sourceLanguage : undefined, worker_session_token: token },
+      });
+      if (error) throw new Error("Translation isn’t available right now.");
+      return data as { translated_text: string; original_language: string; was_translated: boolean };
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Translation isn’t available right now."),
+  });
+}

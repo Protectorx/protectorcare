@@ -80,7 +80,7 @@ export default function SetupPin() {
         /* ignore storage errors */
       }
       setStep("done");
-      setTimeout(() => navigate("/m/today"), 800);
+      setTimeout(() => navigate("/m/setup-details"), 800);
     } catch {
       toast.error("Couldn't reach the server. Try again.");
       setStep("enter");

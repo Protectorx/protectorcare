@@ -18,50 +18,35 @@ serveWithSentry("speech-translate", async (req) => {
   }
 
   try {
-    // Validate auth
-    const authHeader = req.headers.get("authorization");
-    if (!authHeader) {
-      return new Response(JSON.stringify({ error: "No authorization header" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-    const token = authHeader.replace("Bearer ", "");
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-    if (authError || !user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
     const body = await req.json();
-    const { text, source_language, target_language = "en", voice_note_id, client_id, shift_id, tenant_id } = body;
+    const { text, source_language, target_language = "en", voice_note_id, tenant_id, worker_session_token } = body;
+    const json = (status: number, payload: unknown) =>
+      new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-    if (!text || !tenant_id) {
-      return new Response(JSON.stringify({ error: "text and tenant_id required" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    if (!text || typeof text !== "string") return json(400, { error: "text required" });
+    if (text.length > 4000) return json(413, { error: "text too long" });
 
-    // Resolve the caller's tenant server-side. The body tenant_id is
-    // attacker-controlled and was previously only presence-checked, so the
-    // service-role update below could overwrite ANY tenant's voice_notes row
-    // (cross-tenant IDOR write). Refuse if it doesn't match the caller.
-    const { data: callerProfile } = await supabase
-      .from("profiles")
-      .select("tenant_id")
-      .eq("id", user.id)
-      .single();
-    const callerTenantId = callerProfile?.tenant_id ?? null;
-    if (!callerTenantId || callerTenantId !== tenant_id) {
-      return new Response(JSON.stringify({ error: "Forbidden" }), {
-        status: 403,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    // Two ways in: a signed-in user (web), or the mobile worker app's PIN session token, which is
+    // validated here — the app has no Supabase login. Either way the tenant comes from the server,
+    // never from the body (the body tenant_id was once trusted for a service-role write).
+    let callerTenantId: string | null = null;
+    let viaWorkerSession = false;
+    if (typeof worker_session_token === "string" && worker_session_token) {
+      const { data: rows } = await supabase.rpc("worker_mobile_validate_session", { _session_token: worker_session_token });
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (!row?.tenant_id) return json(401, { error: "Unauthorized" });
+      callerTenantId = row.tenant_id;
+      viaWorkerSession = true;
+    } else {
+      const authHeader = req.headers.get("authorization");
+      if (!authHeader) return json(401, { error: "No authorization header" });
+      const { data: { user }, error: authError } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
+      if (authError || !user) return json(401, { error: "Unauthorized" });
+      if (!tenant_id) return json(400, { error: "tenant_id required" });
+      const { data: callerProfile } = await supabase.from("profiles").select("tenant_id").eq("id", user.id).single();
+      callerTenantId = callerProfile?.tenant_id ?? null;
+      if (!callerTenantId || callerTenantId !== tenant_id) return json(403, { error: "Forbidden" });
     }
 
     if (!aiConfigured()) {
@@ -141,8 +126,8 @@ serveWithSentry("speech-translate", async (req) => {
       }
     }
 
-    // Store voice note record if ID provided
-    if (voice_note_id) {
+    // Store voice note record if ID provided (web path only — the mobile app keeps drafts on the phone)
+    if (voice_note_id && !viaWorkerSession) {
       await supabase
         .from("voice_notes")
         .update({
