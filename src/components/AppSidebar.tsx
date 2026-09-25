@@ -3,7 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
-import { useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { NavLink } from "@/components/NavLink";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarHeader,
@@ -18,6 +18,8 @@ import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useComplianceDocsAccess } from "@/hooks/useComplianceDocsAccess";
 import { SegmentSwitcher } from "@/components/SegmentSwitcher";
 import { cn } from "@/lib/utils";
+import { GROUP_LABEL_CLASS, NAV_ACTIVE_CLASS, NAV_ITEM_CLASS } from "@/components/workspace/nav-styles";
+import { entitySections, resolveEntitySection } from "@/lib/entity-sections";
 
 type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "portals" | "platform";
 type SidebarGroupDef = { key: GroupKey; label: string; categories: ModuleCategory[] };
@@ -63,6 +65,8 @@ interface NavCtx {
   isPlatformAdmin: boolean;
   isPlatformRole: boolean;
   isEntityMember: boolean;
+  /** A PM/SC member whose partner workspace sections are listed at the top of the sidebar. */
+  isPartnerWorkspace: boolean;
   /** A PRTCAS subcontractor (provider entity) working in its own, post-approval tenant. */
   isSubcontractor: boolean;
   showOpsInbox: boolean;
@@ -91,7 +95,7 @@ const FIXED_LINKS: FixedLink[] = [
   // Subcontractors (business_entity members) get their engaged-participant workspace (participants,
   // budgets, family-request approvals, PM invoice queue, SC recs) — served by the membership-scoped,
   // engagement-gated RPCs. Providers see allocated participants at /provider-portal; PM/SC at /entity.
-  { id: "engaged", label: "Engaged participants", icon: HeartHandshake, route: "/entity", group: "care", lead: true, show: (c) => c.isEntityMember },
+  { id: "engaged", label: "Engaged participants", icon: HeartHandshake, route: "/entity", group: "care", lead: true, show: (c) => c.isEntityMember && !c.isPartnerWorkspace },
   // Subcontractor workspace (Desktop design → Subcontractor role).
   { id: "sub-clients", label: "My clients", icon: Users, route: "/provider-portal/clients", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-shifts", label: "Shifts & schedule", icon: CalendarDays, route: "/provider-portal/shifts", group: "care", lead: true, show: (c) => c.isSubcontractor },
@@ -159,11 +163,6 @@ function readWorkspaceView(): WorkspaceView {
   }
 }
 
-// Modernist nav row: flush-left 13px/600 label, 3px accent left rule + lifted surface when active.
-const NAV_ITEM_CLASS =
-  "h-auto min-h-9 rounded-none border-l-[3px] border-transparent px-[15px] py-2 text-[13px] font-semibold text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground group-data-[collapsible=icon]:border-l-0";
-const NAV_ACTIVE_CLASS = "border-primary bg-sidebar-active text-sidebar-primary hover:bg-sidebar-active hover:text-sidebar-primary";
-const GROUP_LABEL_CLASS = "px-[18px] pt-4 pb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-sidebar-muted";
 
 function isDevBypass(): boolean {
   if (typeof window === "undefined") return false;
@@ -183,7 +182,7 @@ export function AppSidebar() {
   // Umbrella staff aren't entity members, so get_my_entities returns [] for them.
   const { data: myEntities } = useQuery({
     queryKey: ["sidebar_my_entities", user?.id],
-    queryFn: async () => { const { data, error } = await dbRpc<Array<{ entity_id: string; entity_type: string; member_role: string }>>("get_my_entities"); if (error) throw error; return data ?? []; },
+    queryFn: async () => { const { data, error } = await dbRpc<Array<{ entity_id: string; entity_type: string; member_role: string; status: string }>>("get_my_entities"); if (error) throw error; return data ?? []; },
     enabled: !!user,
   });
   const isEntityMember = (myEntities?.length ?? 0) > 0;
@@ -192,6 +191,7 @@ export function AppSidebar() {
   const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(readWorkspaceView);
   const navigate = useNavigate();
+  const location = useLocation();
   const tenantMenuRef = useRef<HTMLDivElement>(null);
 
   const href = (route: string) => (devBypass ? `${route}?dev_bypass=true` : route);
@@ -291,12 +291,28 @@ export function AppSidebar() {
     return getRoleLabel();
   })();
 
+  // PM/SC partners with their own tenant: the /entity workspace sections (same list as the
+  // standalone workspace rail), highlighted from ?s= since they share one path.
+  const partnerEntities = (myEntities ?? []).filter((e) => e.entity_type === "plan_management" || e.entity_type === "support_coordination");
+  const partnerCaps = {
+    hasSC: partnerEntities.some((e) => e.entity_type === "support_coordination"),
+    hasPM: partnerEntities.some((e) => e.entity_type === "plan_management"),
+    pmAdmin: partnerEntities.some((e) => e.entity_type === "plan_management" && e.status === "active" && ["owner", "admin"].includes(e.member_role)),
+    owner: partnerEntities.some((e) => e.status === "active" && ["owner", "admin"].includes(e.member_role)),
+  };
+  const isPartnerWorkspace = !!tenant && partnerEntities.length > 0;
+  const partnerSections = isPartnerWorkspace ? entitySections(partnerCaps) : [];
+  const activePartnerSection = location.pathname === "/entity"
+    ? resolveEntitySection(new URLSearchParams(location.search).get("s"), partnerCaps).id
+    : null;
+
   const navCtx: NavCtx = {
     isManagerPlus,
     isAdmin,
     isPlatformAdmin,
     isPlatformRole,
     isEntityMember,
+    isPartnerWorkspace,
     // Owners/admins only — get_my_entities also returns the provider for its field workers.
     isSubcontractor: !!tenant && (myEntities ?? []).some((e) => e.entity_type === "provider" && e.member_role !== "field_worker"),
     // /settings/ai-connection is ModuleRoute-gated on "mcp".
@@ -428,6 +444,28 @@ export function AppSidebar() {
         )}
         {!collapsed && planName && isManagerPlus && !isEntityMember && !devBypass && (
           <div className={GROUP_LABEL_CLASS}>{planName} plan — features follow billing</div>
+        )}
+        {partnerSections.length > 0 && (
+          <SidebarGroup className="p-0">
+            <SidebarGroupContent>
+              <SidebarMenu className="gap-0">
+                {partnerSections.map((sec, i) => (
+                  <SidebarMenuItem key={sec.id}>
+                    {!collapsed && sec.group !== partnerSections[i - 1]?.group && <div className={GROUP_LABEL_CLASS}>{sec.group}</div>}
+                    <SidebarMenuButton asChild tooltip={sec.label}>
+                      <Link
+                        to={`/entity?s=${sec.id}`}
+                        aria-current={activePartnerSection === sec.id ? "page" : undefined}
+                        className={cn(NAV_ITEM_CLASS, activePartnerSection === sec.id && NAV_ACTIVE_CLASS)}
+                      >
+                        {collapsed ? <HeartHandshake className="h-3.5 w-3.5 shrink-0" /> : <span>{sec.label}</span>}
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
         )}
         {SIDEBAR_GROUPS.map(renderGroup)}
       </SidebarContent>
