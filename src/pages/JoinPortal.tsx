@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -34,7 +34,10 @@ async function readEdgeError(error: unknown, fallback: string): Promise<string> 
 }
 
 export default function JoinPortal() {
-  const [signup, setSignup] = useState<Kind | null>(null);
+  // ?as=provider|pm|sc opens that flow directly (e.g. from the pricing page).
+  const [params] = useSearchParams();
+  const initial = params.get("as");
+  const [signup, setSignup] = useState<Kind | null>(initial === "provider" || initial === "pm" || initial === "sc" ? initial : null);
   const [form, setForm] = useState({ legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
   const [submitting, setSubmitting] = useState(false);
 

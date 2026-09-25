@@ -337,6 +337,47 @@ export default function Pricing() {
         </div>
       </section>
 
+      {/* ADD-ON + PROVIDER PATHS — Pricing design */}
+      <section className="px-4 sm:px-6 pb-12">
+        <div className="mx-auto max-w-6xl space-y-8">
+          <Card className="border-l-4 border-l-primary">
+            <CardContent className="flex flex-wrap items-start gap-6 p-6">
+              <div className="min-w-[280px] flex-1">
+                <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-primary">Add-on · every paid plan</div>
+                <h2 className="mt-1 text-lg font-bold text-foreground">Connect your own AI — free</h2>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                  Bring your own AI: connect Claude or ChatGPT through an MCP endpoint or your own API key. AI-assisted onboarding and assistants then run through your connection, beyond the fair-use allowance included in every paid plan. Without one, onboarding falls back to the full manual flow once the allowance is used.
+                </p>
+              </div>
+              <Button asChild variant="secondary"><Link to="/signup">Start free trial</Link></Button>
+            </CardContent>
+          </Card>
+
+          <div className="grid overflow-hidden rounded-lg border sm:grid-cols-2" data-testid="provider-paths">
+            <div className="p-6 sm:border-r">
+              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">NDIS registered provider</div>
+              <h2 className="mt-1 text-lg font-bold text-foreground">Claim your own tenancy</h2>
+              <p className="mt-2 mb-4 text-sm leading-relaxed text-muted-foreground">
+                Sign up on any plan above — your own branded workspace, with your workers, clients and portals under your registration.
+              </p>
+              <Button asChild><Link to="/signup">Registered provider</Link></Button>
+            </div>
+            <div className="border-t p-6 sm:border-t-0">
+              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Unregistered provider</div>
+              <h2 className="mt-1 text-lg font-bold text-foreground">Operate under the PRTCAS umbrella</h2>
+              <p className="mt-2 mb-4 text-sm leading-relaxed text-muted-foreground">
+                Unregistered providers join as PRTCAS subcontractors. PRTCAS onboards you (ABN, insurance, agreement, screening) and you claim through PRTCAS.
+              </p>
+              <Button asChild variant="secondary"><Link to="/join?as=provider">Unregistered provider</Link></Button>
+            </div>
+          </div>
+
+          <p className="max-w-4xl text-xs leading-relaxed text-muted-foreground">
+            <b className="text-foreground">Fine print.</b> Every plan includes the platform: dashboard, settings, reporting and module management. One AI extraction is one AI-assisted onboarding (care plan and medical summary read). AI-suggested fields are always confirmed by a person before they are used.
+          </p>
+        </div>
+      </section>
+
       {/* COMPARISON MATRIX */}
       <section className="px-4 sm:px-6 py-12 bg-muted/20">
         <div className="mx-auto max-w-6xl">
