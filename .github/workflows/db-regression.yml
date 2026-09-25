@@ -62,56 +62,47 @@ jobs:
             supabase status || true
             exit 1
           fi
-          echo "Running money regression against the ephemeral local database…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/money_functions_regression.sql
-          echo "Running incident-routing regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/incident_routing_regression.sql
-          echo "Running plan/module entitlement regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/plan_entitlement_regression.sql
-          echo "Running provider-registration workflow regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/registration_workflow_regression.sql
-          echo "Running consent-to-share regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/consent_regression.sql
-          echo "Running field-visibility regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/field_visibility_regression.sql
-          echo "Running change-request gate regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/change_request_regression.sql
-          echo "Running claiming-gates regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/claiming_gates_regression.sql
-          echo "Running screening-gate regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/screening_gate_regression.sql
-          echo "Running incident-clocks regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/incident_clocks_regression.sql
-          echo "Running RP/BSP clocks regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rp_bsp_regression.sql
-          echo "Running SIL domain regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/sil_domain_regression.sql
-          echo "Running funding periods regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/funding_periods_regression.sql
-          echo "Running ops inbox regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/ops_inbox_regression.sql
-          echo "Running cancellation regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/cancellation_regression.sql
-          echo "Running job board regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/job_board_regression.sql
-          echo "Running plan-manager NDIA claiming regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/pm_ndia_claiming_regression.sql
-          echo "Running subcontractor redirect regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/pm_subcontractor_redirect_regression.sql
-          echo "Running billing row guard regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/billing_row_guard_regression.sql
-          echo "Running portal access regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/portal_access_regression.sql
-          echo "Running past-due grace regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/past_due_grace_regression.sql
-          echo "Running NDIS lookup regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/ndis_lookup_regression.sql
-          echo "Running employee link regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/employee_link_regression.sql
-          echo "Running API/webhooks regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/api_webhooks_regression.sql
-          echo "Running NFR gates regression…"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/nfr_gates_regression.sql
+          # Every suite runs even if an earlier one fails; each failure is surfaced as an annotation
+          # (file + psql error) so it is readable from the PR checks without downloading the log.
+          failed=0
+          for t in \
+            money_functions_regression.sql \
+            incident_routing_regression.sql \
+            plan_entitlement_regression.sql \
+            registration_workflow_regression.sql \
+            consent_regression.sql \
+            field_visibility_regression.sql \
+            change_request_regression.sql \
+            claiming_gates_regression.sql \
+            screening_gate_regression.sql \
+            incident_clocks_regression.sql \
+            rp_bsp_regression.sql \
+            sil_domain_regression.sql \
+            funding_periods_regression.sql \
+            ops_inbox_regression.sql \
+            cancellation_regression.sql \
+            job_board_regression.sql \
+            pm_ndia_claiming_regression.sql \
+            pm_subcontractor_redirect_regression.sql \
+            billing_row_guard_regression.sql \
+            portal_access_regression.sql \
+            past_due_grace_regression.sql \
+            ndis_lookup_regression.sql \
+            employee_link_regression.sql \
+            api_webhooks_regression.sql \
+            nfr_gates_regression.sql \
+            ; do
+            echo "Running $t…"
+            if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then
+              echo "$out"
+              msg="$(printf '%s' "$out" | grep -E 'ERROR|FAIL' | head -5 | tr '\n' ' ' | cut -c1-900 || true)"
+              echo "::error title=SQL regression failed: $t::${msg:-see log}"
+              failed=1
+            else
+              printf '%s\n' "$out" | grep -E 'NOTICE|PASS' | tail -3 || true
+            fi
+          done
+          exit $failed
 
       - name: Stop local Supabase
         if: always()
