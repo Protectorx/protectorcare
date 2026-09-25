@@ -14,6 +14,7 @@
     "test:money-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/money_functions_regression.sql",
     "test:incidents-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/incident_routing_regression.sql",
     "test:billing-guard-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/billing_row_guard_regression.sql",
+    "test:ndis-lookup-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/ndis_lookup_regression.sql",
     "test:grace-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/past_due_grace_regression.sql",
     "test:portal-access-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/portal_access_regression.sql",
     "test:entitlement-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/plan_entitlement_regression.sql",

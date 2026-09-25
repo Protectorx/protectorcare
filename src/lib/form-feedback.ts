@@ -12,6 +12,7 @@
 // This file is framework-light on purpose: plain TypeScript, no JSX, so it can be unit-tested
 // without a DOM and used from react-hook-form forms and useState forms alike.
 
+import { NDIS_NUMBER_RE } from "@/lib/ndis-number";
 import { toast } from "sonner";
 import { READ_ONLY_MESSAGE } from "@/lib/readonly-mode";
 import { isValidAbn as isValidAbnStrict } from "@/lib/abn";
@@ -97,7 +98,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 // Mobile 04xx, landline 02/03/07/08 (with or without +61), and 13 / 1300 / 1800 numbers.
 const AU_PHONE_RE = /^(?:(?:\+?61|0)[2-478]\d{8}|1[38]00\d{6}|13\d{4})$/;
 const POSTCODE_RE = /^\d{4}$/;
-const NDIS_RE = /^43\d{7}$/;
+const NDIS_RE = NDIS_NUMBER_RE;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 
 export function isValidEmail(v: string): boolean {
@@ -197,7 +198,7 @@ export function validateRequired<T extends object>(values: T, rules: FieldRules<
         if (!POSTCODE_RE.test(str)) problem = "Postcode must be 4 digits";
         break;
       case "ndis":
-        if (!NDIS_RE.test(str)) problem = "NDIS number must be 9 digits starting with 43";
+        if (!NDIS_RE.test(str.replace(/[\s-]/g, ""))) problem = "NDIS number must be 9 digits starting with 43";
         break;
       case "abn":
         if (!isValidAbn(str)) problem = "Enter a valid 11-digit ABN";

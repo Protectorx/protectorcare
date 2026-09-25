@@ -5,6 +5,7 @@
 //
 // Source: NDIS Bulk Payment Request template + Pricing Arrangements, ndis.gov.au.
 
+import { NDIS_NUMBER_RE } from "./ndis-number";
 import { decimalToHHMM } from "@/lib/rates-engine";
 
 // ── NDIA template columns, in exact left-to-right order ──────────────────────
@@ -117,9 +118,10 @@ export function validateClaimRow(
 
   req(row.registrationNumber, "RegistrationNumber");
 
-  // NDISNumber: 9 digits.
-  if (!/^\d{9}$/.test(String(row.ndisNumber || "").trim())) {
-    errors.push({ field: "NDISNumber", message: "NDISNumber must be exactly 9 digits" });
+  // NDISNumber: 9 digits starting 43 — a blank here means the participant's number couldn't be
+  // read, which must stop the export rather than ship an empty column.
+  if (!NDIS_NUMBER_RE.test(String(row.ndisNumber || "").trim())) {
+    errors.push({ field: "NDISNumber", message: String(row.ndisNumber || "").trim() ? "NDISNumber must be 9 digits starting with 43" : "NDISNumber is missing — the participant has no NDIS number on record" });
   }
 
   // Dates: DD/MM/YYYY, From <= To.
