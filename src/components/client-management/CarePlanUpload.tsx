@@ -16,6 +16,7 @@ import { Upload, FileText, Loader2, Sparkles, Plus, AlertTriangle, X, CalendarCl
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { sendPortalInvites, type PortalCandidate } from "@/lib/intake-chain";
 import { getAiStats, buildCorrectionHint, shouldAutoApprove, recordAiFeedback } from "@/lib/ai-learning";
 import { startApproval } from "@/lib/approval-engine";
 import { autoAssignShift } from "@/lib/worker-allocation-engine";
@@ -218,7 +219,7 @@ async function extractDocumentText(file: File) {
 }
 
 export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploadProps) {
-  const { tenantId, user } = useAuth();
+  const { tenantId, user, tenant } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"upload" | "manual">("upload");
@@ -775,6 +776,21 @@ support_categories must be an array of objects with category, support_item_numbe
         }
       }
 
+      // Intake chain for plans that go live now (manual entry or auto-approved): draft the service
+      // agreement from the saved supports and create the portal accounts. Reviewed plans get this
+      // from approve_pending_care_plan instead. Best-effort — the plan is already saved.
+      let agreementDrafted = false;
+      let invitesSent = 0;
+      if (goesLive && plan?.id) {
+        try {
+          const { data: agreementId } = await dbRpc("draft_service_agreement_for_plan", { _care_plan_id: plan.id });
+          agreementDrafted = Boolean(agreementId);
+          const { data: candidates } = await dbRpc("client_portal_invite_candidates", { _client_id: selectedClientId });
+          const list = (candidates ?? []) as PortalCandidate[];
+          if (list.length) invitesSent = (await sendPortalInvites(list, tenant?.name)).filter((i) => i.ok).length;
+        } catch { /* non-fatal */ }
+      }
+
       // Trigger workflows.
       //
       // For AI-extracted plans we DEFER care_plan_created until admin
@@ -822,9 +838,9 @@ support_categories must be an array of objects with category, support_item_numbe
         }
       }
 
-      return { plan, shiftCount, assignedShiftCount, autoApprove };
+      return { plan, shiftCount, assignedShiftCount, autoApprove, agreementDrafted, invitesSent };
     },
-    onSuccess: ({ shiftCount, assignedShiftCount, autoApprove }) => {
+    onSuccess: ({ shiftCount, assignedShiftCount, autoApprove, agreementDrafted, invitesSent }) => {
       qc.invalidateQueries({ queryKey: ["care_plans"] });
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
       qc.invalidateQueries({ queryKey: ["worker_shifts"] });
@@ -839,14 +855,18 @@ support_categories must be an array of objects with category, support_item_numbe
           : shiftCount > 0
             ? `Care plan created with ${shiftCount} generated shift${shiftCount === 1 ? "" : "s"}.`
             : "Care plan created.";
-      const description = needsReview
+      const chain = [
+        agreementDrafted ? "Service agreement drafted." : null,
+        invitesSent ? `${invitesSent} portal invite${invitesSent === 1 ? "" : "s"} sent.` : null,
+      ].filter(Boolean).join(" ");
+      const detail = needsReview
         ? `Review the extracted details in Client Management → Review Queue. ${shiftCount} draft shift${shiftCount === 1 ? "" : "s"} and the plan's service bookings activate on approval — nothing is rostered or billable until then.`
         : shiftCount === 0
           ? "Add support categories or create shifts manually."
           : assignedShiftCount === shiftCount
             ? "All generated shifts were assigned and are ready for attendance."
             : "Some generated shifts still need a worker assignment.";
-      toast.success(baseMsg, { description });
+      toast.success(baseMsg, { description: chain ? `${detail} ${chain}` : detail });
       setOpen(false);
       resetForm();
       onPlanCreated?.();
