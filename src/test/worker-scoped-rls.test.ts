@@ -91,7 +91,8 @@ d("Worker-scoped RLS isolation (within a tenant)", () => {
       const { data: s } = await (admin as any).from("client_shifts")
         .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_date: today, start_time: "09:00", end_time: "17:00", status: "scheduled" }).select("id").single();
       const { data: a } = await (admin as any).from("client_attendance")
-        .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_id: (s as any).id, check_in: new Date().toISOString() }).select("id").single();
+        // Check-in must sit inside the shift's window (tenant timezone, Australia/Sydney by default).
+        .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_id: (s as any).id, check_in: `${today}T12:00:00+10:00` }).select("id").single();
       const { data: n } = await (admin as any).from("shift_notes")
         .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_id: (s as any).id, note_type: "progress", content: "probe note" }).select("id").single();
       const { data: p } = await (admin as any).from("payslips")

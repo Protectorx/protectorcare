@@ -57,3 +57,19 @@ describe("worker mobile messages", () => {
       .toEqual([["2026-09-26", 2], ["2026-09-27", 1]]);
   });
 });
+
+import { withinShiftWindow } from "@/lib/worker-mobile";
+describe("shift check-in window", () => {
+  const at = (iso: string) => new Date(iso);
+  it("opens 2h before start and closes 2h after end", () => {
+    expect(withinShiftWindow("2026-09-26", "09:00", "11:00", at("2026-09-26T07:00:00"))).toBe(true);
+    expect(withinShiftWindow("2026-09-26", "09:00", "11:00", at("2026-09-26T06:59:00"))).toBe(false);
+    expect(withinShiftWindow("2026-09-26", "09:00", "11:00", at("2026-09-26T13:00:00"))).toBe(true);
+    expect(withinShiftWindow("2026-09-26", "09:00", "11:00", at("2026-09-26T13:01:00"))).toBe(false);
+    expect(withinShiftWindow("2026-09-27", "09:00", "11:00", at("2026-09-26T10:00:00"))).toBe(false);
+  });
+  it("handles overnight shifts and missing times", () => {
+    expect(withinShiftWindow("2026-09-26", "22:00", "06:00", at("2026-09-27T05:30:00"))).toBe(true);
+    expect(withinShiftWindow("2026-09-26", null, null, at("2030-01-01T00:00:00"))).toBe(true);
+  });
+});

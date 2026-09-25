@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Award, Syringe, ShieldAlert, ClipboardCheck, ShieldOff } from "lucide-react";
 import { Link } from "react-router-dom";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { getModuleById } from "@/lib/modules";
 
 /**
  * Childcare-specific compliance cards. Rendered only when
@@ -54,6 +55,8 @@ export default function ChildcareComplianceCards() {
 
   if (!childcare) return null;
 
+  // The childcare workspace (/childcare) isn't open yet — cards that would link there show figures only.
+  const childcareOpen = getModuleById("childcare")?.status !== "coming_soon";
   const cards = [
     { label: "Educator quals expiring (90d)", value: snapshot?.qualifications_expiring ?? 0,
       icon: Award, link: "/settings/educator-qualifications" },
@@ -74,9 +77,9 @@ export default function ChildcareComplianceCards() {
       </CardHeader>
       <CardContent>
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          {cards.map((c) => (
-            <Link to={c.link} key={c.label}>
-              <Card className="border hover:border-primary transition-colors">
+          {cards.map((c) => {
+            const body = (
+              <Card className={c.link === "/childcare" && !childcareOpen ? "border" : "border hover:border-primary transition-colors"}>
                 <CardContent className="p-4">
                   <div className="flex items-center justify-between">
                     <c.icon className="h-5 w-5 text-muted-foreground" />
@@ -85,8 +88,11 @@ export default function ChildcareComplianceCards() {
                   <p className="text-xs text-muted-foreground mt-2">{c.label}</p>
                 </CardContent>
               </Card>
-            </Link>
-          ))}
+            );
+            return c.link === "/childcare" && !childcareOpen
+              ? <div key={c.label}>{body}</div>
+              : <Link to={c.link} key={c.label}>{body}</Link>;
+          })}
         </div>
       </CardContent>
     </Card>

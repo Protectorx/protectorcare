@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { AlertTriangle, CheckCircle, Clock, MapPin, Shield, Bell, FileWarning, Users } from "lucide-react";
 import { format } from "date-fns";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 
 export default function ShiftAlertsManager() {
   const { tenant, user } = useAuth();
@@ -40,6 +40,19 @@ export default function ShiftAlertsManager() {
       return data || [];
     },
     enabled: !!tenant,
+  });
+
+  // Hours recorded more than 30 min over the roster are held at the rostered length until approved.
+  const approveOverrun = useMutation({
+    mutationFn: async (shiftId: string) => {
+      const { error } = await dbRpc("approve_hours_overrun", { _shift_id: shiftId, _hours: null, _notes: null });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["shift_alerts"] });
+      toast.success("Extra time approved — pay uses the recorded hours. Billing stays at the rostered hours unless you invoice the extra with the participant’s agreement.");
+    },
+    onError: (e: Error) => toast.error(e.message === "nothing_to_approve" ? "Nothing left to approve on this shift." : e.message),
   });
 
   const resolveMut = useMutation({
@@ -136,6 +149,11 @@ export default function ShiftAlertsManager() {
                       {format(new Date(a.created_at), "MMM d, HH:mm")}
                     </TableCell>
                     <TableCell>
+                      {a.status !== "resolved" && a.alert_type === "hours_over_roster" && a.shift_id && (
+                        <Button size="sm" className="mr-1.5" disabled={approveOverrun.isPending} onClick={() => approveOverrun.mutate(a.shift_id)}>
+                          Approve extra hours
+                        </Button>
+                      )}
                       {a.status !== "resolved" && (
                         <Button
                           size="sm"
