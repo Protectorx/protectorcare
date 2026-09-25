@@ -98,6 +98,10 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/pm_ndia_claiming_regression.sql
           echo "Running subcontractor redirect regression…"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/pm_subcontractor_redirect_regression.sql
+          echo "Running billing row guard regression…"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/billing_row_guard_regression.sql
+          echo "Running portal access regression…"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/portal_access_regression.sql
           echo "Running API/webhooks regression…"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/api_webhooks_regression.sql
           echo "Running NFR gates regression…"

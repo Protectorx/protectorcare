@@ -13,6 +13,8 @@
     "test:watch": "vitest",
     "test:money-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/money_functions_regression.sql",
     "test:incidents-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/incident_routing_regression.sql",
+    "test:billing-guard-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/billing_row_guard_regression.sql",
+    "test:portal-access-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/portal_access_regression.sql",
     "test:entitlement-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/plan_entitlement_regression.sql",
     "test:registration-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/registration_workflow_regression.sql",
     "test:consent-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/consent_regression.sql",
