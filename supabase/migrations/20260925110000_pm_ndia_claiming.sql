@@ -14,8 +14,8 @@
 --                                                   │                      (pm_record_ndia_outcomes)
 --                                                   └──▶ cancelled (pm_cancel_ndia_claim)
 --
--- Price caps are enforced when a claim is drafted (current-effective ndis_price_guide, national
--- rate unless a line says otherwise) — the NDIA would reject an over-cap line anyway, and a plan
+-- Price caps are enforced when a claim is drafted (ndis.papl_catalogue via ndis_price_cap: the cap
+-- in force on the delivery date, national rate unless a line says remote / very_remote) — the NDIA would reject an over-cap line anyway, and a plan
 -- manager must not pay a provider above the Pricing Arrangements.
 
 -- ── 1. export batches ────────────────────────────────────────────────────────────────────────────
@@ -140,7 +140,7 @@ REVOKE ALL ON FUNCTION public._is_pm_admin(uuid, uuid) FROM public, anon, authen
 
 -- ── 5. draft claims for an approved invoice ──────────────────────────────────────────────────────
 -- _lines: [{support_item_number, delivered_from, delivered_to, quantity|hours, unit_price,
---           gst_code?, claim_type?, cancellation_reason?}]
+--           geography? (national|remote|very_remote), gst_code?, claim_type?, cancellation_reason?}]
 -- Refuses: invoice not approved by this firm, participant not engaged for plan management, an
 -- invoice that already has live (non-rejected, non-cancelled) claims, lines over the price cap,
 -- and lines that together claim more than the invoice total.
@@ -189,12 +189,14 @@ BEGIN
     IF v_item IS NULL OR v_from IS NULL OR v_unit IS NULL THEN RAISE EXCEPTION 'line_incomplete'; END IF;
     IF (coalesce(v_qty,0) > 0) = (coalesce(v_hours,0) > 0) THEN RAISE EXCEPTION 'quantity_or_hours'; END IF;
 
-    SELECT g.price_national INTO v_cap
-      FROM public.ndis_price_guide g
-     WHERE g.support_item_number = v_item
-       AND g.effective_from <= v_from AND (g.effective_to IS NULL OR g.effective_to >= v_from)
-     ORDER BY g.effective_from DESC LIMIT 1;
-    IF NOT FOUND THEN RAISE EXCEPTION 'unknown_support_item:%', v_item; END IF;
+    -- National PAPL catalogue (point-in-time, geography-aware) — the same source every other claim
+    -- path validates against. A NULL cap is a quotable / unit-priced item.
+    IF NOT EXISTS (SELECT 1 FROM ndis.papl_catalogue c
+                    WHERE c.item_number = v_item AND c.effective_from <= v_from
+                      AND (c.effective_to IS NULL OR c.effective_to >= v_from)) THEN
+      RAISE EXCEPTION 'unknown_support_item:%', v_item;
+    END IF;
+    v_cap := public.ndis_price_cap(v_item, coalesce(nullif(v_line->>'geography', ''), 'national'), v_from);
     IF v_cap IS NOT NULL AND v_unit > v_cap THEN RAISE EXCEPTION 'over_price_cap:%:%', v_item, v_cap; END IF;
 
     v_line_total := round(coalesce(v_qty, v_hours) * v_unit, 2);

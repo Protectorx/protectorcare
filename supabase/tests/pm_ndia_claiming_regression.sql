@@ -41,8 +41,9 @@ begin
     (v_e, v_admin, 'owner', true), (v_e, v_member, 'member', true), (v_e2, v_x, 'owner', true);
   insert into public.participant_engagements (tenant_id, participant_id, entity_id, service_kind, status) values (v_t, v_p, v_e, 'pm', 'active');
 
-  insert into public.ndis_price_guide (tenant_id, support_item_number, support_item_name, unit, price_national, effective_from)
-  values (v_t, '01_011_0107_1_1', 'Assistance with self-care — weekday', 'H', 67.56, '2020-07-01');
+  -- The national catalogue may already hold this item; the test item is private to the run.
+  insert into ndis.papl_catalogue (item_number, item_name, unit, price_national, price_remote, effective_from)
+  values ('99_PMC_TEST_1', 'PMC regression item', 'H', 67.56, 94.58, '2020-07-01');
 
   insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type)
   values (v_t, 'INV-PMC-1', 500, 500, 'payable') returning id into v_inv;
@@ -55,21 +56,21 @@ begin
   -- ---- P1: another firm's admin cannot claim this firm's invoice ----------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
   begin
-    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-12","hours":3,"unit_price":67.56}]');
+    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-12","hours":3,"unit_price":67.56}]');
     fails := fails || '[P1 another firm drafted a claim] ';
   exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[P1 unexpected: ' || sqlerrm || '] '; end if; end;
 
   -- ---- P2: a plain member cannot claim ------------------------------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_member, 'role', 'authenticated')::text, true);
   begin
-    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-12","hours":3,"unit_price":67.56}]');
+    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-12","hours":3,"unit_price":67.56}]');
     fails := fails || '[P2 a non-admin member drafted a claim] ';
   exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[P2 unexpected: ' || sqlerrm || '] '; end if; end;
 
   -- ---- P3: nothing is claimed before the invoice is approved -------------------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
-    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-12","hours":3,"unit_price":67.56}]');
+    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-12","hours":3,"unit_price":67.56}]');
     fails := fails || '[P3 claimed an unapproved invoice] ';
   exception when others then if sqlerrm <> 'invoice_not_approved' then fails := fails || '[P3 unexpected: ' || sqlerrm || '] '; end if; end;
 
@@ -79,26 +80,26 @@ begin
 
   -- ---- P4: over the price cap is refused ----------------------------------------------------------
   begin
-    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-12","hours":3,"unit_price":80}]');
+    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-12","hours":3,"unit_price":80}]');
     fails := fails || '[P4 over-cap line accepted] ';
   exception when others then if sqlerrm not like 'over_price_cap:%' then fails := fails || '[P4 unexpected: ' || sqlerrm || '] '; end if; end;
 
   -- ---- P5: lines may not claim more than the invoice ----------------------------------------------
   begin
-    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-12","hours":10,"unit_price":67.56}]');
+    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-12","hours":10,"unit_price":67.56}]');
     fails := fails || '[P5 claimed beyond the invoice total] ';
   exception when others then if sqlerrm not like 'claims_exceed_invoice:%' then fails := fails || '[P5 unexpected: ' || sqlerrm || '] '; end if; end;
 
   -- ---- P6: quantity XOR hours ---------------------------------------------------------------------
   begin
-    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-12","hours":1,"quantity":1,"unit_price":10}]');
+    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-12","hours":1,"quantity":1,"unit_price":10}]');
     fails := fails || '[P6 quantity and hours both accepted] ';
   exception when others then if sqlerrm <> 'quantity_or_hours' then fails := fails || '[P6 unexpected: ' || sqlerrm || '] '; end if; end;
 
   -- ---- P7: a valid claim drafts every line, atomically -------------------------------------------
   v_n := public.pm_draft_ndia_claims(v_inv, '[
-    {"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-12","hours":3,"unit_price":67.56},
-    {"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-13","delivered_to":"2026-08-13","hours":4,"unit_price":67.56}]');
+    {"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-12","hours":3,"unit_price":67.56},
+    {"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-13","delivered_to":"2026-08-13","hours":4,"unit_price":67.56}]');
   if v_n <> 2 then fails := fails || '[P7a expected 2 drafted lines, got ' || v_n || '] '; end if;
   select array_agg(id order by claim_reference) into v_ids from public.get_pm_ndia_claims(v_e) where status = 'draft';
   if coalesce(cardinality(v_ids), 0) <> 2 then fails := fails || '[P7b drafts not readable by the firm] '; end if;
@@ -106,7 +107,7 @@ begin
 
   -- ---- P8: an invoice can't be claimed twice ------------------------------------------------------
   begin
-    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"01_011_0107_1_1","delivered_from":"2026-08-14","hours":1,"unit_price":20}]');
+    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"99_PMC_TEST_1","delivered_from":"2026-08-14","hours":1,"unit_price":20}]');
     fails := fails || '[P8 double claim accepted] ';
   exception when others then if sqlerrm <> 'already_claimed' then fails := fails || '[P8 unexpected: ' || sqlerrm || '] '; end if; end;
 
