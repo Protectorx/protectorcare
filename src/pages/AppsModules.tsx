@@ -4,6 +4,8 @@
 // Prices/limits come from subscription_plans; module sets from module-tiers (mirrors the DB);
 // the switch itself goes through usePlanSwitch (never a second Stripe subscription).
 import { Link, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { dbRpc } from "@/integrations/supabase/db";
 import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
 import { ModuleHeader } from "@/components/ModuleHeader";
@@ -32,6 +34,26 @@ export default function AppsModules() {
   const currentCode = (ps.sub?.plan_code ?? null) as PlanCode | null;
   const current = ps.plans.find((p) => p.code === currentCode);
   const tenantName = tenant?.name ?? "Your organisation";
+  // Registered-provider wording only when the registration is actually verified.
+  const { data: brand } = useQuery({
+    queryKey: ["tenant_branding", tenant?.id],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<{ verified: boolean }>("get_tenant_branding");
+      if (error) throw new Error(error.message);
+      return data;
+    },
+    enabled: !!tenant?.id,
+  });
+  // Connect your API/MCP add-on — the tenant's real connection state.
+  const { data: ai } = useQuery({
+    queryKey: ["ai-connection-status"],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<{ connected: boolean }>("ai_connection_status");
+      if (error) throw new Error(error.message);
+      return data ?? { connected: false };
+    },
+    enabled: !!tenant?.id,
+  });
 
   const go = (next: Record<string, string> | null) => setParams(next ?? {}, { replace: false });
   const planView = publicPlans.find((p) => p.code === params.get("plan"));
@@ -90,7 +112,7 @@ export default function AppsModules() {
       <Helmet><title>Apps & modules — ProtectorCare</title></Helmet>
       <ModuleHeader
         title={`Apps & modules — ${tenantName}`}
-        description={`Modules follow the plan ${tenantName} pays for — the same tiers as the pricing page. Click a plan to see what's included.`}
+        description={`${brand?.verified ? `${tenantName} is a registered provider with its own tenancy — modules` : "Modules"} follow the plan ${brand?.verified ? "it" : tenantName} pays for, same tiers as the ProtectorCare pricing page. Click a plan card to see what’s included.`}
       />
 
       {ps.sub?.pending_plan_code && (
@@ -126,21 +148,28 @@ export default function AppsModules() {
               )}
               data-testid={`plan-card-${p.code}`}
             >
-              <div className="flex items-baseline justify-between">
-                <span className="text-[15px] font-bold">{p.display_name}</span>
-                {isCurrent && <Tag tone="accent">Current</Tag>}
+              {isCurrent && (
+                <div className="absolute -left-[2px] -top-[2px] bg-primary px-2 py-1 text-[9px] font-extrabold uppercase tracking-[0.12em] text-primary-foreground">Current plan</div>
+              )}
+              <div className="mt-3 flex items-baseline justify-between">
+                <span className="text-base font-extrabold">{p.display_name}</span>
                 {!isCurrent && p.code === ps.sub?.pending_plan_code && <Tag tone="outline">Scheduled</Tag>}
               </div>
               <div className="mt-1 text-[26px] font-bold leading-none">
                 {p.monthly_price_cents == null ? "Contact sales" : formatAud(p.monthly_price_cents)}
                 {p.monthly_price_cents != null && <span className="ml-1 text-xs font-normal text-foreground/50">{perUnit(p, "monthly")}</span>}
               </div>
-              <div className="mt-2 text-[11px] text-foreground/60">
-                {clientsLimit(p)} · {tierModules(tier).length} modules{p.billing_unit === "worker" ? ` · min ${p.min_seats} workers` : ""}
+              <div className="mt-2.5 flex flex-col gap-1 text-[11px]">
+                <div className="flex justify-between"><span className="text-foreground/70">Modules</span><b>{tierModules(tier).length}</b></div>
+                <div className="flex justify-between"><span className="text-foreground/70">Clients</span><b>{p.max_active_clients_per_capability == null ? "Unlimited" : p.max_active_clients_per_capability}</b></div>
+                <div className="flex justify-between"><span className="text-foreground/70">AI onboarding</span><b>{tier === "enterprise" ? "Included" : "Fair-use"}</b></div>
+                {p.billing_unit === "worker" && <div className="flex justify-between"><span className="text-foreground/70">Minimum</span><b>{p.min_seats} workers</b></div>}
               </div>
-              <div className="mt-2.5 text-[11px] leading-normal text-foreground/70">
-                <span className="font-bold">{i === 0 ? "Includes:" : `Everything in ${publicPlans[i - 1].display_name}, plus:`}</span>{" "}
-                {tier === "enterprise" ? "premium add-ons, SSO, IP allowlists and a tailored agreement" : plus.join(" · ") || "higher limits"}
+              <div className="mt-2.5 flex-1 border-t border-border pt-2">
+                <div className="text-[9px] uppercase tracking-[0.1em] text-foreground/60">{i === 0 ? "Includes:" : `Everything in ${publicPlans[i - 1].display_name}, plus:`}</div>
+                <div className="mt-1 text-[10.5px] leading-relaxed text-foreground/70">
+                  {tier === "enterprise" ? "premium add-ons, SSO, IP allowlists and a tailored agreement" : plus.join(" · ") || "higher limits"}
+                </div>
               </div>
               {!isCurrent && (
                 <Button
@@ -158,9 +187,27 @@ export default function AppsModules() {
           );
         })}
       </div>
-      <p className="text-xs text-foreground/60">
-        Every plan includes the platform — dashboard, settings, reporting, branding and Apps & modules. Billed per active worker
+      <div className="flex flex-wrap items-center gap-5 border-2 border-l-4 border-border border-l-primary bg-card px-[18px] py-4">
+        <div className="min-w-[280px] flex-1">
+          <div className="text-[10px] uppercase tracking-[0.1em] text-primary">Add-on</div>
+          <div className="mt-0.5 text-base font-extrabold">Connect your API/MCP — free</div>
+          <p className="mt-1 text-xs leading-relaxed text-foreground/70">
+            Bring your own AI: connect Claude or ChatGPT through MCP endpoints or your API keys. AI-assisted onboarding (care-plan and
+            medical-summary parse, every field human-confirmed) then runs through your connection beyond the fair-use allowance; without it,
+            onboarding runs the full manual flow once the allowance is used.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-col items-start gap-1.5">
+          <Tag tone={ai?.connected ? "accent" : "neutral"}>{ai?.connected ? "Connected — runs on your keys" : "Not connected"}</Tag>
+          <Button size="sm" variant="outline" asChild>
+            <Link to="/settings/ai-connection">{ai?.connected ? "Manage connection" : "Connect API/MCP — free"}</Link>
+          </Button>
+        </div>
+      </div>
+      <p className="max-w-[860px] border-t-2 border-border pt-3 text-xs leading-relaxed text-foreground/60">
+        Every plan includes the Platform — dashboard, settings, reporting, white-label branding and Apps & modules. Billed per active worker
         (never below the plan minimum); see <Link to="/settings/subscription" className="underline">Subscription</Link> for invoices and payment details.
+        The same applies to any new provider signing up to a plan.
       </p>
 
       <div>
@@ -261,7 +308,7 @@ function SwitchConfirm({ plan, ps, current, cycle, onBack }: {
         <WorkspaceCard
           kicker={`Limits on ${plan.display_name}`}
           title={`${clientsLimit(plan)} · ${segmentsLimit(plan)}${plan.billing_unit === "worker" ? ` · min ${plan.min_seats} workers` : ""}`}
-          meta={`${lostOnDowngrade ? "Records in removed modules are kept, not deleted — they come back if you upgrade again. " : ""}A connected API/MCP carries over unchanged.`}
+          meta={`${lostOnDowngrade ? "Records in removed modules are kept, not deleted — they come back if you upgrade again. " : ""}Fair-use AI onboarding allowance applies; a connected API/MCP carries over unchanged.`}
           tag="Per tenant"
           actions={<>
             <Button size="sm" disabled={ps.switching} onClick={() => ps.switchPlan(plan.code)} data-testid="confirm-plan-switch">
