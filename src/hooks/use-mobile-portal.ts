@@ -12,6 +12,10 @@ export async function mcall<T>(fn: string, args: Record<string, unknown> = {}): 
   return data as T;
 }
 
+// Every portal query is keyed by the signed-in person, so on a shared phone or tablet (a participant
+// and their family on one device) nothing cached for one login is ever shown to the next.
+const useUid = () => useAuth().user?.id ?? null;
+
 export function usePortalContext() {
   const { user } = useAuth();
   return useQuery({
@@ -22,10 +26,10 @@ export function usePortalContext() {
   });
 }
 
-export const usePortalHome = () => useQuery({ queryKey: ["mp-home"], queryFn: () => mcall<PortalHome>("mportal_home"), refetchInterval: 30_000 });
+export const usePortalHome = () => useQuery({ queryKey: ["mp-home", useUid()], queryFn: () => mcall<PortalHome>("mportal_home"), refetchInterval: 30_000 });
 
 export interface CareNote { id: string; created_at: string; date: string | null; start: string | null; end: string | null; checked_in_at: string | null; checked_out_at: string | null; service: string | null; worker: string | null; text: string }
-export const usePortalNotes = () => useQuery({ queryKey: ["mp-notes"], queryFn: () => mcall<CareNote[]>("mportal_notes") });
+export const usePortalNotes = () => useQuery({ queryKey: ["mp-notes", useUid()], queryFn: () => mcall<CareNote[]>("mportal_notes") });
 
 export interface PortalInvoice { id: string; number: string; total: number; status: string; issued: string; approved_at: string | null; service: string | null; date: string | null; lines: number }
 export interface PortalBudget {
@@ -36,11 +40,11 @@ export interface PortalBudget {
   activity: Array<{ what: string | null; at: string; amt: number | null; new: boolean }>;
   statement_months: string[]; month: string;
 }
-export const usePortalBudget = (enabled = true) => useQuery({ queryKey: ["mp-budget"], enabled, queryFn: () => mcall<PortalBudget>("mportal_budget") });
+export const usePortalBudget = (enabled = true) => useQuery({ queryKey: ["mp-budget", useUid()], enabled, queryFn: () => mcall<PortalBudget>("mportal_budget") });
 
 export interface ThreadMessage { id: string; mine: boolean; sender: string; body: string; at: string }
 export const usePortalMessages = () => useQuery({
-  queryKey: ["mp-messages"], refetchInterval: 5_000,
+  queryKey: ["mp-messages", useUid()], refetchInterval: 5_000,
   queryFn: () => mcall<{ thread_id: string | null; coordinator: string | null; messages: ThreadMessage[] }>("mportal_messages"),
 });
 
@@ -66,10 +70,10 @@ export interface CoordHome {
   attention: Array<{ kind: string; title: string; sub: string; tag: string; accent: boolean; client_id?: string }>;
   today_rows: Array<{ id: string; client: string; worker: string | null; service: string; start: string | null; end: string | null; status: string; checked_in: boolean; notice_hours: number }>;
 }
-export const useCoordHome = () => useQuery({ queryKey: ["mc-home"], queryFn: () => mcall<CoordHome>("mportal_coord_home"), refetchInterval: 30_000 });
+export const useCoordHome = () => useQuery({ queryKey: ["mc-home", useUid()], queryFn: () => mcall<CoordHome>("mportal_coord_home"), refetchInterval: 30_000 });
 
 export interface CaseRow { id: string; name: string; segment: string | null; funding: string; next_date: string | null; next_start: string | null; next_worker: string | null; plan_end: string | null; onboarding: boolean; has_update: boolean }
-export const useCaseload = () => useQuery({ queryKey: ["mc-caseload"], queryFn: () => mcall<CaseRow[]>("mportal_coord_caseload") });
+export const useCaseload = () => useQuery({ queryKey: ["mc-caseload", useUid()], queryFn: () => mcall<CaseRow[]>("mportal_coord_caseload") });
 
 export interface CaseDetail {
   id: string; name: string; segment: string | null; funding: string; age: number | null; disability: string | null; number: string | null; city: string | null;
@@ -77,7 +81,7 @@ export interface CaseDetail {
   notes: Array<{ id: string; text: string; at: string; type: string; mine: boolean }>;
   documents: Array<{ id: string; name: string; path: string; at: string; by: string | null; type: string | null }>;
 }
-export const useCase = (id: string | undefined) => useQuery({ queryKey: ["mc-case", id], enabled: !!id, queryFn: () => mcall<CaseDetail>("mportal_coord_case", { _client_id: id }) });
+export const useCase = (id: string | undefined) => useQuery({ queryKey: ["mc-case", useUid(), id], enabled: !!id, queryFn: () => mcall<CaseDetail>("mportal_coord_case", { _client_id: id }) });
 
 export interface ReviewItem { shift_id: string; note_id: string; client: string; client_id: string; service: string; date: string; start: string | null; end: string | null; worker: string | null; worked_hours: number | null; km: number | null; route: string | null; invoice: string | null; claim: boolean }
 export interface CoordApprovals {
@@ -87,11 +91,11 @@ export interface CoordApprovals {
   leave: Array<{ id: string; worker: string; type: string; start: string; end: string; reason: string | null }>;
   done: Array<{ kind: string; title: string; sub: string; tag: string; at: string }>;
 }
-export const useCoordApprovals = () => useQuery({ queryKey: ["mc-approvals"], queryFn: () => mcall<CoordApprovals>("mportal_coord_approvals"), refetchInterval: 60_000 });
+export const useCoordApprovals = () => useQuery({ queryKey: ["mc-approvals", useUid()], queryFn: () => mcall<CoordApprovals>("mportal_coord_approvals"), refetchInterval: 60_000 });
 
 export interface CoordThread { id: string; title: string | null; name: string; role: string; last: string | null; at: string; unread: number }
-export const useCoordThreads = () => useQuery({ queryKey: ["mc-threads"], queryFn: () => mcall<CoordThread[]>("mportal_coord_threads"), refetchInterval: 15_000 });
+export const useCoordThreads = () => useQuery({ queryKey: ["mc-threads", useUid()], queryFn: () => mcall<CoordThread[]>("mportal_coord_threads"), refetchInterval: 15_000 });
 export const useCoordThread = (id: string | null) => useQuery({
-  queryKey: ["mc-thread", id], enabled: !!id, refetchInterval: 5_000,
+  queryKey: ["mc-thread", useUid(), id], enabled: !!id, refetchInterval: 5_000,
   queryFn: () => mcall<{ thread_id: string; messages: ThreadMessage[] }>("mportal_coord_thread", { _thread_id: id }),
 });
