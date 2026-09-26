@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
@@ -154,6 +155,12 @@ serveWithSentry("execute-workflow", async (req: Request) => {
 
     if (!profile || profile.tenant_id !== tenant_id) {
       return new Response(JSON.stringify({ error: "Forbidden: tenant mismatch" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (await callerIsAuditor(supabase, callerUserId)) {
+      return new Response(JSON.stringify(AUDITOR_READ_ONLY_ERROR), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

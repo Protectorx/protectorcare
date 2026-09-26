@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 
 // CORS — inlined. The previous `@supabase/supabase-js@2.98.0/cors` subpath
 // does not exist as a real export; resolving it at cold start would crash
@@ -60,6 +61,12 @@ serveWithSentry("basiq-sync", async (req) => {
     const tenantId = profile?.tenant_id as string | undefined;
     if (!tenantId) {
       return new Response(JSON.stringify({ error: "no_tenant" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (await callerIsAuditor(adminClientForProfile, callerSub)) {
+      return new Response(JSON.stringify(AUDITOR_READ_ONLY_ERROR), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

@@ -21,6 +21,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 //     submitClaimsToNdis() once the contract is finalised.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 import {
   buildAssertion,
   exchangeForAccessToken,
@@ -94,6 +95,7 @@ serveWithSentry("submit-proda-claims", async (req) => {
     { _user_id: userId },
   );
   if (tenantErr || !tenantId) return jsonResponse({ error: "No tenant for user" }, 403);
+  if (await callerIsAuditor(adminClient, userId)) return jsonResponse(AUDITOR_READ_ONLY_ERROR, 403);
 
   // ── Find the active prod PRODA credential for this tenant.
   // (Test-env credentials are kept around for vendor testing but claim
