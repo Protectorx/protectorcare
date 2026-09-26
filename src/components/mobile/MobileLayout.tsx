@@ -9,6 +9,7 @@ import { Loader2 } from "lucide-react";
 import { PWAInstallPrompt } from "./PWAInstallPrompt";
 import { useWorkerBrand } from "@/hooks/use-worker-mobile";
 import { brandVars as brandStyle, rememberBrand } from "@/lib/worker-auth";
+import { ProviderLogo } from "./auth-kit";
 import "./worker-ds.css";
 
 const PUBLIC_MOBILE_PREFIXES = ["/m/setup", "/m/login"];
@@ -118,9 +119,7 @@ export function MobileLayout() {
         <>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 20px 10px", borderBottom: "2px solid var(--color-divider)", paddingTop: "calc(12px + env(safe-area-inset-top))" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              {brand?.logo_url
-                ? <img src={brand.logo_url} alt="" style={{ width: 24, height: 24, flex: "0 0 auto", objectFit: "contain" }} />
-                : <span aria-hidden style={{ width: 24, height: 24, flex: "0 0 auto", border: "1px dashed var(--color-neutral-400)" }} />}
+              <ProviderLogo url={brand?.logo_url} size={24} />
               <span style={{ fontFamily: "var(--font-heading)", fontSize: 13, letterSpacing: ".14em", textTransform: "uppercase", color: "var(--color-accent-700)", fontWeight: 600 }}>
                 {brand?.provider_name ?? "ProtectorCare"}
               </span>
