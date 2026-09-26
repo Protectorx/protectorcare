@@ -8,12 +8,12 @@ import { useOffersDetail, useSubmitOrQueue, type OfferDetail } from "@/hooks/use
 import { usePassivePosition } from "@/hooks/use-passive-position";
 import { distanceLabel, metresBetween } from "@/lib/worker-shift";
 import { offerWhen } from "@/lib/worker-work";
-import { emptyText } from "@/components/mobile/ds";
+import { emptyText, LoadError } from "@/components/mobile/ds";
 
 type Acted = "accepted" | "declined" | "queued";
 
 export function Offers() {
-  const { data = [], isLoading } = useOffersDetail();
+  const { data = [], isLoading, isError, refetch, isFetching } = useOffersDetail();
   const here = usePassivePosition();
   const submit = useSubmitOrQueue();
   const [acted, setActed] = useState<Record<string, Acted>>({});
@@ -35,6 +35,7 @@ export function Offers() {
       },
     });
 
+  if (isError) return <LoadError what="shift offers" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
   if (shown.length === 0) return <div style={emptyText}>No shift offers right now. New offers from your coordinator appear here.</div>;
 

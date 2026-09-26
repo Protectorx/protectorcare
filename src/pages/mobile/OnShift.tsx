@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useShift } from "@/hooks/use-worker-mobile";
 import { elapsedLabel, loadShiftDraft, saveShiftDraft, type ShiftDraft } from "@/lib/worker-shift";
+import { LoadError } from "@/components/mobile/ds";
 
 const rowStyle: React.CSSProperties = { display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "12px 0", background: "none", border: 0, borderBottom: "1px solid var(--color-neutral-300)", cursor: "pointer", textAlign: "left", minHeight: 44 };
 export const tickBox = (done: boolean): React.CSSProperties => ({ width: 22, height: 22, flex: "0 0 auto", border: "2px solid var(--color-text)", background: done ? "var(--color-text)" : "var(--color-bg)", color: "var(--color-neutral-100)", display: "inline-flex", alignItems: "center", justifyContent: "center" });
@@ -26,7 +27,7 @@ export function TaskRows({ draft, onToggle }: { draft: ShiftDraft; onToggle: (i:
 export default function OnShift() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { data: shift, isLoading } = useShift(id);
+  const { data: shift, isLoading, isError, refetch, isFetching } = useShift(id);
   const [draft, setDraft] = useState<ShiftDraft | null>(null);
   const [now, setNow] = useState(Date.now());
 
@@ -40,6 +41,7 @@ export default function OnShift() {
     else if (!shift.checked_in_at) navigate(`/m/shift/${shift.id}/checkin`, { replace: true });
   }, [shift, navigate]);
 
+  if (isError) return <LoadError what="this shift" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading || !shift || !draft) {
     return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}><Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--color-neutral-600)" }} /></div>;
   }

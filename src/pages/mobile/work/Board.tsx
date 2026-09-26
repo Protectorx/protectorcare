@@ -6,13 +6,14 @@ import { useWorkBoardData } from "@/hooks/use-worker-work";
 import { useQueue } from "@/lib/worker-queue";
 import { hoursLabel } from "@/lib/worker-shift";
 import { money, offerWhen } from "@/lib/worker-work";
-import { smallCaps } from "@/components/mobile/ds";
+import { smallCaps, LoadError } from "@/components/mobile/ds";
 
 interface Card { key: string; title: string; sub: string; tag: string; cls: string }
 
 export function Board() {
-  const { data, isLoading } = useWorkBoardData();
+  const { data, isLoading, isError, refetch, isFetching } = useWorkBoardData();
   const waiting = useQueue("offer");
+  if (isError) return <LoadError what="the board" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading || !data) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
 
   const when = (c: { shift_date?: string; start_time?: string | null; end_time?: string | null }) => (c.shift_date ? offerWhen(c.shift_date, c.start_time ?? null, c.end_time ?? null) : "");

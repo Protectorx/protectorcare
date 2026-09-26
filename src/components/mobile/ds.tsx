@@ -31,3 +31,14 @@ export function TagRow({ title, sub, tag, cls }: { title: React.ReactNode; sub?:
 
 export const smallCaps: React.CSSProperties = { fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)" };
 export const emptyText: React.CSSProperties = { fontSize: 13, color: "var(--color-neutral-600)", padding: "18px 0" };
+
+/** Shown when a screen's data couldn't be fetched — never an empty list pretending there's nothing. */
+export function LoadError({ what, onRetry, busy }: { what: string; onRetry: () => void; busy?: boolean }) {
+  return (
+    <div className="card" style={{ marginTop: 12, padding: 16 }}>
+      <div className="card-title">Couldn’t load {what}</div>
+      <div className="card-meta" style={{ marginTop: 4 }}>Check your connection and try again.</div>
+      <button type="button" className="btn btn-secondary" disabled={busy} onClick={onRetry} style={{ marginTop: 10, minHeight: 44 }}>{busy ? "Trying…" : "Try again"}</button>
+    </div>
+  );
+}

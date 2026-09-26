@@ -22,7 +22,7 @@ function reminderStage(days: number): { kicker: string; next: number[] } {
 
 export default function Today() {
   const navigate = useNavigate();
-  const { data: shifts = [], isLoading } = useTodayShifts();
+  const { data: shifts = [], isLoading, isError, refetch, isFetching } = useTodayShifts();
   const alerts = useMobileAlerts();
   const { data: brand } = useWorkerBrand();
   const { data: accepts = [] } = useRecentAccepts();
@@ -82,7 +82,16 @@ export default function Today() {
 
       {isLoading && <div style={{ display: "flex", justifyContent: "center", padding: "48px 0" }}><Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--color-neutral-600)" }} /></div>}
 
-      {!isLoading && !first && (
+      {isError && (
+        <div className="card" style={{ marginTop: 18, padding: 16 }}>
+          <span className="card-kicker">Today</span>
+          <div className="card-title" style={{ marginTop: 6 }}>Couldn’t load your shifts</div>
+          <div className="card-meta" style={{ marginTop: 4 }}>Check your connection and try again.</div>
+          <button className="btn btn-secondary" disabled={isFetching} onClick={() => refetch()} style={{ marginTop: 10, minHeight: 44 }}>{isFetching ? "Trying…" : "Try again"}</button>
+        </div>
+      )}
+
+      {!isLoading && !isError && !first && (
         <div className="card" style={{ marginTop: 18, padding: 16 }}>
           <span className="card-kicker">Today</span>
           <div className="card-title" style={{ marginTop: 6 }}>No shifts today</div>

@@ -5,6 +5,7 @@ import { format, isToday } from "date-fns";
 import { Loader2 } from "lucide-react";
 import { useSendMessage, useThreadMessages } from "@/hooks/use-worker-mobile";
 import { useThreadsDetail } from "@/hooks/use-worker-profile";
+import { LoadError } from "@/components/mobile/ds";
 
 const rowStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, width: "100%", padding: "14px 0", background: "none", border: 0, borderBottom: "1px solid var(--color-neutral-300)", cursor: "pointer", minHeight: 44, fontFamily: "var(--font-body)", color: "var(--color-text)" };
 const backBtn: React.CSSProperties = { background: "none", border: 0, cursor: "pointer", color: "var(--color-text)", width: 36, height: 36, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0 };
@@ -26,7 +27,8 @@ export default function Messages() {
       <div style={{ borderTop: "2px solid var(--color-divider)", marginTop: 14 }}>
         {threads.isLoading && <div style={{ display: "flex", justifyContent: "center", padding: 24 }}><Loader2 className="h-6 w-6 animate-spin" /></div>}
         {noAccount && <div style={{ fontSize: 13, color: "var(--color-neutral-600)", padding: "14px 0", lineHeight: 1.5 }}>Messages need a staff login linked to your worker record. Ask your manager to set one up — until then, call the office.</div>}
-        {!threads.isLoading && !noAccount && (threads.data ?? []).length === 0 && <div style={{ fontSize: 13, color: "var(--color-neutral-600)", padding: "14px 0" }}>No messages yet.</div>}
+        {threads.isError && !noAccount && <LoadError what="your messages" onRetry={() => threads.refetch()} busy={threads.isFetching} />}
+        {!threads.isLoading && !threads.isError && (threads.data ?? []).length === 0 && <div style={{ fontSize: 13, color: "var(--color-neutral-600)", padding: "14px 0" }}>No messages yet.</div>}
         {(threads.data ?? []).map((t) => (
           <button key={t.id} type="button" onClick={() => setOpen(t.id)} style={rowStyle}>
             <div style={{ textAlign: "left", minWidth: 0 }}>
