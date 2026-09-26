@@ -148,3 +148,7 @@ body.wds-body [data-sonner-toast] {
 }
 body.wds-body [data-sonner-toast] [data-icon] { display: none !important; }
 body.wds-body [data-sonner-toast] [data-description] { color: #d7d3d3 !important; }
+
+/* PIN keypad press (design: style-active background accent-100) */
+.wds .pc-key:active:not(:disabled) { background: var(--color-accent-100) !important; }
+.wds .pc-key:disabled { cursor: default; }

@@ -8,6 +8,8 @@ import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { Loader2 } from "lucide-react";
 import { PWAInstallPrompt } from "./PWAInstallPrompt";
 import { useWorkerBrand } from "@/hooks/use-worker-mobile";
+import { brandVars as brandStyle, rememberBrand } from "@/lib/worker-auth";
+import { ProviderLogo } from "./auth-kit";
 import "./worker-ds.css";
 
 const PUBLIC_MOBILE_PREFIXES = ["/m/setup", "/m/login"];
@@ -83,7 +85,12 @@ export function MobileLayout() {
     };
   }, []);
 
-  const showNav = !!session && !isPublic && !location.pathname.startsWith("/m/shift/");
+  // Sign-in steps that run with a session but full-screen: PIN creation and fingerprint.
+  const isAuthStep = location.pathname === "/m/pin" || location.pathname === "/m/bio";
+  const showNav = !!session && !isPublic && !isAuthStep && !location.pathname.startsWith("/m/shift/");
+
+  // Sign-in shows the provider next time.
+  useEffect(() => { if (brand) rememberBrand(brand); }, [brand]);
 
   // The design's toast (dark bar above the tab bar) — sonner toasts restyled while the app is open.
   useEffect(() => {
@@ -103,15 +110,7 @@ export function MobileLayout() {
     return <Navigate to="/m/login" replace state={{ from: location.pathname }} />;
   }
 
-  const brandC = brand?.brand_color ?? null;
-  const brandVars: React.CSSProperties = brandC ? ({
-    "--color-accent": brandC,
-    "--color-accent-100": `color-mix(in oklch, ${brandC} 12%, var(--color-bg))`,
-    "--color-accent-300": `color-mix(in oklch, ${brandC} 32%, var(--color-bg))`,
-    "--color-accent-600": `color-mix(in oklch, ${brandC} 88%, black)`,
-    "--color-accent-700": `color-mix(in oklch, ${brandC} 75%, black)`,
-    "--color-accent-900": `color-mix(in oklch, ${brandC} 55%, black)`,
-  } as React.CSSProperties) : {};
+  const brandVars = brandStyle(brand?.brand_color);
   const path = location.pathname;
 
   return (
@@ -120,9 +119,7 @@ export function MobileLayout() {
         <>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 20px 10px", borderBottom: "2px solid var(--color-divider)", paddingTop: "calc(12px + env(safe-area-inset-top))" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              {brand?.logo_url
-                ? <img src={brand.logo_url} alt="" style={{ width: 24, height: 24, flex: "0 0 auto", objectFit: "contain" }} />
-                : <span aria-hidden style={{ width: 24, height: 24, flex: "0 0 auto", border: "1px dashed var(--color-neutral-400)" }} />}
+              <ProviderLogo url={brand?.logo_url} size={24} />
               <span style={{ fontFamily: "var(--font-heading)", fontSize: 13, letterSpacing: ".14em", textTransform: "uppercase", color: "var(--color-accent-700)", fontWeight: 600 }}>
                 {brand?.provider_name ?? "ProtectorCare"}
               </span>
@@ -167,7 +164,7 @@ export function MobileLayout() {
 
       {showNav && <PWAInstallPrompt />}
 
-      {!!session && !isPublic && locked && (
+      {!!session && !isPublic && !isAuthStep && locked && (
         <LockScreen
           email={selfEmail}
           onUnlock={(fresh) => { if (fresh) setSession(fresh); markActive(); setLocked(false); }}

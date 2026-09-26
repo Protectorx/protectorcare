@@ -37,7 +37,8 @@ import MobileLogin from "./pages/mobile/Login";
 const MobileToday = lazy(() => import("./pages/mobile/Today"));
 const MobileWork = lazy(() => import("./pages/mobile/Work"));
 const MobileMessages = lazy(() => import("./pages/mobile/Messages"));
-const MobileSetupDetails = lazy(() => import("./pages/mobile/SetupDetails"));
+const MobileOnboarding = lazy(() => import("./pages/mobile/Onboarding"));
+const MobileBiometric = lazy(() => import("./pages/mobile/Biometric"));
 const MobileProfile = lazy(() => import("./pages/mobile/Profile"));
 const MobileQualifications = lazy(() => import("./pages/mobile/MyQualifications"));
 const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
@@ -393,12 +394,15 @@ const App = () => (
                   <Route path="/m" element={<MobileLayout />}>
                     <Route index element={<Navigate to="/m/today" replace />} />
                     <Route path="setup/:token" element={<SetupWelcome />} />
+                    <Route path="setup/:token/onboard" element={<LP><MobileOnboarding /></LP>} />
                     <Route path="setup/:token/pin" element={<SetupPin />} />
+                    <Route path="pin" element={<SetupPin />} />
+                    <Route path="bio" element={<LP><MobileBiometric /></LP>} />
                     <Route path="login" element={<MobileLogin />} />
                     <Route path="today" element={<LP><MobileToday /></LP>} />
                     <Route path="work" element={<LP><MobileWork /></LP>} />
                     <Route path="messages" element={<LP><MobileMessages /></LP>} />
-                    <Route path="setup-details" element={<LP><MobileSetupDetails /></LP>} />
+                    <Route path="setup-details" element={<Navigate to="/m/profile" replace />} />
                     <Route path="profile" element={<LP><MobileProfile /></LP>} />
                     <Route path="qualifications" element={<LP><MobileQualifications /></LP>} />
                     <Route path="shift/:id/checkin" element={<LP><MobileCheckIn /></LP>} />

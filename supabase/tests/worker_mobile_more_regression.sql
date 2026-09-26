@@ -47,10 +47,11 @@ begin
   perform public.worker_mobile_request_profile_change(v_tok, 'bank', '{"bank_bsb":"062-000","bank_account_number":"12345678","bank_account_name":"WM2 Worker"}'::jsonb);
   select count(*) into v_n from public.profile_change_requests where employee_id = v_emp and field_section = 'bank' and status = 'pending';
   if v_n <> 1 then fails := fails || '[B1c request missing] '; end if;
-  begin
-    perform public.worker_mobile_request_profile_change(v_tok2, 'super', '{"super_fund_name":"Hostplus"}'::jsonb);
-    fails := fails || '[B1d no-login request accepted] ';
-  exception when others then if sqlerrm <> 'no_account' then fails := fails || '[B1d unexpected: ' || sqlerrm || '] '; end if; end;
+  -- Phone-only workers (no web login) can send changes too since 20260927180000; managers still approve.
+  perform public.worker_mobile_request_profile_change(v_tok2, 'super', '{"super_fund_name":"Hostplus"}'::jsonb);
+  if not exists (select 1 from public.profile_change_requests where field_section = 'super' and requested_by is null and status = 'pending') then
+    fails := fails || '[B1d phone-only request missing] ';
+  end if;
 
   -- L1: leave request; overlap refused; manager told without the leave type
   perform public.worker_mobile_request_leave(v_tok, 'fdv', current_date + 10, current_date + 11, null);

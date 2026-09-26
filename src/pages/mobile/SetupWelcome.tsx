@@ -1,94 +1,66 @@
-import { useEffect, useState } from "react";
+// Worker design → Invitation: the message the worker was sent and "You're invited" from the
+// provider. The design shows a text message; invites go out by email, so that's what it says.
 import { useNavigate, useParams } from "react-router-dom";
-import { Loader2, Smartphone } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { format, isToday, isYesterday } from "date-fns";
+import { Loader2 } from "lucide-react";
+import { useInvitePreview } from "@/hooks/use-worker-invite";
+import { ProviderLogo, screenPad } from "@/components/mobile/auth-kit";
+import { brandVars } from "@/lib/worker-auth";
 
-interface ValidateResult {
-  ok: true;
-  employee_name: string;
-  email_sent_to: string;
-  tenant_name: string | null;
-  expires_at: string;
-}
-
-const FN_BASE = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/worker-mobile-setup`;
-const ANON = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
+const sentLabel = (iso: string) => {
+  const d = new Date(iso);
+  const day = isToday(d) ? "today" : isYesterday(d) ? "yesterday" : format(d, "EEE d MMM");
+  return `${day} ${format(d, "h:mm a")}`;
+};
 
 export default function SetupWelcome() {
   const { token } = useParams<{ token: string }>();
   const navigate = useNavigate();
-  const [state, setState] = useState<
-    | { kind: "loading" }
-    | { kind: "ok"; data: ValidateResult }
-    | { kind: "error"; message: string }
-  >({ kind: "loading" });
+  const { data: inv, isLoading, isError } = useInvitePreview(token);
 
-  useEffect(() => {
-    if (!token) {
-      setState({ kind: "error", message: "Missing invite token." });
-      return;
-    }
-    (async () => {
-      try {
-        const res = await fetch(`${FN_BASE}/validate?token=${encodeURIComponent(token)}`, {
-          headers: { apikey: ANON, Authorization: `Bearer ${ANON}` },
-        });
-        const body = await res.json();
-        if (!res.ok || body.error) {
-          setState({
-            kind: "error",
-            message: "This invite link has expired or been used. Ask your manager for a new one.",
-          });
-          return;
-        }
-        setState({ kind: "ok", data: body });
-      } catch {
-        setState({ kind: "error", message: "Couldn't reach the server. Check your connection and try again." });
-      }
-    })();
-  }, [token]);
-
-  return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-background">
-      <div className="w-full max-w-sm flex flex-col items-center text-center gap-8">
-        <div className="h-16 w-16 rounded-2xl bg-primary/10 flex items-center justify-center">
-          <Smartphone className="h-8 w-8 text-primary" />
+  if (isLoading) {
+    return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}><Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--color-neutral-600)" }} /></div>;
+  }
+  if (isError || !inv) {
+    return (
+      <div data-screen-label="Invitation" style={screenPad}>
+        <div style={{ borderTop: "2px solid var(--color-divider)", paddingTop: 14 }}>
+          <div style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700 }}>Invite unavailable</div>
+          <div style={{ fontSize: 13, color: "var(--color-neutral-700)", lineHeight: 1.55, marginTop: 8 }}>This invite link has expired or been used. Ask your manager for a new one.</div>
         </div>
+        <div style={{ marginTop: "auto", paddingTop: 16 }}>
+          <button className="btn btn-ghost btn-block" onClick={() => navigate("/m/login")} style={{ minHeight: 44 }}>Already set up? Sign in</button>
+        </div>
+      </div>
+    );
+  }
 
-        {state.kind === "loading" && (
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        )}
-
-        {state.kind === "error" && (
-          <>
-            <h1 className="text-2xl font-bold">Invite unavailable</h1>
-            <p className="text-muted-foreground text-balance">{state.message}</p>
-          </>
-        )}
-
-        {state.kind === "ok" && (
-          <>
-            <div className="space-y-2">
-              <h1 className="text-3xl font-bold">Welcome, {state.data.employee_name.split(" ")[0]}</h1>
-              <p className="text-muted-foreground">
-                You're setting up mobile access
-                {state.data.tenant_name ? ` for ${state.data.tenant_name}` : ""}.
-              </p>
-            </div>
-
-            <div className="rounded-xl bg-muted/40 px-4 py-3 text-sm text-muted-foreground w-full">
-              Next, choose a 4-digit PIN. You'll use it to unlock the app each day.
-            </div>
-
-            <Button
-              size="lg"
-              className="w-full h-12 text-base"
-              onClick={() => navigate(`/m/setup/${token}/pin`)}
-            >
-              Continue
-            </Button>
-          </>
-        )}
+  const p = inv.provider_name;
+  const link = `${window.location.host}/m/setup/${(token ?? "").slice(0, 4)}…`;
+  return (
+    <div data-screen-label="Invitation" style={{ ...screenPad, ...brandVars(inv.brand_color) }}>
+      <div style={{ borderTop: "2px solid var(--color-divider)", paddingTop: 14 }}>
+        <div style={{ fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)" }}>Email · {sentLabel(inv.sent_at)}</div>
+      </div>
+      <div style={{ background: "var(--color-neutral-200)", border: "1px solid var(--color-neutral-300)", padding: "12px 14px", marginTop: 14, maxWidth: "88%", fontSize: 13, lineHeight: 1.55 }}>
+        {p}: Hi {inv.first_name ?? "there"}, {inv.inviter_name ?? "your manager"} has invited you to join {p} as a support worker. Open the worker app and set up your account:{" "}
+        <span style={{ color: "var(--color-accent-700)", textDecoration: "underline" }}>{link}</span>
+      </div>
+      <div style={{ borderTop: "2px solid var(--color-divider)", marginTop: 24, paddingTop: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <ProviderLogo url={inv.logo_url} size={52} />
+          <div>
+            <div style={{ fontFamily: "var(--font-heading)", fontSize: 12, letterSpacing: ".14em", textTransform: "uppercase", color: "var(--color-accent-700)" }}>{p}</div>
+            <div style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700, marginTop: 2 }}>You’re invited</div>
+          </div>
+        </div>
+        <div style={{ fontSize: 13, color: "var(--color-neutral-700)", lineHeight: 1.55, marginTop: 12 }}>
+          Invited by <strong>{[inv.inviter_name ?? "your manager", inv.inviter_role].filter(Boolean).join(" · ")}</strong>. Accepting links your worker profile to {p} — a quick onboarding follows if you haven’t worked with them before.
+        </div>
+      </div>
+      <div style={{ marginTop: "auto", paddingTop: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+        <button className="btn btn-primary btn-block" onClick={() => navigate(`/m/setup/${token}/onboard`)} style={{ minHeight: 48 }}>Accept invitation</button>
+        <button className="btn btn-ghost btn-block" onClick={() => navigate("/m/login")} style={{ minHeight: 44 }}>Already set up? Sign in</button>
       </div>
     </div>
   );
