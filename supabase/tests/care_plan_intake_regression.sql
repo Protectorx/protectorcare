@@ -5,18 +5,18 @@ begin;
 
 do $$
 declare
-  v_t uuid; v_c uuid; v_c2 uuid; v_admin uuid; v_mgr uuid; v_p1 uuid; v_p2 uuid; v_p3 uuid; v_fam uuid;
+  v_t uuid; v_c uuid; v_c2 uuid; v_admin uuid; v_mgr uuid; v_emp uuid; v_p1 uuid; v_p2 uuid; v_p3 uuid; v_p4 uuid; v_fam uuid;
   v_j jsonb; v_sa uuid; v_n int; v_s text; v_v numeric;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('CI Co', 'ci-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
-  v_admin := gen_random_uuid(); v_mgr := gen_random_uuid();
+  v_admin := gen_random_uuid(); v_mgr := gen_random_uuid(); v_emp := gen_random_uuid();
   insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
   select u, 'ci-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'
-    from unnest(array[v_admin, v_mgr]) u;
-  insert into public.profiles (id, tenant_id, full_name) values (v_admin, v_t, 'CI Admin'), (v_mgr, v_t, 'CI Manager')
+    from unnest(array[v_admin, v_mgr, v_emp]) u;
+  insert into public.profiles (id, tenant_id, full_name) values (v_admin, v_t, 'CI Admin'), (v_mgr, v_t, 'CI Manager'), (v_emp, v_t, 'CI Worker')
     on conflict (id) do update set tenant_id = excluded.tenant_id;
-  insert into public.user_roles (user_id, role) values (v_admin, 'company_admin'), (v_mgr, 'manager') on conflict do nothing;
+  insert into public.user_roles (user_id, role) values (v_admin, 'company_admin'), (v_mgr, 'manager'), (v_emp, 'employee') on conflict do nothing;
 
   insert into public.clients (tenant_id, name, segment, status, email, phone)
   values (v_t, 'CI Client', 'ndis', 'active', 'ci.client@example.test', '0400000000') returning id into v_c;
@@ -36,18 +36,29 @@ begin
   insert into public.care_plans (tenant_id, client_id, segment, plan_type, plan_start_date, plan_end_date, total_budget, review_status)
   values (v_t, v_c2, 'ndis', 'ndis', current_date, current_date + 365, 1000, 'active') returning id into v_p3;
 
-  -- manager (not admin) sees the preview but cannot approve
+  insert into public.care_plans (tenant_id, client_id, segment, plan_type, plan_start_date, plan_end_date, total_budget, review_status)
+  values (v_t, v_c2, 'ndis', 'ndis', current_date, current_date + 365, 800, 'pending_review') returning id into v_p4;
+
+  -- a support worker cannot approve or discard
   perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
+  v_j := public.approve_pending_care_plans(array[v_p1]);
+  if (v_j->0->>'ok')::boolean or v_j->0->>'error' is distinct from 'approver_role_required' then fails := fails || '[A1 worker approved ' || coalesce(v_j::text, 'null') || '] '; end if;
+  begin
+    perform public.reject_pending_care_plan(v_p4, 'not for workers');
+    fails := fails || '[A2 worker discarded] ';
+  exception when others then if sqlerrm <> 'approver_role_required' then fails := fails || '[A2 unexpected: ' || sqlerrm || '] '; end if; end;
+
+  -- manager sees the preview and approves (product owner decision: managers approve care plans)
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select count(*), max(agreement_value) filter (where care_plan_id = v_p1) into v_n, v_v
     from public.care_plan_approval_preview(array[v_p1, v_p2, v_p3]);
   if v_n <> 2 then fails := fails || '[V1 preview rows ' || v_n || '] '; end if;
   if v_v is distinct from 10534.50 then fails := fails || '[V2 preview value ' || coalesce(v_v::text, 'null') || '] '; end if;
-  v_j := public.approve_pending_care_plans(array[v_p1]);
-  if (v_j->0->>'ok')::boolean or v_j->0->>'error' is distinct from 'admin_role_required' then fails := fails || '[A1 manager approved ' || coalesce(v_j::text, 'null') || '] '; end if;
+  perform public.reject_pending_care_plan(v_p4, 'Duplicate upload');
+  if exists (select 1 from public.care_plans where id = v_p4 and review_status = 'pending_review') then fails := fails || '[A3 manager discard had no effect] '; end if;
 
-  -- admin approves all: p1 and p2 succeed, p3 (already active) is reported, not fatal
-  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  -- manager approves all: p1 and p2 succeed, p3 (already active) is reported, not fatal
   v_j := public.approve_pending_care_plans(array[v_p1, v_p2, v_p3]);
   if jsonb_array_length(v_j) is distinct from 3 then fails := fails || '[B1 results ' || coalesce(v_j::text, 'null') || '] '; end if;
   if (v_j->0->>'ok')::boolean is not true or (v_j->0->>'shifts_activated')::int is distinct from 1 then fails := fails || '[B2 p1 ' || coalesce((v_j->0)::text, 'null') || '] '; end if;

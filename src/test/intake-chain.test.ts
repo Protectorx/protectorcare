@@ -14,7 +14,7 @@ describe("intake chain", () => {
   });
 
   it("maps approval errors", () => {
-    expect(approvalError("admin_role_required")).toMatch(/company admin/);
+    expect(approvalError("approver_role_required")).toMatch(/manager or company admin/);
     expect(approvalError("something odd")).toBe("something odd");
     expect(approvalError(undefined)).toBe("Approval failed.");
   });
