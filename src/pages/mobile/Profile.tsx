@@ -61,7 +61,8 @@ export default function Profile() {
       form.append("qualification_id", qualId);
       form.append("file", f);
       const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/worker-mobile-qualification-upload`, {
-        method: "POST", headers: { apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string }, body: form,
+        // The function is JWT-verified at the gateway: the anon key goes as the bearer; the worker session token is in the form.
+        method: "POST", headers: { apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string, authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string}` }, body: form,
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "Upload failed");
