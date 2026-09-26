@@ -6,11 +6,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { Tag, WorkspaceCard, type TagTone } from "@/components/workspace/primitives";
+import { Tag, type TagTone } from "@/components/workspace/primitives";
 import {
   SOURCE_LABEL, fmtDay, listingLine, useDecideListing, useJobApprovals, type JobListing,
 } from "@/hooks/use-job-board";
 import { RaiseListingDialog } from "./RaiseListingDialog";
+
+const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
 
 const STATUS: Record<JobListing["status"], { label: string; tone: TagTone }> = {
   pending_approval: { label: "Awaiting your approval", tone: "accent" },
@@ -47,79 +49,67 @@ export function JobBoardApprovalsPanel({ participants }: { participants: Array<{
     );
   };
 
+  const statusOf = (l: JobListing): { label: string; tone: TagTone } => {
+    if (l.status === "pending_approval") return STATUS.pending_approval;
+    if (l.status === "open") return { label: `Approved ${l.decided_at ? fmtDate(l.decided_at) : ""} — live on job board${l.offers ? ` · ${l.offers} offered` : ""}`.replace("  ", " "), tone: "neutral" };
+    if (l.status === "filled") return { label: l.filled_by ? `Filled — ${l.filled_by}` : STATUS.filled.label, tone: "neutral" };
+    return STATUS[l.status];
+  };
+  const sourceOf = (l: JobListing) =>
+    `${SOURCE_LABEL[l.source] ?? l.source}${l.raised_by_name && l.source !== "coordinator" ? ` (${l.raised_by_name})` : ""}`;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="max-w-[74ch] text-[13px] text-muted-foreground">
-          Nothing reaches the job board without your approval — client and family service requests, and services the current provider or subcontractor can’t deliver.
+          Approving needs the participant’s consent to a different provider. Eligible subcontractors see the service and suburb only; the first to accept takes the participant on.
         </p>
-        <Button className="min-h-[42px]" disabled={participants.length === 0} onClick={() => setRaiseOpen(true)}>+ New listing</Button>
+        <Button variant="outline" className="min-h-[42px]" disabled={participants.length === 0} onClick={() => setRaiseOpen(true)}>+ New listing</Button>
       </div>
 
       {approvals.isLoading ? (
         <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       ) : approvals.error ? (
         <p className="py-8 text-center text-sm text-destructive">Couldn’t load job board approvals.</p>
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No listings waiting for your approval.</p>
       ) : (
-        <>
-          {pending.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No listings waiting for your approval.</p>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {pending.map((l) => (
-                <WorkspaceCard
-                  key={l.id}
-                  kicker={`${SOURCE_LABEL[l.source] ?? l.source}${l.raised_by_name ? ` · ${l.raised_by_name}` : ""} · ${fmtDay(l.raised_at)}`}
-                  title={`${l.participant_name} — ${l.service_summary}`}
-                  meta={[listingLine(l), l.starts_on ? `from ${fmtDay(l.starts_on)}` : null, l.funding_note, l.details].filter(Boolean).join(" · ")}
-                  tag="Awaiting your approval"
-                  tone="accent"
-                  actions={
-                    <>
-                      <Button className="min-h-[42px]" onClick={() => openDecision(l, true)}>Approve listing</Button>
-                      <Button variant="outline" className="min-h-[42px]" onClick={() => openDecision(l, false)}>Decline</Button>
-                    </>
-                  }
-                />
-              ))}
-            </div>
-          )}
-
-          {decided.length > 0 && (
-            <div>
-              <h2 className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Approved & decided</h2>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Participant</TableHead>
-                    <TableHead>Service</TableHead>
-                    <TableHead>Decided</TableHead>
-                    <TableHead>Outcome</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {decided.map((l) => {
-                    const st = STATUS[l.status];
-                    return (
-                      <TableRow key={l.id}>
-                        <TableCell className="text-[13px] font-semibold">{l.participant_name}</TableCell>
-                        <TableCell className="text-[13px]">{l.service_summary}</TableCell>
-                        <TableCell className="text-[13px]">{fmtDay(l.decided_at)}</TableCell>
-                        <TableCell>
-                          <Tag tone={st.tone}>
-                            {l.status === "filled" && l.filled_by ? `Filled — ${l.filled_by}`
-                              : l.status === "open" ? `${st.label} · ${l.offers} offered`
-                              : st.label}
-                          </Tag>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </>
+        <Table className="mb-5">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Request</TableHead>
+              <TableHead>Client</TableHead>
+              <TableHead>Source</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead><span className="sr-only">Action</span></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {[...pending, ...decided].map((l) => {
+              const st = statusOf(l);
+              const line = [listingLine(l), l.starts_on ? `from ${fmtDay(l.starts_on)}` : null].filter(Boolean).join(" · ");
+              return (
+                <TableRow key={l.id}>
+                  <TableCell className="text-[13px]">
+                    {l.service_summary}
+                    {line && <span className="block text-[11px] text-muted-foreground">{line}</span>}
+                  </TableCell>
+                  <TableCell className="text-[13px]">{l.participant_name}</TableCell>
+                  <TableCell className="text-[13px]">{sourceOf(l)}</TableCell>
+                  <TableCell><Tag tone={st.tone}>{st.label}</Tag></TableCell>
+                  <TableCell className="text-right">
+                    {l.status === "pending_approval" && (
+                      <span className="inline-flex gap-1.5">
+                        <Button variant="outline" className="h-[34px] px-2.5 text-xs" onClick={() => openDecision(l, true)}>Approve &amp; list</Button>
+                        <Button variant="ghost" className="h-[34px] px-2 text-xs" onClick={() => openDecision(l, false)}>Decline</Button>
+                      </span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
       )}
 
       <RaiseListingDialog
@@ -163,7 +153,7 @@ export function JobBoardApprovalsPanel({ participants }: { participants: Array<{
               disabled={decide.isPending || (deciding?.approve ? !consent : !notes.trim())}
               onClick={confirm}
             >
-              {decide.isPending ? "Saving…" : deciding?.approve ? "Approve and offer" : "Decline listing"}
+              {decide.isPending ? "Saving…" : deciding?.approve ? "Approve & list" : "Decline listing"}
             </Button>
           </DialogFooter>
         </DialogContent>

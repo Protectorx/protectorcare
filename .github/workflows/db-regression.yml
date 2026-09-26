@@ -100,6 +100,7 @@ jobs:
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
+            sc_design_regression.sql \
             pm_workspace_regression.sql \
             billing_row_guard_regression.sql \
             portal_access_regression.sql \
