@@ -67,10 +67,13 @@ serveWithSentry("twilio-sms-webhook", async (req) => {
 
   // Status callback.
   if (sid && messageStatus) {
+    // log_id is set by send-sms in the (signed) StatusCallback URL.
+    const logId = new URL(req.url).searchParams.get("log_id");
     const { error } = await db.rpc("sms_apply_status_callback", {
       p_sid: sid,
       p_status: messageStatus,
       p_error_code: form.get("ErrorCode"),
+      p_log_id: logId && /^[0-9a-f-]{36}$/i.test(logId) ? logId : null,
     });
     if (error) {
       console.error("twilio-sms-webhook: status not recorded", error.message);

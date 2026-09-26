@@ -89,7 +89,9 @@ serveWithSentry("ses-sns-events", async (req) => {
 
   const { error: supErr } = await db.from("suppressed_emails").upsert(
     fb.suppress.map((email) => ({ email, reason, metadata })),
-    { onConflict: "email", ignoreDuplicates: true },
+    // Update an existing row too: an address already on the list for a plain unsubscribe must be
+    // re-marked as bounce/complaint, or auth mail (which ignores unsubscribes) keeps going to it.
+    { onConflict: "email" },
   );
   if (supErr) {
     console.error("ses-sns-events: suppression write failed", supErr.message);

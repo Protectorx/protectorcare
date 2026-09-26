@@ -86,22 +86,24 @@ serveWithSentry("deliver-webhooks", async (req) => {
     // fault, not a transient one: park the delivery and disable the endpoint so it cannot probe again.
     const safety = await checkOutboundUrl(ep.url, resolveDns);
     if (!safety.ok && safety.reason !== UNRESOLVED_HOST) {
-      await db.from("webhook_deliveries").update({
+      const { error: deadErr } = await db.from("webhook_deliveries").update({
         status: "dead", attempts: d.attempts + 1, last_status_code: null,
         last_error: `blocked: ${safety.reason}`,
       }).eq("id", d.id);
-      await db.from("webhook_endpoints").update({
+      if (deadErr) console.error("deliver-webhooks: could not park blocked delivery", d.id, deadErr.message);
+      const { error: disErr } = await db.from("webhook_endpoints").update({
         is_active: false, disabled_reason: `blocked destination: ${safety.reason}`,
       }).eq("id", ep.id);
-      try {
-        await db.rpc("_notify_tenant_managers", {
-          _tenant: d.tenant_id,
-          _title: "Webhook endpoint blocked",
-          _msg: `Deliveries to ${ep.url} were refused (${safety.reason}). Webhook endpoints must be public https:// addresses. The endpoint has been disabled.`,
-          _type: "error",
-          _link: "/api-integrations",
-        });
-      } catch { /* notification is best-effort; the delivery row records the reason */ }
+      if (disErr) console.error("deliver-webhooks: could not disable blocked endpoint", ep.id, disErr.message);
+      const { error: notifyErr } = await db.rpc("_notify_tenant_managers", {
+        _tenant: d.tenant_id,
+        _title: "Webhook endpoint blocked",
+        _msg: `Deliveries to ${ep.url} were refused (${safety.reason}). Webhook endpoints must be public https:// addresses. The endpoint has been disabled.`,
+        _type: "error",
+        _link: "/api-integrations",
+      });
+      // The delivery row records the reason either way; a failed notification is logged, not hidden.
+      if (notifyErr) console.error("deliver-webhooks: blocked-endpoint notification failed", ep.id, notifyErr.message);
       dead++;
       continue;
     }

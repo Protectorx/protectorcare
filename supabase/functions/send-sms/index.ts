@@ -31,9 +31,13 @@ async function sha256Hex(input: string): Promise<string> {
     .join("");
 }
 
-function statusCallbackUrl(): string {
-  return Deno.env.get("TWILIO_STATUS_CALLBACK_URL") ||
-    `${Deno.env.get("SUPABASE_URL")}/functions/v1/twilio-sms-webhook`;
+// The sms_logs id rides in the callback URL (Twilio signs the full URL, query included), so a status
+// callback that arrives before this function has stored the provider SID still finds its row.
+function statusCallbackUrl(logId: string): string {
+  const u = new URL(Deno.env.get("TWILIO_STATUS_CALLBACK_URL") ||
+    `${Deno.env.get("SUPABASE_URL")}/functions/v1/twilio-sms-webhook`);
+  u.searchParams.set("log_id", logId);
+  return u.toString();
 }
 
 serveWithSentry("send-sms", async (req) => {
@@ -194,7 +198,7 @@ serveWithSentry("send-sms", async (req) => {
         Body: message,
         // Delivery receipts: twilio-sms-webhook verifies X-Twilio-Signature and moves the log row on
         // (sent → delivered / undelivered / failed).
-        StatusCallback: statusCallbackUrl(),
+        StatusCallback: statusCallbackUrl(smsLog.id),
       }),
     });
 
@@ -218,11 +222,13 @@ serveWithSentry("send-sms", async (req) => {
 
     // Twilio accepting the message is not delivery: record what Twilio reported (queued / accepted /
     // sent). The status callback records the real outcome later.
+    // Only replaces our 'sending' placeholder: if a status callback already moved the row on (and
+    // stored the SID), this must not drag it back to 'queued'.
     const acceptedStatus = String((twilioData as { status?: string }).status || "queued").toLowerCase();
     const { error: updErr } = await supabase.from("sms_logs").update({
       status: acceptedStatus,
       provider_sid: (twilioData as { sid?: string }).sid,
-    }).eq("id", smsLog.id);
+    }).eq("id", smsLog.id).eq("status", "sending");
     if (updErr) console.error("send-sms: could not record provider sid", updErr.message);
 
     return json(200, { success: true, status: acceptedStatus, sid: (twilioData as { sid?: string }).sid });

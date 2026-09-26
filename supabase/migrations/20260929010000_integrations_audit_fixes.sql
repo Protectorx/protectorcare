@@ -394,7 +394,12 @@ $$;
 
 -- Apply a Twilio status callback. Statuses only move forward (callbacks arrive out of order), and a
 -- final status (delivered / undelivered / failed) is never overwritten by an earlier one.
-create or replace function public.sms_apply_status_callback(p_sid text, p_status text, p_error_code text default null)
+-- p_log_id: send-sms puts the sms_logs id in the StatusCallback URL (covered by the Twilio signature),
+-- so a callback that arrives before send-sms has stored the provider SID still finds its row (and
+-- stores the SID) instead of being dropped.
+create or replace function public.sms_apply_status_callback(
+  p_sid text, p_status text, p_error_code text default null, p_log_id uuid default null
+)
 returns integer
 language plpgsql volatile security definer
 set search_path to 'public', 'pg_catalog'
@@ -413,10 +418,12 @@ begin
 
   update public.sms_logs l
      set status = lower(p_status),
+         provider_sid = coalesce(l.provider_sid, p_sid),
          error_message = case when lower(p_status) in ('undelivered', 'failed')
                               then 'twilio_error_' || coalesce(nullif(p_error_code, ''), 'unknown')
                               else l.error_message end
-   where l.provider_sid = p_sid
+   where (l.provider_sid = p_sid
+          or (p_log_id is not null and l.id = p_log_id and l.provider_sid is null))
      and (case lower(l.status)
             when 'sending' then 0   -- our pre-send placeholder
             when 'accepted' then 1 when 'scheduled' then 1 when 'queued' then 1
@@ -426,11 +433,11 @@ begin
   get diagnostics v_n = row_count;
   return v_n;
 end $$;
-revoke all on function public.sms_apply_status_callback(text, text, text) from public, anon, authenticated;
-grant execute on function public.sms_apply_status_callback(text, text, text) to service_role;
+revoke all on function public.sms_apply_status_callback(text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.sms_apply_status_callback(text, text, text, uuid) to service_role;
 
 -- Inbound opt-out keywords. The Twilio number is shared, so a STOP applies to every tenant that has
--- messaged that number; START/UNSTOP lifts it again. Returns the number of tenants affected.
+-- messaged that number; START/UNSTOP lifts the STOP-sourced opt-outs again. Returns the number of tenants affected.
 create or replace function public.sms_record_opt_keyword(p_from text, p_keyword text)
 returns integer
 language plpgsql volatile security definer
@@ -450,7 +457,10 @@ begin
     on conflict (tenant_id, phone_number) do nothing;
     get diagnostics v_n = row_count;
   elsif v_kw in ('START', 'UNSTOP', 'YES') then
-    delete from public.sms_suppression where phone_number = v_phone;
+    -- Only lifts opt-outs that came from a STOP reply; a suppression a tenant recorded for another
+    -- reason is theirs to remove.
+    delete from public.sms_suppression
+     where phone_number = v_phone and reason like 'recipient replied %';
     get diagnostics v_n = row_count;
   end if;
   return v_n;

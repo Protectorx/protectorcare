@@ -104,12 +104,13 @@ Deno.serve(async (req) => {
       const bizName = (entity.trading_name || entity.legal_name || "A business") as string;
       const roleLabel = workerRole || (entity.entity_type === "provider" ? "support worker"
         : entity.entity_type === "plan_management" ? "plan-management worker" : "support-coordination worker");
-      const res = await invokeInternalFunction<{ queued?: boolean; reason?: string }>(admin, "send-transactional-email", {
+      const res = await invokeInternalFunction<{ queued?: boolean; already_sent?: boolean; reason?: string }>(admin, "send-transactional-email", {
         templateName: "entity-worker-invitation", recipientEmail: email,
         idempotencyKey: `entity-worker-invite-${invId}`,
         templateData: { business_name: bizName, role_label: roleLabel, accept_url: `${appUrl}/accept-invite/${invId}` },
       });
-      emailQueued = res.ok && res.data?.queued === true;
+      // Re-inviting reuses the invitation id (same idempotency key): an email already sent for it counts.
+      emailQueued = res.ok && (res.data?.queued === true || res.data?.already_sent === true);
       if (!emailQueued) {
         emailError = res.error ?? (res.data?.reason ? `email not queued: ${res.data.reason}` : "email not queued");
         console.error("[invite-entity-worker] invitation email not queued", emailError);

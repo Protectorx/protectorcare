@@ -24,6 +24,7 @@ declare
   v text; v_n int; v_ok boolean; v_run uuid;
   v_ids uuid[] := '{}'; v_page record; v_after_name text; v_after_id uuid; v_seen int := 0;
   v_raised boolean;
+  v_log uuid;
 begin
   -- ─── fixtures ───
   insert into public.tenants (name, slug, plan)
@@ -200,6 +201,24 @@ begin
   if exists (select 1 from public.sms_suppression where phone_number = '+61412345678') then
     fails := fails || '[T4 START did not lift the opt-out] ';
   end if;
+  -- A manual (non-STOP) suppression is not lifted by START.
+  insert into public.sms_suppression (tenant_id, phone_number, reason) values (v_t, '+61412345678', 'tenant: wrong number');
+  perform public.sms_record_opt_keyword('+61412345678', 'START');
+  if not exists (select 1 from public.sms_suppression where phone_number = '+61412345678' and reason = 'tenant: wrong number') then
+    fails := fails || '[T4b START removed a suppression that did not come from a STOP reply] ';
+  end if;
+  -- A callback that arrives before send-sms stored the SID finds the row by its log id and stores the SID.
+  insert into public.sms_logs (tenant_id, phone_number, message, status)
+  values (v_t, '+61400000001', 'early', 'sending') returning id into v_log;
+  v_n := public.sms_apply_status_callback('SMearly', 'sent', null, v_log);
+  if v_n <> 1 or (select status || '|' || provider_sid from public.sms_logs where id = v_log) <> 'sent|SMearly' then
+    fails := fails || '[T6 an early status callback was dropped instead of matched by log id] ';
+  end if;
+  -- The log id cannot be used to overwrite a row that already belongs to another message.
+  v_n := public.sms_apply_status_callback('SMother', 'delivered', null, v_log);
+  if v_n <> 0 or (select provider_sid from public.sms_logs where id = v_log) <> 'SMearly' then
+    fails := fails || '[T7 a callback for another SID updated a row via its log id] ';
+  end if;
   if public.normalize_au_phone('(02) 9876 5432') <> '+61298765432' then
     fails := fails || '[T5 normalize_au_phone] ';
   end if;
@@ -233,7 +252,7 @@ begin
                            'public.check_rate_limit_window(text,text,integer,integer)',
                            'public.provider_register_swap(uuid,text,text,integer)',
                            'public.provider_register_discard_run(uuid)',
-                           'public.sms_apply_status_callback(text,text,text)',
+                           'public.sms_apply_status_callback(text,text,text,uuid)',
                            'public.sms_record_opt_keyword(text,text)',
                            'public.api_list_participants(uuid,text,uuid,integer)'] loop
     if has_function_privilege('anon', v, 'execute') or has_function_privilege('authenticated', v, 'execute') then
@@ -252,7 +271,7 @@ begin
                            'public.stripe_grant_doc_entitlements(jsonb,text,uuid[])',
                            'public.check_rate_limit_window(text,text,integer,integer)',
                            'public.provider_register_swap(uuid,text,text,integer)',
-                           'public.sms_apply_status_callback(text,text,text)',
+                           'public.sms_apply_status_callback(text,text,text,uuid)',
                            'public.sms_record_opt_keyword(text,text)'] loop
     if (select provolatile from pg_proc where oid = v::regprocedure) <> 'v' then
       fails := fails || format('[G4 %s writes but is not VOLATILE] ', v);
