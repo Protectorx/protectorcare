@@ -19,6 +19,14 @@ describe("portal users", () => {
     expect(portalStats(rows)).toEqual({ active: 1, invited: 1, paused: 1, noAccess: 1 });
   });
 
+  it("workers: a worker with no email on file says so (an invite needs one)", () => {
+    const rows = workerRows([
+      { id: "e", full_name: "Eve", position: null, user_id: null, is_active: true, email: null },
+      { id: "f", full_name: "Finn", position: null, user_id: null, is_active: true, email: "f@x" },
+    ], [], now);
+    expect(rows.map((r) => r.access)).toEqual(["No email on file — add one to invite", "Not invited yet"]);
+  });
+
   it("clients: login, no email, inactive", () => {
     const rows = clientRows([
       { id: "1", name: "Sarah", segment: "ndis", plan_management_type: "plan_managed", user_id: "u", email: "s@x", status: "active" },

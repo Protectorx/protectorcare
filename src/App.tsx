@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from
 import { useEffect } from "react";
 import { HelmetProvider } from "react-helmet-async";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
+import { usePrtcasOperator } from "@/hooks/use-prtcas-operator";
 import { WorkerSessionProvider } from "@/contexts/WorkerSessionContext";
 import { MobileLayout } from "@/components/mobile/MobileLayout";
 import { I18nProvider } from "@/lib/i18n";
@@ -56,6 +57,15 @@ const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
 const AppsModules = lazy(() => import("./pages/AppsModules"));
 const Portals = lazy(() => import("./pages/Portals"));
+// Provider workspace (Desktop design → Provider Operations).
+const ProvIntakePipeline = lazy(() => import("./pages/provider/IntakePipeline"));
+const ProvCarePlanIntake = lazy(() => import("./pages/provider/CarePlanIntake"));
+const ProvAgreements = lazy(() => import("./pages/provider/Agreements"));
+const ProvRosterBuilder = lazy(() => import("./pages/provider/RosterBuilder"));
+const ProvComplianceRegister = lazy(() => import("./pages/provider/ComplianceRegister"));
+const ProvCosting = lazy(() => import("./pages/provider/Costing"));
+const ProvCapacity = lazy(() => import("./pages/provider/Capacity"));
+const ProvPlanReviews = lazy(() => import("./pages/provider/PlanReviews"));
 const IntegrationStatus = lazy(() => import("./pages/IntegrationStatus"));
 const AppStore = lazy(() => import("./pages/AppStore"));
 const Admin = lazy(() => import("./pages/Admin"));
@@ -139,6 +149,16 @@ const OnboardingApprovals = lazy(() => import("./pages/OnboardingApprovals"));
 const PrtcasApprovalInbox = lazy(() => import("./pages/PrtcasApprovalInbox"));
 const KnowledgeHubAdmin = lazy(() => import("./pages/KnowledgeHubAdmin"));
 const RegulatoryNotifications = lazy(() => import("./pages/RegulatoryNotifications"));
+// Tenant Admin / PRTCAS (Desktop design)
+const ReportableIncidents = lazy(() => import("./pages/admin/ReportableIncidents"));
+const RestrictedPayments = lazy(() => import("./pages/admin/RestrictedPayments"));
+const WhiteLabel = lazy(() => import("./pages/admin/WhiteLabel"));
+const AiAutomations = lazy(() => import("./pages/admin/AiAutomations"));
+const AccessRoles = lazy(() => import("./pages/admin/AccessRoles"));
+const AuditLogPage = lazy(() => import("./pages/admin/AuditLog"));
+const AuditEvidence = lazy(() => import("./pages/admin/AuditEvidence"));
+const RegulatoryNotices = lazy(() => import("./pages/admin/RegulatoryNotices"));
+const RoiTelemetry = lazy(() => import("./pages/admin/RoiTelemetry"));
 const Childcare = lazy(() => import("./pages/Childcare"));
 const ChildcareBilling = lazy(() => import("./pages/ChildcareBilling"));
 
@@ -369,6 +389,17 @@ function PortalMfaGate({ children }: { children: React.ReactNode }) {
 // reaching this page could publish to — or silently overwrite — the public PRTCAS site. So gate it
 // on tenant.is_platform, not on a role every subcontractor company_admin also holds in its own
 // tenant. The edge function enforces the same rule server-side; this only removes the surface.
+// PRTCAS-only sections (the design's restricted list). A platform_admin, or a company_admin of the
+// PRTCAS umbrella tenant — the same rule as public.is_prtcas_operator(), which every backing RPC
+// checks. A tenant admin who types the URL lands on the dashboard.
+function PrtcasOnly({ children }: { children: React.ReactNode }) {
+  const { isLoading } = useAuth();
+  const ok = usePrtcasOperator();
+  if (isLoading) return null;
+  if (!ok) return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
+}
+
 function KnowledgeAdminRoute() {
   const { tenant } = useAuth();
   if (!tenant?.is_platform) return <Navigate to="/dashboard" replace />;
@@ -494,12 +525,21 @@ const App = () => (
                   <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
                   {/* Apps & modules (Desktop design → Tenant Admin): plan cards, plan detail, switch confirmation. */}
-                  <Route path="/apps" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><AppsModules /></ModuleRoute>} />
+                  <Route path="/apps" element={<ModuleRoute roles={MANAGER_ROLES}><AppsModules /></ModuleRoute>} />
                   <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
                   <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStoreRoute /></ModuleRoute>} />
                   <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />
                   <Route path="/requests" element={<ModuleRoute roles={MANAGER_ROLES}><Requests /></ModuleRoute>} />
                   {/* Portals (Desktop design → Tenant Admin): requests + who can reach each portal. */}
+                  {/* Provider workspace — each section gated by the module it runs on (Desktop design). */}
+                  <Route path="/ops/pipeline" element={<ModuleRoute moduleId="crm" roles={MANAGER_ROLES}><ProvIntakePipeline /></ModuleRoute>} />
+                  <Route path="/ops/care-plan" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvCarePlanIntake /></ModuleRoute>} />
+                  <Route path="/ops/agreements" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvAgreements /></ModuleRoute>} />
+                  <Route path="/ops/roster" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><ProvRosterBuilder /></ModuleRoute>} />
+                  <Route path="/ops/compliance" element={<ModuleRoute moduleId="compliance-docs" roles={MANAGER_ROLES}><ProvComplianceRegister /></ModuleRoute>} />
+                  <Route path="/ops/costing" element={<ModuleRoute moduleId="timesheets" roles={MANAGER_ROLES}><ProvCosting /></ModuleRoute>} />
+                  <Route path="/ops/capacity" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><ProvCapacity /></ModuleRoute>} />
+                  <Route path="/ops/reviews" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvPlanReviews /></ModuleRoute>} />
                   <Route path="/portals" element={<ModuleRoute roles={MANAGER_ROLES}><Portals /></ModuleRoute>} />
                   {/* Any signed-in tenant user; get_job_board_approvals returns only participants they coordinate. */}
                   <Route path="/job-board-approvals" element={<ModuleRoute><JobBoardApprovals /></ModuleRoute>} />
@@ -511,13 +551,24 @@ const App = () => (
                   <Route path="/worker-portal" element={<Navigate to="/worker" replace />} />
                   <Route path="/manager-dashboard" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><ManagerDashboard /></ModuleRoute>} />
                   <Route path="/audit-reports" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><AuditReports /></ModuleRoute>} />
+                  {/* ── Tenant Admin / PRTCAS (Desktop design) ── */}
+                  <Route path="/admin/reportable-incidents" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><ReportableIncidents /></ModuleRoute>} />
+                  <Route path="/admin/restricted-payments" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RestrictedPayments /></ModuleRoute>} />
+                  <Route path="/admin/white-label" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><WhiteLabel /></ModuleRoute>} />
+                  <Route path="/admin/ai-automations" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><AiAutomations /></PrtcasOnly></ModuleRoute>} />
+                  <Route path="/admin/access" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><AccessRoles /></PrtcasOnly></ModuleRoute>} />
+                  <Route path="/admin/audit-log" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><AuditLogPage /></PrtcasOnly></ModuleRoute>} />
+                  <Route path="/admin/audit-reports" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><AuditEvidence /></PrtcasOnly></ModuleRoute>} />
+                  <Route path="/admin/regulatory-notices" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><RegulatoryNotices /></PrtcasOnly></ModuleRoute>} />
+                  <Route path="/admin/roi" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><RoiTelemetry /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/group-reporting" element={<ModuleRoute moduleId="franchise" roles={["platform_admin", "company_admin"]}><GroupReportingPage /></ModuleRoute>} />
                   <Route path="/forms" element={<ModuleRoute moduleId="ai-forms" roles={["platform_admin", "company_admin", "manager"]}><FormBuilderPage /></ModuleRoute>} />
                   <Route path="/funding-periods" element={<ModuleRoute moduleId="funding-periods" roles={["platform_admin", "company_admin", "manager"]}><FundingPeriodsPage /></ModuleRoute>} />
                   <Route path="/sil" element={<ModuleRoute moduleId="sil-homes" roles={["platform_admin", "company_admin", "manager"]}><SilHousesPage /></ModuleRoute>} />
                   <Route path="/ops-inbox" element={<ModuleRoute moduleId="manager-dashboard" roles={["platform_admin", "company_admin", "manager"]}><OpsInboxPage /></ModuleRoute>} />
                   <Route path="/api-integrations" element={<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><ApiIntegrationsPage /></ModuleRoute>} />
-                  <Route path="/settings/ai-connection" element={<ModuleRoute moduleId="mcp" roles={["platform_admin", "company_admin"]}><AiConnectionPage /></ModuleRoute>} />
+                  {/* Connect your API/MCP is free on every plan (pricing page) — admin-gated, not module-gated. */}
+                  <Route path="/settings/ai-connection" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><AiConnectionPage /></ModuleRoute>} />
                   <Route path="/locations" element={<ModuleRoute moduleId="locations" roles={["platform_admin", "company_admin", "manager"]}><LocationsPage /></ModuleRoute>} />
                   <Route path="/finance/profitability" element={<ModuleRoute moduleId="reporting" roles={["platform_admin", "company_admin", "manager"]}><ShiftProfitability /></ModuleRoute>} />
                   <Route path="/esign" element={<ModuleRoute moduleId="usign" roles={["platform_admin", "company_admin", "manager"]}><Esign /></ModuleRoute>} />
@@ -551,7 +602,7 @@ const App = () => (
                   <Route path="/childcare" element={<ModuleRoute moduleId="childcare"><Childcare /></ModuleRoute>} />
                   <Route path="/childcare/billing" element={<ModuleRoute moduleId="childcare-billing" roles={MANAGER_ROLES}><ChildcareBilling /></ModuleRoute>} />
                   <Route path="/hr/onboarding-approvals" element={<ModuleRoute moduleId="onboarding-approvals" roles={["platform_admin", "company_admin", "manager"]}><OnboardingApprovals /></ModuleRoute>} />
-                  <Route path="/prtcas-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasApprovalInbox /></ModuleRoute>} />
+                  <Route path="/prtcas-approvals" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><PrtcasApprovalInbox /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/knowledge-admin" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><KnowledgeAdminRoute /></ModuleRoute>} />
                   <Route path="/regulatory-notifications" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
                   <Route path="/regulatory-notifications/:id" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><RegulatoryNotifications /></ModuleRoute>} />
@@ -610,7 +661,7 @@ const App = () => (
                   <Route path="/admin" element={<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><Admin /></ModuleRoute>} />
                   <Route path="/api-keys" element={<ModuleRoute moduleId="api-keys" roles={["platform_admin", "company_admin"]}><ApiKeys /></ModuleRoute>} />
                   <Route path="/webhooks" element={<ModuleRoute moduleId="webhooks" roles={["platform_admin", "company_admin"]}><Webhooks /></ModuleRoute>} />
-                  <Route path="/monitoring" element={<ModuleRoute moduleId="monitoring" roles={["platform_admin", "company_admin"]}><Monitoring /></ModuleRoute>} />
+                  <Route path="/monitoring" element={<ModuleRoute moduleId="monitoring" roles={["platform_admin", "company_admin"]}><PrtcasOnly><Monitoring /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/enterprise" element={<ModuleRoute moduleId="enterprise" roles={["platform_admin", "company_admin"]}><Enterprise /></ModuleRoute>} />
                   <Route path="/data-migration" element={<ModuleRoute moduleId="data-migration" roles={["platform_admin", "company_admin"]}><DataMigration /></ModuleRoute>} />
                   <Route path="/data-exchange" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><DataExchange /></ModuleRoute>} />

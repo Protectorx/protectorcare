@@ -35,7 +35,7 @@ type Run = {
 const money = (n: number | null | undefined) =>
   `$${Number(n ?? 0).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default function BillingOps() {
+export default function BillingOps({ hideHeading = false }: { hideHeading?: boolean } = {}) {
   const { tenantId } = useAuth();
   const qc = useQueryClient();
   const [creating, setCreating] = useState<RunType | null>(null);
@@ -83,7 +83,7 @@ export default function BillingOps() {
 
   return (
     <div className="space-y-4">
-      <div>
+      <div className={hideHeading ? "hidden" : undefined}>
         <h2 className="text-lg font-semibold">Billing Ops</h2>
         <p className="text-sm text-muted-foreground">Billing runs across funding types — claims, statements and invoices.</p>
       </div>

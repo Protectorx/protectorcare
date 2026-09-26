@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, RefreshCw, ClipboardCheck, Banknote } from "lucide-react";
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import BillingRuns from "@/components/finance/BillingOps";
 
 /**
  * Staff billing operations (manager+):
@@ -95,10 +96,17 @@ export default function BillingOps() {
   const pendingRemit = useMemo(() => (remit.data ?? []).filter((r) => r.status !== "paid"), [remit.data]);
 
   return (
-    <div className="mx-auto max-w-5xl p-4 sm:p-6 space-y-10">
+    <div className="space-y-10">
+      {/* Desktop design → Billing Ops: runs across funding types */}
+      <section className="space-y-4">
+        <ModuleHeader title="Billing Ops" description="Billing runs across funding types — claims, statements and invoices." />
+        <BillingRuns hideHeading />
+      </section>
+
       {/* F3.2 — coordination drafts */}
       <section>
         <ModuleHeader
+          as="h2"
           icon={ClipboardCheck}
           title="Coordination billing"
           description={`Draft 0106 "Coordination of Supports" time. Approve to invoice + debit the participant's Coordination budget.`}

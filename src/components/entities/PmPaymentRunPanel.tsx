@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { downloadCsv, toCsv } from "@/lib/csv";
@@ -75,9 +75,12 @@ const num = (v: number | string | null | undefined) => {
 const money = (v: number | string | null | undefined) =>
   num(v).toLocaleString(undefined, { style: "currency", currency: "AUD" });
 
-export default function PmPaymentRunPanel({ entityId }: { entityId: string }) {
+export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: string; preselect?: { id: string; n: number } | null }) {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  // "Pay provider" from Remittance: tick that invoice for the next run.
+  // (n changes on every click, so asking again after unticking works.)
+  useEffect(() => { if (preselect) setSelected((s) => ({ ...s, [preselect.id]: true })); }, [preselect]);
   const [buckets, setBuckets] = useState<Record<string, string>>({});
   const [payBatch, setPayBatch] = useState<BatchRow | null>(null);
   const [reference, setReference] = useState("");
@@ -133,6 +136,7 @@ export default function PmPaymentRunPanel({ entityId }: { entityId: string }) {
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["pm_payable", entityId] });
       qc.invalidateQueries({ queryKey: ["pm_batches", entityId] });
+      qc.invalidateQueries({ queryKey: ["pm_claims_board"] });
       setSelected({});
       setBuckets({});
       toast.success(
@@ -155,6 +159,7 @@ export default function PmPaymentRunPanel({ entityId }: { entityId: string }) {
     },
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["pm_batches", entityId] });
+      qc.invalidateQueries({ queryKey: ["pm_claims_board"] });
       qc.invalidateQueries({ queryKey: ["pm_invoice_queue"] });
       setPayBatch(null);
       setReference("");
@@ -173,6 +178,7 @@ export default function PmPaymentRunPanel({ entityId }: { entityId: string }) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pm_batches", entityId] });
+      qc.invalidateQueries({ queryKey: ["pm_claims_board"] });
       qc.invalidateQueries({ queryKey: ["pm_payable", entityId] });
       toast.success("Payment run cancelled — those invoices are payable again");
     },

@@ -165,7 +165,7 @@ export function useDecideListing() {
     onSuccess: (res, v) => {
       qc.invalidateQueries({ queryKey: ["job-approvals"] });
       toast.success(v.approve
-        ? `Approved — offered to ${res?.offers ?? 0} subcontractor${res?.offers === 1 ? "" : "s"}`
+        ? `Approved — listed on the job board; ${res?.offers ?? 0} eligible subcontractor${res?.offers === 1 ? "" : "s"} notified`
         : "Declined — reason recorded on the listing");
     },
     onError: (e) => toast.error(jobBoardError(e)),

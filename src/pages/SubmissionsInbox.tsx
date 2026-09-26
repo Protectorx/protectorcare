@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,8 @@ import { Loader2, RefreshCw, Inbox, Sparkles, FileCheck2, Check, X } from "lucid
 import { toast } from "sonner";
 import { recordAiFeedback } from "@/lib/ai-learning";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { Tag } from "@/components/workspace/primitives";
+import { DesignTable } from "@/components/admin/design";
 
 const CLAIM_TYPES = new Set(["reimbursement", "provider_invoice", "plan_review"]);
 
@@ -162,6 +164,7 @@ export default function SubmissionsInbox() {
   // ── AI claim-check + PRTCAS training loop ──
   const [aiResults, setAiResults] = useState<Record<string, any>>({});
   const [checking, setChecking] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const runCheck = async (id: string) => {
     setChecking(id);
@@ -216,11 +219,10 @@ export default function SubmissionsInbox() {
   );
 
   return (
-    <div className="mx-auto max-w-5xl p-4 sm:p-6">
+    <div>
       <ModuleHeader
-        icon={Inbox}
         title="Form Submissions"
-        description="Website enquiries, reimbursements, invoices, incidents and more. Approve reimbursements/invoices to queue them for payment."
+        description="Submissions from public and portal forms — enquiries, referrals, reimbursements, invoices, incidents. Approve reimbursements and invoices to queue them for payment."
         actions={
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} /> Refresh
@@ -288,13 +290,25 @@ export default function SubmissionsInbox() {
           <p className="mt-3 text-sm text-muted-foreground">No submissions{filter !== "all" ? ` with status "${filter.replace(/_/g, " ")}"` : ""} yet.</p>
         </div>
       ) : (
-        <ul className="mt-6 space-y-4">
+        <div className="mt-6">
+        <DesignTable cols={["Form", "From", "Received", "Status", ""]}>
           {rows.map((sub) => {
             const reimb = sub.reimbursements?.[0];
             // plan_file is a storage path (rendered as the attachment button above, not raw text).
             const payloadEntries = Object.entries(sub.payload || {}).filter(([k, v]) => k !== "plan_file" && v != null && String(v).trim() !== "");
+            const open = openId === sub.id;
+            const fresh = sub.status === "received" || sub.status === "new";
             return (
-              <li key={sub.id} className="rounded-lg border border-border bg-card p-5">
+              <Fragment key={sub.id}>
+              <tr>
+                <td className="font-semibold">{TYPE_LABEL[sub.form_type] ?? sub.form_type}</td>
+                <td>{sub.submitted_by_email ?? "Anonymous"}</td>
+                <td className="whitespace-nowrap">{fmtDate(sub.submitted_at)}</td>
+                <td><Tag tone={fresh ? "accent" : "neutral"}>{fresh ? "New" : sub.status.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())}</Tag></td>
+                <td className="text-right"><Button size="sm" variant="outline" onClick={() => setOpenId(open ? null : sub.id)}>{open ? "Close" : "Open"}</Button></td>
+              </tr>
+              {open && (
+              <tr><td colSpan={5} className="bg-muted/30">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{TYPE_LABEL[sub.form_type] ?? sub.form_type}</span>
                   <span className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[sub.status] ?? "bg-muted text-muted-foreground"}`}>{sub.status.replace(/_/g, " ")}</span>
@@ -334,9 +348,9 @@ export default function SubmissionsInbox() {
                       <Button size="sm" variant="outline" onClick={() => openAttachment(String(sub.payload.claim_file))}><FileCheck2 className="h-3.5 w-3.5 mr-1" /> Download document</Button>
                       <Button size="sm" variant="ghost" className="text-xs text-muted-foreground" onClick={() => releaseAttachment(String(sub.payload.claim_file))}>Release (manual review)</Button>
                       <Button size="sm" onClick={() => runCheck(sub.id)} disabled={checking === sub.id}>
-                        {checking === sub.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Check with AI
+                        {checking === sub.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Check document
                       </Button>
-                      {aiResults[sub.id]?.is_trained && <span className="rounded-md bg-success/15 px-2 py-0.5 text-xs font-medium text-success">AI trained on this flow</span>}
+                      {aiResults[sub.id]?.auto_approve_eligible && <span className="rounded-md bg-success/15 px-2 py-0.5 text-xs font-medium text-success">Document checks passed</span>}
                     </div>
                     {aiResults[sub.id] && (() => {
                       const r = aiResults[sub.id];
@@ -359,9 +373,9 @@ export default function SubmissionsInbox() {
                           {typeof r.confidence === "number" && <p className="mt-2 text-xs text-muted-foreground">Reader confidence {Math.round(r.confidence * 100)}% · recommendation: <span className="font-medium capitalize text-foreground">{r.recommendation}</span></p>}
                           {Array.isArray(r.issues) && r.issues.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-warning-emphasis">{r.issues.map((i: string, k: number) => <li key={k}>• {i}</li>)}</ul>}
                           <div className="mt-3 flex flex-wrap gap-2">
-                            {r.auto_approve_eligible && <Button size="sm" disabled={transition.isPending} onClick={() => claimVerdict(sub, "auto_approved")}><Sparkles className="h-3.5 w-3.5 mr-1" /> Auto-approve (trained)</Button>}
-                            <Button size="sm" variant={r.auto_approve_eligible ? "outline" : "default"} disabled={transition.isPending} onClick={() => claimVerdict(sub, "approved")}>Approve &amp; train</Button>
-                            <Button size="sm" variant="destructive" disabled={transition.isPending} onClick={() => claimVerdict(sub, "rejected")}>Reject &amp; train</Button>
+                            {r.auto_approve_eligible && <Button size="sm" disabled={transition.isPending} onClick={() => claimVerdict(sub, "auto_approved")}>Approve — checks passed</Button>}
+                            <Button size="sm" variant={r.auto_approve_eligible ? "outline" : "default"} disabled={transition.isPending} onClick={() => claimVerdict(sub, "approved")}>Approve</Button>
+                            <Button size="sm" variant="destructive" disabled={transition.isPending} onClick={() => claimVerdict(sub, "rejected")}>Reject</Button>
                           </div>
                         </div>
                       );
@@ -399,10 +413,13 @@ export default function SubmissionsInbox() {
                     </Button>
                   ))}
                 </div>
-              </li>
+              </td></tr>
+              )}
+              </Fragment>
             );
           })}
-        </ul>
+        </DesignTable>
+        </div>
       )}
       </>)}
     </div>

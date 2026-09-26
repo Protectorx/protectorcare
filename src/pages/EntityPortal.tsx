@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -19,18 +19,24 @@ import EntityOrganisationPanel from "@/components/entities/EntityOrganisationPan
 import EntityWorkQueue from "@/components/entities/EntityWorkQueue";
 import CoordinationBillingPanel from "@/components/entities/CoordinationBillingPanel";
 import PmInvoiceIntakePanel from "@/components/entities/PmInvoiceIntakePanel";
-import PmPaymentRunPanel from "@/components/entities/PmPaymentRunPanel";
 import ParticipantStatementDialog from "@/components/entities/ParticipantStatementDialog";
 import { JobBoardApprovalsPanel } from "@/components/job-board/JobBoardApprovalsPanel";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { EntityWorkspaceLayout } from "@/components/workspace/EntityWorkspaceLayout";
-import { ScBudgetsSection, ScNotesSection, ScParticipantsSection, ScProvidersSection } from "@/components/entities/sc/ScSections";
+import {
+  ScBudgetsSection, ScCaseloadTransfer, ScNotesSection, ScOnboardClientDialog, ScParticipantsSection, ScProvidersSection,
+} from "@/components/entities/sc/ScSections";
+import { ScApprovalsSection, ScHomeSection } from "@/components/entities/sc/ScApprovalsSections";
+import { useEntitySectionBadges } from "@/hooks/use-entity-badges";
 import { ScAgreementsSection, ScGoalsSection, ScOnboardingSection, ScReportsSection, ScRfsSection } from "@/components/entities/sc/ScWorkspaceSections";
 import { pickerParticipants, useEntityParticipants } from "@/hooks/use-entity-participant";
 import { PmClaimsBoard } from "@/components/entities/pm/PmClaimsBoard";
 import { PmOnboardSection, PmValidationSection } from "@/components/entities/pm/PmWorkspaceSections";
 import { pmClaimError } from "@/hooks/use-pm-ndia";
-import { PmNdiaClaimsSection, PmRejectionsSection, PmRemittanceSection, PmSubmissionsSection } from "@/components/entities/pm/PmNdiaSections";
+import { PmRejectionsSection, PmRemittanceSection, PmSubmissionsSection } from "@/components/entities/pm/PmNdiaSections";
+import { PmRiskSection } from "@/components/entities/pm/PmRiskSection";
+import { PmStatementsSection } from "@/components/entities/pm/PmStatementsSection";
+import { usePmBadges } from "@/hooks/use-pm-design";
 import { ParticipantPicker } from "@/components/entities/sc/ParticipantPicker";
 import { entitySections, resolveEntitySection, type EntitySectionId } from "@/lib/entity-sections";
 
@@ -52,6 +58,9 @@ export default function EntityPortal() {
   const [approveFor, setApproveFor] = useState<{ invoice_id: string } | null>(null);
   const [reason, setReason] = useState("");
   const [statementFor, setStatementFor] = useState<{ id: string; name: string | null } | null>(null);
+  const [onboarding2, setOnboarding2] = useState(false);
+  // Sections whose design subtitle carries a live figure (plan elapsed, this month's note split).
+  const [sub, setSub] = useState<{ id: EntitySectionId; text: string } | null>(null);
 
   const { data: entities = [], isLoading: le } = useQuery({
     queryKey: ["my_entities"],
@@ -76,6 +85,8 @@ export default function EntityPortal() {
   const pmEntity = entities.find(
     (e) => e.entity_type === "plan_management" && e.status === "active" && ["owner", "admin"].includes(e.member_role),
   );
+  // Any active membership of a plan-management firm — the claims board reads for plain members too.
+  const pmMemberEntity = entities.find((e) => e.entity_type === "plan_management" && e.status === "active");
   const scEntity = entities.find((e) => e.entity_type === "support_coordination" && e.status === "active");
   const ownedEntity = entities.find((e) => e.status === "active" && ["owner", "admin"].includes(e.member_role));
   const caps = { hasSC, hasPM, pmAdmin: !!pmEntity, owner: !!ownedEntity };
@@ -95,6 +106,10 @@ export default function EntityPortal() {
   const pmPicker = pickerParticipants(participants, "pm");
   const pmPid = selectedPid && pmPicker.some((p) => p.id === selectedPid) ? selectedPid : pmPicker[0]?.id ?? null;
   const openParticipant = (id: string) => { setSelectedPid(id); go("participants"); };
+  const badges = useEntitySectionBadges(hasSC && !onboardingIncomplete);
+  const subFor = useCallback((id: EntitySectionId) => (text: string | null) => setSub(text ? { id, text } : null), []);
+  const budgetsSub = useCallback((t: string | null) => subFor("budgets")(t), [subFor]);
+  const notesSub = useCallback((t: string | null) => subFor("notes")(t), [subFor]);
 
   const decide = useMutation({
     mutationFn: async ({ invoiceId, decision, reasoning }: { invoiceId: string; decision: string; reasoning?: string }) => {
@@ -102,11 +117,13 @@ export default function EntityPortal() {
       if (error) throw new Error(error.message);
     },
     onSuccess: () => {
-      for (const key of ["pm_invoice_queue", "pm_board_payable", "pm_board_batches", "pm_board_run_items", "pm_payees"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["pm_invoice_queue", "pm_claims_board", "pm_badges", "pm_risk_flags", "pm_payees", "pm_payable"]) qc.invalidateQueries({ queryKey: [key] });
       setApproveFor(null); setReason(""); toast.success("Decision recorded");
     },
     onError: (e: Error) => toast.error(pmClaimError(e)),
   });
+
+  const pmBadges = usePmBadges(pmEntity?.entity_id ?? null);
 
   if (!isLoading && !user) return <Navigate to="/login" replace />;
 
@@ -116,10 +133,23 @@ export default function EntityPortal() {
 
   const content = onboardingIncomplete && onboarding ? <OnboardingForm onboarding={onboarding} /> : (
     <div className="space-y-5">
-      <ModuleHeader title={section.title} description={section.description} />
+      <ModuleHeader
+        className="print:hidden"
+        title={section.title}
+        description={sub?.id === section.id ? sub.text : section.description}
+        actions={section.id === "participants" && hasSC ? (
+          <>
+            <ScCaseloadTransfer entityId={scEntity?.entity_id ?? null} />
+            {scEntity && <Button className="min-h-[42px]" onClick={() => setOnboarding2(true)}>+ Onboard client</Button>}
+          </>
+        ) : undefined}
+      />
 
       {section.id === "overview" && (
         <div className="space-y-6">
+          {hasSC && <ScHomeSection participantCount={allPicker.length} onGo={go} />}
+          <EntityWorkQueue onOpenParticipant={openParticipant} onViewAll={() => go("budgets")} />
+          <FamilyRequestsPanel />
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Your business</CardTitle></CardHeader>
             <CardContent>
@@ -136,8 +166,6 @@ export default function EntityPortal() {
               ))}
             </CardContent>
           </Card>
-          <EntityWorkQueue onOpenParticipant={openParticipant} onViewAll={() => go("budgets")} />
-          <FamilyRequestsPanel />
         </div>
       )}
 
@@ -157,12 +185,14 @@ export default function EntityPortal() {
         <JobBoardApprovalsPanel participants={scPicker} />
       )}
 
+      {section.id === "approvals" && <ScApprovalsSection onGo={go} />}
+
       {section.id === "budgets" && (
-        <ScBudgetsSection participants={allPicker} selected={pid} onSelect={setSelectedPid} />
+        <ScBudgetsSection participants={allPicker} selected={pid} onSelect={setSelectedPid} onSub={budgetsSub} />
       )}
 
       {section.id === "notes" && (
-        <ScNotesSection participants={scPicker} selected={scPid} onSelect={setSelectedPid} />
+        <ScNotesSection participants={scPicker} selected={scPid} onSelect={setSelectedPid} onSub={notesSub} />
       )}
 
       {section.id === "providers" && (
@@ -172,7 +202,9 @@ export default function EntityPortal() {
       {section.id === "rfs" && <ScRfsSection entityId={scEntity?.entity_id ?? null} />}
       {section.id === "onboarding" && <ScOnboardingSection />}
       {section.id === "goals" && <ScGoalsSection participants={scPicker} selected={scPid} onSelect={setSelectedPid} />}
-      {section.id === "reports" && <ScReportsSection participants={scPicker} selected={scPid} onSelect={setSelectedPid} />}
+      {section.id === "reports" && (
+        <ScReportsSection participants={scPicker} selected={scPid} onSelect={setSelectedPid} brandName={brandName} authorName={profile?.full_name ?? "Coordinator"} />
+      )}
       {section.id === "agreements" && <ScAgreementsSection onOpenParticipant={openParticipant} />}
 
       {section.id === "pmonboard" && <PmOnboardSection entityId={pmEntity?.entity_id ?? null} />}
@@ -181,8 +213,9 @@ export default function EntityPortal() {
 
       {section.id === "claims" && (
         <PmClaimsBoard
-          entityId={pmEntity?.entity_id ?? null}
+          entityId={pmMemberEntity?.entity_id ?? null}
           canDecide={!!pmEntity}
+          onGo={go}
           deciding={decide.isPending}
           onDecide={(card, decision, reasoning) => {
             if (!card.invoiceId) return;
@@ -194,31 +227,24 @@ export default function EntityPortal() {
       )}
 
       {section.id === "statements" && (
-        pmPicker.length === 0 ? <p className="text-sm text-muted-foreground">No plan-managed participants yet.</p> : (
-          <div>
-            <ParticipantPicker participants={pmPicker} value={pmPid} onChange={setSelectedPid} />
-            <Button className="min-h-[42px]" disabled={!pmPid} onClick={() => pmPid && setStatementFor({ id: pmPid, name: pmPicker.find((p) => p.id === pmPid)?.name ?? null })}>
-              Build statement
-            </Button>
-          </div>
-        )
+        <PmStatementsSection participants={pmPicker} selected={pmPid} onSelect={setSelectedPid} firmName={pmMemberEntity ? (pmMemberEntity.trading_name || pmMemberEntity.legal_name) : brandName} />
       )}
 
-      {section.id === "ndia" && <PmNdiaClaimsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
       {section.id === "submissions" && <PmSubmissionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
       {section.id === "rejections" && <PmRejectionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
-      {section.id === "remittance" && <PmRemittanceSection entityId={pmEntity?.entity_id ?? null} />}
-      {section.id === "payments" && pmEntity && <PmPaymentRunPanel entityId={pmEntity.entity_id} />}
+      {section.id === "remittance" && <PmRemittanceSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
+      {section.id === "risk" && <PmRiskSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
       {section.id === "billing" && <CoordinationBillingPanel />}
       {section.id === "organisation" && <EntityOrganisationPanel />}
       {section.id === "team" && ownedEntity && <TeamPanel entityId={ownedEntity.entity_id} entityType={ownedEntity.entity_type} />}
 
-      <p className="text-xs text-muted-foreground">You see only the participants engaged with your business. Protector & Care is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
+      <p className="text-xs text-muted-foreground print:hidden">You see only the participants engaged with your business. Protector & Care is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
     </div>
   );
 
   const dialogs = (
     <>
+      {scEntity && <ScOnboardClientDialog entityId={scEntity.entity_id} open={onboarding2} onOpenChange={setOnboarding2} />}
       {recFor && <ScRecommendationDialog participantId={recFor.id} participantName={recFor.name} open={!!recFor} onOpenChange={(o) => { if (!o) setRecFor(null); }} />}
 
       <ParticipantStatementDialog
@@ -254,8 +280,9 @@ export default function EntityPortal() {
       brandName={brandName}
       roleTitle={roleTitle}
       userName={profile?.full_name ?? "Signed in"}
-      userOrg={primary ? `${brandName} · ${primary.member_role}` : ""}
+      userOrg={primary ? (hasSC && hasPM ? `${brandName} · coordinator & plan manager` : hasSC ? `${brandName} · coordinator` : brandName) : ""}
       sections={onboardingIncomplete ? [] : sections}
+      badges={{ ...badges, ...pmBadges.data }}
       active={section.id}
       onSelect={go}
       onSignOut={async () => { await signOut(); navigate("/login"); }}

@@ -31,6 +31,8 @@ const dateAu = (iso: string | null | undefined) => (iso ? new Date(iso).toLocale
 export interface EmployeeLike {
   id: string; full_name: string | null; position: string | null; schads_level?: string | null;
   user_id: string | null; is_active: boolean | null; onboarding_status?: string | null;
+  /** Undefined = not read; null/"" = none on file (an invite needs one). */
+  email?: string | null;
 }
 export interface InviteLike { employee_id: string; created_at: string; used_at: string | null; expires_at: string | null }
 
@@ -48,6 +50,7 @@ export function workerRows(employees: EmployeeLike[], invites: InviteLike[], now
     const access = status === "Active" ? "Portal + mobile app"
       : status === "Invited" ? `Invited ${dateAu(inv!.created_at)} — not yet accepted`
       : status === "Suspended" ? "Deactivated — no portal access"
+      : e.email === null || e.email === "" ? "No email on file — add one to invite"
       : "Not invited yet";
     return { id: e.id, refId: e.id, name: e.full_name || "Unnamed worker", role, access, status };
   });
