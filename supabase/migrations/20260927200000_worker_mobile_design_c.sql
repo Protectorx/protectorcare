@@ -19,14 +19,16 @@ alter table public.employee_qualifications
 -- Role wording shared by the phone app.
 create or replace function public._role_label(_user_id uuid)
 returns text language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
-  select case r.role::text
-           when 'platform_admin' then 'Platform Admin' when 'company_admin' then 'Provider Admin'
-           when 'manager' then 'Provider Manager' when 'coordinator' then 'Coordinator'
-           when 'employee' then 'Support Worker'
-           else initcap(replace(r.role::text, '_', ' ')) end
-    from public.user_roles r where r.user_id = _user_id
-   order by case r.role::text when 'coordinator' then 1 when 'manager' then 2 when 'company_admin' then 3 else 4 end
-   limit 1;
+  -- Coordinators are people with active coordinator assignments; everyone else by their app role.
+  select case
+    when exists (select 1 from public.coordinator_assignments ca where ca.user_id = _user_id and ca.is_active) then 'Coordinator'
+    else (select case r.role::text
+                   when 'platform_admin' then 'Platform Admin' when 'company_admin' then 'Provider Admin'
+                   when 'manager' then 'Provider Manager' when 'employee' then 'Support Worker'
+                   else initcap(replace(r.role::text, '_', ' ')) end
+            from public.user_roles r where r.user_id = _user_id
+           order by case r.role::text when 'manager' then 1 when 'company_admin' then 2 when 'platform_admin' then 3 else 4 end
+           limit 1) end;
 $$;
 revoke all on function public._role_label(uuid) from public, anon, authenticated;
 

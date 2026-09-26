@@ -16,7 +16,7 @@ begin
          (v_mgr, 'wcm-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
   insert into public.profiles (id, tenant_id, full_name) values (v_wu, v_t, 'Alice Johnson'), (v_mgr, v_t, 'Grace Kim')
     on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
-  insert into public.user_roles (user_id, role) values (v_mgr, 'coordinator'), (v_mgr, 'manager') on conflict do nothing;
+  insert into public.user_roles (user_id, role) values (v_mgr, 'manager') on conflict do nothing;
   insert into public.employees (tenant_id, full_name, email, phone, address, is_active, user_id, super_fund_name, voluntary_super_pct,
                                 emergency_contact_name, emergency_contact_phone, emergency_contact_relationship)
   values (v_t, 'Alice Johnson', 'alice@example.test', '0412 336 902', '3/44 Marion St, Harris Park NSW 2150', true, v_wu, 'HESTA', 5,
@@ -28,7 +28,7 @@ begin
   insert into public.thread_participants (thread_id, user_id) values (v_th, v_wu), (v_th, v_mgr);
   insert into public.secure_messages (tenant_id, thread_id, sender_id, encrypted_content) values (v_t, v_th, v_mgr, public._msg_encode('Morning Alice'));
   select name || '|' || role || '|' || last_message || '|' || unread into v_s from public.worker_mobile_get_threads_detail(v_tok);
-  if v_s is distinct from 'Grace Kim|Coordinator|Morning Alice|1' then fails := fails || '[M1 ' || coalesce(v_s, 'null') || '] '; end if;
+  if v_s is distinct from 'Grace Kim|Provider Manager|Morning Alice|1' then fails := fails || '[M1 ' || coalesce(v_s, 'null') || '] '; end if;
 
   -- P1: employee file
   insert into public.employee_qualifications (tenant_id, employee_id, qualification_type, expiry_date, document_url)
