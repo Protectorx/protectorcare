@@ -70,10 +70,10 @@ export function rfsTitle(r: Pick<ScRequest, "participant_name" | "participant_nu
 export function rfsMeta(r: Pick<ScRequest, "plan_start" | "plan_end" | "core_budget" | "cb_budget" | "region" | "referred_by" | "funding_type">): string {
   return [
     r.plan_start ? `Plan ${dmy(r.plan_start)}${r.plan_end ? ` – ${dmy(r.plan_end)}` : ""}` : null,
-    r.funding_type ? FUNDING_LABEL[r.funding_type] : null,
     r.core_budget != null ? `Core ${aud0(Number(r.core_budget))}` : null,
     r.cb_budget != null ? `CB ${aud0(Number(r.cb_budget))}` : null,
     r.region,
+    r.funding_type ? FUNDING_LABEL[r.funding_type] : null,
     r.referred_by ? `from ${r.referred_by}` : null,
   ].filter(Boolean).join(" · ");
 }
@@ -325,6 +325,19 @@ export function routeLine(route: FundingRoute): string {
   }
 }
 
+/** Toast after "Mark satisfied — release for payment": says who was actually told, and where it goes. */
+export function releaseToast(r: { route: FundingRoute; notified: number; plan_manager_notified?: number }): string {
+  const where: Record<FundingRoute, string> = {
+    plan_managed: "routed to the plan manager",
+    ndia_managed: "routed to the provider’s NDIA claim",
+    self_managed: "routed for invoice to the client / family",
+    aged_care: "routed to the provider’s package billing",
+    unknown: "the provider checks the funding type",
+  };
+  const told = [r.notified > 0 ? "the provider" : null, (r.plan_manager_notified ?? 0) > 0 ? "the plan manager" : null].filter(Boolean);
+  return `Released for payment — ${where[r.route] ?? where.unknown}${told.length ? `; ${told.join(" and ")} notified` : ""}`;
+}
+
 // ── caseload export / import ──────────────────────────────────────────────────────────────────────
 const csvCell = (v: unknown) => {
   const t = v == null ? "" : String(v);
@@ -400,8 +413,14 @@ export function profileRows(p: ScProfile): Array<[string, string]> {
   const plan = p.segment === "aged_care"
     ? [p.hcp_level ? `HCP Level ${p.hcp_level}` : "Aged care package", p.plan_start ? `${dmy(p.plan_start)}${p.plan_end ? ` – ${dmy(p.plan_end)}` : ""}` : null].filter(Boolean).join(" · ")
     : [p.plan_start ? `${dmy(p.plan_start)}${p.plan_end ? ` – ${dmy(p.plan_end)}` : ""}` : null, p.management ? FUNDING_LABEL[p.management] ?? p.management : null].filter(Boolean).join(" · ");
-  const contact = p.primary_contact
-    ? `${p.primary_contact.name}${p.primary_contact.relationship ? ` (${p.primary_contact.relationship})` : ""}${p.primary_contact.nominee ? ` — ${p.primary_contact.nominee.replace(/_/g, " ")}` : ""}`
+  const pc = p.primary_contact;
+  // Design: "Karen Mitchell (mother) — full access consent". Only what their consent names: a consent
+  // with no categories authorises nothing specific, so it is not called "full access".
+  const scope = pc?.consent_scope;
+  const contactConsent = scope == null ? null
+    : scope.length ? `consent: ${scope.map((x) => x.replace(/_/g, " ")).join(", ")}` : "family access consent on record";
+  const contact = pc
+    ? `${pc.name}${pc.relationship ? ` (${pc.relationship})` : ""}${pc.nominee ? ` — ${pc.nominee.replace(/_/g, " ")}` : ""}${contactConsent ? ` — ${contactConsent}` : ""}`
     : "Self";
   const supports = p.supports.length
     ? p.supports.map((s) => `${s.label}${s.hours != null ? ` ${Number(s.hours)} h` : ""}`).join(" · ")
@@ -437,6 +456,7 @@ const ERRORS: Record<string, string> = {
   invalid_progress: "Progress is a percentage from 0 to 100.",
   consent_required: "No consent to share is on record for this participant — request it first.",
   recently_requested: "Already sent in the last 24 hours.",
+  recently_referred: "You referred this participant to that provider in the last 24 hours.",
   already_released: "This shift was already released.",
   shift_not_completed: "Only completed shifts can be released.",
   provider_not_found: "That provider is no longer in the directory.",

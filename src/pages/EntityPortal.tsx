@@ -128,6 +128,7 @@ export default function EntityPortal() {
   const content = onboardingIncomplete && onboarding ? <OnboardingForm onboarding={onboarding} /> : (
     <div className="space-y-5">
       <ModuleHeader
+        className="print:hidden"
         title={section.title}
         description={sub?.id === section.id ? sub.text : section.description}
         actions={section.id === "participants" && hasSC ? (
@@ -238,7 +239,7 @@ export default function EntityPortal() {
       {section.id === "organisation" && <EntityOrganisationPanel />}
       {section.id === "team" && ownedEntity && <TeamPanel entityId={ownedEntity.entity_id} entityType={ownedEntity.entity_type} />}
 
-      <p className="text-xs text-muted-foreground">You see only the participants engaged with your business. Protector & Care is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
+      <p className="text-xs text-muted-foreground print:hidden">You see only the participants engaged with your business. Protector & Care is the registered provider; plan management and support coordination operate independently under its umbrella.</p>
     </div>
   );
 
@@ -280,7 +281,7 @@ export default function EntityPortal() {
       brandName={brandName}
       roleTitle={roleTitle}
       userName={profile?.full_name ?? "Signed in"}
-      userOrg={primary ? `${brandName} · ${primary.member_role}` : ""}
+      userOrg={primary ? (hasSC && hasPM ? `${brandName} · coordinator & plan manager` : hasSC ? `${brandName} · coordinator` : brandName) : ""}
       sections={onboardingIncomplete ? [] : sections}
       active={section.id}
       onSelect={go}

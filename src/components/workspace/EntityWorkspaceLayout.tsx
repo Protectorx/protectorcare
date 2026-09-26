@@ -37,7 +37,7 @@ export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg,
 
   return (
     <div className="min-h-screen md:flex bg-background">
-      <aside className="hidden md:flex w-[232px] shrink-0 flex-col border-r-2 border-sidebar-border bg-sidebar md:sticky md:top-0 md:h-screen">
+      <aside className="hidden md:flex print:!hidden w-[232px] shrink-0 flex-col border-r-2 border-sidebar-border bg-sidebar md:sticky md:top-0 md:h-screen">
         <div className="border-b-2 border-sidebar-border px-[18px] pt-[18px] pb-3.5">
           <div className="truncate text-xs font-semibold uppercase tracking-[0.14em] text-sidebar-primary">{brandName}</div>
           <div className="mt-1 truncate text-base font-bold leading-tight">{roleTitle}</div>
@@ -75,7 +75,7 @@ export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg,
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Phone: brand, section picker and sign-out in one strip. */}
-        <div className="flex items-center gap-2 border-b-2 px-4 py-3 md:hidden">
+        <div className="flex items-center gap-2 border-b-2 px-4 py-3 md:hidden print:hidden">
           <div className="min-w-0 flex-1">
             <div className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-sidebar-primary">{brandName}</div>
             <select

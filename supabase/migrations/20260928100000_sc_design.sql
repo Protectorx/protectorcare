@@ -121,6 +121,36 @@ end; $$;
 revoke all on function public.decide_sc_request(uuid, boolean, text) from public, anon;
 grant execute on function public.decide_sc_request(uuid, boolean, text) to authenticated;
 
+-- Consent to share the participant's information that is actually on record: an active
+-- 'share_information' consent (a referral attestation is the referrer's word, not the participant's).
+-- For a referral to another provider it must not be limited to someone else (family, plan manager…).
+create or replace function public._sc_has_sharing_consent(_participant_id uuid, _to_provider boolean default false)
+returns boolean language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
+  select exists (
+    select 1 from public.client_consents cc
+     where cc.client_id = _participant_id and cc.consent_type = 'share_information'
+       and cc.revoked_at is null and (cc.expires_at is null or cc.expires_at > now())
+       and coalesce(cc.source, '') <> 'referral_attestation'
+       and (not _to_provider or cc.share_with_kind is null or cc.share_with_kind in ('provider', 'other')));
+$$;
+revoke all on function public._sc_has_sharing_consent(uuid, boolean) from public, anon, authenticated;
+
+-- Consent as the design words it: "Family access (Karen)", "Data sharing", "Photos".
+create or replace function public._sc_consent_label(_type text, _kind text, _name text)
+returns text language sql immutable set search_path to 'public', 'pg_catalog' as $$
+  select case
+           when _type = 'share_information' and _kind = 'family' then 'Family access'
+           when _type = 'share_information' then 'Data sharing'
+           when _type = 'photos_media' then 'Photos'
+           when _type = 'service_agreement' then 'Service agreement'
+           when _type = 'research' then 'Research'
+           when _type = 'emergency_contact' then 'Emergency contacts'
+           else initcap(replace(coalesce(_type, 'consent'), '_', ' ')) end
+         || coalesce(' (' || nullif(btrim(_name), '') || ')', '');
+$$;
+revoke all on function public._sc_consent_label(text, text, text) from public, anon;
+grant execute on function public._sc_consent_label(text, text, text) to authenticated;
+
 drop function if exists public.get_sc_requests();
 create or replace function public.get_sc_requests()
 returns table(id uuid, entity_id uuid, entity_name text, participant_id uuid, participant_name text, source text,
@@ -136,11 +166,11 @@ begin
   select r.id, r.entity_id, coalesce(b.trading_name, b.legal_name), r.participant_id, r.participant_name, r.source,
          r.reference, r.plan_start, r.plan_end, r.region, r.details, r.status, r.stage, r.decision_notes, r.decided_at,
          r.created_at, t.name,
-         r.participant_id is not null and exists (select 1 from public.client_consents cc where cc.client_id = r.participant_id
-            and cc.revoked_at is null and (cc.expires_at is null or cc.expires_at > now())
-            and coalesce(cc.source, '') <> 'referral_attestation'),
-         r.participant_id is not null and exists (select 1 from public.client_documents d where d.client_id = r.participant_id
-            and d.document_type = 'service_agreement' and d.status = 'signed'),
+         r.participant_id is not null and public._sc_has_sharing_consent(r.participant_id, false),
+         r.participant_id is not null and (
+           exists (select 1 from public.service_agreements sa where sa.client_id = r.participant_id and sa.status = 'signed')
+           or exists (select 1 from public.client_documents d where d.client_id = r.participant_id
+                        and d.document_type = 'service_agreement' and d.status = 'signed')),
          r.participant_id is not null and exists (select 1 from public.client_shifts s where s.client_id = r.participant_id
             and s.status not in ('cancelled')),
          r.participant_number, r.core_budget, r.cb_budget, r.funding_type, r.consent_to_share
@@ -184,7 +214,13 @@ begin
 
   select t.name into v_provider from public.tenants t where t.id = c.tenant_id;
 
-  select jsonb_build_object('name', cc.name, 'relationship', cc.relationship, 'nominee', cc.nominee_type::text)
+  -- The contact's own family-access consent, when one names them (design: "… — full access consent").
+  select jsonb_build_object('name', cc.name, 'relationship', cc.relationship, 'nominee', cc.nominee_type::text,
+           'consent_scope', (select to_jsonb(coalesce(k.scope, '{}'::text[])) from public.client_consents k
+                              where k.client_id = _participant_id and k.consent_type = 'share_information'
+                                and k.share_with_kind = 'family' and lower(btrim(k.share_with_name)) = lower(btrim(cc.name))
+                                and k.revoked_at is null and (k.expires_at is null or k.expires_at > now())
+                              order by k.granted_at desc nulls last limit 1))
     into v_contact from public.client_contacts cc where cc.client_id = _participant_id
    order by cc.is_primary desc, cc.created_at limit 1;
 
@@ -194,7 +230,7 @@ begin
    where cp.id is not null and s.care_plan_id = cp.id and coalesce(s.review_status, 'active') <> 'dismissed';
 
   select coalesce(jsonb_agg(jsonb_build_object(
-           'label', initcap(replace(coalesce(k.consent_type, 'consent'), '_', ' ')) || coalesce(' (' || k.share_with_name || ')', ''),
+           'label', public._sc_consent_label(k.consent_type, k.share_with_kind, k.share_with_name),
            'active', k.revoked_at is null and (k.expires_at is null or k.expires_at > now())) order by k.granted_at desc), '[]'::jsonb)
     into v_consents
     from (select * from public.client_consents x where x.client_id = _participant_id and coalesce(x.source, '') <> 'referral_attestation'
@@ -391,7 +427,8 @@ begin
                    where r.provider_id = p.id), '{}'::uuid[])
     from ndis.providers p
    where p.entity_name is not null
-   order by p.entity_name;
+   order by p.entity_name
+   limit 2000;
 end; $$;
 revoke all on function public.get_sc_provider_directory() from public, anon;
 grant execute on function public.get_sc_provider_directory() to authenticated;
@@ -406,9 +443,11 @@ begin
   if public.current_user_is_auditor() then raise exception 'read_only'; end if;
   if v_entity is null then raise exception 'not_authorised'; end if;
   if not exists (select 1 from ndis.providers p where p.id = _provider_id) then raise exception 'provider_not_found'; end if;
-  if not exists (select 1 from public.client_consents cc where cc.client_id = _participant_id and cc.revoked_at is null
-                  and (cc.expires_at is null or cc.expires_at > now()) and coalesce(cc.source, '') <> 'referral_attestation') then
-    raise exception 'consent_required';
+  if not public._sc_has_sharing_consent(_participant_id, true) then raise exception 'consent_required'; end if;
+  -- One referral per participant and provider a day: the button shows "Referral sent ✓", this stops repeats.
+  if exists (select 1 from public.sc_provider_referrals r where r.entity_id = v_entity and r.provider_id = _provider_id
+              and r.participant_id = _participant_id and r.created_at > now() - interval '24 hours') then
+    raise exception 'recently_referred';
   end if;
   select c.name into v_name from public.clients c where c.id = _participant_id;
   select coalesce(b.trading_name, b.legal_name) into v_firm from public.business_entities b where b.id = v_entity;
@@ -472,7 +511,7 @@ begin
     v_n := coalesce(public._notify_tenant_managers(v_tenant,
       case _kind when 'agreement' then 'Service agreement signature awaited' else 'Consent requested by the support coordinator' end,
       coalesce(v_firm, 'The support coordinator') || case _kind
-        when 'agreement' then ' is chasing the service agreement for ' || coalesce(v_name, 'a participant') || ' — it is still awaiting signature.'
+        when 'agreement' then ' is chasing the service agreement for ' || coalesce(v_name, 'a participant') || ' — it is not signed yet.'
         else ' asked for ' || coalesce(v_name, 'a participant') || '’s consent to share information to be recorded.' end,
       'info', '/clients'), 0);
   end if;
@@ -498,10 +537,12 @@ begin
       join public.business_entity_members m on m.entity_id = pe.entity_id and m.user_id = v_uid and m.active
      where pe.service_kind = 'sc' and pe.status = 'active'
   ), ins as (
+    -- Consents: "Consent — family access (Karen, personal details, progress notes)".
     select c.id as pid, c.name as pname, 'consent'::text as k,
-           initcap(replace(coalesce(cc.consent_type, 'consent'), '_', ' '))
-             || coalesce(' — ' || coalesce(cc.share_with_name, cc.share_with_kind), '')
-             || case when cc.scope is not null and cardinality(cc.scope) > 0 then ' (' || array_to_string(cc.scope, ', ') || ')' else '' end as instr,
+           'Consent — ' || lower(public._sc_consent_label(cc.consent_type, cc.share_with_kind, null))
+             || case when coalesce(cc.share_with_name, cc.share_with_kind) is null and coalesce(cardinality(cc.scope), 0) = 0 then ''
+                     else ' (' || concat_ws(', ', coalesce(cc.share_with_name, replace(cc.share_with_kind, '_', ' ')),
+                                            nullif(replace(array_to_string(cc.scope, ', '), '_', ' '), '')) || ')' end as instr,
            case when cc.revoked_at is not null then 'Revoked'
                 when cc.expires_at is not null and cc.expires_at <= now() then 'Expired'
                 when cc.expires_at is not null and cc.expires_at <= now() + interval '30 days' then 'Expiring'
@@ -509,18 +550,31 @@ begin
            cc.expires_at as exp, cc.granted_at as granted
       from mine join public.clients c on c.id = mine.pid
       join public.client_consents cc on cc.client_id = c.id
-     where cc.revoked_at is null or cc.revoked_at > now() - interval '90 days'
+     where (cc.revoked_at is null or cc.revoked_at > now() - interval '90 days')
+       and coalesce(cc.source, '') <> 'referral_attestation'
     union all
+    -- Structured service agreements (the provider's register): "Service agreement — Harbour Care".
+    select c.id, c.name, 'agreement'::text,
+           case when sa.parent_id is not null then 'Agreement variation — ' else 'Service agreement — ' end || coalesce(t.name, 'provider'),
+           case sa.status when 'signed' then 'Active'
+                          when 'sent' then case when sa.parent_id is not null then 'Variation pending' else 'Signature awaited' end
+                          else case when sa.parent_id is not null then 'Variation pending' else 'Draft' end end,
+           sa.end_date::timestamptz, coalesce(sa.signed_at, sa.sent_at, sa.created_at)
+      from mine join public.clients c on c.id = mine.pid
+      join public.service_agreements sa on sa.client_id = c.id and sa.status in ('draft','sent','signed')
+      left join public.tenants t on t.id = sa.tenant_id
+    union all
+    -- Agreements filed only as a document (uploaded, no structured record behind them).
     select c.id, c.name, 'agreement'::text, coalesce(d.file_name, 'Service agreement'),
            case d.status when 'signed' then 'Active' when 'requested' then 'Signature awaited' else initcap(coalesce(d.status, 'draft')) end,
            null::timestamptz, d.created_at
       from mine join public.clients c on c.id = mine.pid
       join public.client_documents d on d.client_id = c.id and d.document_type = 'service_agreement'
+     where not exists (select 1 from public.service_agreements sa where sa.signed_document_id = d.id)
     union all
     select c.id, c.name, 'consent'::text, 'Consent — data sharing', 'Not yet given', null::timestamptz, null::timestamptz
       from mine join public.clients c on c.id = mine.pid
-     where not exists (select 1 from public.client_consents cc where cc.client_id = c.id and cc.revoked_at is null
-                         and coalesce(cc.source, '') <> 'referral_attestation')
+     where not public._sc_has_sharing_consent(c.id, false)
   )
   select ins.pid, ins.pname, ins.k, ins.instr, ins.st, ins.exp, ins.granted,
          (select max(r.created_at) from public.sc_instrument_requests r where r.participant_id = ins.pid and r.kind = ins.k
@@ -590,7 +644,7 @@ grant execute on function public.get_sc_shift_reviews() to authenticated;
 
 create or replace function public.sc_release_shift(_shift_id uuid)
 returns jsonb language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
-declare v_uid uuid := auth.uid(); s record; v_entity uuid; v_route text; v_n int := 0;
+declare v_uid uuid := auth.uid(); s record; v_entity uuid; v_route text; v_n int := 0; v_pm uuid; v_pm_n int := 0;
 begin
   if v_uid is null then raise exception 'unauthenticated'; end if;
   if public.current_user_is_auditor() then raise exception 'read_only'; end if;
@@ -611,7 +665,17 @@ begin
                     when 'aged_care' then 'Include it in the package statement.'
                     else 'Check the participant’s funding type before billing.' end,
     'success', '/billing-ops'), 0);
-  return jsonb_build_object('route', v_route, 'notified', v_n);
+  -- Plan-managed: the participant's plan manager hears it is coming, so the invoice is expected.
+  if v_route = 'plan_managed' then
+    select pe.entity_id into v_pm from public.participant_engagements pe
+     where pe.participant_id = s.client_id and pe.service_kind = 'pm' and pe.status = 'active' limit 1;
+    if v_pm is not null then
+      v_pm_n := coalesce(public._notify_entity_members(v_pm, 'Shift released for payment by the coordinator',
+        coalesce(s.name, 'Participant') || ' · ' || to_char(s.shift_date, 'DD Mon')
+        || ' — the support coordinator is satisfied; expect the provider''s invoice for it.', 'info', '/entity?s=claims', false), 0);
+    end if;
+  end if;
+  return jsonb_build_object('route', v_route, 'notified', v_n, 'plan_manager_notified', v_pm_n);
 end; $$;
 revoke all on function public.sc_release_shift(uuid) from public, anon;
 grant execute on function public.sc_release_shift(uuid) to authenticated;

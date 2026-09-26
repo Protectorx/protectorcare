@@ -12,6 +12,7 @@ do $$
 declare
   v_t uuid; v_p uuid; v_p2 uuid; v_e uuid; v_other uuid; v_mgr uuid; v_sc uuid; v_out uuid; v_fam uuid;
   v_plan uuid; v_goal uuid; v_req uuid; v_dir uuid; v_ext uuid; v_prov uuid; v_shift uuid; v_pr uuid; v_pr2 uuid;
+  v_pm uuid; v_pmu uuid;
   v_n int; v_j jsonb; v_s text; v_b numeric; v_nb numeric; v_x numeric;
   fails text := '';
 begin
@@ -39,6 +40,15 @@ begin
   insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status)
   values (v_t, v_p, current_date - 2, '09:00', '12:00', 'completed') returning id into v_shift;
   insert into ndis.providers (entity_name) values ('SCD Therapy Co') returning id into v_prov;
+  -- The participant's plan manager (hears about plan-managed shift releases).
+  v_pmu := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_pmu, 'scd-pm-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, tenant_id, full_name) values (v_pmu, null, 'SCD Plan Manager')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.business_entities (tenant_id, entity_type, legal_name, status) values (v_t, 'plan_management', 'SCD Plans', 'active') returning id into v_pm;
+  insert into public.business_entity_members (entity_id, user_id, role, active) values (v_pm, v_pmu, 'owner', true);
+  insert into public.participant_engagements (tenant_id, participant_id, entity_id, service_kind, status) values (v_t, v_p, v_pm, 'pm', 'active');
 
   perform set_config('role', 'authenticated', true);
 
@@ -102,13 +112,49 @@ begin
     perform public.send_sc_provider_referral(v_p, v_prov, 'OT assessment');
     fails := fails || '[D6a referral without consent] ';
   exception when others then if sqlerrm <> 'consent_required' then fails := fails || '[D6a unexpected: ' || sqlerrm || '] '; end if; end;
+  -- A family-access consent (Karen) does not let the coordinator share with a provider.
+  perform set_config('role', 'postgres', true);
+  insert into public.client_consents (tenant_id, client_id, consent_type, granted_by, granted_at, source, share_with_kind, share_with_name, scope)
+  values (v_t, v_p, 'share_information', 'participant', now(), 'portal', 'family', 'Karen', array['progress_notes']);
+  perform set_config('role', 'authenticated', true);
+  begin
+    perform public.send_sc_provider_referral(v_p, v_prov, 'OT assessment');
+    fails := fails || '[D6c referral on a family-only consent] ';
+  exception when others then if sqlerrm <> 'consent_required' then fails := fails || '[D6c unexpected: ' || sqlerrm || '] '; end if; end;
+  select count(*) into v_n from public.get_entity_instruments() i where i.participant_id = v_p and i.status = 'Not yet given';
+  if v_n <> 1 then fails := fails || '[D6d family consent hid the missing data-sharing consent] '; end if;
   perform set_config('role', 'postgres', true);
   insert into public.client_consents (tenant_id, client_id, consent_type, granted_by, granted_at, source)
-  values (v_t, v_p, 'data_sharing', 'participant', now(), 'portal');
+  values (v_t, v_p, 'share_information', 'participant', now(), 'portal');
   perform set_config('role', 'authenticated', true);
   v_j := public.send_sc_provider_referral(v_p, v_prov, 'OT assessment');
   select count(*) into v_n from public.get_sc_provider_directory() d where d.provider_id = v_prov and v_p = any(d.referred_participants);
   if v_n <> 1 then fails := fails || '[D6b referral not shown as sent] '; end if;
+  begin
+    perform public.send_sc_provider_referral(v_p, v_prov, 'OT assessment again');
+    fails := fails || '[D6e repeat referral allowed] ';
+  exception when others then if sqlerrm <> 'recently_referred' then fails := fails || '[D6e unexpected: ' || sqlerrm || '] '; end if; end;
+  v_j := public.get_sc_participant_profile(v_p);
+  if v_j->'primary_contact'->'consent_scope' is distinct from '["progress_notes"]'::jsonb then
+    fails := fails || '[D6f contact consent scope ' || coalesce(v_j->'primary_contact'->>'consent_scope', 'null') || '] ';
+  end if;
+  select count(*) into v_n from jsonb_array_elements(v_j->'consents') x where x->>'label' in ('Family access (Karen)', 'Data sharing');
+  if v_n <> 2 then fails := fails || '[D6g consent labels ' || coalesce(v_j->>'consents', 'null') || '] '; end if;
+
+  -- ---- D6h: agreements & consents read the structured agreement register --------------------------
+  perform set_config('role', 'postgres', true);
+  insert into public.service_agreements (tenant_id, client_id, status, start_date, end_date, sent_at)
+  values (v_t, v_p, 'sent', current_date - 30, current_date + 300, now());
+  perform set_config('role', 'authenticated', true);
+  select count(*) into v_n from public.get_entity_instruments() i
+   where i.participant_id = v_p and i.kind = 'agreement' and i.status = 'Signature awaited'
+     and i.instrument = 'Service agreement — SCD tenant' and i.expires_at::date = current_date + 300;
+  if v_n <> 1 then fails := fails || '[D6h structured agreement not listed] '; end if;
+  select count(*) into v_n from public.get_entity_instruments() i
+   where i.participant_id = v_p and i.instrument = 'Consent — family access (Karen, progress notes)' and i.status = 'Granted';
+  if v_n <> 1 then fails := fails || '[D6i family consent row] '; end if;
+  select count(*) into v_n from public.get_entity_instruments() i where i.participant_id = v_p and i.status = 'Not yet given';
+  if v_n <> 0 then fails := fails || '[D6j data-sharing consent still missing] '; end if;
 
   -- ---- D7: instrument chase notifies the provider's managers, once a day ---------------------------
   v_j := public.sc_request_instrument(v_p, 'agreement');
@@ -123,6 +169,7 @@ begin
   if v_n <> 1 then fails := fails || '[D8a shift not awaiting review] '; end if;
   v_j := public.sc_release_shift(v_shift);
   if v_j->>'route' is distinct from 'plan_managed' then fails := fails || '[D8b route ' || coalesce(v_j->>'route', 'null') || '] '; end if;
+  if coalesce((v_j->>'plan_manager_notified')::int, 0) <> 1 then fails := fails || '[D8d plan manager not notified] '; end if;
   begin
     perform public.sc_release_shift(v_shift);
     fails := fails || '[D8c released twice] ';

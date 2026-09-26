@@ -8,7 +8,7 @@ vi.mock("@/components/NotificationCenter", () => ({ NotificationCenter: () => nu
 describe("entitySections", () => {
   it("gives a support coordinator the coordination sections and no plan-management ones", () => {
     const ids = entitySections({ hasSC: true, hasPM: false, pmAdmin: false, owner: false }).map((s) => s.id);
-    expect(ids).toEqual(["overview", "rfs", "participants", "job-board", "approvals", "budgets", "goals", "notes", "reports", "providers", "agreements", "onboarding", "billing", "organisation"]);
+    expect(ids).toEqual(["overview", "rfs", "participants", "job-board", "budgets", "goals", "notes", "reports", "providers", "agreements", "onboarding", "approvals", "billing", "organisation"]);
   });
   it("gates payments and team to administrators", () => {
     const ids = entitySections({ hasSC: false, hasPM: true, pmAdmin: true, owner: true }).map((s) => s.id);

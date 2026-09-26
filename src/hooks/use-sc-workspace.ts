@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { dbRpc } from "@/integrations/supabase/db";
-import { scError, type Delivery, type FundingRoute, type Instrument, type ScGoal, type ScRequest, type ScStage } from "@/lib/sc-workspace";
+import { releaseToast, scError, type Delivery, type FundingRoute, type Instrument, type ScGoal, type ScRequest, type ScStage } from "@/lib/sc-workspace";
 
 async function rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
   const { data, error } = await dbRpc<T>(fn, args);
@@ -156,7 +156,7 @@ export type ScProfile = {
   participant_id: string; name: string; segment: string | null; number_label: string; number: string | null;
   plan_start: string | null; plan_end: string | null; plan_status: string | null; hcp_level: number | null;
   management: FundingRoute | null; plan_manager: string | null;
-  primary_contact: { name: string; relationship: string | null; nominee: string | null } | null;
+  primary_contact: { name: string; relationship: string | null; nominee: string | null; consent_scope?: string[] | null } | null;
   supports: Array<{ label: string; hours: number | null }>; provider: string | null; regular_worker: string | null;
   consents: Array<{ label: string; active: boolean }>; language: string | null;
 };
@@ -272,8 +272,8 @@ export function useShiftReviews(enabled = true) {
 export function useReleaseShift() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (shiftId: string) => rpc<{ route: FundingRoute; notified: number }>("sc_release_shift", { _shift_id: shiftId }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["sc_shift_reviews"] }); toast.success("Marked satisfied — released for payment; the provider is notified"); },
+    mutationFn: (shiftId: string) => rpc<{ route: FundingRoute; notified: number; plan_manager_notified?: number }>("sc_release_shift", { _shift_id: shiftId }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["sc_shift_reviews"] }); toast.success(releaseToast(r)); },
     onError: (e) => toast.error(scError(e)),
   });
 }

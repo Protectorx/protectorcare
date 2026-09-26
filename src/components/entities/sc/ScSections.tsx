@@ -448,7 +448,7 @@ export function ScProvidersSection({ participants, onRecommend }: { participants
           <DialogHeader>
             <DialogTitle>Send referral — {referring?.name}</DialogTitle>
             <DialogDescription>
-              For {target?.name}. Only sent when the participant has consent to share on record. Affiliated providers must be disclosed to the participant, who chooses.
+              For {target?.name}. Needs the participant’s consent to share their information with providers on record (a family-only consent doesn’t cover it). Affiliated providers must be disclosed to the participant, who chooses.
             </DialogDescription>
           </DialogHeader>
           <Label htmlFor="ref-summary">Participant summary (what the provider needs to know)</Label>

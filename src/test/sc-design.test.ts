@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   boardTag, goalHierarchy, hoursLabel, importRows, inboxRows, instrumentAction, monthSplitLine, parseCsv, rfsBody, rfsKicker,
-  profileRows, rfsMeta, rfsTitle, routeLine, toCsv, type ScGoal, type ScRequest,
+  profileRows, releaseToast, rfsMeta, rfsTitle, routeLine, toCsv, type ScGoal, type ScRequest,
 } from "@/lib/sc-workspace";
 import { approvalCounts, badge, newRequestRows, shiftHours } from "@/lib/sc-approvals";
 import { participantsWithAlerts } from "@/hooks/use-entity-badges";
@@ -149,5 +149,19 @@ describe("participant profile rows", () => {
     ]);
     expect(profileRows({ ...p, management: "self_managed", number: null, supports: [], consents: [] }).map((r) => r[1]))
       .toEqual(["Not recorded", "1 Mar 2026 – 28 Feb 2027 · Self-managed", "Karen Mitchell (mother)", "Not recorded", "Harbour Care · Alice Johnson (regular worker)", "None on record"]);
+  });
+  it("adds the primary contact's own consent, naming only what it covers", () => {
+    const withScope = { ...p, primary_contact: { ...p.primary_contact!, consent_scope: ["progress_notes", "personal_details"] } };
+    expect(profileRows(withScope)[2]).toEqual(["Primary contact", "Karen Mitchell (mother) — consent: progress notes, personal details"]);
+    const empty = { ...p, primary_contact: { ...p.primary_contact!, consent_scope: [] } };
+    expect(profileRows(empty)[2][1]).toBe("Karen Mitchell (mother) — family access consent on record");
+  });
+});
+
+describe("release toast", () => {
+  it("names the route and only who was actually notified", () => {
+    expect(releaseToast({ route: "plan_managed", notified: 2, plan_manager_notified: 1 }))
+      .toBe("Released for payment — routed to the plan manager; the provider and the plan manager notified");
+    expect(releaseToast({ route: "self_managed", notified: 0 })).toBe("Released for payment — routed for invoice to the client / family");
   });
 });
