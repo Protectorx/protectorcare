@@ -24,12 +24,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import type { Database } from "@/integrations/supabase/types";
-import { insertMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { insertMutation, softDeleteMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
 
 const ALL_ROLES: AppRole[] = ["platform_admin", "company_admin", "manager", "employee", "viewer"];
+// A tenant admin can never grant platform_admin (RLS refuses it), so it is only offered to platform admins.
+const TENANT_ASSIGNABLE_ROLES: AppRole[] = ALL_ROLES.filter((r) => r !== "platform_admin");
 
 const planColors: Record<string, string> = {
   free: "bg-muted text-muted-foreground",
@@ -48,8 +51,10 @@ const roleColors: Record<string, string> = {
 };
 
 export default function Admin() {
-  const { tenant, hasRole } = useAuth();
+  const { tenant, hasRole, user } = useAuth();
   const isPlatformAdmin = hasRole("platform_admin");
+  const assignableRoles = isPlatformAdmin ? ALL_ROLES : TENANT_ASSIGNABLE_ROLES;
+  const [removingRole, setRemovingRole] = useState<{ id: string; role: string; userId: string; name: string } | null>(null);
   const queryClient = useQueryClient();
   const [upgradingPlan, setUpgradingPlan] = useState<PlanTier | null>(null);
   // Deep-link support: /admin?tab=billing lands on the Plan tab (e.g. the
@@ -117,7 +122,16 @@ export default function Admin() {
 
   const removeRoleMutation = useMutation({
     mutationFn: async (roleId: string) => {
-      await migrateMutation("user_roles", "delete", {}, { id: roleId });
+      // Row-counted: a delete refused by RLS returns no error and no row, which used to show
+      // "Role removed" for a role that was still there. The DB also refuses removing the last
+      // company_admin (trg_keep_last_company_admin).
+      const { data, error } = await supabase.from("user_roles").delete().eq("id", roleId).select("id");
+      if (error) {
+        throw new Error(/LAST_COMPANY_ADMIN/.test(error.message)
+          ? "This is the organisation's only company admin. Make someone else a company admin first."
+          : error.message);
+      }
+      if (!data || data.length === 0) throw new Error("The role was not removed (you may not have permission to remove it).");
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["admin-users"] }); toast.success("Role removed"); },
     onError: (e) => toast.error(e.message),
@@ -314,7 +328,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                   )}
                   {(users || []).map((u) => {
                     const existingRoles = u.roles.map((r: { role: string }) => r.role);
-                    const availableRoles = ALL_ROLES.filter((r) => !existingRoles.includes(r));
+                    const availableRoles = assignableRoles.filter((r) => !existingRoles.includes(r));
                     return (
                       <TableRow key={u.id}>
                         <TableCell className="font-medium">{u.full_name || "Unnamed"}</TableCell>
@@ -324,8 +338,20 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                               <Badge key={r.id} variant="outline" className={`text-[10px] gap-1 ${roleColors[r.role] || ""}`}>
                                 {r.role}
                                 <button
-                                  onClick={() => removeRoleMutation.mutate(r.id)}
-                                  className="ml-0.5 hover:text-destructive"
+                                  type="button"
+                                  aria-label={`Remove ${r.role} role from ${u.full_name || "user"}`}
+                                  disabled={removeRoleMutation.isPending || (r.role === "platform_admin" && !isPlatformAdmin)}
+                                  onClick={() => {
+                                    if (r.role === "company_admin") {
+                                      const admins = (users || []).filter((x) => x.roles.some((xr: { role: string }) => xr.role === "company_admin")).length;
+                                      if (admins <= 1) {
+                                        toast.error("This is the organisation's only company admin. Make someone else a company admin first.");
+                                        return;
+                                      }
+                                    }
+                                    setRemovingRole({ id: r.id, role: r.role, userId: u.id, name: u.full_name || "this user" });
+                                  }}
+                                  className="ml-0.5 hover:text-destructive disabled:opacity-40"
                                 >
                                   ×
                                 </button>
@@ -516,6 +542,23 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
           <ProductionLaunchChecklist />
         </TabsContent>
       </Tabs>
+
+      <ConfirmActionDialog
+        open={!!removingRole}
+        onOpenChange={(o) => { if (!o) setRemovingRole(null); }}
+        title={`Remove the ${removingRole?.role ?? ""} role?`}
+        description={removingRole ? (
+          <>
+            <p>{removingRole.userId === user?.id ? "You are removing your own" : `${removingRole.name} will lose the`} <strong>{removingRole.role}</strong> role.</p>
+            {removingRole.userId === user?.id && ["company_admin", "platform_admin"].includes(removingRole.role) && (
+              <p className="text-destructive">You will lose access to this Admin page immediately.</p>
+            )}
+          </>
+        ) : null}
+        confirmLabel="Remove role"
+        destructive
+        onConfirm={() => { if (removingRole) removeRoleMutation.mutate(removingRole.id); setRemovingRole(null); }}
+      />
     </div>
   );
 }

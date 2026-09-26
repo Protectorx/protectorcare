@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -9,6 +9,7 @@ import { Loader2, RefreshCw, ClipboardCheck, Banknote } from "lucide-react";
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import BillingRuns from "@/components/finance/BillingOps";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 
 /**
  * Staff billing operations (manager+):
@@ -35,6 +36,12 @@ export default function BillingOps() {
   const { user, tenant } = useAuth();
   const tenantId = tenant?.id;
   const userId = user?.id;
+  const [confirm, setConfirm] = useState<
+    | { kind: "bill"; entry: CoordEntry }
+    | { kind: "release"; remit: Remittance }
+    | { kind: "paid"; remit: Remittance }
+    | null
+  >(null);
 
   const coord = useQuery({
     queryKey: ["coord-billing-drafts"],
@@ -80,17 +87,21 @@ export default function BillingOps() {
       if (error) throw error;
     },
     onSuccess: () => { toast.success("Remittance marked paid"); qc.invalidateQueries({ queryKey: ["provider-remittances"] }); },
-    onError: () => toast.error("Couldn't mark paid — check permissions."),
+    onError: (e: unknown) => toast.error(`Couldn't mark paid: ${(e as { message?: string })?.message ?? "unknown error"}`),
   });
 
   const release = useMutation({
     mutationFn: async (providerId: string) => {
-      const { error } = await (supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => Promise<{ error: unknown }>)(
+      const { data, error } = await (supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => Promise<{ data: number | null; error: unknown }>)(
         "release_contractor_faults", { _provider: providerId, _note: "released from Billing Ops" });
       if (error) throw error;
+      return data ?? 0;
     },
-    onSuccess: () => { toast.success("Holds released — remittances returned to pending"); qc.invalidateQueries({ queryKey: ["provider-remittances"] }); },
-    onError: () => toast.error("Couldn't release holds — check permissions."),
+    onSuccess: (n) => {
+      toast.success(`Holds released (${n} compliance fault${n === 1 ? "" : "s"} resolved) — remittances returned to pending`);
+      qc.invalidateQueries({ queryKey: ["provider-remittances"] });
+    },
+    onError: (e: unknown) => toast.error(`Couldn't release holds: ${(e as { message?: string })?.message ?? "unknown error"}`),
   });
 
   const pendingRemit = useMemo(() => (remit.data ?? []).filter((r) => r.status !== "paid"), [remit.data]);
@@ -117,6 +128,7 @@ export default function BillingOps() {
           }
         />
         {coord.isLoading ? <div className="mt-8 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
+          : coord.isError ? <p className="mt-6 rounded-lg border border-destructive/30 bg-destructive/10 p-6 text-center text-sm text-destructive">Couldn't load coordination billing: {(coord.error as Error)?.message}</p>
           : (coord.data ?? []).length === 0 ? <p className="mt-6 rounded-lg border border-border bg-secondary/30 p-8 text-center text-sm text-muted-foreground">No draft coordination time to bill.</p>
           : (
             <ul className="mt-6 space-y-3">
@@ -125,7 +137,7 @@ export default function BillingOps() {
                   <span className="font-medium">{e.clients?.name ?? `Client ${shortId(e.client_id)}`}</span>
                   <span className="text-sm text-muted-foreground">{e.duration_minutes ?? 0} min · {e.support_item_number}</span>
                   <span className="rounded bg-secondary px-2 py-0.5 text-xs font-medium">{money(e.total_amount)}</span>
-                  <Button className="ml-auto" size="sm" disabled={approve.isPending || !(Number(e.total_amount) > 0)} onClick={() => approve.mutate(e.id)}>
+                  <Button className="ml-auto" size="sm" disabled={approve.isPending || !(Number(e.total_amount) > 0)} onClick={() => setConfirm({ kind: "bill", entry: e })}>
                     {Number(e.total_amount) > 0 ? "Approve & bill" : "No rate"}
                   </Button>
                 </li>
@@ -146,6 +158,7 @@ export default function BillingOps() {
           </Button>
         </div>
         {remit.isLoading ? <div className="mt-8 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
+          : remit.isError ? <p className="mt-6 rounded-lg border border-destructive/30 bg-destructive/10 p-6 text-center text-sm text-destructive">Couldn't load remittances: {(remit.error as Error)?.message}</p>
           : pendingRemit.length === 0 ? <p className="mt-6 rounded-lg border border-border bg-secondary/30 p-8 text-center text-sm text-muted-foreground">No remittances awaiting payment.</p>
           : (
             <ul className="mt-6 space-y-3">
@@ -157,15 +170,38 @@ export default function BillingOps() {
                   <span className="rounded bg-success/15 px-2 py-0.5 text-xs font-medium text-success">remit {money(r.remittance_amount)}</span>
                   {r.status === "held" && <span className="rounded bg-destructive/15 px-2 py-0.5 text-xs font-medium text-destructive">on hold</span>}
                   {r.status === "held" ? (
-                    <Button className="ml-auto" size="sm" variant="outline" disabled={release.isPending} onClick={() => release.mutate(r.provider_id)}>Release holds</Button>
+                    <Button className="ml-auto" size="sm" variant="outline" disabled={release.isPending} onClick={() => setConfirm({ kind: "release", remit: r })}>Release holds</Button>
                   ) : (
-                    <Button className="ml-auto" size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => markPaid.mutate(r.id)}>Mark paid</Button>
+                    <Button className="ml-auto" size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setConfirm({ kind: "paid", remit: r })}>Mark paid</Button>
                   )}
                 </li>
               ))}
             </ul>
           )}
       </section>
+
+      <ConfirmActionDialog
+        open={!!confirm}
+        onOpenChange={(o) => { if (!o) setConfirm(null); }}
+        title={confirm?.kind === "bill" ? "Bill this coordination time?" : confirm?.kind === "release" ? "Release this provider's compliance holds?" : "Mark this remittance as paid?"}
+        description={
+          confirm?.kind === "bill" ? (
+            <p>{confirm.entry.clients?.name ?? "Participant"}: {confirm.entry.duration_minutes ?? 0} min of {confirm.entry.support_item_number} for <strong>{money(confirm.entry.total_amount)}</strong>. This creates an invoice and debits the participant's Coordination budget.</p>
+          ) : confirm?.kind === "release" ? (
+            <p>Provider {shortId(confirm.remit.provider_id)}: all open compliance faults are marked resolved and every held remittance returns to pending, where it can be paid. Only do this once the faults have genuinely been dealt with.</p>
+          ) : confirm?.kind === "paid" ? (
+            <p>Record that <strong>{money(confirm.remit.remittance_amount)}</strong> has been transferred to provider {shortId(confirm.remit.provider_id)} (gross {money(confirm.remit.gross_amount)}, fee {money(confirm.remit.platform_fee_amount)}). Only confirm after the transfer has been made.</p>
+          ) : null
+        }
+        confirmLabel={confirm?.kind === "bill" ? "Yes, bill it" : confirm?.kind === "release" ? "Yes, release holds" : "Yes, mark paid"}
+        onConfirm={() => {
+          if (!confirm) return;
+          if (confirm.kind === "bill") approve.mutate(confirm.entry.id);
+          else if (confirm.kind === "release") release.mutate(confirm.remit.provider_id);
+          else markPaid.mutate(confirm.remit.id);
+          setConfirm(null);
+        }}
+      />
     </div>
   );
 }
