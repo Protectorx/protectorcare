@@ -25,6 +25,7 @@ import {
 import { QualificationDialog } from "@/components/employees/QualificationDialog";
 import { QualificationStatusBadge } from "@/components/employees/QualificationStatusBadge";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { QualificationCheck, useQualificationChecks } from "@/components/employees/QualificationCheck";
 
 const SCHADS_LEVEL_LABELS: Record<number, string> = {
   1: "Level 1 — Entry-level support worker",
@@ -59,6 +60,7 @@ export default function EmployeeProfile() {
   });
 
   const { data: qualifications = [], isLoading: qualsLoading } = useEmployeeQualifications(id);
+  const { data: checks = {} } = useQualificationChecks(id);
   const deleteQual = useDeleteEmployeeQualification(id ?? "");
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -246,6 +248,7 @@ export default function EmployeeProfile() {
                         <TableCell>{formatDate(q.expiry_date)}</TableCell>
                         <TableCell>
                           <QualificationStatusBadge expiryDate={q.expiry_date} />
+                          {id && <QualificationCheck row={checks[q.id]} employeeId={id} />}
                         </TableCell>
                         <TableCell>
                           {q.document_url ? (

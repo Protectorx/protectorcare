@@ -76,7 +76,7 @@ export default function Today() {
               <>Your <strong>{doc.name}</strong> expires {format(new Date(`${doc.expiry_date}T00:00:00`), "d MMM yyyy")} — in {doc.days} day{doc.days === 1 ? "" : "s"}.{stage.next.length ? ` Next reminders at ${stage.next.join(" and ")} days if not renewed.` : ""}</>
             )}
           </div>
-          <button className="btn btn-secondary" onClick={() => navigate("/m/qualifications")} style={{ marginTop: 10, minHeight: 44 }}>Upload renewal</button>
+          <button className="btn btn-secondary" onClick={() => navigate("/m/profile?sec=quals")} style={{ marginTop: 10, minHeight: 44 }}>Upload renewal</button>
         </div>
       )}
 
