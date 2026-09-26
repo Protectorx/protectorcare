@@ -68,6 +68,21 @@ serveWithSentry("accounting-sync", async (req) => {
       else pushSkipped++;
     }
 
+    // ── PUSH (subcontractor) ── a PRTCAS subcontractor bills only PRTCAS: its invoices to PRTCAS
+    // post as draft sales invoices once PRTCAS has priced every visit on them (none for other tenants).
+    const { data: subInvoices } = await admin.rpc("accounting_subcontractor_invoices_to_push", { _tenant_id: tenantId, _limit: PUSH_CAP });
+    for (const inv of (subInvoices ?? []) as any[]) {
+      let extId: string | null = null;
+      try {
+        extId = await adapter.pushInvoice(env, accessToken, conn, {
+          invoice_number: inv.invoice_number, reference: "Invoice to PRTCAS", issued_date: inv.issued_date, due_date: inv.due_date,
+          contact_name: inv.contact_name, lines: inv.lines ?? [],
+        });
+      } catch { extId = null; }
+      if (extId) { await admin.rpc("mark_subcontractor_invoice_synced", { _invoice_id: inv.id, _external_id: extId, _provider: adapter.provider }); pushed++; }
+      else pushSkipped++;
+    }
+
     // ── PULL ── status for already-synced invoices from this provider.
     const { data: synced } = await admin.from("invoices")
       .select("id, external_id, status").eq("tenant_id", tenantId).eq("external_provider", adapter.provider)

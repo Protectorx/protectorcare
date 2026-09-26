@@ -66,7 +66,7 @@ const planLabels: Record<string, string> = {
 };
 
 export default function ProviderPortal() {
-  const { user, signOut, isLoading: authLoading, tenant } = useAuth();
+  const { user, signOut, isLoading: authLoading, tenant, roles } = useAuth();
   const [careLogFor, setCareLogFor] = useState<{ id: string; name: string } | null>(null);
   // Post-approval subcontractors have their own tenant → render inside the full app shell; pre-approval
   // (tenant-less) providers keep the standalone portal.
@@ -100,6 +100,9 @@ export default function ProviderPortal() {
     );
   }
   if (!user) return <Navigate to="/login?next=/provider-portal" replace />;
+  // An approved subcontractor's owner/managers work in the workspace, which opens on My clients
+  // (Desktop design); field workers keep this read-only overview.
+  if (tenant && roles.some((r) => r === "company_admin" || r === "manager")) return <Navigate to="/provider-portal/clients" replace />;
 
   const provider = data?.provider ?? null;
   const participants = data?.participants ?? [];

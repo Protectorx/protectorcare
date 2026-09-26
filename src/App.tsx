@@ -117,6 +117,9 @@ const SubCompliance = lazy(() => import("./pages/subcontractor/SubCompliance"));
 const SubWorkers = lazy(() => import("./pages/subcontractor/SubWorkers"));
 const SubPortals = lazy(() => import("./pages/subcontractor/SubPortals"));
 const SubJobs = lazy(() => import("./pages/subcontractor/SubJobs"));
+const SubMessages = lazy(() => import("./pages/subcontractor/SubMessages"));
+const SubAccounting = lazy(() => import("./pages/subcontractor/SubAccounting"));
+const SubApi = lazy(() => import("./pages/subcontractor/SubApi"));
 const JobBoardApprovals = lazy(() => import("./pages/JobBoardApprovals"));
 const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
 const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals"));
@@ -582,6 +585,9 @@ const App = () => (
                   <Route path="/provider-portal/workers" element={<PortalMfaGate><LP><SubWorkers /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/portals" element={<PortalMfaGate><LP><SubPortals /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/jobs" element={<PortalMfaGate><LP><SubJobs /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/messages" element={<PortalMfaGate><LP><SubMessages /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/accounting" element={<PortalMfaGate><LP><SubAccounting /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/api" element={<PortalMfaGate><LP><SubApi /></LP></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />

@@ -18,6 +18,7 @@ import { edgeFunctionFailed, edgeFunctionMessage } from "@/lib/edge-function-err
 import { portalStats, type PortalKey, type PortalStatus, type PortalUserRow } from "@/lib/portal-users";
 import Requests from "@/pages/Requests";
 import { PmOnboardingInbox } from "@/components/portals/PmOnboardingInbox";
+import { SubOnboardingInbox } from "@/components/portals/SubOnboardingInbox";
 import { cn } from "@/lib/utils";
 import { useProviderNavCounts } from "@/hooks/use-provider-workspace";
 
@@ -123,6 +124,7 @@ function PortalTab({ portal }: { portal: PortalKey }) {
       </div>
 
       {portal === "pm" && <PmOnboardingInbox />}
+      {portal === "sub" && <SubOnboardingInbox />}
 
       {portal !== "sub" && (
         <div className="border-2 border-border bg-card p-4">
