@@ -94,14 +94,17 @@ begin
   select count(*) into v_n from public.provider_intake_pipeline() p where p.client_id = c_docs and p.care_plan_status = 'pending_review';
   if v_n <> 1 then fails := fails || '[C5 pipeline plan status] '; end if;
 
-  -- R: compliance register and chase / escalate
+  -- R: compliance register and chase / escalate (fixtures written outside a client session — the
+  -- screening write guard only admits record_screening_verification from one)
   perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', null, true);
   insert into public.screening_records (tenant_id, employee_id, state, expiry_date) values (v_t, v_emp, 'cleared', current_date - 1) returning id into v_sr;
   insert into public.document_compliance (tenant_id, employee_id, document_type, document_name, expiry_date, status, blocks_shifts)
   values (v_t, v_emp, 'first_aid', 'First Aid HLTAID011', current_date + 20, 'valid', false) returning id into v_doc;
   insert into public.employee_qualifications (tenant_id, employee_id, qualification_type, expiry_date)
   values (v_t, v_emp, 'cpr', current_date + 50) returning id into v_q;
   perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.provider_compliance_register();
   if v_n <> 3 then fails := fails || '[R1 rows ' || v_n || '] '; end if;
   select r.blocks_roster, r.days_left::text into v_b, v_st from public.provider_compliance_register() r where r.item_id = v_sr;
