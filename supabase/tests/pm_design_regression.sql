@@ -95,6 +95,17 @@ begin
   select count(*) into v_n from public.get_pm_remittance_exceptions(v_e) x where x.resolved_at is null;
   if v_n <> 0 then fails := fails || '[R1d exception still open] '; end if;
 
+  -- ---- R2: importing the same results file again changes nothing ----------------------------------
+  v_j := public.pm_record_ndia_outcomes(v_e, '[
+    {"claim_reference":"INV-PMD-C-1","status":"paid","amount":67.56},
+    {"claim_reference":"INV-PMD-C-2","status":"rejected","reject_code":"PB0003","reject_reason":"Insufficient funds"},
+    {"claim_reference":"GHOST-9","status":"paid","amount":38.20}]');
+  if (v_j->>'matched')::int <> 0 or v_j->'already_recorded' <> '["INV-PMD-C-1","INV-PMD-C-2"]'::jsonb or v_j->'unmatched' <> '["GHOST-9"]'::jsonb then
+    fails := fails || '[R2a ' || v_j::text || '] ';
+  end if;
+  select count(*) into v_n from public.get_pm_remittance_exceptions(v_e);
+  if v_n <> 1 then fails := fails || '[R2b re-import stacked or re-opened exceptions: ' || v_n || '] '; end if;
+
   -- ---- Q2: nothing left awaiting the NDIA → re-export refuses ------------------------------------
   begin
     perform * from public.pm_reexport_ndia_batch(v_e, v_batch);
@@ -113,6 +124,10 @@ begin
     perform public.pm_alert_coordinator((select id from public.get_pm_ndia_claims(v_e) where claim_reference = 'INV-PMD-C-1'));
     fails := fails || '[C1c alerted on a paid line] ';
   exception when others then if sqlerrm <> 'not_rejected' then fails := fails || '[C1c unexpected: ' || sqlerrm || '] '; end if; end;
+
+  -- ---- B2: the rejected line is an open exception on the board until the invoice is claimed again --
+  select b.rejected_lines || ':' || coalesce(b.reject_code, '-') into v_s from public.get_pm_claims_board(v_e) b where b.invoice_id = v_c;
+  if v_s is distinct from '1:PB0003' then fails := fails || '[B2a ' || coalesce(v_s, 'null') || '] '; end if;
 
   -- ---- K1: risk scores from real signals ---------------------------------------------------------
   -- A: over cap 35 + 1 NDIA rejection for this provider 10 + new relationship 10 = 55. B: 10 + 10 = 20.

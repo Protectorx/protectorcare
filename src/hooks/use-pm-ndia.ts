@@ -120,12 +120,15 @@ export function useImportOutcomes(entityId: string | null) {
     mutationFn: async (file: File) => {
       const outcomes = parsePaymentOutcomes(parseCsv(await file.text()));
       if (outcomes.length === 0) throw new Error("No claim references found in that file");
-      return rpc<{ matched: number; unmatched: string[] }>("pm_record_ndia_outcomes", { _entity_id: entityId, _outcomes: outcomesPayload(outcomes) });
+      return rpc<{ matched: number; unmatched: string[]; already_recorded?: string[] }>("pm_record_ndia_outcomes", { _entity_id: entityId, _outcomes: outcomesPayload(outcomes) });
     },
     onSuccess: (r) => {
       done();
       const miss = r.unmatched?.length ?? 0;
-      toast.success(`${r.matched} line${r.matched === 1 ? "" : "s"} updated${miss ? ` · ${miss} reference${miss === 1 ? "" : "s"} not matched (${r.unmatched.slice(0, 3).join(", ")}${miss > 3 ? "…" : ""})` : ""}`);
+      const seen = r.already_recorded?.length ?? 0;
+      toast.success(`${r.matched} line${r.matched === 1 ? "" : "s"} updated`
+        + (seen ? ` · ${seen} already recorded` : "")
+        + (miss ? ` · ${miss} reference${miss === 1 ? "" : "s"} not matched (${r.unmatched.slice(0, 3).join(", ")}${miss > 3 ? "…" : ""}) — listed under Remittance to investigate` : ""));
     },
     onError: (e) => toast.error(pmClaimError(e)),
   });

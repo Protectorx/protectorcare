@@ -18,6 +18,7 @@ export interface BoardInvoice {
   invoice_paid: boolean;
   /** Open (draft) payment run the invoice sits in. */
   payment_run: string | null;
+  /** rejected_lines counts open rejections only — lines the invoice hasn't been claimed again since. */
   draft_lines: number; exported_lines: number; paid_lines: number; rejected_lines: number;
   reject_code: string | null; claimed_at: string | null; ndia_paid: number | null;
   line_count: number; problem_lines: number;
@@ -26,7 +27,7 @@ export interface BoardInvoice {
 export type LaneId = "to_review" | "awaiting_approval" | "ready_for_claim" | "pending_payment" | "exceptions";
 export type CardTone = "accent" | "neutral" | "outline";
 /** What the card's action does — the board maps each to a button. */
-export type CardAction = "enter" | "decide" | "draft_claim" | "export" | "pay_provider" | "fix_rejection";
+export type CardAction = "enter" | "decide" | "draft_claim" | "export" | "pay_provider" | "fix_rejection" | "view_rejection";
 
 export interface BoardCard {
   key: string;
@@ -84,6 +85,10 @@ export function placeInvoice(i: BoardInvoice): { lane: LaneId; tag: string; tone
     return i.payment_run
       ? { lane: "pending_payment", tag: `Payment run ${i.payment_run}`, tone: "neutral" }
       : { lane: "pending_payment", tag: "NDIA paid — pay provider", tone: "accent", action: "pay_provider" };
+  }
+  // Provider paid, but part of the claim came back rejected and hasn't been claimed again.
+  if (i.rejected_lines > 0) {
+    return { lane: "exceptions", tag: `${i.reject_code ?? "NDIA rejected"} · ${plural(i.rejected_lines, "line")}`, tone: "accent", action: "view_rejection" };
   }
   return null;
 }

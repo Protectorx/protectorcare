@@ -58,6 +58,11 @@ describe("placeInvoice", () => {
     expect(placeInvoice(inv({ decision: "approved", paid_lines: 1 }))).toMatchObject({ lane: "pending_payment", action: "pay_provider" });
     expect(placeInvoice(inv({ decision: "approved", paid_lines: 1, payment_run: "PMB-7" }))).toMatchObject({ tag: "Payment run PMB-7" });
   });
+  it("keeps a part-rejected claim in Exceptions after the provider is paid", () => {
+    expect(placeInvoice(inv({ decision: "approved", paid_lines: 1, invoice_paid: true, rejected_lines: 1, reject_code: "PB0003" })))
+      .toMatchObject({ lane: "exceptions", tag: "PB0003 · 1 line", action: "view_rejection" });
+    expect(placeInvoice(inv({ decision: "approved", paid_lines: 1, invoice_paid: true }))).toBeNull();
+  });
   it("sends a fully rejected claim to Exceptions under its NDIA code", () => {
     expect(placeInvoice(inv({ decision: "approved", rejected_lines: 1, reject_code: "PC0002" }))).toMatchObject({ lane: "exceptions", tag: "PC0002", action: "fix_rejection" });
   });

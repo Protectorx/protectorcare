@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { generateBulkCsv, parsePaymentOutcomes } from "@/lib/ndis-bulk-claim";
 import {
-  batchesFromClaims, claimableInvoiceIds, outcomesPayload, parseCsv, rejectionStats, toBulkRows, type PmNdiaClaim,
+  batchesFromClaims, claimableInvoiceIds, isReclaimed, openRejections, outcomesPayload, parseCsv, rejectionStats, toBulkRows, type PmNdiaClaim,
 } from "@/lib/pm-ndia";
 
 const claim = (o: Partial<PmNdiaClaim>): PmNdiaClaim => ({
@@ -67,5 +67,18 @@ describe("claim bookkeeping", () => {
       claim({ invoice_id: "i3", status: "paid", payment_amount: 50, outcome_at: "2026-06-01T00:00:00Z" }),
     ], asOf);
     expect(s).toEqual({ rate30d: 0.5, open: 1, avgFixDays: 1.5, recovered: 180 });
+  });
+
+  it("closes a rejection once the invoice is claimed again, and never counts same-batch payments as recovered", () => {
+    const asOf = new Date("2026-09-01T00:00:00Z");
+    const rejected = claim({ id: "r1", invoice_id: "i1", status: "rejected", reject_code: "PC0002", outcome_at: "2026-08-20T00:00:00Z", created_at: "2026-08-10T00:00:00Z" });
+    const sameBatchPaid = claim({ id: "p1", invoice_id: "i1", status: "paid", payment_amount: 90, outcome_at: "2026-08-20T00:00:00Z", created_at: "2026-08-10T00:00:00Z" });
+    expect(isReclaimed(rejected, [rejected, sameBatchPaid])).toBe(false);
+    expect(rejectionStats([rejected, sameBatchPaid], asOf)).toMatchObject({ open: 1, recovered: 0 });
+
+    const redraft = claim({ id: "d1", invoice_id: "i1", status: "draft", created_at: "2026-08-21T00:00:00Z" });
+    expect(openRejections([rejected, sameBatchPaid, redraft])).toEqual([]);
+    // A withdrawn re-draft re-opens the rejection.
+    expect(openRejections([rejected, { ...redraft, status: "cancelled" }])).toHaveLength(1);
   });
 });

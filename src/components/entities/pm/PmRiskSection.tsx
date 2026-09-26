@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useDecideRiskFlag, usePmRiskFlags } from "@/hooks/use-pm-design";
-import { manifestLine, riskTag, type RiskFlag } from "@/lib/pm-risk";
+import { HOLD_THRESHOLD, manifestLine, riskTag, type RiskFlag } from "@/lib/pm-risk";
 import { PmCard } from "./PmCard";
 
 const aud = (n: number | null) => (n == null ? "—" : Number(n).toLocaleString("en-AU", { style: "currency", currency: "AUD" }));
@@ -40,12 +40,12 @@ export function PmRiskSection({ entityId, canAct }: { entityId: string | null; c
             tone={t.tone}
             actions={canAct ? (
               <>
-                {f.score >= 25 && (
+                {f.score >= HOLD_THRESHOLD && (
                   <Button className="min-h-[42px]" disabled={decide.isPending} onClick={() => { setHolding(f); setNote(""); }}>Hold & query provider</Button>
                 )}
                 <Button variant="outline" className="min-h-[42px]" disabled={decide.isPending}
                   onClick={() => decide.mutate({ invoiceId: f.invoice_id, outcome: "cleared" })}>
-                  {f.score >= 25 ? "Clear flag" : "Clear"}
+                  {f.score >= HOLD_THRESHOLD ? "Clear flag" : "Clear"}
                 </Button>
               </>
             ) : null}

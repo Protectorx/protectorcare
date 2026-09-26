@@ -70,8 +70,14 @@ begin
            (select count(*)::integer from public.pm_ndia_claims x where x.invoice_id = r.invoice_id and x.entity_id = r.entity_id and x.status = 'draft') as n_draft,
            (select count(*)::integer from public.pm_ndia_claims x where x.invoice_id = r.invoice_id and x.entity_id = r.entity_id and x.status = 'exported') as n_exp,
            (select count(*)::integer from public.pm_ndia_claims x where x.invoice_id = r.invoice_id and x.entity_id = r.entity_id and x.status in ('paid','partial')) as n_paid,
-           (select count(*)::integer from public.pm_ndia_claims x where x.invoice_id = r.invoice_id and x.entity_id = r.entity_id and x.status = 'rejected') as n_rej,
+           -- open rejections: a rejected line the invoice hasn't been claimed again since (same rule as
+           -- openRejections in src/lib/pm-ndia.ts)
+           (select count(*)::integer from public.pm_ndia_claims x where x.invoice_id = r.invoice_id and x.entity_id = r.entity_id and x.status = 'rejected'
+               and not exists (select 1 from public.pm_ndia_claims y where y.invoice_id = x.invoice_id and y.id <> x.id
+                                  and y.status <> 'cancelled' and y.created_at > x.outcome_at)) as n_rej,
            (select x.reject_code from public.pm_ndia_claims x where x.invoice_id = r.invoice_id and x.entity_id = r.entity_id and x.status = 'rejected'
+               and not exists (select 1 from public.pm_ndia_claims y where y.invoice_id = x.invoice_id and y.id <> x.id
+                                  and y.status <> 'cancelled' and y.created_at > x.outcome_at)
              order by x.outcome_at desc nulls last limit 1) as rcode,
            (select max(b.exported_at) from public.pm_ndia_claims x join public.pm_ndia_claim_batches b on b.id = x.batch_id
              where x.invoice_id = r.invoice_id and x.entity_id = r.entity_id and x.status in ('exported','paid','partial')) as clat,
@@ -299,10 +305,12 @@ revoke insert, update, delete on public.pm_ndia_remittance_exceptions from anon,
 revoke all on public.pm_ndia_remittance_exceptions from anon;
 
 -- Same contract and rules as 20260927100000 (bounded payment amounts); an unmatched line is now also
--- kept for investigation.
+-- kept for investigation (once), and lines for claims that already have a result are reported as
+-- already_recorded rather than unmatched.
 create or replace function public.pm_record_ndia_outcomes(_entity_id uuid, _outcomes jsonb)
 returns jsonb language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
 declare v_uid uuid := auth.uid(); o jsonb; v_status text; v_id uuid; v_matched integer := 0; v_unmatched jsonb := '[]'::jsonb;
+        v_already jsonb := '[]'::jsonb; v_amount numeric;
 begin
   if v_uid is null then raise exception 'unauthenticated'; end if;
   if public.current_user_is_auditor() then raise exception 'read_only'; end if;
@@ -323,17 +331,32 @@ begin
        returning id into v_id;
     end if;
     if v_id is null then
-      v_unmatched := v_unmatched || jsonb_build_array(o->>'claim_reference');
-      insert into public.pm_ndia_remittance_exceptions (entity_id, claim_reference, status, amount, reject_code, reject_reason, imported_by)
-      values (_entity_id, left(nullif(o->>'claim_reference', ''), 100), left(v_status, 30),
-              case when (o->>'amount') ~ '^-?[0-9]+(\.[0-9]+)?$' then (o->>'amount')::numeric end,
-              left(nullif(o->>'reject_code', ''), 30), left(nullif(o->>'reject_reason', ''), 500), v_uid);
+      -- A line for a claim that already has its result (the same file imported twice, or a results
+      -- file that repeats earlier lines) is not a mystery payment — don't raise it as one.
+      if exists (select 1 from public.pm_ndia_claims x where x.entity_id = _entity_id and x.claim_reference = o->>'claim_reference'
+                    and x.status in ('paid','partial','rejected','cancelled')) then
+        v_already := v_already || jsonb_build_array(o->>'claim_reference');
+      else
+        v_unmatched := v_unmatched || jsonb_build_array(o->>'claim_reference');
+        v_amount := case when (o->>'amount') ~ '^-?[0-9]+(\.[0-9]+)?$' then (o->>'amount')::numeric end;
+        -- Kept once: re-importing the same file neither stacks duplicates nor re-opens a line already
+        -- investigated. (A line with no reference can only be matched against open ones.)
+        if not exists (select 1 from public.pm_ndia_remittance_exceptions x
+                        where x.entity_id = _entity_id
+                          and (x.resolved_at is null or x.claim_reference is not null)
+                          and x.claim_reference is not distinct from left(nullif(o->>'claim_reference', ''), 100)
+                          and x.status is not distinct from left(v_status, 30) and x.amount is not distinct from v_amount) then
+          insert into public.pm_ndia_remittance_exceptions (entity_id, claim_reference, status, amount, reject_code, reject_reason, imported_by)
+          values (_entity_id, left(nullif(o->>'claim_reference', ''), 100), left(v_status, 30), v_amount,
+                  left(nullif(o->>'reject_code', ''), 30), left(nullif(o->>'reject_reason', ''), 500), v_uid);
+        end if;
+      end if;
     else
       v_matched := v_matched + 1;
     end if;
     v_id := null;
   end loop;
-  return jsonb_build_object('matched', v_matched, 'unmatched', v_unmatched);
+  return jsonb_build_object('matched', v_matched, 'unmatched', v_unmatched, 'already_recorded', v_already);
 end; $$;
 revoke all on function public.pm_record_ndia_outcomes(uuid, jsonb) from public, anon;
 grant execute on function public.pm_record_ndia_outcomes(uuid, jsonb) to authenticated;

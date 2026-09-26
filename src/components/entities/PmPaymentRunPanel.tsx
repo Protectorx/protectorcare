@@ -75,11 +75,12 @@ const num = (v: number | string | null | undefined) => {
 const money = (v: number | string | null | undefined) =>
   num(v).toLocaleString(undefined, { style: "currency", currency: "AUD" });
 
-export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: string; preselect?: string | null }) {
+export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: string; preselect?: { id: string; n: number } | null }) {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   // "Pay provider" from Remittance: tick that invoice for the next run.
-  useEffect(() => { if (preselect) setSelected((s) => ({ ...s, [preselect]: true })); }, [preselect]);
+  // (n changes on every click, so asking again after unticking works.)
+  useEffect(() => { if (preselect) setSelected((s) => ({ ...s, [preselect.id]: true })); }, [preselect]);
   const [buckets, setBuckets] = useState<Record<string, string>>({});
   const [payBatch, setPayBatch] = useState<BatchRow | null>(null);
   const [reference, setReference] = useState("");

@@ -5,7 +5,8 @@ describe("riskTag", () => {
   it("suggests a hold from 50 and calls lower scores low", () => {
     expect(riskTag(82)).toEqual({ label: "Hold suggested", tone: "accent" });
     expect(riskTag(50).label).toBe("Hold suggested");
-    expect(riskTag(30).label).toBe("Review");
+    expect(riskTag(49).label).toBe("Low");
+    expect(riskTag(34).label).toBe("Low");
     expect(riskTag(10)).toEqual({ label: "Low", tone: "neutral" });
   });
 });

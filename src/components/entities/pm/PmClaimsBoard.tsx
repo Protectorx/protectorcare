@@ -2,6 +2,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Tag } from "@/components/workspace/primitives";
 import { dbRpc } from "@/integrations/supabase/db";
 import { buildPmBoard, type BoardCard, type BoardInvoice, type IntakeItem } from "@/lib/pm-claims-board";
@@ -44,6 +47,9 @@ export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide, onGo }:
   const payees = useQuery({ queryKey: ["pm_payees", entityId], enabled: !!entityId, queryFn: () => rpc<Array<{ invoice_id: string; must_bill_via_prtcas: boolean }>>("get_pm_invoice_payees", { _entity_id: entityId }) });
   const redirect = new Set((payees.data ?? []).filter((p) => p.must_bill_via_prtcas).map((p) => p.invoice_id));
   const [drafting, setDrafting] = useState<PmReview | null>(null);
+  // Query / Reject need a reason — it is what the provider (or the file) is told.
+  const [asking, setAsking] = useState<{ card: BoardCard; decision: "queried" | "rejected" } | null>(null);
+  const [why, setWhy] = useState("");
 
   if (!entityId) return <p className="text-sm text-muted-foreground">No plan-management business is linked to your account.</p>;
   if (invoices.isLoading || intake.isLoading) return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
@@ -68,8 +74,8 @@ export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide, onGo }:
       case "decide": return (
         <>
           <Button className={btn} disabled={deciding} onClick={() => onDecide(c, "approved")}>Approve</Button>
-          {laneId === "awaiting_approval" && <Button variant="outline" className={btn} disabled={deciding} onClick={() => onDecide(c, "queried")}>Query</Button>}
-          <Button variant="outline" className={btn} disabled={deciding} onClick={() => onDecide(c, "rejected")}>Reject</Button>
+          {laneId === "awaiting_approval" && <Button variant="outline" className={btn} disabled={deciding} onClick={() => { setAsking({ card: c, decision: "queried" }); setWhy(""); }}>Query</Button>}
+          <Button variant="outline" className={btn} disabled={deciding} onClick={() => { setAsking({ card: c, decision: "rejected" }); setWhy(""); }}>Reject</Button>
         </>
       );
       case "draft_claim": {
@@ -79,6 +85,7 @@ export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide, onGo }:
       case "export": return <Button variant="outline" className={btn} onClick={() => onGo("submissions")}>Export in queue</Button>;
       case "pay_provider": return <Button className={btn} onClick={() => onGo("remittance")}>Pay provider</Button>;
       case "fix_rejection": return <Button variant="outline" className={btn} onClick={() => onGo("rejections")}>Fix & re-claim</Button>;
+      case "view_rejection": return <Button variant="outline" className={btn} onClick={() => onGo("rejections")}>Open rejection</Button>;
       default: return null;
     }
   };
@@ -111,6 +118,28 @@ export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide, onGo }:
       </div>
       <p className="text-xs text-muted-foreground">Cards move as each decision, claim and payment is recorded — use the button on a card for its next step.</p>
       <DraftClaimDialog review={drafting} onClose={() => { setDrafting(null); void invoices.refetch(); }} />
+      <Dialog open={!!asking} onOpenChange={(o) => { if (!o) setAsking(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{asking?.decision === "queried" ? "Query" : "Reject"} {asking?.card.title}</DialogTitle>
+            <DialogDescription>
+              {asking?.decision === "queried"
+                ? "The invoice moves to Exceptions until the provider answers. Say what needs checking."
+                : "The invoice won’t be paid or claimed. Say why — the reason is kept on the record."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1">
+            <Label htmlFor="board-why">Reason</Label>
+            <Textarea id="board-why" rows={3} maxLength={2000} value={why} onChange={(e) => setWhy(e.target.value)} />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAsking(null)}>Cancel</Button>
+            <Button disabled={!why.trim() || deciding} onClick={() => { if (asking) { onDecide(asking.card, asking.decision, why.trim()); setAsking(null); } }}>
+              {asking?.decision === "queried" ? "Query invoice" : "Reject invoice"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -13,8 +13,9 @@ export interface RiskFlag {
 export const HOLD_THRESHOLD = 50;
 
 export function riskTag(score: number): { label: string; tone: TagTone } {
+  // Two bands, as the design shows them (82 → Hold suggested, 34 → Low). Below the threshold the card
+  // offers only Clear; the invoice can still be queried from the Claims board.
   if (score >= HOLD_THRESHOLD) return { label: "Hold suggested", tone: "accent" };
-  if (score >= 25) return { label: "Review", tone: "outline" };
   return { label: "Low", tone: "neutral" };
 }
 

@@ -1,6 +1,7 @@
 // Plan Manager — NDIA claiming sections (Desktop design: claims, submission queue, rejections,
 // remittance). The firm claims under its own NDIS registration; see use-pm-ndia.ts for the RPCs.
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Tag, WorkspaceCard } from "@/components/workspace/primitives";
 import { mapRejection } from "@/lib/claim-rejection-map";
-import { batchesFromClaims, claimableInvoiceIds, rejectionStats, type PmNdiaClaim } from "@/lib/pm-ndia";
+import { batchesFromClaims, claimableInvoiceIds, openRejections, rejectionStats, type PmNdiaClaim } from "@/lib/pm-ndia";
 import {
   useCancelClaim, useDraftClaims, useExportClaims, useImportOutcomes, usePmNdiaClaims, usePmPayees, usePmReviews, usePriceCap,
   type ClaimLineInput, type PmPayee, type PmReview,
@@ -312,13 +313,16 @@ export function PmRejectionsSection({ entityId, canAct }: { entityId: string | n
   const alert = useAlertCoordinator();
   const [drafting, setDrafting] = useState<PmReview | null>(null);
   const [closing, setClosing] = useState<PmNdiaClaim | null>(null);
+  // Coordinators already alerted this session — one alert per rejected line, not one per click.
+  const [alerted, setAlerted] = useState<Set<string>>(new Set());
 
   if (!entityId) return <p className="text-sm text-muted-foreground">NDIA claiming is managed by your firm’s administrators.</p>;
   if (claims.isLoading) return <Loading />;
 
   const all = claims.data ?? [];
   const stats = rejectionStats(all);
-  const rejected = all.filter((c) => c.status === "rejected");
+  // A line already re-claimed is history, not an open rejection.
+  const rejected = openRejections(all);
   const claimable = new Set(claimableInvoiceIds([...new Set(rejected.map((c) => c.invoice_id))], all));
   const reviewBy = new Map((reviews.data ?? []).map((r) => [r.invoice_id, r]));
 
@@ -331,7 +335,10 @@ export function PmRejectionsSection({ entityId, canAct }: { entityId: string | n
         onClick={() => cancel.mutate({ claimId: c.id, reason: "Duplicate claim — the original line is already paid" })}>Void</Button>;
     }
     if (cause.key === "no_funds") {
-      return <Button variant="outline" className={btn} disabled={alert.isPending} onClick={() => alert.mutate(c.id)}>Alert coordinator</Button>;
+      return alerted.has(c.id)
+        ? <Button variant="outline" className={btn} disabled>Coordinator alerted ✓</Button>
+        : <Button variant="outline" className={btn} disabled={alert.isPending}
+            onClick={() => alert.mutate(c.id, { onSuccess: () => setAlerted((s) => new Set(s).add(c.id)) })}>Alert coordinator</Button>;
     }
     if (cause.key === "service_booking_missing") {
       return <Button variant="outline" className={btn} asChild><a href={MYPLACE_URL} target="_blank" rel="noopener noreferrer">Open myplace</a></Button>;
@@ -392,17 +399,22 @@ export function PmRemittanceSection({ entityId, canAct }: { entityId: string | n
   const resolve = useResolveRemittanceException();
   const [investigating, setInvestigating] = useState<RemittanceException | null>(null);
   const [note, setNote] = useState("");
-  const [payFor, setPayFor] = useState<string | null>(null);
+  const [payFor, setPayFor] = useState<{ id: string; n: number } | null>(null);
   const payRef = useRef<HTMLDivElement>(null);
 
   if (!entityId) return <p className="text-sm text-muted-foreground">Remittances are managed by your firm’s administrators.</p>;
-  if (claims.isLoading || exceptions.isLoading) return <Loading />;
+  // The board says whether the provider is paid yet — wait for it rather than guess "Provider paid".
+  if (claims.isLoading || exceptions.isLoading || board.isLoading || payees.isLoading) return <Loading />;
   const payeeBy = new Map((payees.data ?? []).map((p) => [p.invoice_id, p]));
   const invBy = new Map((board.data ?? []).map((i) => [i.invoice_id, i]));
   const paid = (claims.data ?? []).filter((c) => c.status === "paid" || c.status === "partial");
   const open = (exceptions.data ?? []);
 
-  const pay = (invoiceId: string) => { setPayFor(invoiceId); requestAnimationFrame(() => payRef.current?.scrollIntoView({ behavior: "smooth" })); };
+  const pay = (invoiceId: string) => {
+    setPayFor({ id: invoiceId, n: Date.now() });
+    toast.info("Ticked in the provider payment run below — create the run to pay it");
+    requestAnimationFrame(() => payRef.current?.scrollIntoView({ behavior: "smooth" }));
+  };
 
   return (
     <div>
