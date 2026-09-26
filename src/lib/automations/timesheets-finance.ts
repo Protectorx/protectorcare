@@ -1,67 +1,70 @@
 import { supabase } from "@/integrations/supabase/client";
+import { dbRpc } from "@/integrations/supabase/db";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
-import { toast } from "sonner";
+
+export interface TimesheetInvoiceResult {
+  created: Array<{ id: string; invoice_number: string; projectName: string; hours: number; total: number }>;
+  failed: Array<{ projectName: string; hours: number; error: string }>;
+  skippedAlreadyInvoiced: number;
+}
 
 /**
- * Timesheets → Finance: Generate invoices from billable timesheet entries.
- * Groups by project, creates one invoice per project.
+ * Timesheets → Finance: invoice billable, not-yet-invoiced timesheet entries at the rate the
+ * operator entered. One invoice per project (entries without a project form their own group).
+ *
+ * Every invoice is keyed to a real row (source_type 'timesheet', source_id = the group's first
+ * entry), which the invoice source-integrity trigger requires and which is unique per invoice.
+ * Numbers come from the per-tenant counter, entries are marked invoiced only after their invoice
+ * exists, and failures are returned rather than logged-and-skipped, so the caller can only report
+ * success for invoices that really exist.
  */
 export async function generateInvoicesFromTimesheets(
   tenantId: string,
   userId: string,
   entryIds: string[],
-  hourlyRate: number = 50
-) {
-  try {
-    // Fetch selected billable timesheet entries
-    const { data: entries, error } = await supabase
-      .from("timesheets")
-      .select("*, projects(name)")
-      .in("id", entryIds)
-      .eq("is_billable", true);
-    if (!entries || entries.length === 0) {
-      toast.error("No billable entries selected");
-      return [];
+  hourlyRate: number,
+): Promise<TimesheetInvoiceResult> {
+  if (!(Number.isFinite(hourlyRate) && hourlyRate > 0)) {
+    throw new Error("Enter the hourly rate to bill — there is no default rate.");
+  }
+  const result: TimesheetInvoiceResult = { created: [], failed: [], skippedAlreadyInvoiced: 0 };
+  if (entryIds.length === 0) return result;
+
+  const { data: entries, error } = await supabase
+    .from("timesheets")
+    .select("*, projects(name)")
+    .in("id", entryIds)
+    .eq("is_billable", true);
+  if (error) throw new Error(`Couldn't load timesheet entries: ${error.message}`);
+
+  const open = (entries ?? []).filter((e: any) => !e.invoiced);
+  result.skippedAlreadyInvoiced = (entries ?? []).length - open.length;
+
+  const byProject: Record<string, { projectName: string; totalHours: number; entries: any[] }> = {};
+  for (const e of open) {
+    const key = e.project_id || "no-project";
+    if (!byProject[key]) {
+      byProject[key] = { projectName: (e as any).projects?.name || "Time without a project", totalHours: 0, entries: [] };
     }
+    byProject[key].totalHours += Number(e.hours || 0);
+    byProject[key].entries.push(e);
+  }
 
-    // Group by project
-    const byProject: Record<string, { projectName: string; partnerId: string | null; totalHours: number; entries: any[] }> = {};
-
-    for (const e of entries) {
-      const projectId = e.project_id || "no-project";
-      if (!byProject[projectId]) {
-        byProject[projectId] = {
-          projectName: (e as any).projects?.name || "Unbilled Time",
-          // projects has no partner_id column; no partner linkage from a project.
-          partnerId: null as string | null,
-          totalHours: 0,
-          entries: [],
-        };
-      }
-      byProject[projectId].totalHours += Number(e.hours || 0);
-      byProject[projectId].entries.push(e);
-    }
-
-    const invoices: any[] = [];
-
-    for (const [projectId, group] of Object.entries(byProject)) {
-      const total = Math.round(group.totalHours * hourlyRate * 100) / 100;
-
-      const { count } = await supabase
-        .from("invoices")
-        .select("id", { count: "exact", head: true })
-        .eq("tenant_id", tenantId)
-        .is("deleted_at", null);
-
-      const invoiceNumber = `TS-${String((count || 0) + 1).padStart(4, "0")}`;
+  for (const group of Object.values(byProject)) {
+    const hours = Math.round(group.totalHours * 100) / 100;
+    const total = Math.round(hours * hourlyRate * 100) / 100;
+    const anchor = [...group.entries].map((e) => e.id as string).sort()[0];
+    try {
+      const { data: invoiceNumber, error: numErr } = await dbRpc<string>("next_invoice_number", { _tenant: tenantId, _prefix: "TS" });
+      if (numErr || !invoiceNumber) throw new Error(numErr?.message || "no invoice number");
 
       const { data: invoice, error: invError } = await supabase
         .from("invoices")
         .insert({
           tenant_id: tenantId,
           invoice_number: invoiceNumber,
-          partner_id: group.partnerId,
+          partner_id: null,
           subtotal: total,
           tax_amount: 0,
           total,
@@ -69,49 +72,32 @@ export async function generateInvoicesFromTimesheets(
           due_date: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
           created_by: userId,
           source_type: "timesheet",
-          source_id: projectId !== "no-project" ? projectId : null,
-          notes: `Billable hours: ${group.totalHours}h @ $${hourlyRate}/h — ${group.projectName}`,
+          source_id: anchor,
+          notes: `Billable hours: ${hours}h @ $${hourlyRate}/h — ${group.projectName} (${group.entries.length} entr${group.entries.length === 1 ? "y" : "ies"})`,
         } as any)
         .select("id, invoice_number")
         .single();
+      if (invError || !invoice) throw new Error(invError?.message || "invoice not created");
 
-      if (invError) {
-        console.error("Failed to create timesheet invoice:", invError);
-        continue;
-      }
-
-      // Mark timesheet entries as invoiced (timesheets has an `invoiced`
-      // boolean; there is no `notes` column — that was the wiring bug).
-      await supabase
+      const { data: marked, error: markErr } = await supabase
         .from("timesheets")
         .update({ invoiced: true } as any)
-        .in("id", group.entries.map((e: any) => e.id));
+        .in("id", group.entries.map((e: any) => e.id))
+        .select("id");
+      if (markErr || (marked ?? []).length !== group.entries.length) {
+        throw new Error(`invoice ${invoice.invoice_number} was created but its entries could not all be marked invoiced${markErr ? `: ${markErr.message}` : ""} — check them before invoicing again`);
+      }
 
       logAuditAction(tenantId, userId, "created", "invoice", invoice.id, null, {
-        source: "timesheet_automation",
-        hours: group.totalHours,
-        rate: hourlyRate,
+        source: "timesheet_automation", hours, rate: hourlyRate, entries: group.entries.length,
       });
-
       triggerWorkflow("invoice_created", tenantId, {
-        id: invoice.id,
-        invoice_number: invoice.invoice_number,
-        total,
-        source: "timesheet",
+        id: invoice.id, invoice_number: invoice.invoice_number, total, source: "timesheet",
       }, userId);
-
-      invoices.push(invoice);
+      result.created.push({ id: invoice.id, invoice_number: invoice.invoice_number, projectName: group.projectName, hours, total });
+    } catch (e) {
+      result.failed.push({ projectName: group.projectName, hours, error: (e as Error).message });
     }
-
-    if (invoices.length > 0) {
-      toast.success(`${invoices.length} invoice(s) created from timesheets`, {
-        action: { label: "View", onClick: () => (window.location.href = "/finance") },
-      });
-    }
-
-    return invoices;
-  } catch (err) {
-    console.error("Timesheets→Finance automation failed:", err);
-    throw err;
   }
+  return result;
 }

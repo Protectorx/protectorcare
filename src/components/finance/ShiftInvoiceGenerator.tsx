@@ -3,19 +3,16 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
-import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
+import { dbRpc } from "@/integrations/supabase/db";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { CalendarDays, Clock, FileText, Loader2, Receipt, CheckCircle2, DollarSign } from "lucide-react";
-import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { CalendarDays, Clock, FileText, Loader2, Receipt, CheckCircle2, DollarSign, AlertTriangle } from "lucide-react";
 
 function calcHours(start: string, end: string): number {
   const [sh, sm] = start.split(":").map(Number);
@@ -27,14 +24,13 @@ function calcHours(start: string, end: string): number {
 
 export default function ShiftInvoiceGenerator() {
   const { tenant, user } = useAuth();
-  const { settings, formatCurrency, generateNumber } = useTenantSettings();
+  const { formatCurrency } = useTenantSettings();
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [fallbackRate, setFallbackRate] = useState<number>(55);
   const [previewOpen, setPreviewOpen] = useState(false);
 
   // Fetch completed shifts that haven't been invoiced yet
-  const { data: completedShifts = [], isLoading } = useQuery({
+  const { data: completedShifts = [], isLoading, error: loadError, refetch } = useQuery({
     queryKey: ["uninvoiced_shifts", tenant?.id],
     queryFn: async () => {
       const today = new Date().toISOString().split("T")[0];
@@ -46,11 +42,19 @@ export default function ShiftInvoiceGenerator() {
         .lte("shift_date", today) // F-022: never invoice future-dated shifts
         .order("shift_date", { ascending: false })
         .limit(200);
-      const { data: invoicedSources } = await supabase
+      if (error) throw error;
+      // Every shift invoice is keyed to its own shift (source_type client_shift, source_id = the
+      // shift), the same key the automatic server billing uses, so this filter is exact.
+      // Scoped to the shifts on screen, so the lookup can never be truncated by the row cap.
+      const shiftIds = (shifts || []).map((s: any) => s.id as string);
+      if (shiftIds.length === 0) return [];
+      const { data: invoicedSources, error: invErr } = await supabase
         .from("invoices")
         .select("source_id")
         .eq("source_type", "client_shift")
+        .in("source_id", shiftIds)
         .is("deleted_at", null);
+      if (invErr) throw invErr;
 
       const invoicedIds = new Set((invoicedSources || []).map((i: any) => i.source_id));
       return (shifts || []).filter((s: any) => !invoicedIds.has(s.id));
@@ -59,23 +63,16 @@ export default function ShiftInvoiceGenerator() {
     staleTime: 15_000,
   });
 
-  const { data: invoiceCount = 0 } = useQuery({
-    queryKey: ["invoice_count", tenant?.id],
-    queryFn: async () => {
-      const { count } = await supabase
-        .from("invoices")
-        .select("id", { count: "exact", head: true })
-        .is("deleted_at", null);
-      return count || 0;
-    },
-    enabled: !!tenant,
-  });
-
-  const getShiftRate = (s: any) => {
-    // Use NDIS price guide rate if available, otherwise fallback
+  // The only rate is the shift's own price (snapshotted from the price guide). A shift with no
+  // price is never billed at a made-up rate; it is blocked below until someone prices it.
+  const getShiftRate = (s: any): number | null => {
     const unitPrice = Number(s.unit_price);
-    return unitPrice > 0 ? unitPrice : fallbackRate;
+    return unitPrice > 0 ? unitPrice : null;
   };
+  const selectedUnpriced = useMemo(
+    () => completedShifts.filter((s: any) => selected.has(s.id) && getShiftRate(s) === null),
+    [completedShifts, selected],
+  );
 
   const toggleSelect = (id: string) => {
     setSelected(prev => {
@@ -115,131 +112,64 @@ export default function ShiftInvoiceGenerator() {
     return Object.values(groupedByClient).reduce((total, group) => {
       return total + group.shifts.reduce((sum, s) => {
         const hours = calcHours(s.start_time, s.end_time);
-        return sum + hours * getShiftRate(s);
+        return sum + hours * (getShiftRate(s) ?? 0);
       }, 0);
     }, 0);
-  }, [groupedByClient, fallbackRate]);
+  }, [groupedByClient]);
 
+  type BillResult = { shift_id: string; billed: boolean; existing?: boolean; invoice_id?: string; invoice_number?: string; total?: number; reason?: string };
+  const REASONS: Record<string, string> = {
+    no_unit_price: "no price", no_hours: "no hours", zero_total: "zero total", not_completed: "not completed",
+    unauthorized_subcontractor: "subcontractor delivery not authorised", segment_not_billable: "segment not billable",
+    shift_not_found: "not found",
+  };
+
+  // One invoice per shift through the same server chain as automatic billing (invoice, NDIS claim,
+  // budget debit, remittance). Unpriced shifts make the server refuse the whole batch.
   const generateInvoices = useMutation({
     mutationFn: async () => {
       if (!tenant || !user) throw new Error("Not authenticated");
-      if (Object.keys(groupedByClient).length === 0) throw new Error("No shifts selected");
-
-      const results: { invoiceId: string; invoiceNumber: string; clientName: string; total: number }[] = [];
-      let invoiceIdx = invoiceCount;
-
-      for (const [clientId, group] of Object.entries(groupedByClient)) {
-        invoiceIdx++;
-        const invoiceNumber = generateNumber(settings.invoice_prefix, invoiceIdx - 1);
-
-        let partnerId: string | null = null;
-        const { data: existingPartner } = await supabase
-          .from("partners")
-          .select("id")
-          .eq("tenant_id", tenant.id)
-          .eq("name", group.clientName)
-          .is("deleted_at", null)
-          .single();
-
-        if (existingPartner) {
-          partnerId = existingPartner.id;
-        } else {
-          const { data: newPartner, error } = await supabase
-            .from("partners")
-            .insert({
-              tenant_id: tenant.id,
-              name: group.clientName,
-              email: group.clientEmail,
-              created_by: user.id,
-            } as any)
-            .select("id")
-            .single();
-          partnerId = newPartner.id;
-        }
-
-        const lineItems = group.shifts.map(s => {
-          const hours = calcHours(s.start_time, s.end_time);
-          const rate = getShiftRate(s);
-          const supportItem = s.ndis_support_item_number;
-          return {
-            description: supportItem
-              ? `NDIS ${supportItem}: ${s.shift_date} (${s.start_time}–${s.end_time}) — ${s.employees?.full_name || "Worker"}`
-              : `Care shift: ${s.shift_date} (${s.start_time}–${s.end_time}) — ${s.employees?.full_name || "Worker"}`,
-            quantity: hours,
-            unit_price: rate,
-            total: Math.round(hours * rate * 100) / 100,
-          };
-        });
-
-        const subtotal = lineItems.reduce((s, li) => s + li.total, 0);
-        const taxAmount = 0; // GST-free for NDIS
-        const total = subtotal + taxAmount;
-
-        const { data: invoice, error: invError } = await supabase
-          .from("invoices")
-          .insert({
-            tenant_id: tenant.id,
-            partner_id: partnerId,
-            invoice_number: invoiceNumber,
-            subtotal,
-            tax_amount: taxAmount,
-            total,
-            due_date: new Date(Date.now() + settings.default_payment_terms_days * 86400000).toISOString().split("T")[0],
-            created_by: user.id,
-            source_type: "client_shift",
-            source_id: group.shifts[0].id,
-            notes: `Generated from ${group.shifts.length} completed NDIS shift(s) for ${group.clientName}`,
-          } as any)
-          .select("id")
-          .single();
-        for (const li of lineItems) {
-          await insertMutation("invoice_items", {
-            invoice_id: invoice.id,
-            description: li.description,
-            quantity: li.quantity,
-            unit_price: li.unit_price,
-            total: li.total,
-          });
-        }
-
-        if (group.shifts.length > 1) {
-          const allShiftIds = group.shifts.map(s => s.id);
-          await updateMutation("invoices", invoice.id, {
-            notes: `Generated from ${group.shifts.length} completed NDIS shift(s).\nShift IDs: ${allShiftIds.join(", ")}`,
-          });
-        }
-
-        logAuditAction(tenant.id, user.id, "created", "invoice", invoice.id, null, {
-          invoice_number: invoiceNumber,
-          total,
-          source: "shift_invoice_generator",
-          shift_count: group.shifts.length,
-          ndis_priced: group.shifts.some((s: any) => Number(s.unit_price) > 0),
-        });
-
-        triggerWorkflow("invoice_created", tenant.id, {
-          id: invoice.id,
-          invoice_number: invoiceNumber,
-          total,
-          client_name: group.clientName,
-        }, user.id);
-
-        results.push({ invoiceId: invoice.id, invoiceNumber, clientName: group.clientName, total });
+      const ids = Object.values(groupedByClient).flatMap((g) => g.shifts.map((s: any) => s.id as string));
+      if (ids.length === 0) throw new Error("No shifts selected");
+      if (selectedUnpriced.length > 0) {
+        throw new Error(`These shifts have no price, so nothing was invoiced: ${selectedUnpriced.map((s: any) => `${s.clients?.name || "participant"} on ${s.shift_date}`).join("; ")}`);
       }
-
-      return results;
+      const { data, error } = await dbRpc<{ billed: number; not_billed: number; results: BillResult[] }>("bill_selected_shifts", { _shift_ids: ids });
+      if (error) throw new Error(error.message);
+      if (!data) throw new Error("Invoicing returned no result.");
+      return data;
     },
-    onSuccess: (results) => {
+    onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["uninvoiced_shifts"] });
-      qc.invalidateQueries({ queryKey: ["invoice_count"] });
+      const created = data.results.filter((r) => r.billed && !r.existing);
+      const already = data.results.filter((r) => r.billed && r.existing);
+      const notBilled = data.results.filter((r) => !r.billed);
+      for (const r of created) {
+        if (tenant && user && r.invoice_id) {
+          triggerWorkflow("invoice_created", tenant.id, { id: r.invoice_id, invoice_number: r.invoice_number, total: r.total }, user.id);
+        }
+      }
       setSelected(new Set());
       setPreviewOpen(false);
-      toast.success(`${results.length} invoice(s) generated`, {
-        description: results.map(r => `${r.invoiceNumber}: ${r.clientName}`).join(", "),
-      });
+      if (created.length > 0) {
+        toast.success(`${created.length} invoice(s) generated`, {
+          description: created.map((r) => r.invoice_number).filter(Boolean).join(", "),
+        });
+      }
+      if (already.length > 0) toast.info(`${already.length} shift(s) were already invoiced — no duplicate created.`);
+      if (notBilled.length > 0) {
+        const byId = new Map(completedShifts.map((s: any) => [s.id, s]));
+        toast.error(`${notBilled.length} shift(s) were NOT invoiced`, {
+          description: notBilled.map((r) => {
+            const s: any = byId.get(r.shift_id);
+            return `${s?.clients?.name || "Shift"} ${s?.shift_date || ""}: ${REASONS[r.reason ?? ""] ?? r.reason ?? "refused"}`;
+          }).join("; "),
+          duration: 12000,
+        });
+      }
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(e.message, { duration: 12000 }),
   });
 
   if (isLoading) {
@@ -247,6 +177,19 @@ export default function ShiftInvoiceGenerator() {
       <div className="flex items-center justify-center h-32">
         <Loader2 className="h-6 w-6 animate-spin text-primary" />
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <Card>
+        <CardContent className="py-12 text-center space-y-3">
+          <AlertTriangle className="h-10 w-10 mx-auto text-destructive" />
+          <p className="font-medium">Couldn't load completed shifts</p>
+          <p className="text-sm text-muted-foreground">{(loadError as Error).message}</p>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -275,24 +218,14 @@ export default function ShiftInvoiceGenerator() {
                 Completed Shifts Ready to Invoice
               </CardTitle>
               <CardDescription>
-                {completedShifts.length} shift(s) completed with full compliance — {ndisShiftCount} with NDIS pricing
+                {completedShifts.length} shift(s) completed with full compliance — {ndisShiftCount} priced.
+                {" "}Each shift gets its own invoice, the same as automatic billing. Unpriced shifts can't be invoiced until a price is set.
               </CardDescription>
             </div>
             <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <Label className="text-xs whitespace-nowrap">Fallback Rate</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={fallbackRate}
-                  onChange={e => setFallbackRate(Number(e.target.value))}
-                  className="w-24 h-8 text-sm"
-                />
-              </div>
               <Button
                 size="sm"
-                disabled={selected.size === 0}
+                disabled={selected.size === 0 || selectedUnpriced.length > 0}
                 onClick={() => setPreviewOpen(true)}
               >
                 <Receipt className="h-4 w-4 mr-1" />
@@ -300,6 +233,13 @@ export default function ShiftInvoiceGenerator() {
               </Button>
             </div>
           </div>
+          {selectedUnpriced.length > 0 && (
+            <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+              <p className="font-medium flex items-center gap-1"><AlertTriangle className="h-4 w-4" /> {selectedUnpriced.length} selected shift(s) have no price and can't be invoiced:</p>
+              <p className="mt-1">{selectedUnpriced.map((s: any) => `${s.clients?.name || "participant"} on ${s.shift_date}`).join("; ")}</p>
+              <p className="mt-1 text-xs">Set the support item / price on each shift (NDIS price guide), or unselect them.</p>
+            </div>
+          )}
         </CardHeader>
         <CardContent className="p-0">
           <Table>
@@ -325,8 +265,7 @@ export default function ShiftInvoiceGenerator() {
               {completedShifts.map((s: any) => {
                 const hours = calcHours(s.start_time, s.end_time);
                 const rate = getShiftRate(s);
-                const amount = hours * rate;
-                const hasNdisRate = Number(s.unit_price) > 0;
+                const amount = rate === null ? null : hours * rate;
                 return (
                   <TableRow key={s.id} className={selected.has(s.id) ? "bg-primary/5" : ""}>
                     <TableCell>
@@ -358,14 +297,14 @@ export default function ShiftInvoiceGenerator() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right text-sm">
-                      {hasNdisRate ? (
+                      {rate !== null ? (
                         <span className="text-primary font-medium">${rate.toFixed(2)}</span>
                       ) : (
-                        <span className="text-muted-foreground">${rate.toFixed(2)}</span>
+                        <Badge variant="outline" className="text-[10px] border-destructive/40 text-destructive">No price</Badge>
                       )}
                     </TableCell>
                     <TableCell className="text-right font-semibold">
-                      {formatCurrency(amount)}
+                      {amount === null ? "—" : formatCurrency(amount)}
                     </TableCell>
                   </TableRow>
                 );
@@ -383,14 +322,14 @@ export default function ShiftInvoiceGenerator() {
               Invoice Preview
             </DialogTitle>
             <DialogDescription>
-              {Object.keys(groupedByClient).length} invoice(s) will be generated — NDIS rates applied automatically
+              {selected.size} invoice(s) will be generated — one per shift, at each shift's own price
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 max-h-[50vh] overflow-y-auto">
             {Object.entries(groupedByClient).map(([clientId, group]) => {
               const groupTotal = group.shifts.reduce((sum, s) => {
-                return sum + calcHours(s.start_time, s.end_time) * getShiftRate(s);
+                return sum + calcHours(s.start_time, s.end_time) * (getShiftRate(s) ?? 0);
               }, 0);
               const ndisPricedCount = group.shifts.filter(s => Number(s.unit_price) > 0).length;
               return (
@@ -401,13 +340,8 @@ export default function ShiftInvoiceGenerator() {
                       <p className="font-bold text-primary">{formatCurrency(groupTotal)}</p>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {group.shifts.length} shift(s) • {ndisPricedCount} NDIS-priced
+                      {group.shifts.length} shift(s) • {ndisPricedCount} priced
                     </p>
-                    {group.clientEmail && (
-                      <p className="text-xs text-muted-foreground mt-1">
-                        📧 Will send to: {group.clientEmail}
-                      </p>
-                    )}
                   </CardContent>
                 </Card>
               );
@@ -416,7 +350,8 @@ export default function ShiftInvoiceGenerator() {
 
           <div className="flex items-center justify-between pt-2 border-t">
             <p className="text-sm text-muted-foreground">
-              Total: <span className="font-bold text-foreground">{formatCurrency(totalAmount)}</span>
+              Estimated total: <span className="font-bold text-foreground">{formatCurrency(totalAmount)}</span>
+              <span className="block text-[11px]">From rostered times; each invoice uses the delivered (attendance) hours where recorded.</span>
             </p>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setPreviewOpen(false)}>Cancel</Button>

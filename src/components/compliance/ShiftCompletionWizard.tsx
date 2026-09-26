@@ -32,7 +32,7 @@ import { cacheFileLocally } from "@/lib/offline/file-cache";
 import { offlineDb } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync-engine";
 import { SyncStatusBadge } from "@/components/OfflineIndicator";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { formatDate, formatDateTime } from "@/lib/display-format";
 import { todayIso } from "@/lib/rn-coverage-week";
 import { isNoteTooVague } from "@/lib/shift-note-validation";
@@ -359,7 +359,10 @@ interface ShiftCompletionWizardProps {
 type Step = "arrival" | "services" | "notes" | "checklist" | "incident" | "exit" | "signoff";
 
 export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: ShiftCompletionWizardProps) {
-  const { tenantId, user } = useAuth();
+  const { tenantId, user, roles } = useAuth();
+  // Money tables are staff-write only. A support worker's completion is billed by the server
+  // chain (bill_my_completed_shift → bill_completed_shift) instead of browser-side inserts.
+  const isStaff = roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>("arrival");
   const isOnline = navigator.onLine;
@@ -978,7 +981,17 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
         const shiftSegment = shift.segment || shift.clients?.segment || "ndis";
         try {
-          if (shiftSegment === "aged_care") {
+          if (!isStaff) {
+            if (shiftSegment === "aged_care") await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
+            const { data: bill, error: billErr } = await dbRpc<{ billed: boolean; existing?: boolean; reason?: string }>(
+              "bill_my_completed_shift", { _shift_id: shiftId });
+            if (billErr) throw new Error(billErr.message);
+            if (!bill?.billed) {
+              toast.warning("Shift completed, but it wasn't billed automatically.", {
+                description: `Reason: ${(bill?.reason ?? "unknown").replace(/_/g, " ")}. Your office will need to review it before it can be invoiced.`,
+              });
+            }
+          } else if (shiftSegment === "aged_care") {
             await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
             await onAgedCareShiftCompleted(tenantId, user.id, shiftPayload);
           } else {

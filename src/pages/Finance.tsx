@@ -402,7 +402,15 @@ export default function Finance() {
                           </Button>
                         )}
                         {STATUS_FLOW[row.status] && (
-                          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => updateStatusMutation.mutate({ id: row.id, status: STATUS_FLOW[row.status] })}>
+                          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => {
+                            // "Mark paid" records a real payment for the outstanding balance; the
+                            // invoice flips to paid only when that payment exists.
+                            if (STATUS_FLOW[row.status] === "paid") {
+                              setPartialPayInvoice({ ...row, existingPayments: 0, settleInFull: true });
+                              return;
+                            }
+                            updateStatusMutation.mutate({ id: row.id, status: STATUS_FLOW[row.status] });
+                          }}>
                             <ArrowRight className="h-3 w-3 mr-1" />Mark {STATUS_FLOW[row.status]}
                           </Button>
                         )}
@@ -503,6 +511,7 @@ export default function Finance() {
         invoice={partialPayInvoice ? { id: partialPayInvoice.id, invoice_number: partialPayInvoice.invoice_number, total: partialPayInvoice.total } : null}
         existingPayments={partialPayInvoice?.existingPayments || 0}
         open={!!partialPayInvoice}
+        settleInFull={!!partialPayInvoice?.settleInFull}
         onOpenChange={(open) => !open && setPartialPayInvoice(null)}
       />
 

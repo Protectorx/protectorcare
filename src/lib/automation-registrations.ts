@@ -212,7 +212,11 @@ registerAutomation({
   handler: async (tenantId, userId, payload) => {
     const { generateInvoicesFromTimesheets } = await import("@/lib/automations/timesheets-finance");
     const entryIds = (payload.entry_ids || []) as string[];
-    await generateInvoicesFromTimesheets(tenantId, userId, entryIds);
+    // No invented rate: without an explicit hourly_rate on the event there is nothing to bill at.
+    const res = await generateInvoicesFromTimesheets(tenantId, userId, entryIds, Number(payload.hourly_rate));
+    if (res.failed.length > 0) {
+      throw new Error(`Timesheet invoicing failed for ${res.failed.map((f) => `${f.projectName} (${f.error})`).join("; ")}`);
+    }
   },
 });
 

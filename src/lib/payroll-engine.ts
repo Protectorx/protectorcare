@@ -783,8 +783,10 @@ export async function approvePayrollRun(
   userId: string,
   runId: string
 ) {
-  // Update status
-  const { error: updateErr } = await supabase
+  // Status transition draft → approved. Guarded on the current status and checked by row count:
+  // an update refused by RLS (or a run that was already approved) returns no error but no row, and
+  // nothing downstream (wage/tax/super bills, workflows) may run unless the transition happened.
+  const { data: updated, error: updateErr } = await supabase
     .from("payroll_runs")
     .update({
       status: "approved",
@@ -792,13 +794,14 @@ export async function approvePayrollRun(
       approved_by: userId,
       updated_at: new Date().toISOString(),
     } as any)
-    .eq("id", runId);
-  // Get run details for accounting
-  const { data: run } = await supabase
-    .from("payroll_runs")
-    .select("*")
     .eq("id", runId)
-    .single();
+    .eq("status", "draft")
+    .select("*");
+  if (updateErr) throw new Error(`Payroll was not approved: ${updateErr.message}`);
+  const run = (updated ?? [])[0];
+  if (!run) {
+    throw new Error("Payroll was not approved: the run is no longer a draft, or you don't have permission to approve payroll.");
+  }
 
   if (run) {
     const r = run as any;
@@ -832,6 +835,16 @@ export async function approvePayrollRun(
   }
 
   logAuditAction(tenantId, userId, "approved", "payroll_run", runId);
+
+  // The bill booking runs through the event bus, which records failures but never throws. Report
+  // what actually landed so the UI never claims accounting entries that do not exist.
+  const { data: bills, error: billsErr } = await supabase
+    .from("invoices")
+    .select("id, source_type")
+    .eq("source_id", runId)
+    .in("source_type", ["payroll", "payroll_tax", "payroll_super"])
+    .is("deleted_at", null);
+  return { billsBooked: billsErr ? null : (bills ?? []).length };
 }
 
 /**
@@ -841,21 +854,32 @@ export async function processPayrollRun(
   tenantId: string,
   userId: string,
   runId: string
-) {
-  const { error } = await supabase
+): Promise<{ payslipDeliveryError: string | null }> {
+  // approved → paid, checked by row count (see approvePayrollRun). Payslips are only emailed once
+  // the run really is paid.
+  const { data: updated, error } = await supabase
     .from("payroll_runs")
     .update({ status: "paid", updated_at: new Date().toISOString() } as any)
-    .eq("id", runId);
+    .eq("id", runId)
+    .eq("status", "approved")
+    .select("id");
+  if (error) throw new Error(`Payroll was not marked paid: ${error.message}`);
+  if (!updated || updated.length === 0) {
+    throw new Error("Payroll was not marked paid: the run is not approved, or you don't have permission to pay payroll.");
+  }
   logAuditAction(tenantId, userId, "processed", "payroll_run", runId);
 
-  // On pay day, deliver each worker their payslip by email. Best-effort — a
-  // delivery hiccup must not undo "marked paid". (Delivery depends on the
-  // transactional email pipeline being configured.)
+  // On pay day, deliver each worker their payslip by email. A delivery failure does not undo
+  // "paid" (the money has moved), but it is reported to the caller instead of being swallowed.
+  let payslipDeliveryError: string | null = null;
   try {
-    await supabase.functions.invoke("deliver-payslips", { body: { run_id: runId } });
+    const { data, error: invokeErr } = await supabase.functions.invoke("deliver-payslips", { body: { run_id: runId } });
+    const bodyErr = (data as { error?: string } | null)?.error;
+    if (invokeErr || bodyErr) payslipDeliveryError = bodyErr || invokeErr?.message || "unknown error";
   } catch (e) {
-    console.warn("payslip delivery failed to enqueue:", e);
+    payslipDeliveryError = (e as Error)?.message || "unknown error";
   }
+  return { payslipDeliveryError };
 }
 
 /**

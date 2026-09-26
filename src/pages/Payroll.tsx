@@ -26,6 +26,7 @@ import PayrollBankPayments from "@/components/payroll/PayrollBankPayments";
 import SuperBatchManager from "@/components/finance/SuperBatchManager";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 
 const statusColors: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -50,6 +51,8 @@ export default function Payroll() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [dryRunResult, setDryRunResult] = useState<Awaited<ReturnType<typeof generateSchadsPayrollRun>> | null>(null);
+  const [confirmRun, setConfirmRun] = useState<{ kind: "approve" | "pay"; run: any } | null>(null);
+  const [payslipBusy, setPayslipBusy] = useState<string | null>(null);
 
   // Fetch shift_pay records
   const { data: shiftPayRecords = [] } = useQuery({
@@ -168,12 +171,19 @@ export default function Payroll() {
   const approveMutation = useMutation({
     mutationFn: async (runId: string) => {
       if (!tenantId || !user) throw new Error("Not authenticated");
-      await approvePayrollRun(tenantId, user.id, runId);
+      return approvePayrollRun(tenantId, user.id, runId);
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["payroll_runs"] });
       qc.invalidateQueries({ queryKey: ["invoices"] });
-      toast.success("Payroll approved — accounting entries created");
+      if (res.billsBooked && res.billsBooked > 0) {
+        toast.success(`Payroll approved — ${res.billsBooked} accounting bill(s) booked in Finance`);
+      } else {
+        toast.warning("Payroll approved, but the wage/tax/super bills were not found in Finance.", {
+          description: "Check Finance → Invoices before paying; the booking automation may have failed.",
+          duration: 12000,
+        });
+      }
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -182,11 +192,14 @@ export default function Payroll() {
   const processMutation = useMutation({
     mutationFn: async (runId: string) => {
       if (!tenantId || !user) throw new Error("Not authenticated");
-      await processPayrollRun(tenantId, user.id, runId);
+      return processPayrollRun(tenantId, user.id, runId);
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["payroll_runs"] });
       toast.success("Payroll marked as paid");
+      if (res.payslipDeliveryError) {
+        toast.error(`Payslip emails were not sent: ${res.payslipDeliveryError}`, { duration: 12000 });
+      }
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -198,6 +211,7 @@ export default function Payroll() {
       if (!tenantId || !user) throw new Error("Not authenticated");
       const gross = parseFloat(form.gross_salary);
       const ded = parseFloat(form.deductions);
+      if (!Number.isFinite(gross) || !Number.isFinite(ded)) throw new Error("Enter the gross salary and deductions");
       await insertMutation("payslips", {
         employee_id: form.employee_id,
         period_start: form.period_start,
@@ -209,7 +223,11 @@ export default function Payroll() {
       }, { tenantId, userId: user.id });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["payslips"] }); setManualOpen(false); toast.success("Payslip created"); },
-    onError: (e: any) => toast.error(e?.message || "Failed to create payslip"),
+    onError: (e: any) => toast.error(
+      e?.code === "23505"
+        ? "A payslip already exists for this employee and period."
+        : e?.message || "Failed to create payslip",
+    ),
   });
 
   // Stats
@@ -330,7 +348,9 @@ export default function Payroll() {
                 <Input type="number" placeholder="Gross salary" value={form.gross_salary} onChange={(e) => setForm((f) => ({ ...f, gross_salary: e.target.value }))} />
                 <Input type="number" placeholder="Deductions" value={form.deductions} onChange={(e) => setForm((f) => ({ ...f, deductions: e.target.value }))} />
                 <p className="text-sm text-muted-foreground">Net: ${(parseFloat(form.gross_salary) - parseFloat(form.deductions)).toFixed(2)}</p>
-                <Button onClick={() => createManual.mutate()} disabled={!form.employee_id || !form.period_start || !form.period_end} className="w-full">Create</Button>
+                <Button onClick={() => createManual.mutate()} disabled={createManual.isPending || !form.employee_id || !form.period_start || !form.period_end} className="w-full">
+                  {createManual.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Create
+                </Button>
               </div>
             </DialogContent>
           </Dialog>
@@ -409,13 +429,13 @@ export default function Payroll() {
                       </div>
                       <div className="flex gap-2">
                         {(selectedRun as any).status === "draft" && (
-                          <Button size="sm" onClick={() => approveMutation.mutate((selectedRun as any).id)} disabled={approveMutation.isPending}>
+                          <Button size="sm" onClick={() => setConfirmRun({ kind: "approve", run: selectedRun })} disabled={approveMutation.isPending}>
                             {approveMutation.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <CheckCircle className="h-4 w-4 mr-1" />}
                             Approve & Lock
                           </Button>
                         )}
                         {(selectedRun as any).status === "approved" && (
-                          <Button size="sm" variant="outline" onClick={() => processMutation.mutate((selectedRun as any).id)} disabled={processMutation.isPending}>
+                          <Button size="sm" variant="outline" onClick={() => setConfirmRun({ kind: "pay", run: selectedRun })} disabled={processMutation.isPending}>
                             {processMutation.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Lock className="h-4 w-4 mr-1" />}
                             Mark as Paid
                           </Button>
@@ -468,14 +488,25 @@ export default function Payroll() {
                              <TableCell className="text-right text-muted-foreground">${Number(e.super_amount).toFixed(2)}</TableCell>
                              <TableCell className="text-right font-semibold">${Number(e.net_pay).toFixed(2)}</TableCell>
                              <TableCell>
-                               <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={async () => {
+                               <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={payslipBusy === e.id} onClick={async () => {
+                                 // Open the window inside the click (before any await) so pop-up
+                                 // blockers allow it; close it again if generation fails.
+                                 const win = window.open("", "_blank");
+                                 if (!win) { toast.error("Pop-up blocked — allow pop-ups for this site to view the payslip."); return; }
+                                 setPayslipBusy(e.id);
                                  try {
                                    const { data, error } = await supabase.functions.invoke("generate-payslip", { body: { payroll_entry_id: e.id } });
-                                   const win = window.open("", "_blank");
-                                   if (win) { win.document.write(data.html); win.document.close(); win.print(); }
-                                 } catch (err: any) { toast.error(err.message || "Failed to generate payslip"); }
+                                   const html = (data as { html?: string } | null)?.html;
+                                   if (error || (data as { error?: string } | null)?.error || !html) {
+                                     throw new Error((data as { error?: string } | null)?.error || error?.message || "The payslip could not be generated");
+                                   }
+                                   win.document.write(html); win.document.close(); win.print();
+                                 } catch (err: any) {
+                                   win.close();
+                                   toast.error(`Payslip not generated: ${err?.message || "unknown error"}`);
+                                 } finally { setPayslipBusy(null); }
                                }}>
-                                 <FileText className="h-3 w-3 mr-1" />Payslip
+                                 {payslipBusy === e.id ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <FileText className="h-3 w-3 mr-1" />}Payslip
                                </Button>
                              </TableCell>
                            </TableRow>
@@ -657,6 +688,27 @@ export default function Payroll() {
           <SchadsCutoverTab />
         </TabsContent>
       </Tabs>
+
+      <ConfirmActionDialog
+        open={!!confirmRun}
+        onOpenChange={(o) => { if (!o) setConfirmRun(null); }}
+        title={confirmRun?.kind === "pay" ? `Mark ${confirmRun?.run?.run_number} as paid?` : `Approve and lock ${confirmRun?.run?.run_number}?`}
+        description={confirmRun ? (
+          <>
+            <p>Period {confirmRun.run.period_start} → {confirmRun.run.period_end}. Gross ${Number(confirmRun.run.total_gross).toFixed(2)} · PAYG ${Number(confirmRun.run.total_tax).toFixed(2)} · Super ${Number(confirmRun.run.total_super).toFixed(2)} · Net ${Number(confirmRun.run.total_net).toFixed(2)}.</p>
+            {confirmRun.kind === "approve"
+              ? <p>Approving locks the run and books the wage, PAYG and super bills in Finance. This can't be undone from here.</p>
+              : <p>Only do this once the net pay has actually been transferred. Each worker is emailed their payslip. This can't be undone from here.</p>}
+          </>
+        ) : null}
+        confirmLabel={confirmRun?.kind === "pay" ? "Yes, mark as paid" : "Yes, approve & lock"}
+        onConfirm={() => {
+          if (!confirmRun) return;
+          if (confirmRun.kind === "approve") approveMutation.mutate(confirmRun.run.id);
+          else processMutation.mutate(confirmRun.run.id);
+          setConfirmRun(null);
+        }}
+      />
     </div>
   );
 }

@@ -40,6 +40,8 @@ export default function Timesheets() {
   const [isOpen, setIsOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [invoicing, setInvoicing] = useState(false);
+  const [rateOpen, setRateOpen] = useState(false);
+  const [billRate, setBillRate] = useState("");
   const { tenant, user } = useAuth();
   const queryClient = useQueryClient();
   const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<FormData>({
@@ -137,6 +139,39 @@ export default function Timesheets() {
     },
   ];
 
+  const openBillable = entries.filter((e: any) => e.is_billable && !e.invoiced);
+  const openBillableHours = openBillable.reduce((sum: number, e: any) => sum + Number(e.hours || 0), 0);
+
+  const runInvoicing = async () => {
+    if (!tenant || !user || invoicing) return;
+    const rate = Number(billRate);
+    if (!(rate > 0)) { toast.error("Enter the hourly rate to bill"); return; }
+    setInvoicing(true);
+    try {
+      const res = await generateInvoicesFromTimesheets(tenant.id, user.id, openBillable.map((e: any) => e.id), rate);
+      queryClient.invalidateQueries({ queryKey: ["timesheets"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      if (res.created.length > 0) {
+        toast.success(`${res.created.length} invoice(s) created from billable time`, {
+          description: res.created.map((c) => `${c.invoice_number}: ${c.projectName} (${c.hours}h)`).join(", "),
+          action: { label: "View", onClick: () => (window.location.href = "/finance") },
+        });
+      }
+      if (res.failed.length > 0) {
+        toast.error(`${res.failed.length} invoice(s) were NOT created`, {
+          description: res.failed.map((f) => `${f.projectName}: ${f.error}`).join("; "),
+          duration: 15000,
+        });
+      }
+      if (res.created.length === 0 && res.failed.length === 0) toast.info("No billable time left to invoice");
+      if (res.failed.length === 0) { setRateOpen(false); setBillRate(""); }
+    } catch (e: any) {
+      toast.error(e?.message ?? "Failed to generate invoices");
+    } finally {
+      setInvoicing(false);
+    }
+  };
+
   const handleExport = () => {
     const headers = ["Date", "Description", "Hours", "Project", "Employee", "Billable"];
     const rows = entries.map((e: any) => [e.date, e.description, String(e.hours), e.projects?.name || "", e.employees?.full_name || "", e.is_billable ? "Yes" : "No"]);
@@ -150,21 +185,11 @@ export default function Timesheets() {
         title="Timesheets"
         description="Track time spent on projects & tasks"
         actions={<>
-          <Button variant="outline" size="sm" disabled={billableHours === 0 || invoicing}
-            onClick={async () => {
-              if (!tenant || !user || invoicing) return;
-              const billableIds = entries.filter((e: any) => e.is_billable).map((e: any) => e.id);
-              if (billableIds.length === 0) { toast.info("No billable entries"); return; }
-              setInvoicing(true);
-              try {
-                await generateInvoicesFromTimesheets(tenant.id, user.id, billableIds);
-                queryClient.invalidateQueries({ queryKey: ["timesheets"] });
-                toast.success("Invoices generated from billable time");
-              } catch (e: any) {
-                toast.error(e?.message ?? "Failed to generate invoices");
-              } finally {
-                setInvoicing(false);
-              }
+          <Button variant="outline" size="sm" disabled={openBillableHours === 0 || invoicing}
+            onClick={() => {
+              const open = entries.filter((e: any) => e.is_billable && !e.invoiced);
+              if (open.length === 0) { toast.info("No billable time left to invoice"); return; }
+              setRateOpen(true);
             }}>
             <FileText className="mr-2 h-4 w-4" /> {invoicing ? "Invoicing…" : "Invoice Billable"}
           </Button>
@@ -247,6 +272,27 @@ export default function Timesheets() {
               {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save Entry
             </Button>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={rateOpen} onOpenChange={(o) => { if (!invoicing) setRateOpen(o); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Invoice billable time</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              {openBillable.length} billable entr{openBillable.length === 1 ? "y" : "ies"} not yet invoiced ({openBillableHours.toFixed(2)}h). One draft invoice is created per project.
+            </p>
+            <div className="space-y-1">
+              <Label htmlFor="ts-bill-rate">Hourly rate to bill ($, ex GST)</Label>
+              <Input id="ts-bill-rate" type="number" min="0.01" step="0.01" value={billRate} onChange={(e) => setBillRate(e.target.value)} placeholder="e.g. 95.00" />
+            </div>
+            {Number(billRate) > 0 && (
+              <p className="text-sm">Total: <span className="font-semibold">${(openBillableHours * Number(billRate)).toFixed(2)}</span></p>
+            )}
+            <Button className="w-full" onClick={runInvoicing} disabled={invoicing || !(Number(billRate) > 0)}>
+              {invoicing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Create invoices
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
 
