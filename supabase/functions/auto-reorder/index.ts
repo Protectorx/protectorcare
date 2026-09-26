@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -52,6 +53,12 @@ serveWithSentry("auto-reorder", async (req) => {
 
     if (!profile?.tenant_id) {
       return new Response(JSON.stringify({ error: "Forbidden: no tenant" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (await callerIsAuditor(supabase, callerUserId)) {
+      return new Response(JSON.stringify(AUDITOR_READ_ONLY_ERROR), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

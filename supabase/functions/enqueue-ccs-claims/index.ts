@@ -17,6 +17,7 @@ import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 // the same booking is safe; existing rows are upserted with refreshed values.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -249,6 +250,7 @@ serveWithSentry("enqueue-ccs-claims", async (req) => {
       if (!userData?.user) return jsonResponse({ error: "Unauthenticated" }, 401);
       const { data: callerTenant } = await adminClient.rpc("get_user_tenant_id", { _user_id: userData.user.id });
       if (callerTenant !== booking.tenant_id) return jsonResponse({ error: "tenant_mismatch" }, 403);
+      if (await callerIsAuditor(adminClient, userData.user.id)) return jsonResponse(AUDITOR_READ_ONLY_ERROR, 403);
 
       // Audit non-internal triggers.
       try {
@@ -296,6 +298,8 @@ serveWithSentry("enqueue-ccs-claims", async (req) => {
   if (userErr || !userData?.user) return jsonResponse({ error: "Unauthenticated" }, 401);
   const { data: tenantId } = await adminClient.rpc("get_user_tenant_id", { _user_id: userData.user.id });
   if (!tenantId) return jsonResponse({ error: "No tenant" }, 403);
+
+  if (await callerIsAuditor(adminClient, userData.user.id)) return jsonResponse(AUDITOR_READ_ONLY_ERROR, 403);
 
   const weekStart = body.week_start;
   const weekEnd = new Date(new Date(weekStart).getTime() + 7 * 86_400_000)

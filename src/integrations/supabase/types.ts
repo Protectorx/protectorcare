@@ -23371,6 +23371,7 @@ export type Database = {
           effective_expires_at: string
           expired: boolean
           first_signed_in_at: string
+          module_enabled: boolean
         }[]
       }
       auditor_mark_note_reviewed: {

@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -83,6 +84,7 @@ serveWithSentry("send-sms", async (req) => {
       .maybeSingle();
     const tenantId = profile?.tenant_id as string | undefined;
     if (!tenantId) return json(403, { error: "no_tenant" });
+    if (await callerIsAuditor(supabase, user.id)) return json(403, AUDITOR_READ_ONLY_ERROR);
 
     // ── Rate limit (per tenant per minute) ───────────────────────────
     const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
