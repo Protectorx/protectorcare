@@ -17,8 +17,6 @@ const STAMP = {
   exported_at: "2026-09-26T01:30:00.000Z",
 };
 
-const flush = () => new Promise((r) => setTimeout(r, 5));
-
 describe("auditor download guard", () => {
   let nativeClick: ReturnType<typeof vi.fn>;
   const blobs = new Map<string, Blob>();
@@ -51,9 +49,8 @@ describe("auditor download guard", () => {
     rpc.mockResolvedValue({ data: [STAMP], error: null });
     download("Date,Client\r\n2026-09-01,Sarah", "text/csv", "invoices.csv");
     expect(nativeClick).not.toHaveBeenCalled();
-    await flush(); await flush(); await flush();
+    await vi.waitFor(() => expect(nativeClick).toHaveBeenCalledTimes(1), { timeout: 5000 });
     expect(rpc).toHaveBeenCalledWith("auditor_record_export", { _export_kind: "app_download", _row_count: 1, _file_name: "invoices.csv" });
-    expect(nativeClick).toHaveBeenCalledTimes(1);
     const out = nativeClick.mock.contexts[0] as HTMLAnchorElement;
     expect(out.download).toMatch(/^auditor-invoices-harbour-care-2026-09-26-0f1e2d3c\.csv$/);
     const text = await new Promise<string>((resolve) => {
@@ -65,18 +62,16 @@ describe("auditor download guard", () => {
 
   it("refuses a download that cannot carry the watermark", async () => {
     download("PK\u0003\u0004", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "roster.xlsx");
-    await flush(); await flush();
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalled(), { timeout: 5000 });
     expect(rpc).not.toHaveBeenCalled();
     expect(nativeClick).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalled();
   });
 
   it("does not download when the export cannot be logged", async () => {
     rpc.mockResolvedValue({ data: null, error: { message: "auditor_portal_not_enabled" } });
     download("a,b\n1,2", "text/csv", "x.csv");
-    await flush(); await flush(); await flush();
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("auditor_portal_not_enabled"), { timeout: 5000 });
     expect(nativeClick).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalledWith("auditor_portal_not_enabled");
   });
 
   it("lets already-watermarked portal exports and ordinary links through", () => {
