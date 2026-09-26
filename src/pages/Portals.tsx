@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { Tag, type TagTone } from "@/components/workspace/primitives";
 import { WorkerMobileInviteButton } from "@/components/employees/WorkerMobileInviteButton";
@@ -77,7 +78,11 @@ export default function Portals() {
   return (
     <div className="space-y-5">
       <Helmet><title>Portals — ProtectorCare</title></Helmet>
-      <ModuleHeader title="Portals" description="Every portal this organisation runs — requests raised in them, and who has access." />
+      <ModuleHeader
+        title={tab === "requests" ? "Portal Requests" : `Portals — ${META[tab].title}`}
+        description={tab === "requests" ? "Raised from the participant, family and worker portals." : META[tab].description}
+        actions={tab === "worker" || tab === "client" ? <InviteDialog portal={tab} /> : undefined}
+      />
       <div role="tablist" className="flex flex-wrap gap-0 border-b-2 border-border" data-testid="portal-tabs">
         {TABS.map((t) => {
           const active = t.key === tab;
@@ -110,11 +115,6 @@ function PortalTab({ portal }: { portal: PortalKey }) {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-bold">{meta.title}</h2>
-        <p className="mt-0.5 max-w-3xl text-[13px] text-foreground/60">{meta.description}</p>
-      </div>
-
       <div className="grid grid-cols-2 border-2 border-border lg:grid-cols-4 [&>*]:border-border [&>*:nth-child(odd)]:border-r-2 lg:[&>*:not(:last-child)]:border-r-2 [&>*:nth-child(-n+2)]:border-b-2 lg:[&>*]:border-b-0">
         <Stat k="Active" v={stats.active} sub="have portal access" />
         <Stat k="Invited" v={stats.invited} sub="not yet accepted" />
@@ -214,7 +214,9 @@ function RowAction({ portal, row }: { portal: PortalKey; row: PortalUserRow }) {
   });
 
   if (portal === "worker" && row.status !== "Suspended") {
-    return row.status === "Active" ? null : <WorkerMobileInviteButton employeeId={row.refId} size="sm" />;
+    if (row.status === "Active" || !isManager) return null;
+    if (row.access.startsWith("No email")) return <Link to="/hr" className="text-xs underline">Add an email</Link>;
+    return <WorkerMobileInviteButton employeeId={row.refId} size="sm" />;
   }
   if (portal === "client") {
     if (row.status === "No access" && isManager && !row.access.startsWith("No email")) {
@@ -230,4 +232,46 @@ function RowAction({ portal, row }: { portal: PortalKey; row: PortalUserRow }) {
       : <Link to="/client-management" className="text-xs underline">Review in client record</Link>;
   }
   return null;
+}
+
+/** The design's "+ Invite to <portal>" head action: everyone on this portal who can be invited now,
+ *  each with the same invite the row carries (worker app invite / client portal invite). */
+function InviteDialog({ portal }: { portal: "worker" | "client" }) {
+  const { hasRole, isReadOnly } = useAuth();
+  const isManager = hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin");
+  const { data: rows = [], isLoading } = usePortalUsers(portal);
+  const invitable = rows.filter((r) => r.status === "No access" || r.status === "Invited");
+  if (!isManager || isReadOnly) return null;
+  const label = META[portal].title.toLowerCase();
+  return (
+    <Dialog>
+      <DialogTrigger asChild><Button className="min-h-[42px]">+ Invite to {label}</Button></DialogTrigger>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Invite to {label}</DialogTitle>
+          <DialogDescription>
+            {portal === "worker"
+              ? "Each worker gets an email with a link to download the app and finish onboarding. A new worker is added in Employees first."
+              : "The client gets an email with a link to confirm and open the portal. Clients need an email on file."}
+          </DialogDescription>
+        </DialogHeader>
+        {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p>
+          : invitable.length === 0 ? <p className="text-sm text-muted-foreground">Everyone here already has access.</p>
+          : (
+            <div className="max-h-[50vh] overflow-y-auto border-2 border-border">
+              {invitable.map((r) => (
+                <div key={r.id} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 last:border-0">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold">{r.name}</div>
+                    <div className="truncate text-[12px] text-foreground/60">{r.access}</div>
+                  </div>
+                  <RowAction portal={portal} row={r} />
+                </div>
+              ))}
+            </div>
+          )}
+        {portal === "worker" && <Link to="/hr" className="text-xs underline">Add a new worker in Employees</Link>}
+      </DialogContent>
+    </Dialog>
+  );
 }

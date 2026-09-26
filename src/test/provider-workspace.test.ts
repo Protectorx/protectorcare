@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  fundingCard, schadsTag, shortName,
   ADMIN_ONLY_MODULE_IDS, PROVIDER_CARE_OPS, PROVIDER_MODULE_GROUPS, agreementRow, badgeText, chainFacts, chainSteps,
   complianceStatus, costingTotals, daysBetween, expiryText, invoiceCell, itemLabel, moveWarning, pipelineCard,
   pipelineColumns, profitabilityInsight, shiftTag, time12, type CostedShift, type IntakeChain, type PipelineRow,
@@ -155,5 +156,25 @@ describe("service agreements", () => {
     expect(agreementRow(agr({ status: "sent" })).actionLabel).toBe("Record signed");
     expect(agreementRow(agr({ open_variation_id: "v" })).status).toBe("Variation pending");
     expect(agreementRow(agr({ threshold: "ok", signed_document_id: "d" }))).toMatchObject({ status: "Active", actionLabel: "View" });
+  });
+});
+
+describe("costing names and funding periods", () => {
+  it("shortens names and prints SCHADS coordinates", () => {
+    expect(shortName("Sarah Mitchell")).toBe("Sarah M");
+    expect(shortName("Cher")).toBe("Cher");
+    expect(shortName(null)).toBe("—");
+    expect(schadsTag(3, 2)).toBe("L3.2");
+    expect(schadsTag(3, null)).toBe("L3");
+    expect(schadsTag(null, 1)).toBeNull();
+  });
+  it("says nothing without current periods, on track without risks, and names the risky ones", () => {
+    const names = new Map([["c1", "Maria Santos"]]);
+    expect(fundingCard([], 0, names)).toBeNull();
+    expect(fundingCard([], 3, names)).toMatchObject({ title: "NDIS funding periods on track", tag: "On track", tone: "neutral" });
+    const c = fundingCard([{ client_id: "c1", sequence: 2, flag: "burning_fast", pct_funds_used: 82.4, pct_time_elapsed: 45 }], 3, names)!;
+    expect(c.title).toBe("NDIS funding periods — 1 of 3 needs attention");
+    expect(c.meta).toBe("Maria S: period 2 at 82% used with 45% of the period gone — spending faster than time.");
+    expect(c.tag).toBe("1 flag");
   });
 });

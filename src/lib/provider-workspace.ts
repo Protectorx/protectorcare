@@ -299,6 +299,50 @@ export function profitabilityInsight(rows: CostedShift[], names: Map<string, str
   return { title, meta: parts.join("; ") + "." };
 }
 
+/** "Sarah Mitchell" → "Sarah M" (the design's compact client name in a costing row). */
+export function shortName(name: string | null | undefined): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "—";
+  return parts.length === 1 ? parts[0] : `${parts[0]} ${parts[parts.length - 1][0]}`;
+}
+
+/** SCHADS coordinates as the design prints them: level 3, pay point 2 → "L3.2". */
+export function schadsTag(level: number | string | null | undefined, payPoint: number | string | null | undefined): string | null {
+  if (level == null || level === "") return null;
+  return payPoint == null || payPoint === "" ? `L${level}` : `L${level}.${payPoint}`;
+}
+
+export interface FundingRisk {
+  care_plan_id?: string; client_id?: string | null; sequence?: number; flag?: string;
+  pct_funds_used?: number | null; pct_time_elapsed?: number | null; period_end?: string;
+}
+
+const FUNDING_FLAG: Record<string, string> = {
+  overspent: "overspent", exhausted: "fully committed", burning_fast: "spending faster than time", no_funds_released: "nothing released yet",
+};
+
+/** The design's "Funding period" card on Costing: how many current funding periods are on pace and
+ *  which aren't (funding_periods_at_risk). Null when no plan has a current period. */
+export function fundingCard(atRisk: FundingRisk[], tracked: number, names: Map<string, string>): { title: string; meta: string; tag: string; tone: TagTone } | null {
+  if (tracked <= 0) return null;
+  const n = atRisk.length;
+  if (n === 0) {
+    return { title: "NDIS funding periods on track", meta: `All ${plural(tracked, "current funding period")} are spending at or under the pace of time.`, tag: "On track", tone: "neutral" };
+  }
+  const lines = atRisk.slice(0, 4).map((r) => {
+    const who = shortName(r.client_id ? names.get(r.client_id) ?? "A client" : "A client");
+    const used = r.pct_funds_used != null ? `${Math.round(Number(r.pct_funds_used))}% used` : null;
+    const gone = r.pct_time_elapsed != null ? `${Math.round(Number(r.pct_time_elapsed))}% of the period gone` : null;
+    return `${who}: period ${r.sequence ?? "—"}${used ? ` at ${used}` : ""}${gone ? ` with ${gone}` : ""} — ${FUNDING_FLAG[r.flag ?? ""] ?? "needs attention"}`;
+  });
+  const more = n > 4 ? ` · and ${n - 4} more` : "";
+  return {
+    title: `NDIS funding periods — ${n} of ${tracked} need${n === 1 ? "s" : ""} attention`,
+    meta: lines.join(". ") + more + ".",
+    tag: `${n} flag${n === 1 ? "" : "s"}`, tone: "accent",
+  };
+}
+
 export type InvoiceState = { id: string; invoice_number: string | null; status: string; total: number | null } | undefined;
 
 /** Row action for a costed shift: approve a drafted invoice, or say where it stands. */

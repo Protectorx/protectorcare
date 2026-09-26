@@ -532,7 +532,7 @@ export function AppSidebar() {
                         {devBypass ? "Demo User" : (profile?.full_name || "User")}
                       </span>
                       <span className="mt-0.5 text-[11px] text-sidebar-muted truncate">
-                        {tenantName} · {tenantPlan}
+                        {tenantName} · {isProviderOps ? "manager" : tenantPlan}
                       </span>
                     </div>
                     <ChevronDown

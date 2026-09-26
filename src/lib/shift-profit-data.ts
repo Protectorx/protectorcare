@@ -12,6 +12,8 @@ export async function fetchShiftProfit(tenantId: string, from: string, to: strin
   readiness: ReturnType<typeof computeRateReadiness>;
   names: Map<string, string>;
   statusById: Map<string, string>;
+  /** Each worker's resolved SCHADS coordinates (confirmed mapping first, then the employee record). */
+  levelById: Map<string, { level: number | null; payPoint: number | null }>;
 }> {
   const [shiftsRes, ratesRes, holidaysRes, staffRes, clientsRes, mappingRes, unitsRes, sahUnitsRes] = await Promise.all([
     dbUntyped.from("client_shifts")
@@ -88,5 +90,7 @@ export async function fetchShiftProfit(tenantId: string, from: string, to: strin
   for (const c of clientsRes.data ?? []) names.set(c.id, c.name ?? c.id);
   const statusById = new Map<string, string>();
   for (const s of (shiftsRes.data ?? []) as any[]) statusById.set(s.id, s.status);
-  return { rows, readiness: computeRateReadiness(rates), names, statusById };
+  const levelById = new Map<string, { level: number | null; payPoint: number | null }>();
+  for (const [id, p] of profiles) levelById.set(id, { level: p.level, payPoint: p.payPoint });
+  return { rows, readiness: computeRateReadiness(rates), names, statusById, levelById };
 }

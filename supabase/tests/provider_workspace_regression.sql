@@ -137,10 +137,26 @@ begin
   if v_st is distinct from 'draft' then fails := fails || '[I3 manual invoice changed ' || coalesce(v_st, 'null') || '] '; end if;
   perform set_config('role', 'authenticated', true);
 
-  -- N: sidebar counts
+  -- N: sidebar counts (plus an agreement awaiting signature and a plan ending inside 60 days)
+  perform set_config('role', 'postgres', true);
+  insert into public.service_agreements (tenant_id, client_id, status, total_value) values (v_t, c_sched, 'sent', 1200);
+  insert into public.care_plans (tenant_id, client_id, segment, plan_type, plan_start_date, plan_end_date, total_budget, review_status)
+  values (v_t, c_sched, 'ndis', 'ndis', current_date - 300, current_date + 30, 3000, 'active');
+  perform set_config('role', 'authenticated', true);
   v_j := public.provider_nav_counts();
+  if (v_j->>'agreements')::int is distinct from 1 then fails := fails || '[N3 agreements ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'reviews')::int is distinct from 1 then fails := fails || '[N4 reviews ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if (v_j->>'roster') is null or (v_j->>'portals') is null then fails := fails || '[N5 keys ' || coalesce(v_j::text, 'null') || '] '; end if;
   if (v_j->>'careplan')::int is distinct from 1 then fails := fails || '[N1 careplan ' || coalesce(v_j::text, 'null') || '] '; end if;
   if (v_j->>'compliance')::int is distinct from 2 then fails := fails || '[N2 compliance ' || coalesce(v_j::text, 'null') || '] '; end if;
+
+  -- V: a manager sees worker invite status (not the token table itself)
+  perform set_config('role', 'postgres', true);
+  insert into public.worker_mobile_invites (tenant_id, employee_id, invite_token, email_sent_to, created_by)
+  values (v_t, v_emp, 'pw-token-' || substr(md5(random()::text), 1, 12), 'pw@example.test', v_admin);
+  perform set_config('role', 'authenticated', true);
+  select count(*) into v_n from public.portal_worker_invites() i where i.employee_id = v_emp and i.used_at is null;
+  if v_n <> 1 then fails := fails || '[V1 manager invite status ' || v_n || '] '; end if;
 
   -- X: another tenant's manager sees none of it and can't act on it
   perform set_config('request.jwt.claims', json_build_object('sub', v_other, 'role', 'authenticated')::text, true);
@@ -151,11 +167,15 @@ begin
   if v_n <> 0 then fails := fails || '[X3 register leak] '; end if;
   begin perform public.chase_compliance_item('document', v_doc, 'chase'); fails := fails || '[X4 cross chase] ';
   exception when others then if sqlerrm <> 'not_found' then fails := fails || '[X4 unexpected: ' || sqlerrm || '] '; end if; end;
+  select count(*) into v_n from public.portal_worker_invites();
+  if v_n <> 0 then fails := fails || '[X5 invite leak] '; end if;
 
   -- W: a worker (employee only) can't use any of it
   perform set_config('request.jwt.claims', json_build_object('sub', v_emp_user, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.provider_intake_pipeline();
   if v_n <> 0 then fails := fails || '[W1 worker sees pipeline] '; end if;
+  select count(*) into v_n from public.portal_worker_invites();
+  if v_n <> 0 then fails := fails || '[W4 worker sees invites] '; end if;
   begin perform public.move_intake_stage(c_ref, 'docs'); fails := fails || '[W2 worker moved] ';
   exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[W2 unexpected: ' || sqlerrm || '] '; end if; end;
   begin perform public.approve_shift_invoices(array[v_inv]); fails := fails || '[W3 worker approved] ';

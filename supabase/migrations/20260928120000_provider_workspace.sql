@@ -9,6 +9,8 @@
 --   one row each; "chase" sends the worker an in-app reminder, "escalate" tells the tenant admins.
 -- * Costing: generated shift invoices wait as drafts until a provider manager approves them.
 -- * Sidebar badges: one call for the counts the design shows beside each Care Operations entry.
+-- * Portals: worker invite status for managers (the invite table itself stays admin-readable,
+--   because it holds the setup token).
 
 -- ── Intake pipeline ───────────────────────────────────────────────────────────────────────────────
 create table if not exists public.client_intake_stages (
@@ -278,7 +280,7 @@ begin
   exception when others then v_roster := 0; end;
   begin
     select count(*) into v_agr from public.service_agreement_register() r
-     where r.status = 'sent' or r.threshold in ('over_80','exhausted','ending');
+     where r.status = 'sent' or (r.status = 'signed' and r.open_variation_id is null and r.threshold in ('over_80','exhausted','ending'));
   exception when others then v_agr := 0; end;
   begin
     select count(*) into v_rev from public.plan_review_board() b
@@ -294,3 +296,22 @@ begin
 end; $$;
 revoke all on function public.provider_nav_counts() from public, anon;
 grant execute on function public.provider_nav_counts() to authenticated;
+
+-- ── Portals: worker invite status ─────────────────────────────────────────────────────────────────
+-- Managers send worker invites (worker-mobile-issue-invite) but can't read worker_mobile_invites,
+-- which holds the setup token. This returns the status columns only, for the Worker portal tab.
+create or replace function public.portal_worker_invites()
+returns table(employee_id uuid, created_at timestamptz, used_at timestamptz, expires_at timestamptz)
+language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_uid uuid := auth.uid(); v_tenant uuid := public.get_user_tenant_id(auth.uid());
+begin
+  if v_uid is null or v_tenant is null or not (public.is_tenant_staff(v_uid) or public.current_user_is_auditor()) then return; end if;
+  return query
+  select i.employee_id, i.created_at, i.used_at, i.expires_at
+    from public.worker_mobile_invites i
+   where i.tenant_id = v_tenant
+   order by i.created_at desc
+   limit 5000;
+end; $$;
+revoke all on function public.portal_worker_invites() from public, anon;
+grant execute on function public.portal_worker_invites() to authenticated;
