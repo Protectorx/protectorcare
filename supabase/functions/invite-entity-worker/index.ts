@@ -3,6 +3,7 @@
 // portal workers (business_entity_members). Caller must be an active owner/admin of an ACTIVE entity.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { invokeInternalFunction } from "../_shared/service-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -94,24 +95,28 @@ Deno.serve(async (req) => {
       if (invErr) return json(500, { error: "Could not send invitation", detail: invErr.message });
       invId = newInv?.id;
     }
-    // Best-effort email so a tenant-less invitee (who never sees the in-app banner) can accept via a link.
+    // Email so a tenant-less invitee (who never sees the in-app banner) can accept via a link. The
+    // invitation stands without it, but the caller is told truthfully whether the email was queued.
+    let emailQueued = false;
+    let emailError: string | null = null;
     if (invId) {
       const appUrl = Deno.env.get("APP_URL") ?? "https://prtcas.com.au";
       const bizName = (entity.trading_name || entity.legal_name || "A business") as string;
       const roleLabel = workerRole || (entity.entity_type === "provider" ? "support worker"
         : entity.entity_type === "plan_management" ? "plan-management worker" : "support-coordination worker");
-      try {
-        await admin.functions.invoke("send-transactional-email", {
-          body: {
-            templateName: "entity-worker-invitation", recipientEmail: email,
-            idempotencyKey: `entity-worker-invite-${invId}`,
-            templateData: { business_name: bizName, role_label: roleLabel, accept_url: `${appUrl}/accept-invite/${invId}` },
-          },
-        });
-      } catch (_e) { /* email is best-effort; the in-app banner + direct link still work without it */ }
+      const res = await invokeInternalFunction<{ queued?: boolean; reason?: string }>(admin, "send-transactional-email", {
+        templateName: "entity-worker-invitation", recipientEmail: email,
+        idempotencyKey: `entity-worker-invite-${invId}`,
+        templateData: { business_name: bizName, role_label: roleLabel, accept_url: `${appUrl}/accept-invite/${invId}` },
+      });
+      emailQueued = res.ok && res.data?.queued === true;
+      if (!emailQueued) {
+        emailError = res.error ?? (res.data?.reason ? `email not queued: ${res.data.reason}` : "email not queued");
+        console.error("[invite-entity-worker] invitation email not queued", emailError);
+      }
     }
     // Generic response either way — never leak whether the email already had an account (enumeration oracle).
-    return json(200, { ok: true, email, pending: true });
+    return json(200, { ok: true, email, pending: true, email_queued: emailQueued, email_error: emailError });
   } catch (err) {
     console.error("[invite-entity-worker] fatal", (err as Error).message);
     return json(500, { error: "Internal server error" });

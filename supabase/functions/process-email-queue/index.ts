@@ -118,6 +118,36 @@ function parseJwtClaims(token: string): Record<string, unknown> | null {
   }
 }
 
+// One unsubscribe token per address (the same table send-transactional-email uses). Producers that
+// enqueue directly (family access, payslips, reminders, reports, usign…) never minted one, so their
+// mail went out without List-Unsubscribe. Returns null when no token can be obtained.
+async function unsubscribeTokenFor(
+  supabase: ReturnType<typeof createClient>,
+  email: string,
+): Promise<string | null> {
+  const normalized = email.toLowerCase()
+  const { data: existing, error } = await supabase
+    .from('email_unsubscribe_tokens')
+    .select('token, used_at')
+    .eq('email', normalized)
+    .maybeSingle()
+  if (error) return null
+  if (existing) return existing.used_at ? null : (existing.token as string)
+  const bytes = new Uint8Array(32)
+  crypto.getRandomValues(bytes)
+  const token = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+  const { error: upErr } = await supabase
+    .from('email_unsubscribe_tokens')
+    .upsert({ token, email: normalized }, { onConflict: 'email', ignoreDuplicates: true })
+  if (upErr) return null
+  const { data: stored } = await supabase
+    .from('email_unsubscribe_tokens')
+    .select('token')
+    .eq('email', normalized)
+    .maybeSingle()
+  return (stored?.token as string) ?? null
+}
+
 // Move a message to the dead letter queue and log the reason.
 async function moveToDlq(
   supabase: ReturnType<typeof createClient>,
@@ -336,9 +366,68 @@ Deno.serve(async (req) => {
         }
       }
 
+      const idempotencyKey = typeof payload.idempotency_key === 'string' && payload.idempotency_key
+        ? payload.idempotency_key
+        : null
+
+      // Guard: the same logical email (idempotency key) was already delivered under another
+      // message_id — a Stripe/webhook retry or a repeated click that enqueued twice.
+      if (idempotencyKey) {
+        const { data: keySent, error: keyErr } = await supabase
+          .from('email_send_log')
+          .select('id')
+          .eq('idempotency_key', idempotencyKey)
+          .eq('status', 'sent')
+          .limit(1)
+          .maybeSingle()
+        if (keyErr) {
+          console.error('Idempotency check failed — leaving message queued', { queue, msg_id: msg.msg_id, error: keyErr })
+          continue
+        }
+        if (keySent) {
+          console.warn('Skipping duplicate send (idempotency key already sent)', { queue, msg_id: msg.msg_id })
+          const { error: dupDelError } = await supabase.rpc('delete_email', { queue_name: queue, message_id: msg.msg_id })
+          if (dupDelError) console.error('Failed to delete duplicate message from queue', { queue, msg_id: msg.msg_id, error: dupDelError })
+          continue
+        }
+      }
+
+      // Suppression list, for EVERY producer (only send-transactional-email used to check it).
+      // Auth mail (password reset, sign-up) ignores plain unsubscribes but not bounces/complaints.
+      const recipient = String(payload.to ?? '').toLowerCase()
+      const { data: suppressedRow, error: suppressionError } = await supabase
+        .from('suppressed_emails')
+        .select('reason')
+        .eq('email', recipient)
+        .maybeSingle()
+      if (suppressionError) {
+        console.error('Suppression check failed — leaving message queued', { queue, msg_id: msg.msg_id, error: suppressionError })
+        continue
+      }
+      if (suppressedRow && (queue !== 'auth_emails' || suppressedRow.reason !== 'unsubscribe')) {
+        await supabase.from('email_send_log').insert({
+          message_id: payload.message_id,
+          template_name: payload.label || queue,
+          recipient_email: payload.to,
+          status: 'suppressed',
+          error_message: `recipient suppressed (${suppressedRow.reason})`,
+          idempotency_key: idempotencyKey,
+        })
+        const { error: supDelError } = await supabase.rpc('delete_email', { queue_name: queue, message_id: msg.msg_id })
+        if (supDelError) console.error('Failed to delete suppressed message from queue', { queue, msg_id: msg.msg_id, error: supDelError })
+        continue
+      }
+
       try {
-        // RFC 8058 one-click unsubscribe headers, handled by handle-email-unsubscribe.
+        // RFC 8058 one-click unsubscribe headers, handled by handle-email-unsubscribe. Non-auth mail
+        // from producers that did not mint a token gets one here.
         const unsubHeaders: Record<string, string> = {}
+        if (!payload.unsubscribe_token && queue !== 'auth_emails' && recipient) {
+          payload.unsubscribe_token = await unsubscribeTokenFor(supabase, recipient)
+          if (!payload.unsubscribe_token) {
+            console.warn('No unsubscribe token available; sending without List-Unsubscribe', { queue, msg_id: msg.msg_id })
+          }
+        }
         if (payload.unsubscribe_token) {
           const unsubUrl = `${supabaseUrl}/functions/v1/handle-email-unsubscribe?token=${payload.unsubscribe_token}`
           unsubHeaders['List-Unsubscribe'] = `<${unsubUrl}>`
@@ -355,13 +444,18 @@ Deno.serve(async (req) => {
           configurationSet: Deno.env.get('SES_CONFIGURATION_SET') || undefined,
         })
 
-        // Log success
-        await supabase.from('email_send_log').insert({
+        // Log success — with the idempotency key, so send-transactional-email's dedupe and the
+        // guard above can recognise a repeat of this email.
+        const { error: sentLogError } = await supabase.from('email_send_log').insert({
           message_id: payload.message_id,
           template_name: payload.label || queue,
           recipient_email: payload.to,
           status: 'sent',
+          idempotency_key: idempotencyKey,
         })
+        if (sentLogError) {
+          console.error('Sent email but could not log it', { queue, msg_id: msg.msg_id, error: sentLogError })
+        }
 
         // Delete from queue
         const { error: delError } = await supabase.rpc('delete_email', {

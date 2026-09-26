@@ -12,6 +12,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { webhookUrlError } from "@/lib/webhook-url";
 
 interface WorkflowStep {
   id: string;
@@ -120,6 +121,11 @@ export function WorkflowVisualEditor({ onClose }: { onClose: () => void }) {
 
       const actionSteps = steps.filter((s) => s.type === "action");
       if (!actionSteps.some((a) => a.config.value)) throw new Error("Add at least one action");
+      for (const a of actionSteps) {
+        if (a.config.value !== "call_webhook") continue;
+        const urlErr = webhookUrlError(a.config.webhook_url || "");
+        if (urlErr) throw new Error(urlErr);
+      }
 
       // Create workflow
       const wf = await insertMutation("workflows", {

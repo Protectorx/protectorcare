@@ -32,9 +32,14 @@ export default function SubWorkers() {
       });
       const msg = (data as { error?: string } | null)?.error;
       if (error || msg) throw new Error(msg || error?.message || "Invite failed");
+      return data as { pending?: boolean; email_queued?: boolean } | null;
     },
-    onSuccess: () => {
-      toast.success("Invite sent — they complete onboarding and screening before their first shift");
+    onSuccess: (data) => {
+      if (data?.pending && data.email_queued === false) {
+        toast.warning("Invitation recorded, but the email could not be sent. They can accept it from the banner when they next sign in.");
+      } else {
+        toast.success("Invite sent — they complete onboarding and screening before their first shift");
+      }
       setOpen(false);
       setForm({ email: "", full_name: "" });
     },

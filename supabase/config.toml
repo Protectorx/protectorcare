@@ -40,10 +40,10 @@ project_id = "vdvjthiuabourrnhmgjr"
   # would pass. Do not flip this off.
   [functions.proda-refresh-key]
     verify_jwt = true
-  # Self-authenticating (anon rejected; service key or a verified user JWT required). It is
-  # invoked service-to-service (worker invites, Stripe receipts, family access) with the runtime
-  # SUPABASE_SERVICE_ROLE_KEY, which is the new key format the gateway's verify_jwt does not
-  # accept — every such call was 401 at the gateway and no email ever queued (QA 2026-09-24).
+  # Self-authenticating (anon limited to demo-invitation; otherwise a staff JWT or an internal
+  # service caller). Internal callers present the vault service_role JWT (see
+  # _shared/service-auth.ts: invokeInternalFunction / isTrustedServiceCaller), because the runtime
+  # SUPABASE_SERVICE_ROLE_KEY is the new key format that verify_jwt gateways reject.
   [functions.send-transactional-email]
     verify_jwt = false
   [functions.worker-mobile-issue-invite]
@@ -52,6 +52,43 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.worker-mobile-setup]
     verify_jwt = false
+  # ── verify_jwt=false in prod but previously missing here (a full `supabase functions deploy` would
+  #    have flipped them to the CLI default, true, and locked out their callers). Each authenticates
+  #    in-function. (audit 2026-09, integrations-webhooks-09)
+  # External REST API: OAuth client-credentials bearer tokens resolved by resolve_api_token (no Supabase JWT).
+  [functions.public-api]
+    verify_jwt = false
+  # Public intake forms: anonymous by design; per-IP rate limit + tenant slug + upload quarantine in-function.
+  [functions.submit-form]
+    verify_jwt = false
+  # Family portal verification: anonymous by design; attempt-limited in-function (family_verification_attempts).
+  [functions.family-verify]
+    verify_jwt = false
+  # Legacy (Lovable) auth-email webhook: HMAC-verified in-function with LOVABLE_API_KEY.
+  [functions.auth-email-hook]
+    verify_jwt = false
+  # Legacy (Lovable/Mailgun) suppression webhook: HMAC-verified in-function. Superseded by ses-sns-events.
+  [functions.handle-email-suppression]
+    verify_jwt = false
+  # ── new in this change ──
+  # Twilio status callbacks + inbound STOP/START: X-Twilio-Signature verified in-function.
+  [functions.twilio-sms-webhook]
+    verify_jwt = false
+  # SES bounce/complaint feedback over SNS: SNS message signature + topic ARN verified in-function.
+  [functions.ses-sns-events]
+    verify_jwt = false
+  # ── pinned true: these trust gateway-verified service_role claims (isServiceRoleAuth) for internal
+  #    callers, which is only safe while the gateway verifies the JWT. Do not flip these off.
+  [functions.usign-seal]
+    verify_jwt = true
+  [functions.agent-engine]
+    verify_jwt = true
+  [functions.agent-trigger]
+    verify_jwt = true
+  [functions.scan-upload]
+    verify_jwt = true
+  [functions.deliver-webhooks]
+    verify_jwt = true
 
 # Auth policy pinned in code (was dashboard-only/unversioned — ISO A.8.5, audit item 44).
 [auth]

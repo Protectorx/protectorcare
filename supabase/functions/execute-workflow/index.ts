@@ -2,97 +2,26 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
+import { checkOutboundUrl, type Resolver } from "../_shared/url-safety.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
 // ─── SSRF guard ──────────────────────────────────────────────────────
-// Workflow webhook URLs are configured by tenant admins. A compromised
-// or hostile admin can otherwise direct fetch() at internal services:
-// localhost, cloud metadata endpoints, CGNAT, private RFC1918 ranges,
-// IPv6 link-local, IPv6-mapped IPv4, etc.
-//
-// The previous host-pattern regex missed:
-//   - bare-string IPv6 like ::1 or fe80::/10
-//   - dotless decimal/hex forms (0x7f.0.0.1, 2130706433)
-//   - IPv6-mapped IPv4 ([::ffff:127.0.0.1])
-//   - CGNAT 100.64/10
-//   - Embedded user-info: https://attacker@127.0.0.1
-//
-// This rewrite parses the URL, normalises the host, and rejects every
-// reserved or internal block at the *resolved* layer where possible.
-
-const PRIVATE_IPV4_BLOCKS: Array<{ base: number; mask: number }> = [
-  { base: ipToInt("10.0.0.0"),     mask: 8  },
-  { base: ipToInt("172.16.0.0"),   mask: 12 },
-  { base: ipToInt("192.168.0.0"),  mask: 16 },
-  { base: ipToInt("127.0.0.0"),    mask: 8  }, // loopback
-  { base: ipToInt("169.254.0.0"),  mask: 16 }, // link-local + cloud metadata
-  { base: ipToInt("100.64.0.0"),   mask: 10 }, // CGNAT
-  { base: ipToInt("0.0.0.0"),      mask: 8  }, // "this network"
-  { base: ipToInt("224.0.0.0"),    mask: 4  }, // multicast
-  { base: ipToInt("240.0.0.0"),    mask: 4  }, // reserved
-];
-
-function ipToInt(ip: string): number {
-  return ip.split(".").reduce((acc, p) => (acc << 8) + parseInt(p, 10), 0) >>> 0;
-}
-
-function isPrivateIpv4(ip: string): boolean {
-  if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) return false;
-  const n = ipToInt(ip);
-  return PRIVATE_IPV4_BLOCKS.some((b) => (n >>> (32 - b.mask)) === (b.base >>> (32 - b.mask)));
-}
-
-function isUnsafeIpv6(host: string): boolean {
-  // Strip the surrounding brackets a URL hostname will retain.
-  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!h.includes(":")) return false;
-  if (h === "::1" || h === "::") return true;                          // loopback / unspec
-  if (h.startsWith("fe80:") || h.startsWith("fe80::")) return true;     // link-local
-  if (h.startsWith("fc") || h.startsWith("fd")) return true;            // ULA
-  if (h.startsWith("ff")) return true;                                  // multicast
-  // IPv6-mapped IPv4: ::ffff:127.0.0.1
-  const mapped = h.match(/::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-  if (mapped && isPrivateIpv4(mapped[1])) return true;
-  return false;
-}
-
-function isUnsafeHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true;
-  // Cloud metadata endpoints (most providers — IMDS, GCE, Azure, Alibaba, etc.).
-  if (h === "metadata.google.internal" || h.startsWith("metadata.google")) return true;
-  if (h === "metadata" || h.startsWith("metadata.")) return true;
-  return false;
-}
-
-function isWebhookUrlSafe(rawUrl: string): boolean {
-  let u: URL;
-  try {
-    u = new URL(rawUrl);
-  } catch {
-    return false;
+// Workflow webhook URLs are configured by tenant admins. Shared rules with deliver-webhooks
+// (_shared/url-safety.ts): https only, no credentials, no private / loopback / link-local / CGNAT /
+// metadata targets (IPv4 + IPv6 incl. mapped forms), re-checked against the resolved DNS answer.
+const resolveDns: Resolver | undefined = typeof Deno.resolveDns === "function"
+  ? async (host, type) => {
+    try {
+      return await Deno.resolveDns(host, type);
+    } catch (e) {
+      if (e instanceof Deno.errors.NotFound) return [];
+      throw e;
+    }
   }
-  if (u.protocol !== "https:") return false;
-  // Reject embedded user-info: prevents `https://x@127.0.0.1`.
-  if (u.username || u.password) return false;
-  const host = u.hostname; // already lower-cased by URL spec
-
-  // Numeric IPv4 (dotted-quad and dotless).
-  if (/^\d+$/.test(host)) {
-    // dotless decimal, e.g. 2130706433 -> 127.0.0.1. Reject; tenant
-    // admins should not be entering this form.
-    return false;
-  }
-  if (isPrivateIpv4(host)) return false;
-  if (host.startsWith("[") || host.includes(":")) {
-    if (isUnsafeIpv6(host)) return false;
-  }
-  if (isUnsafeHostname(host)) return false;
-  return true;
-}
+  : undefined;
 
 serveWithSentry("execute-workflow", async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -195,6 +124,7 @@ serveWithSentry("execute-workflow", async (req: Request) => {
     }
 
     let executed = 0;
+    const failedRuns: Array<{ workflow_id: string; errors: string[] }> = [];
 
     for (const wf of workflows) {
       try {
@@ -208,7 +138,7 @@ serveWithSentry("execute-workflow", async (req: Request) => {
             const targetUserId = record?.assigned_to || record?.created_by || user_id;
             if (targetUserId) {
               const link = getLink(trigger_type);
-              await supabase.from("notifications").insert({
+              const { error: nErr } = await supabase.from("notifications").insert({
                 tenant_id,
                 user_id: targetUserId,
                 title: `Workflow: ${wf.name}`,
@@ -216,12 +146,15 @@ serveWithSentry("execute-workflow", async (req: Request) => {
                 type: "info",
                 link,
               });
+              if (nErr) actionErrors.push(`notification not created: ${nErr.message}`);
+            } else {
+              actionErrors.push("notification not created: no recipient (record has no assignee/creator and no user_id)");
             }
           }
 
           if (action.action_type === "create_task") {
             const targetUserId = record?.assigned_to || record?.created_by || user_id;
-            await supabase.from("tasks").insert({
+            const { error: tErr } = await supabase.from("tasks").insert({
               tenant_id,
               title: `Follow up: ${record?.title || trigger_type.replace(/_/g, " ")}`,
               description: `Auto-created by workflow "${wf.name}"`,
@@ -230,45 +163,49 @@ serveWithSentry("execute-workflow", async (req: Request) => {
               assigned_to: targetUserId,
               created_by: user_id,
             });
+            if (tErr) actionErrors.push(`task not created: ${tErr.message}`);
           }
 
           if (action.action_type === "call_webhook") {
             const config = action.action_config || {};
             const webhookUrl = config.url;
-            if (webhookUrl) {
-              if (!isWebhookUrlSafe(webhookUrl)) {
-                console.error(`Blocked unsafe webhook URL: ${webhookUrl}`);
-                actionErrors.push(`webhook blocked (unsafe URL): ${webhookUrl}`);
-                continue;
+            if (!webhookUrl) {
+              actionErrors.push("webhook not called: no URL configured");
+              continue;
+            }
+            const safety = await checkOutboundUrl(String(webhookUrl), resolveDns);
+            if (!safety.ok) {
+              console.error(`Blocked unsafe webhook URL: ${webhookUrl} (${safety.reason})`);
+              actionErrors.push(`webhook blocked (${safety.reason}): ${webhookUrl}`);
+              continue;
+            }
+            try {
+              // redirect: "manual" — a URL that passed the guard might 302 to a metadata endpoint or a
+              // private address; a redirect is treated as a failure, never followed. 5s timeout caps
+              // slow-loris and keep-alive abuse.
+              const res = await fetch(webhookUrl, {
+                method: config.method || "POST",
+                headers: { "Content-Type": "application/json" },
+                redirect: "manual",
+                signal: AbortSignal.timeout(5000),
+                body: JSON.stringify({
+                  event: trigger_type,
+                  workflow: wf.name,
+                  tenant_id,
+                  record,
+                  timestamp: new Date().toISOString(),
+                }),
+              });
+              await res.text().catch(() => "");
+              if (res.status >= 300 && res.status < 400) {
+                actionErrors.push(`webhook ${webhookUrl} answered HTTP ${res.status} (redirects are not followed)`);
+              } else if (!res.ok) {
+                actionErrors.push(`webhook ${webhookUrl} answered HTTP ${res.status}`);
               }
-              try {
-                // redirect: "manual" — a destination URL that passed
-                // isWebhookUrlSafe might 302 to a metadata endpoint or
-                // a private address. Manual mode treats redirects as
-                // an opaque 302 response so we never follow blindly.
-                // 5s timeout caps slow-loris and connection-keep-alive
-                // abuse.
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 5000);
-                await fetch(webhookUrl, {
-                  method: config.method || "POST",
-                  headers: { "Content-Type": "application/json" },
-                  redirect: "manual",
-                  signal: controller.signal,
-                  body: JSON.stringify({
-                    event: trigger_type,
-                    workflow: wf.name,
-                    tenant_id,
-                    record,
-                    timestamp: new Date().toISOString(),
-                  }),
-                });
-                clearTimeout(timeout);
-              } catch (webhookErr: unknown) {
-                const msg = webhookErr instanceof Error ? webhookErr.message : "Unknown";
-                console.error(`Webhook call failed for ${webhookUrl}:`, msg);
-                actionErrors.push(`webhook failed (${webhookUrl}): ${msg}`);
-              }
+            } catch (webhookErr: unknown) {
+              const msg = webhookErr instanceof Error ? webhookErr.message : "Unknown";
+              console.error(`Webhook call failed for ${webhookUrl}:`, msg);
+              actionErrors.push(`webhook failed (${webhookUrl}): ${msg}`);
             }
           }
         }
@@ -284,8 +221,10 @@ serveWithSentry("execute-workflow", async (req: Request) => {
         });
 
         if (actionErrors.length === 0) executed++;
+        else failedRuns.push({ workflow_id: wf.id, errors: actionErrors });
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unknown error";
+        failedRuns.push({ workflow_id: wf.id, errors: [msg] });
         await supabase.from("workflow_logs").insert({
           workflow_id: wf.id,
           tenant_id,
@@ -296,7 +235,8 @@ serveWithSentry("execute-workflow", async (req: Request) => {
       }
     }
 
-    return new Response(JSON.stringify({ executed }), {
+    // Callers see failures, not just a success count.
+    return new Response(JSON.stringify({ executed, failed: failedRuns.length, failures: failedRuns }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (err: unknown) {

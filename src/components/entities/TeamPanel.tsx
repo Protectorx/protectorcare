@@ -36,15 +36,19 @@ export default function TeamPanel({ entityId, entityType }: { entityId: string; 
     mutationFn: async () => {
       const { data, error } = await supabase.functions.invoke("invite-entity-worker", { body: { entity_id: entityId, email: form.email.trim(), full_name: form.full_name.trim() || undefined } });
       if (error || (data as { error?: string })?.error) throw new Error((data as { error?: string })?.error || error?.message || "Invite failed");
-      return data as { pending?: boolean };
+      return data as { pending?: boolean; email_queued?: boolean };
     },
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["my_team", entityId] });
       qc.invalidateQueries({ queryKey: ["entity_invitations", entityId] });
       setOpen(false); setForm({ email: "", full_name: "" });
-      toast.success(data?.pending
-        ? "Invitation sent — they'll accept it from their own account before joining."
-        : "Worker added — they'll get a set-password email.");
+      if (data?.pending && data.email_queued === false) {
+        toast.warning("Invitation recorded, but the email could not be sent. They can accept it from the banner when they next sign in.");
+      } else {
+        toast.success(data?.pending
+          ? "Invitation sent — they'll accept it from their own account before joining."
+          : "Worker added — they'll get a set-password email.");
+      }
     },
     onError: (e: Error) => toast.error(e.message),
   });

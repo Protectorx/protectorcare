@@ -49,20 +49,21 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
         message: data.message || null,
       });
 
-      // Send demo invitation email
-      await supabase.functions.invoke("send-transactional-email", {
-        body: {
-          templateName: "demo-invitation",
-          recipientEmail: data.email,
-          idempotencyKey: `demo-invite-${requestId}`,
-          templateData: {
-            name: data.name,
-            company: data.company,
-          },
-        },
+      // Demo invitation email. The server sends it only for this just-recorded request, to its email,
+      // with no free text from the form (anti-relay), and throttles per IP and recipient.
+      const { data: sent, error: sendErr } = await supabase.functions.invoke("send-transactional-email", {
+        body: { templateName: "demo-invitation", demoRequestId: requestId },
       });
+      const res = sendErr ? null : (sent as { queued?: boolean; already_sent?: boolean; delivery_configured?: boolean } | null);
+      // Queued mail only leaves once outbound delivery is configured — don't promise an email that can't go.
+      const willArrive = (res?.queued === true && res.delivery_configured !== false) || res?.already_sent === true;
 
-      toast.success("Demo request submitted! Check your email for access details.");
+      if (willArrive) {
+        toast.success("Demo request submitted! Check your email for access details.");
+      } else {
+        // The request itself is stored; only the automatic email failed. Say so.
+        toast.warning("We've saved your demo request, but couldn't send the access email right now.");
+      }
       reset();
       onOpenChange(false);
     } catch {

@@ -7,6 +7,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { importRsaPrivateKey } from "../_shared/proda.ts";
 import { sealDocument, buildCertificate, type SealField } from "../_shared/usign-pdf.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -23,13 +24,13 @@ serveWithSentry("usign-seal", async (req) => {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const authHeader = req.headers.get("Authorization") || "";
   const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
 
-  // Internal (usign-sign) uses the service-role key; staff use their JWT.
+  // Internal (usign-sign) presents the vault service_role JWT; staff use their JWT. The claims check
+  // is safe only because this function is pinned verify_jwt=true (the gateway verified the signature).
   let staffTenant: string | null = null;
-  const internal = bearer === serviceKey;
+  const internal = isServiceRoleAuth(req);
   if (!internal) {
     const { data: { user } } = await admin.auth.getUser(bearer);
     if (!user) return json({ error: "unauthorized" }, 401);

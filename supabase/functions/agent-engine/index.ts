@@ -5,6 +5,7 @@ import { fetchCorrectionHint } from "../_shared/ai-learning.ts";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -117,13 +118,17 @@ serveWithSentry("agent-engine", async (req) => {
     // treated as service-role and then trusted body.tenant_id, giving
     // any caller with the leaked key (or any string containing it)
     // cross-tenant write access. Use strict equality.
-    const expectedServiceAuth = `Bearer ${serviceKey}`;
-    const isServiceRole =
-      typeof authHeader === "string" && authHeader === expectedServiceAuth;
+    //
+    // Internal callers (agent-trigger) now present the vault service_role JWT, which the gateway
+    // verifies (this function is pinned verify_jwt=true in config.toml), so the shared claims check
+    // is safe here; an exact match of the runtime key is still accepted.
+    const isServiceRole = isServiceRoleAuth(req);
 
-    const supabase = createClient(supabaseUrl, isServiceRole ? serviceKey : supabaseKey, {
-      global: { headers: { Authorization: authHeader || "" } },
-    });
+    const supabase = isServiceRole
+      ? createClient(supabaseUrl, serviceKey)
+      : createClient(supabaseUrl, supabaseKey, {
+          global: { headers: { Authorization: authHeader || "" } },
+        });
 
     // A separate always-service-role client, used ONLY to resolve the tenant's AI credential.
     // `supabase` above is anon-scoped for a user-authenticated call, and get_ai_connection_secret is

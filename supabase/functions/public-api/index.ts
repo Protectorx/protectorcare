@@ -42,7 +42,9 @@ interface ApiCtx {
   sandbox: boolean;
 }
 
-const encodeCursor = (v: Record<string, string>) => btoa(JSON.stringify(v));
+// UTF-8 safe (participant names are not Latin-1): btoa over the UTF-8 bytes.
+const encodeCursor = (v: Record<string, string>) =>
+  btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(v))));
 // Cursor values are interpolated into PostgREST .or() filters — validate their
 // SHAPE strictly so a crafted cursor can neither break the filter nor smuggle
 // extra clauses (tenant_id is a separate top-level .eq either way).
@@ -52,8 +54,10 @@ const TS_RE = /^\d{4}-\d{2}-\d{2}[T ][0-9:.+]+Z?$/;
 const decodeCursor = (c: string | null): Record<string, string> | null => {
   if (!c) return null;
   try {
-    const v = JSON.parse(atob(c)) as Record<string, string>;
+    const bin = atob(c);
+    const v = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)))) as Record<string, string>;
     if (v.id && !UUID_RE.test(v.id)) return null;
+    if (v.pn !== undefined && (typeof v.pn !== "string" || v.pn.length > 500)) return null;
     if (v.d && !DATE_RE.test(v.d)) return null;
     if (v.c && !TS_RE.test(v.c)) return null;
     return v;
@@ -198,13 +202,22 @@ serveWithSentry("public-api", async (req) => {
   if (req.method === "GET" && path === "/v1/participants") {
     const scopeErr = needScope("participants:read");
     if (scopeErr) { await log(403); return scopeErr; }
-    const { data, error } = await db.from("clients")
-      .select("id, name, segment, status")
-      .eq("tenant_id", ctx.tenant_id).is("deleted_at", null)
-      .order("name").limit(limit);
+    // Keyset pagination on (name, id) through an RPC, so the name (free text) is a bound parameter,
+    // never spliced into a PostgREST filter string.
+    const { data, error } = await db.rpc("api_list_participants", {
+      p_tenant: ctx.tenant_id,
+      p_after_name: cursor?.id ? (cursor.pn ?? "") : null,
+      p_after_id: cursor?.id ?? null,
+      p_limit: limit + 1,
+    });
     if (error) { await log(500); return problem(500, "server_error", error.message); }
+    const rows = (data ?? []) as Array<{ id: string; name: string | null; segment: string | null; status: string | null }>;
+    const page = rows.slice(0, limit);
+    const next = rows.length > limit && page.length > 0
+      ? encodeCursor({ pn: page[page.length - 1].name ?? "", id: page[page.length - 1].id })
+      : null;
     await log(200);
-    return ok(200, { data: data ?? [], next_cursor: null });
+    return ok(200, { data: page, next_cursor: next });
   }
 
   // ── POST /v1/bookings — Idempotency-Key REQUIRED ────────────────────────

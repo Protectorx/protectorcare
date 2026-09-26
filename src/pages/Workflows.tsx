@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { isDemo, DEMO_WORKFLOWS } from "@/lib/demo-data";
 import { WorkflowVisualEditor } from "@/components/WorkflowVisualEditor";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { webhookUrlError } from "@/lib/webhook-url";
 
 // Only triggers that are actually emitted to the workflow engine. deal_stage_changed
 // and invoice_overdue were never emitted (see WorkflowVisualEditor TRIGGERS) — a
@@ -75,6 +76,10 @@ export default function Workflows() {
   const createMutation = useMutation({
     mutationFn: async (data: WorkflowFormData) => {
       if (!tenant || !user) throw new Error("Not authenticated");
+      if (data.actionType === "call_webhook") {
+        const urlErr = webhookUrlError(data.webhookUrl || "");
+        if (urlErr) throw new Error(urlErr);
+      }
       const wf = await insertMutation<{ id: string }>("workflows", {
         tenant_id: tenant.id, name: data.name, description: data.description || null,
         trigger_type: data.triggerType as any, trigger_config: {}, created_by: user.id,
