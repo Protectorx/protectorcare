@@ -143,9 +143,10 @@ export function useRespondOffer() {
     onSuccess: (_, v) => {
       qc.invalidateQueries({ queryKey: ["job-offers"] });
       qc.invalidateQueries({ queryKey: ["sub-mirror-clients"] });
+      qc.invalidateQueries({ queryKey: ["sub-client-scopes"] });
       toast.success(v.accept
-        ? "Accepted — the client is added to My clients; visits bill through PRTCAS"
-        : "Declined — the listing stays with the other subcontractors");
+        ? "Accepted — client added to My clients; visits will convert to invoice lines"
+        : "Declined — the offer stays open to the other available subcontractors");
     },
     onError: (e) => toast.error(jobBoardError(e)),
   });
@@ -164,7 +165,7 @@ export function useDecideListing() {
     onSuccess: (res, v) => {
       qc.invalidateQueries({ queryKey: ["job-approvals"] });
       toast.success(v.approve
-        ? `Approved — offered to ${res?.offers ?? 0} subcontractor${res?.offers === 1 ? "" : "s"}`
+        ? `Approved — listed on the job board; ${res?.offers ?? 0} eligible subcontractor${res?.offers === 1 ? "" : "s"} notified`
         : "Declined — reason recorded on the listing");
     },
     onError: (e) => toast.error(jobBoardError(e)),

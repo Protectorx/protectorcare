@@ -3,12 +3,12 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { Helmet } from "react-helmet-async";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Loader2, ShieldCheck, Check, X, Clock, Wallet, Shield, Heart } from "lucide-react";
+import { Loader2, Wallet, Shield, Heart } from "lucide-react";
+import { Tag } from "@/components/workspace/primitives";
+import { DesignTable, Loading, SectionLabel, TableEmpty } from "@/components/admin/design";
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
 
@@ -77,7 +77,8 @@ export default function ProfileChangeApprovals() {
     },
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["profile_change_approvals"] });
-      toast.success(v.approve ? "Approved — bank/super changes apply after a 24h safety window." : "Request rejected.");
+      qc.invalidateQueries({ queryKey: ["admin_nav_badges"] });
+      toast.success(v.approve ? "Approved — bank/super changes apply after the 24 h cooling-off; others apply now." : "Request rejected.");
       setRejecting(null); setNote("");
     },
     onError: (e: Error) => toast.error(e.message),
@@ -102,58 +103,49 @@ export default function ProfileChangeApprovals() {
     <div className="space-y-4">
       <Helmet><title>Profile change approvals — ProtectorCare</title></Helmet>
       <ModuleHeader
-        icon={ShieldCheck}
-        title="Profile change approvals"
-        description={<>Worker bank, super and emergency-contact changes awaiting review. Bank &amp; super changes apply only after a 24-hour cooling-off window.</>}
+        title="Profile Change Approvals"
+        description="Worker-submitted changes to sensitive details. Bank and super changes apply only after a 24-hour cooling-off window; either side can cancel during it."
       />
 
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">Awaiting review ({pending.length})</CardTitle>
-          <CardDescription>Approving a bank/super change starts a 24h window before it takes effect. Emergency-contact changes apply immediately.</CardDescription>
-        </CardHeader>
-        <CardContent className="p-0 divide-y">
-          {isLoading ? <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-          : pending.length === 0 ? <div className="py-10 text-center text-sm text-muted-foreground">Nothing awaiting review.</div>
-          : pending.map((r) => {
-            const s = SECTION[r.field_section] ?? { label: r.field_section, icon: Wallet }; const Icon = s.icon;
+      {isLoading ? <Loading /> : (
+        <DesignTable cols={["Worker", "Change", "Risk", ""]} empty={pending.length === 0 ? <TableEmpty>Nothing awaiting review.</TableEmpty> : null}>
+          {pending.map((r) => {
+            const s = SECTION[r.field_section] ?? { label: r.field_section, icon: Wallet };
+            const sensitive = r.field_section === "bank" || r.field_section === "super";
             return (
-              <div key={r.id} className="flex items-center justify-between gap-3 p-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium truncate flex items-center gap-1.5"><Icon className="h-3.5 w-3.5 text-muted-foreground" /> {empMap[r.employee_id] ?? "Worker"} <span className="text-muted-foreground font-normal">· {s.label}</span></p>
-                  <Changes r={r} />
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button size="sm" variant="outline" className="text-destructive" disabled={review.isPending} onClick={() => { setRejecting(r); setNote(""); }}><X className="h-4 w-4 mr-1" /> Reject</Button>
-                  <Button size="sm" disabled={review.isPending} onClick={() => review.mutate({ id: r.id, approve: true })}><Check className="h-4 w-4 mr-1" /> Approve</Button>
-                </div>
-              </div>
+              <tr key={r.id}>
+                <td className="font-semibold">{empMap[r.employee_id] ?? "Worker"}</td>
+                <td><div>{s.label}</div><Changes r={r} /></td>
+                <td><Tag tone={sensitive ? "accent" : "neutral"}>{sensitive ? "High — 24 h cooling-off" : "Low"}</Tag></td>
+                <td className="text-right">
+                  <div className="flex justify-end gap-1.5">
+                    <Button size="sm" variant="outline" disabled={review.isPending} onClick={() => { setRejecting(r); setNote(""); }}>Reject</Button>
+                    <Button size="sm" disabled={review.isPending} onClick={() => review.mutate({ id: r.id, approve: true })}>Approve</Button>
+                  </div>
+                </td>
+              </tr>
             );
           })}
-        </CardContent>
-      </Card>
+        </DesignTable>
+      )}
 
       {queued.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2"><Clock className="h-4 w-4" /> In cooling-off ({queued.length})</CardTitle>
-            <CardDescription>Approved and waiting out the 24h window. Cancel to stop a change before it applies.</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0 divide-y">
+        <section>
+          <SectionLabel>In cooling-off ({queued.length}) — cancel to stop a change before it applies</SectionLabel>
+          <DesignTable cols={["Worker", "Change", "Takes effect", ""]}>
             {queued.map((r) => {
               const s = SECTION[r.field_section] ?? { label: r.field_section, icon: Wallet };
               return (
-                <div key={r.id} className="flex items-center justify-between gap-3 p-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{empMap[r.employee_id] ?? "Worker"} <span className="text-muted-foreground font-normal">· {s.label}</span></p>
-                    <p className="text-[11px] text-muted-foreground">Takes effect {r.effective_at ? fmt(r.effective_at) : "—"} · <span className="text-warning-emphasis">{r.effective_at ? countdown(r.effective_at) : ""}</span></p>
-                  </div>
-                  <Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate(r.id)}><X className="h-4 w-4 mr-1" /> Cancel</Button>
-                </div>
+                <tr key={r.id}>
+                  <td className="font-semibold">{empMap[r.employee_id] ?? "Worker"}</td>
+                  <td>{s.label}</td>
+                  <td>{r.effective_at ? fmt(r.effective_at) : "—"} · <span className="text-primary">{r.effective_at ? countdown(r.effective_at) : ""}</span></td>
+                  <td className="text-right"><Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate(r.id)}>Cancel</Button></td>
+                </tr>
               );
             })}
-          </CardContent>
-        </Card>
+          </DesignTable>
+        </section>
       )}
 
       <Dialog open={!!rejecting} onOpenChange={(o) => { if (!o) setRejecting(null); }}>

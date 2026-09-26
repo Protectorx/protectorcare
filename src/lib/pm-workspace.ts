@@ -12,10 +12,10 @@ export interface ValidationLine {
 
 export const RESULT: Record<ValidationResult, { label: string; tone: TagTone; fix: string | null }> = {
   pass: { label: "Pass", tone: "neutral", fix: null },
-  no_cap: { label: "No price limit", tone: "neutral", fix: null },
-  over_cap: { label: "Over price limit", tone: "accent", fix: "Ask the provider to reissue at or below the limit, or check a quote was agreed." },
-  unknown_item: { label: "Unknown item", tone: "accent", fix: "The support item isn’t in the NDIS catalogue for that date — check the number and service date." },
-  no_item: { label: "No support item", tone: "outline", fix: "Add the NDIS support item number before claiming." },
+  no_cap: { label: "Pass — no cap (quotable)", tone: "neutral", fix: null },
+  over_cap: { label: "Fail — over price cap", tone: "accent", fix: "Ask the provider to reissue at or below the limit, or check a quote was agreed." },
+  unknown_item: { label: "Fail — unknown item", tone: "accent", fix: "The support item isn’t in the NDIS catalogue for that date — check the number and service date." },
+  no_item: { label: "Fail — no support item", tone: "accent", fix: "Add the NDIS support item number before claiming." },
 };
 
 export const isProblem = (r: ValidationResult) => r === "over_cap" || r === "unknown_item" || r === "no_item";

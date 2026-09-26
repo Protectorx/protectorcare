@@ -8,6 +8,8 @@ import { useWorkerMobileStatus } from "@/hooks/use-worker-mobile-status";
 
 interface Props {
   employeeId: string;
+  /** Pass it where the page has it (null = none on file, checked before calling). Omit it and the
+   *  server checks — it refuses a worker without an email and returns the address it used. */
   employeeEmail?: string | null;
   size?: "sm" | "default";
 }
@@ -26,7 +28,7 @@ export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm
       : "Invite to mobile";
 
   async function send() {
-    if (!employeeEmail) {
+    if (employeeEmail === null || employeeEmail === "") {
       toast.error("Add an email to this employee first");
       return;
     }
@@ -45,8 +47,8 @@ export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm
         if (lower.includes("already")) {
           userMessage =
             "This worker already has an active invite. Check the status badge or wait for them to complete setup.";
-        } else if (lower.includes("permission") || lower.includes("admin") || lower.includes("forbidden")) {
-          userMessage = "You need admin permissions to send mobile invites. Ask your account owner.";
+        } else if (lower.includes("permission") || lower.includes("role required") || lower.includes("forbidden")) {
+          userMessage = "Only managers and admins can send mobile invites.";
         } else if (lower.includes("email")) {
           userMessage = "This employee needs a valid email address before we can send a mobile invite.";
         }
@@ -55,7 +57,8 @@ export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm
       }
       // The invite exists either way. Only claim "emailed" when the platform can actually deliver;
       // otherwise hand the admin the setup link so the worker can still be onboarded today.
-      const r = res as { email_queued?: boolean; delivery_configured?: boolean; setup_url?: string } | null;
+      const r = res as { email_queued?: boolean; delivery_configured?: boolean; setup_url?: string; email_sent_to?: string } | null;
+      const sentTo = r?.email_sent_to ?? employeeEmail ?? "the worker";
       const setupUrl = r?.setup_url;
       const copyLink = setupUrl
         ? {
@@ -70,11 +73,11 @@ export function WorkerMobileInviteButton({ employeeId, employeeEmail, size = "sm
         : undefined;
       if (r?.delivery_configured === false || r?.email_queued === false) {
         toast.warning(
-          `Invite created for ${employeeEmail}, but email delivery isn't set up yet. Copy the setup link and send it to them yourself.`,
+          `Invite created for ${sentTo}, but email delivery isn't set up yet. Copy the setup link and send it to them yourself.`,
           { duration: 15000, action: copyLink },
         );
       } else {
-        toast.success(`Invite emailed to ${employeeEmail}`, { action: copyLink });
+        toast.success(`Invite emailed to ${sentTo}`, { action: copyLink });
       }
       qc.invalidateQueries({ queryKey: ["worker-mobile-status", employeeId] });
     } catch (e: any) {

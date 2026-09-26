@@ -26,6 +26,8 @@ export interface WorkspaceCardProps {
   kicker?: ReactNode;
   title: ReactNode;
   meta?: ReactNode;
+  /** Longer text under a hairline rule (design `.card` body block). */
+  body?: ReactNode;
   tag?: ReactNode;
   tone?: TagTone;
   actions?: ReactNode;
@@ -34,7 +36,7 @@ export interface WorkspaceCardProps {
   className?: string;
 }
 
-export function WorkspaceCard({ kicker, title, meta, tag, tone = "neutral", actions, compact, className }: WorkspaceCardProps) {
+export function WorkspaceCard({ kicker, title, meta, body, tag, tone = "neutral", actions, compact, className }: WorkspaceCardProps) {
   return (
     <div className={cn("flex flex-col bg-card", compact ? "px-3.5 py-3 text-xs" : "p-4", className)}>
       <div className="flex items-baseline justify-between gap-2.5">
@@ -43,6 +45,7 @@ export function WorkspaceCard({ kicker, title, meta, tag, tone = "neutral", acti
       </div>
       <div className={cn("mt-1.5 font-bold leading-tight", compact ? "text-[15px]" : "text-[17px]")}>{title}</div>
       {meta != null && <div className="mt-0.5 text-[11px] leading-normal text-foreground/50">{meta}</div>}
+      {body != null && <div className="mt-2 border-t border-border pt-2 text-[13px] leading-[1.55]">{body}</div>}
       {actions != null && <div className="mt-3 flex flex-wrap gap-2.5">{actions}</div>}
     </div>
   );

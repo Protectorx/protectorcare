@@ -137,11 +137,13 @@ export default function InvoiceSettingsDialog({ open, onOpenChange }: { open: bo
     const file = e.target.files?.[0];
     if (!file || !tenant) return;
     const ext = file.name.split(".").pop();
-    const path = `${tenant.id}/logo.${ext}`;
-    const { error } = await supabase.storage.from("files").upload(path, file, { upsert: true });
+    const path = `${tenant.id}/branding/logo-${Date.now()}.${ext}`;
+    const { error } = await supabase.storage.from("files").upload(path, file);
     if (error) { toast.error("Upload failed"); return; }
-    const { data: urlData } = supabase.storage.from("files").getPublicUrl(path);
-    setForm((f) => ({ ...f, logo_url: urlData.publicUrl }));
+    // Private bucket: a long-lived signed URL for this one object (a public URL would 400).
+    const { data: urlData, error: signErr } = await supabase.storage.from("files").createSignedUrl(path, 10 * 365 * 24 * 60 * 60);
+    if (signErr || !urlData?.signedUrl) { toast.error("Upload failed"); return; }
+    setForm((f) => ({ ...f, logo_url: urlData.signedUrl }));
     toast.success("Logo uploaded");
   };
 

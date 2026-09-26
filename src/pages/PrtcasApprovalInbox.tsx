@@ -1,25 +1,48 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { Helmet } from "react-helmet-async";
 import { useAuth } from "@/contexts/AuthContext";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { updateMutation } from "@/lib/migrate-mutation";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { actOnApproval } from "@/lib/approval-engine";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Loader2, ShieldCheck, Building2, UserCog, FileText, Check, X, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import SubcontractorReviewDialog from "@/components/entities/SubcontractorReviewDialog";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { Tag } from "@/components/workspace/primitives";
+import { DesignTable, Loading, TableEmpty } from "@/components/admin/design";
 
 /**
- * Unified PRTCAS approval inbox — every onboarding awaiting the platform owner's approval in one
- * place: PM/SC provider registrations, worker onboarding submissions, and AI-extracted care plans.
- * The platform owner (company_admin / platform_admin) approves here before anything goes live.
+ * PRTCAS Approvals (Desktop design → PRTCAS platform admin; route-guarded to PRTCAS operators).
+ * One table of everything awaiting the platform owner: multi-level approvals whose current step is
+ * assigned to the caller's role (purchases, leave, incidents, roster variations — the approval
+ * engine), subcontractor onboarding packs, worker onboarding submissions and care plans awaiting
+ * review. Nothing goes live until it is approved here or in the linked review screen.
  */
+type Row = {
+  key: string; request: string; raisedBy: string; level: string; status: string; tone: "accent" | "outline" | "neutral";
+  action: ReactNode;
+};
+
+type QueueRow = {
+  id: string; entity_type: string; subject: string | null; raised_by: string; step_no: number; step_total: number;
+  step_label: string | null; approver_role: string | null; awaiting_me: boolean; created_at: string;
+};
+
+const ROLE_LABEL: Record<string, string> = {
+  manager: "manager", company_admin: "compliance admin", platform_admin: "platform admin", auditor: "auditor",
+};
+
+const ENTITY_LABEL: Record<string, string> = {
+  care_plan: "Care plan", incident: "Incident escalation", invoice: "Invoice", expense: "Purchase", leave: "Leave",
+  restrictive_practice: "Restrictive practice", general: "Request",
+};
+
 export default function PrtcasApprovalInbox() {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
+  const [reviewId, setReviewId] = useState<string | null>(null);
 
   const { data: entities = [], isLoading: le } = useQuery({
     queryKey: ["prtcas_entities", tenant?.id],
@@ -51,7 +74,19 @@ export default function PrtcasApprovalInbox() {
     enabled: !!tenant,
   });
 
-  const [reviewId, setReviewId] = useState<string | null>(null);
+  // Every pending multi-level approval in the umbrella tenant — the caller's steps and those still
+  // with another approver role (prtcas_approval_queue refuses non-PRTCAS callers).
+  const { data: approvals = [], isLoading: la } = useQuery({
+    queryKey: ["prtcas_multilevel", user?.id],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<QueueRow[]>("prtcas_approval_queue");
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
+    enabled: !!user,
+  });
+
+  const refreshBadges = () => qc.invalidateQueries({ queryKey: ["admin_nav_badges"] });
 
   const reviewWorker = useMutation({
     mutationFn: async ({ id, approve }: { id: string; approve: boolean }) => {
@@ -60,78 +95,83 @@ export default function PrtcasApprovalInbox() {
         ? { onboarding_status: "approved", onboarding_approved_at: new Date().toISOString(), onboarding_approved_by: user.id, is_active: true }
         : { onboarding_status: "rejected" }, { tenantId: tenant.id, userId: user.id });
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["prtcas_workers"] }); toast.success("Worker onboarding updated"); },
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["prtcas_workers"] }); refreshBadges();
+      toast.success(v.approve ? "Approved — actioned and audit-logged" : "Onboarding rejected");
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const total = entities.length + workers.length + plans.length;
-  const loading = le || lw || lp;
+  const act = useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: "approve" | "reject" }) => actOnApproval(id, action),
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["prtcas_multilevel"] }); refreshBadges();
+      toast.success(v.action === "approve" ? "Approved — recorded in the request's approval history" : "Rejected — recorded in the request's approval history");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const rows: Row[] = [
+    ...approvals.map((a): Row => ({
+      key: `a-${a.id}`,
+      request: `${ENTITY_LABEL[a.entity_type] ?? a.entity_type.replace(/_/g, " ")} — ${a.subject ?? a.step_label ?? "approval"}`,
+      raisedBy: a.raised_by,
+      level: `${a.step_no} of ${a.step_total}${a.step_label ? ` · ${a.step_label}` : ""}`,
+      status: a.awaiting_me ? "Awaiting you" : `With ${ROLE_LABEL[a.approver_role ?? ""] ?? "approver"}`,
+      tone: a.awaiting_me ? "accent" : "outline",
+      action: a.awaiting_me ? <div className="flex justify-end gap-1.5">
+        <Button size="sm" variant="outline" disabled={act.isPending} onClick={() => act.mutate({ id: a.id, action: "reject" })}>Reject</Button>
+        <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ id: a.id, action: "approve" })}>Approve</Button>
+      </div> : null,
+    })),
+    ...entities.map((e): Row => ({
+      key: `e-${e.id}`,
+      request: `Subcontractor onboarding — ${e.trading_name || e.legal_name}`,
+      raisedBy: e.contact_email ?? "Applicant", level: "PRTCAS (final)",
+      status: e.onboarding_status === "changes_requested" ? "Resubmitted" : "Awaiting you", tone: "accent",
+      action: <Button size="sm" onClick={() => setReviewId(e.id)}>Review</Button>,
+    })),
+    ...workers.map((w): Row => ({
+      key: `w-${w.id}`,
+      request: `Worker onboarding — ${w.full_name || "—"}`,
+      raisedBy: w.email ?? "Worker", level: "PRTCAS (final)", status: "Awaiting you", tone: "accent",
+      action: <div className="flex justify-end gap-1.5">
+        <Button size="sm" variant="ghost" asChild><Link to="/hr/onboarding-approvals">Detail</Link></Button>
+        <Button size="sm" variant="outline" disabled={reviewWorker.isPending} onClick={() => reviewWorker.mutate({ id: w.id, approve: false })}>Reject</Button>
+        <Button size="sm" disabled={reviewWorker.isPending} onClick={() => reviewWorker.mutate({ id: w.id, approve: true })}>Approve</Button>
+      </div>,
+    })),
+    ...plans.map((p): Row => ({
+      key: `p-${p.id}`,
+      request: `Care plan review — ${p.client?.name || "Participant"}`,
+      raisedBy: "Care-plan intake", level: "Review", status: "With reviewer", tone: "outline",
+      action: <Button size="sm" variant="outline" asChild><Link to="/client-management">Review</Link></Button>,
+    })),
+  ];
+  const loading = le || lw || lp || la;
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-5">
+      <Helmet><title>PRTCAS Approvals — ProtectorCare</title></Helmet>
       <ModuleHeader
-        icon={ShieldCheck}
-        title="PRTCAS approvals"
-        description="Every onboarding awaiting your approval, in one place. Nothing goes live until you approve it here."
+        title="PRTCAS Approvals"
+        description="Multi-level approvals — purchases, leave, incidents and roster variations — plus every onboarding awaiting the platform owner."
       />
-
-      {loading ? <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
-      : total === 0 ? <Card><CardContent className="py-12 text-center text-muted-foreground text-sm">Nothing awaiting approval. 🎉</CardContent></Card>
-      : (
-        <div className="space-y-4">
-          {/* Subcontractor onboarding — completed compliance packs awaiting review */}
-          <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><Building2 className="h-4 w-4" /> Subcontractor onboarding <Badge variant="secondary">{entities.length}</Badge></CardTitle></CardHeader>
-            <CardContent className="p-0 divide-y">
-              {entities.length === 0 ? <p className="px-4 py-4 text-sm text-muted-foreground">No applications awaiting review.</p>
-              : entities.map((e) => (
-                <div key={e.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{e.trading_name || e.legal_name} <Badge variant="outline" className="ml-1 text-[10px] capitalize">{e.entity_type.replace(/_/g, " ")}</Badge>
-                      {e.onboarding_status === "changes_requested" && <Badge variant="secondary" className="ml-1 text-[10px]">resubmitted</Badge>}</p>
-                    <p className="text-[11px] text-muted-foreground truncate">{e.contact_email}</p>
-                  </div>
-                  <Button size="sm" className="h-7 text-xs shrink-0" onClick={() => setReviewId(e.id)}>Review <ArrowRight className="h-3.5 w-3.5 ml-1" /></Button>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          {/* Worker onboarding */}
-          <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><UserCog className="h-4 w-4" /> Worker onboarding <Badge variant="secondary">{workers.length}</Badge></CardTitle></CardHeader>
-            <CardContent className="p-0 divide-y">
-              {workers.length === 0 ? <p className="px-4 py-4 text-sm text-muted-foreground">None pending.</p>
-              : workers.map((w) => (
-                <div key={w.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <div className="min-w-0"><p className="text-sm font-medium truncate">{w.full_name || "—"}</p><p className="text-[11px] text-muted-foreground truncate">{w.email}</p></div>
-                  <div className="flex gap-1 shrink-0">
-                    <Button size="sm" className="h-7 text-xs" onClick={() => reviewWorker.mutate({ id: w.id, approve: true })}><Check className="h-3.5 w-3.5 mr-1" /> Approve</Button>
-                    <Button size="sm" variant="outline" className="h-7 text-xs text-destructive" onClick={() => reviewWorker.mutate({ id: w.id, approve: false })}><X className="h-3.5 w-3.5" /></Button>
-                    <Button size="sm" variant="ghost" className="h-7 text-xs" asChild><Link to="/hr/onboarding-approvals">Detail</Link></Button>
-                  </div>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          {/* Care plans (detailed review lives in the review queue) */}
-          <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-base flex items-center gap-2"><FileText className="h-4 w-4" /> Care plans awaiting review <Badge variant="secondary">{plans.length}</Badge></CardTitle></CardHeader>
-            <CardContent className="p-0 divide-y">
-              {plans.length === 0 ? <p className="px-4 py-4 text-sm text-muted-foreground">None pending.</p>
-              : plans.map((p) => (
-                <div key={p.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <p className="text-sm font-medium truncate">{p.client?.name || "Participant"}</p>
-                  <Button size="sm" variant="outline" className="h-7 text-xs" asChild><Link to="/client-management">Review <ArrowRight className="h-3.5 w-3.5 ml-1" /></Link></Button>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
+      {loading ? <Loading /> : (
+        <DesignTable cols={["Request", "Raised by", "Level", "Status", ""]} empty={rows.length === 0 ? <TableEmpty>Nothing awaiting approval.</TableEmpty> : null}>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td className="font-semibold">{r.request}</td>
+              <td>{r.raisedBy}</td>
+              <td className="whitespace-nowrap">{r.level}</td>
+              <td><Tag tone={r.tone}>{r.status}</Tag></td>
+              <td className="text-right">{r.action}</td>
+            </tr>
+          ))}
+        </DesignTable>
       )}
 
-      {reviewId && <SubcontractorReviewDialog entityId={reviewId} open={!!reviewId} onOpenChange={(o) => { if (!o) setReviewId(null); }} />}
+      {reviewId && <SubcontractorReviewDialog entityId={reviewId} open={!!reviewId} onOpenChange={(o) => { if (!o) { setReviewId(null); refreshBadges(); } }} />}
     </div>
   );
 }

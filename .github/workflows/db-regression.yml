@@ -100,7 +100,9 @@ jobs:
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
+            sc_design_regression.sql \
             pm_workspace_regression.sql \
+            pm_design_regression.sql \
             billing_row_guard_regression.sql \
             portal_access_regression.sql \
             past_due_grace_regression.sql \
@@ -110,7 +112,10 @@ jobs:
             nfr_gates_regression.sql \
             auditor_portal_regression.sql \
             mobile_portals_regression.sql \
+            subcontractor_design_regression.sql \
+            provider_workspace_regression.sql \
             worker_mobile_volatility_guard.sql \
+            admin_prtcas_design_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then
