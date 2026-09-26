@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -20,6 +20,7 @@ import { SegmentSwitcher } from "@/components/SegmentSwitcher";
 import { cn } from "@/lib/utils";
 import { GROUP_LABEL_CLASS, NAV_ACTIVE_CLASS, NAV_ITEM_CLASS } from "@/components/workspace/nav-styles";
 import { entitySections, resolveEntitySection } from "@/lib/entity-sections";
+import { useSubNavBadges } from "@/hooks/use-sub-nav-badges";
 
 type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "portals" | "platform";
 type SidebarGroupDef = { key: GroupKey; label: string; categories: ModuleCategory[] };
@@ -96,14 +97,16 @@ const FIXED_LINKS: FixedLink[] = [
   // budgets, family-request approvals, PM invoice queue, SC recs) — served by the membership-scoped,
   // engagement-gated RPCs. Providers see allocated participants at /provider-portal; PM/SC at /entity.
   { id: "engaged", label: "Engaged participants", icon: HeartHandshake, route: "/entity", group: "care", lead: true, show: (c) => c.isEntityMember && !c.isPartnerWorkspace },
-  // Subcontractor workspace (Desktop design → Subcontractor role).
+  // Subcontractor workspace (Desktop design → Subcontractor role), in the design's order.
   { id: "sub-clients", label: "My clients", icon: Users, route: "/provider-portal/clients", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-shifts", label: "Shifts & schedule", icon: CalendarDays, route: "/provider-portal/shifts", group: "care", lead: true, show: (c) => c.isSubcontractor },
-  { id: "sub-jobs", label: "Job board", icon: BriefcaseBusiness, route: "/provider-portal/jobs", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-care-notes", label: "Care notes & wellbeing", icon: NotebookPen, route: "/provider-portal/care-notes", group: "care", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-jobs", label: "Job board", icon: BriefcaseBusiness, route: "/provider-portal/jobs", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-compliance", label: "Compliance documents", icon: FileCheck2, route: "/provider-portal/compliance", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-invoices", label: "Invoices to PRTCAS", icon: ReceiptText, route: "/provider-portal/invoices", group: "finance", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-remittance", label: "Remittance", icon: Banknote, route: "/provider-portal/remittance", group: "finance", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-accounting", label: "Accounting integrations", icon: Calculator, route: "/provider-portal/accounting", group: "finance", lead: true, show: (c) => c.isSubcontractor },
+  { id: "sub-messages", label: "Messages", icon: MessagesSquare, route: "/provider-portal/messages", group: "communications", lead: true, show: (c) => c.isSubcontractor },
   { id: "prtcas-approvals", label: "PRTCAS Approvals", icon: ShieldCheck, route: "/prtcas-approvals", group: "care", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
   // /ops-inbox is ModuleRoute-gated on manager-dashboard — hidden when that module is disabled.
   { id: "ops-inbox", label: "Ops Inbox", icon: AlertTriangle, route: "/ops-inbox", group: "care", lead: true, show: (c) => umbrella(c) && c.showOpsInbox },
@@ -114,7 +117,7 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "subcontractor-claims", label: "Subcontractor Claims", icon: HandCoins, route: "/admin/subcontractor-claims", group: "finance", lead: true, show: umbrella },
   { id: "sub-workers", label: "My workers", icon: UserCog, route: "/provider-portal/workers", group: "hr", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-portals", label: "My portals", icon: DoorOpen, route: "/provider-portal/portals", group: "portals", lead: true, show: (c) => c.isSubcontractor },
-  { id: "sub-api", label: "API / MCP connections", icon: Plug, route: "/settings/ai-connection", group: "platform", lead: true, show: (c) => c.isSubcontractor && c.isAdmin && c.showAiConnection },
+  { id: "sub-api", label: "API / MCP connections", icon: Plug, route: "/provider-portal/api", group: "platform", lead: true, show: (c) => c.isSubcontractor },
   { id: "timesheet-approvals", label: "Timesheet Approvals", icon: Timer, route: "/admin/timesheet-approvals", group: "hr", lead: true, show: (c) => c.isManagerPlus },
   { id: "profile-change-approvals", label: "Profile Change Approvals", icon: ShieldCheck, route: "/admin/profile-change-approvals", group: "hr", lead: true, show: (c) => umbrella(c) && c.isAdmin },
   { id: "form-submissions", label: "Form Submissions", icon: ClipboardCheck, route: "/admin/submissions", group: "operations", lead: true, show: umbrella },
@@ -321,9 +324,11 @@ export function AppSidebar() {
     showOpsInbox: devBypass || isReadOnly || isModuleEnabled("manager-dashboard"),
   };
 
+  // A subcontractor's sidebar is exactly the design's list: its own workspace sections only.
   const fixedLinksFor = (group: GroupKey, lead: boolean) =>
     FIXED_LINKS.filter((l) => l.group === group && !!l.lead === lead)
       .filter((l) => l.show(navCtx))
+      .filter((l) => !navCtx.isSubcontractor || l.id.startsWith("sub-"))
       .filter((l) => !l.prtcasOnly || prtcasView)
       .map((l) => (l.id === "engaged" ? { ...l, route: engagedRoute } : l));
 
@@ -348,7 +353,9 @@ export function AppSidebar() {
     return true;
   };
 
-  const renderLink = (key: string, label: string, Icon: LucideIcon, route: string) => (
+  const subBadges = useSubNavBadges(navCtx.isSubcontractor);
+
+  const renderLink = (key: string, label: string, Icon: LucideIcon, route: string, badge?: number) => (
     <SidebarMenuItem key={key}>
       <SidebarMenuButton asChild tooltip={label}>
         <NavLink
@@ -360,6 +367,9 @@ export function AppSidebar() {
           {/* Icons carry the collapsed rail; the expanded list is text-only, per the design. */}
           {collapsed && <Icon className="h-3.5 w-3.5 shrink-0" />}
           {!collapsed && <span>{label}</span>}
+          {!collapsed && !!badge && (
+            <span className="ml-auto bg-primary px-1.5 py-px text-[11px] font-semibold text-primary-foreground" aria-label={`${badge} need attention`}>{badge}</span>
+          )}
         </NavLink>
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -367,7 +377,7 @@ export function AppSidebar() {
 
   const renderGroup = (group: SidebarGroupDef) => {
     const managerOnly = MANAGER_ONLY_GROUPS.has(group.key) && !isManagerPlus && !isReadOnly;
-    const modules = managerOnly ? [] : group.categories
+    const modules = managerOnly || navCtx.isSubcontractor ? [] : group.categories
       .flatMap((c) => getModulesByCategory(c))
       // Auditors (read-only) see every installed module regardless of whether the
       // tenant has it enabled, so they can review everything.
@@ -390,7 +400,7 @@ export function AppSidebar() {
         {!collapsed && <div className={GROUP_LABEL_CLASS}>{group.label}</div>}
         <SidebarGroupContent>
           <SidebarMenu className="gap-0">
-            {lead.map((l) => renderLink(l.id, l.label, l.icon, l.route))}
+            {lead.map((l) => renderLink(l.id, l.label, l.icon, l.route, subBadges[l.id]))}
             {modules.map((m) => renderLink(m.id, m.name, m.icon, m.route))}
             {trail.map((l) => renderLink(l.id, l.label, l.icon, l.route))}
           </SidebarMenu>
@@ -407,7 +417,8 @@ export function AppSidebar() {
       {!collapsed && (
         <SidebarHeader className="gap-0 border-b-2 border-sidebar-border px-[18px] pt-[18px] pb-3.5">
           <div className="text-xs font-semibold uppercase tracking-[0.14em] text-sidebar-primary truncate">
-            {tenantName}
+            {/* Subcontractors work under the PRTCAS umbrella brand (design). */}
+            {navCtx.isSubcontractor ? "PRTCAS" : tenantName}
           </div>
           <div className="mt-1 text-base font-bold leading-tight truncate">{roleTitle}</div>
         </SidebarHeader>
@@ -518,7 +529,7 @@ export function AppSidebar() {
                         {devBypass ? "Demo User" : (profile?.full_name || "User")}
                       </span>
                       <span className="mt-0.5 text-[11px] text-sidebar-muted truncate">
-                        {tenantName} · {tenantPlan}
+                        {navCtx.isSubcontractor ? `${tenantName} · PRTCAS subcontractor` : `${tenantName} · ${tenantPlan}`}
                       </span>
                     </div>
                     <ChevronDown

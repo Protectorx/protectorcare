@@ -7,19 +7,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tag, WorkspaceCard, type TagTone } from "@/components/workspace/primitives";
+import { Tag, WorkspaceCard } from "@/components/workspace/primitives";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 import {
-  agreedService, isBookable, shiftHours, todayIso,
-  useMirrorClients, useSubShifts, useSubWorkers,
+  GEOFENCE_LABEL, agreedService, invoiceLine, isBookable, shiftHours, todayIso,
+  useMirrorClients, useSubInvoices, useSubShifts, useSubVisits, useSubWorkers,
   type MirrorClient, type SubShift, type SubWorker,
 } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
-import { hhmm, shortDate } from "./format";
+import { AUD, hhmm, shortDate } from "./format";
 
 const DURATIONS = ["1", "1.5", "2", "3", "4"];
+const REPEAT_LABEL: Record<string, string> = { weekly: "Weekly", fortnightly: "Fortnightly", monthly: "Monthly" };
 const RECURRENCES = [
   ["none", "One-off"],
   ["weekly", "Weekly"],
@@ -33,12 +34,8 @@ function addHours(start: string, hours: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
-function visitState(s: SubShift): { label: string; tone: TagTone; invoice: string } {
-  if (s.status === "completed") return { label: "Completed", tone: "neutral", invoice: "Staged to PRTCAS" };
-  if (s.status === "cancelled") return { label: "Cancelled", tone: "neutral", invoice: "—" };
-  if (s.status === "scheduled") return { label: "Scheduled", tone: "outline", invoice: "Will bill on completion" };
-  return { label: s.status.replace(/_/g, " "), tone: "outline", invoice: "Pending visit" };
-}
+const hm = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleTimeString("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false }) : null;
 
 export default function SubShifts() {
   const { tenant } = useAuth();
@@ -55,6 +52,10 @@ export default function SubShifts() {
   const ids = useMemo(() => (clients.data ?? []).map((c) => c.id), [clients.data]);
   const shifts = useSubShifts(ids);
   const workers = useSubWorkers();
+  const visits = useSubVisits();
+  const invoices = useSubInvoices();
+  const visitById = useMemo(() => new Map((visits.data ?? []).map((v) => [v.shift_id, v])), [visits.data]);
+  const paidInvoices = useMemo(() => new Set((invoices.data ?? []).filter((i) => i.paid_at).map((i) => i.invoice_number)), [invoices.data]);
   const clientById = useMemo(() => new Map((clients.data ?? []).map((c) => [c.id, c])), [clients.data]);
   const workerById = useMemo(() => new Map((workers.data ?? []).map((w) => [w.id, w])), [workers.data]);
   const selected = book && book !== "pick" ? clientById.get(book) ?? null : null;
@@ -62,7 +63,7 @@ export default function SubShifts() {
   return (
     <SubcontractorShell
       title="Shifts & schedule"
-      description="Book services for your own clients within their approved service scope — a booking rosters a worker and creates the visit; completed visits are staged to PRTCAS for billing automatically."
+      description="Book services for your own clients within their approved service scope — a booking rosters a worker and creates the visit; geofence-verified visits convert to invoice lines automatically."
       actions={<Button className="min-h-[42px]" onClick={() => setBook(book ? null : "pick")}>+ Book service</Button>}
     >
       {book === "pick" && (
@@ -90,15 +91,17 @@ export default function SubShifts() {
             <TableRow>
               <TableHead>Visit</TableHead>
               <TableHead>Attendance</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead>Geofence</TableHead>
               <TableHead>Invoice line</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {(shifts.data ?? []).map((s) => {
-              const st = visitState(s);
+              const v = visitById.get(s.id);
+              const geo = v?.geofence ? GEOFENCE_LABEL[v.geofence] : null;
               const hrs = shiftHours(s.start_time, s.end_time);
               const worker = s.employee_id ? workerById.get(s.employee_id)?.full_name : null;
+              const attended = v?.checked_in_at ? `${hm(v.checked_in_at)} – ${hm(v.checked_out_at) ?? "on site"}` : null;
               return (
                 <TableRow key={s.id}>
                   <TableCell className="text-[13px]">
@@ -106,10 +109,13 @@ export default function SubShifts() {
                     {s.is_recurring && s.recurrence_pattern ? ` (${s.recurrence_pattern})` : ""}
                   </TableCell>
                   <TableCell className="text-[13px]">
-                    {s.status === "completed" ? `${hhmm(s.start_time)} – ${hhmm(s.end_time)}` : worker ? `Booked — ${worker}` : "Unassigned"}
+                    {attended
+                      ?? (s.status === "cancelled" ? "Cancelled"
+                        : s.status === "completed" ? `${hhmm(s.start_time)} – ${hhmm(s.end_time)} (no check-in)`
+                        : worker ? (s.shift_date >= todayIso() ? `Booked — ${worker}` : `Scheduled — ${worker}`) : "Scheduled — no worker assigned")}
                   </TableCell>
-                  <TableCell><Tag tone={st.tone}>{st.label}</Tag></TableCell>
-                  <TableCell className="text-[13px]">{st.invoice}</TableCell>
+                  <TableCell><Tag tone={geo?.tone ?? "outline"}>{geo?.label ?? "—"}</Tag></TableCell>
+                  <TableCell className="text-[13px]">{invoiceLine(s.status, v, !!v?.invoice_number && paidInvoices.has(v.invoice_number), AUD)}</TableCell>
                 </TableRow>
               );
             })}
@@ -133,6 +139,7 @@ function ClientPicker({ clients, shifts, onSelect }: { clients: MirrorClient[]; 
         const service = agreedService(shifts, c.id);
         const next = shifts.filter((s) => s.client_id === c.id && s.shift_date >= today && s.status === "scheduled")
           .sort((a, b) => a.shift_date.localeCompare(b.shift_date))[0];
+        const recurring = shifts.find((s) => s.client_id === c.id && s.is_recurring && s.recurrence_pattern);
         return (
           <WorkspaceCard
             key={c.id}
@@ -140,7 +147,8 @@ function ClientPicker({ clients, shifts, onSelect }: { clients: MirrorClient[]; 
             kicker="Choose a client"
             title={`${c.name}${service ? ` · ${service.service_type ?? service.ndis_support_item_number}` : ""}`}
             meta={bookable
-              ? (next ? `Next visit ${shortDate(next.shift_date)}` : "No visit scheduled")
+              ? [recurring ? (REPEAT_LABEL[recurring.recurrence_pattern!] ?? recurring.recurrence_pattern) : null,
+                  next ? `next visit ${shortDate(next.shift_date)}` : "no visit scheduled"].filter(Boolean).join(" · ")
               : `Paused${c.status ? ` — ${c.status}` : ""} · booking unavailable until reactivated`}
             tag={bookable ? "Bookable" : "Paused"}
             tone={bookable ? "accent" : "outline"}
@@ -162,13 +170,15 @@ interface DraftProps {
 }
 
 function DraftBooking({ client, shifts, workers, tenantId, onBack, onDone }: DraftProps) {
-  const { user } = useAuth();
+  const { user, tenant } = useAuth();
+  const tenantName = tenant?.name ?? "you";
   const qc = useQueryClient();
   const service = agreedService(shifts, client.id);
   const [date, setDate] = useState(todayIso());
   const [start, setStart] = useState("09:00");
   const [duration, setDuration] = useState(String(service?.hours && DURATIONS.includes(String(service.hours)) ? service.hours : 2));
-  const [workerId, setWorkerId] = useState<string>("");
+  // Pre-assign the first worker whose screening is current, as the design's draft does.
+  const [workerId, setWorkerId] = useState<string>(() => workers.find((w) => w.screening === "current")?.id ?? "");
   const [recurrence, setRecurrence] = useState<string>("none");
   const cleared = workers.filter((w) => w.screening === "current");
   const end = addHours(start, Number(duration));
@@ -207,6 +217,7 @@ function DraftBooking({ client, shifts, workers, tenantId, onBack, onDone }: Dra
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sub-shifts"] });
+      qc.invalidateQueries({ queryKey: ["sub-visits"] });
       const w = workers.find((x) => x.id === workerId);
       toast.success(`Booked — visit scheduled${w ? `, ${w.full_name} notified in the worker app` : ""}`);
       onDone();
@@ -228,16 +239,18 @@ function DraftBooking({ client, shifts, workers, tenantId, onBack, onDone }: Dra
   }
 
   const canConfirm = !!workerId && !!date && !crossesMidnight && !confirm.isPending;
+  const assigned = workers.find((w) => w.id === workerId);
+  const serviceName = service.service_type ?? service.ndis_support_item_number;
 
   return (
     <div className="bg-card p-4">
       <WorkspaceCard
         className="p-0"
         kicker="New booking — scope limited to their agreement"
-        title={`${client.name} · ${service.service_type ?? service.ndis_support_item_number}`}
+        title={`${client.name} · ${date ? shortDate(date) : "choose a date"} · ${duration} h`}
         tag="Draft booking"
         tone="accent"
-        meta="Service is limited to what this client’s agreement covers (funded via PRTCAS). Only workers with current screening can be assigned. On save the visit lands in the worker’s app; anything outside the approved scope needs a client request approved by the support coordinator first."
+        meta={`${serviceName}. Service and duration are limited to what this client’s agreement with ${tenantName} covers (funded via PRTCAS). ${assigned ? `Assign: ${assigned.full_name} (screening current).` : "Only workers with current screening can be assigned."} Recurring available. On save the visit lands in the worker’s app; anything outside the approved scope needs a client request approved by the support coordinator first.`}
       />
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="space-y-1">

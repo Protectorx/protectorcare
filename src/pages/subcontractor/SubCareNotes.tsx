@@ -4,11 +4,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tag } from "@/components/workspace/primitives";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
-import { useMirrorClients, useSubWorkers } from "@/hooks/use-subcontractor-workspace";
+import { useMirrorClients, useSubShifts, useSubWorkers } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
 
 interface Note {
   id: string;
+  shift_id: string | null;
   client_id: string | null;
   employee_id: string | null;
   note_type: string | null;
@@ -22,6 +23,8 @@ export default function SubCareNotes() {
   const workers = useSubWorkers();
   const ids = useMemo(() => (clients.data ?? []).map((c) => c.id), [clients.data]);
   const names = useMemo(() => new Map((clients.data ?? []).map((c) => [c.id, c.name])), [clients.data]);
+  const shifts = useSubShifts(ids);
+  const shiftDate = useMemo(() => new Map((shifts.data ?? []).map((x) => [x.id, x.shift_date])), [shifts.data]);
   const workerNames = useMemo(() => new Map((workers.data ?? []).map((w) => [w.id, w.full_name])), [workers.data]);
 
   // Notes filed at visit checkout for the subcontractor's own (mirror) clients.
@@ -31,7 +34,7 @@ export default function SubCareNotes() {
     queryFn: async (): Promise<Note[]> => {
       const { data, error } = await dbUntyped
         .from("shift_notes")
-        .select("id, client_id, employee_id, note_type, content, created_at")
+        .select("id, shift_id, client_id, employee_id, note_type, content, created_at")
         .eq("tenant_id", tenant!.id)
         .in("client_id", ids)
         .order("created_at", { ascending: false })
@@ -65,7 +68,9 @@ export default function SubCareNotes() {
               <TableRow key={n.id}>
                 <TableCell className="text-[13px] font-semibold align-top">{(n.client_id && names.get(n.client_id)) ?? "—"}</TableCell>
                 <TableCell className="text-[13px] align-top whitespace-nowrap">
-                  {new Date(n.created_at).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" })}
+                  {/* The visit's date (the note's filing date for notes not tied to a visit in range). */}
+                  {new Date(n.shift_id && shiftDate.get(n.shift_id) ? `${shiftDate.get(n.shift_id)}T00:00:00` : n.created_at)
+                    .toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" })}
                   {n.employee_id && workerNames.get(n.employee_id) ? <div className="text-xs text-muted-foreground">{workerNames.get(n.employee_id)}</div> : null}
                 </TableCell>
                 <TableCell className="text-[13px] max-w-[60ch]">{n.content}</TableCell>
