@@ -147,24 +147,60 @@ export function batchesFromClaims(claims: PmNdiaClaim[]): ClaimBatchSummary[] {
   return [...map.values()].sort((a, b) => (b.exported_at ?? "").localeCompare(a.exported_at ?? ""));
 }
 
+/**
+ * A rejected line stops being open once the invoice has been claimed again after the rejection came
+ * back (Fix & re-claim drafts new lines; the rejected line keeps its status as history).
+ */
+export function isReclaimed(r: PmNdiaClaim, claims: PmNdiaClaim[]): boolean {
+  if (!r.outcome_at) return false;
+  const at = Date.parse(r.outcome_at);
+  return claims.some((c) => c.id !== r.id && c.invoice_id === r.invoice_id && c.status !== "cancelled" && Date.parse(c.created_at) > at);
+}
+
+/** Rejected lines still waiting for a fix, void or close. */
+export const openRejections = (claims: PmNdiaClaim[]) => claims.filter((c) => c.status === "rejected" && !isReclaimed(c, claims));
+
 export interface RejectionStats {
   /** Rejected / all outcomes received in the window, or null when there were none. */
   rate30d: number | null;
   open: number;
-  /** Value of lines paid on a later claim for an invoice that had a rejection. */
+  /** Mean days from a rejection to the next claim drafted for the same invoice, or null. */
+  avgFixDays: number | null;
+  /** NDIA payments this quarter on lines claimed again after a rejection of the same invoice. */
   recovered: number;
 }
+
+const quarterStart = (d: Date) => new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1).getTime();
 
 export function rejectionStats(claims: PmNdiaClaim[], asOf: Date = new Date()): RejectionStats {
   const since = asOf.getTime() - 30 * 86400000;
   const recent = claims.filter((c) => c.outcome_at && Date.parse(c.outcome_at) >= since && ["paid", "partial", "rejected"].includes(c.status));
-  const rejectedInvoices = new Set(claims.filter((c) => c.status === "rejected" || (c.status === "cancelled" && c.reject_code)).map((c) => c.invoice_id));
+  const rejections = claims.filter((c) => (c.status === "rejected" || (c.status === "cancelled" && c.reject_code)) && c.outcome_at);
+  // First rejection per invoice: only lines drafted after it are a recovery — lines paid in the same
+  // batch as the rejected one were never lost.
+  const firstRejection = new Map<string, number>();
+  for (const r of rejections) {
+    const at = Date.parse(r.outcome_at!);
+    const prev = firstRejection.get(r.invoice_id);
+    if (prev == null || at < prev) firstRejection.set(r.invoice_id, at);
+  }
+  const q = quarterStart(asOf);
   const recovered = claims
-    .filter((c) => (c.status === "paid" || c.status === "partial") && rejectedInvoices.has(c.invoice_id))
+    .filter((c) => {
+      const rej = firstRejection.get(c.invoice_id);
+      return (c.status === "paid" || c.status === "partial") && rej != null && Date.parse(c.created_at) > rej
+        && c.outcome_at != null && Date.parse(c.outcome_at) >= q;
+    })
     .reduce((s, c) => s + Number(c.payment_amount ?? 0), 0);
+  const fixes = rejections.flatMap((r) => {
+    const at = Date.parse(r.outcome_at!);
+    const next = claims.filter((c) => c.invoice_id === r.invoice_id && Date.parse(c.created_at) > at).map((c) => Date.parse(c.created_at));
+    return next.length ? [(Math.min(...next) - at) / 86400000] : [];
+  });
   return {
     rate30d: recent.length ? recent.filter((c) => c.status === "rejected").length / recent.length : null,
-    open: claims.filter((c) => c.status === "rejected").length,
+    open: openRejections(claims).length,
+    avgFixDays: fixes.length ? Math.round((fixes.reduce((a, b) => a + b, 0) / fixes.length) * 10) / 10 : null,
     recovered: Math.round(recovered * 100) / 100,
   };
 }

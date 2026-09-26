@@ -19,7 +19,6 @@ import EntityOrganisationPanel from "@/components/entities/EntityOrganisationPan
 import EntityWorkQueue from "@/components/entities/EntityWorkQueue";
 import CoordinationBillingPanel from "@/components/entities/CoordinationBillingPanel";
 import PmInvoiceIntakePanel from "@/components/entities/PmInvoiceIntakePanel";
-import PmPaymentRunPanel from "@/components/entities/PmPaymentRunPanel";
 import ParticipantStatementDialog from "@/components/entities/ParticipantStatementDialog";
 import { JobBoardApprovalsPanel } from "@/components/job-board/JobBoardApprovalsPanel";
 import { ModuleHeader } from "@/components/ModuleHeader";
@@ -34,7 +33,10 @@ import { pickerParticipants, useEntityParticipants } from "@/hooks/use-entity-pa
 import { PmClaimsBoard } from "@/components/entities/pm/PmClaimsBoard";
 import { PmOnboardSection, PmValidationSection } from "@/components/entities/pm/PmWorkspaceSections";
 import { pmClaimError } from "@/hooks/use-pm-ndia";
-import { PmNdiaClaimsSection, PmRejectionsSection, PmRemittanceSection, PmSubmissionsSection } from "@/components/entities/pm/PmNdiaSections";
+import { PmRejectionsSection, PmRemittanceSection, PmSubmissionsSection } from "@/components/entities/pm/PmNdiaSections";
+import { PmRiskSection } from "@/components/entities/pm/PmRiskSection";
+import { PmStatementsSection } from "@/components/entities/pm/PmStatementsSection";
+import { usePmBadges } from "@/hooks/use-pm-design";
 import { ParticipantPicker } from "@/components/entities/sc/ParticipantPicker";
 import { entitySections, resolveEntitySection, type EntitySectionId } from "@/lib/entity-sections";
 
@@ -83,6 +85,8 @@ export default function EntityPortal() {
   const pmEntity = entities.find(
     (e) => e.entity_type === "plan_management" && e.status === "active" && ["owner", "admin"].includes(e.member_role),
   );
+  // Any active membership of a plan-management firm — the claims board reads for plain members too.
+  const pmMemberEntity = entities.find((e) => e.entity_type === "plan_management" && e.status === "active");
   const scEntity = entities.find((e) => e.entity_type === "support_coordination" && e.status === "active");
   const ownedEntity = entities.find((e) => e.status === "active" && ["owner", "admin"].includes(e.member_role));
   const caps = { hasSC, hasPM, pmAdmin: !!pmEntity, owner: !!ownedEntity };
@@ -113,11 +117,13 @@ export default function EntityPortal() {
       if (error) throw new Error(error.message);
     },
     onSuccess: () => {
-      for (const key of ["pm_invoice_queue", "pm_board_payable", "pm_board_batches", "pm_board_run_items", "pm_payees"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["pm_invoice_queue", "pm_claims_board", "pm_badges", "pm_risk_flags", "pm_payees", "pm_payable"]) qc.invalidateQueries({ queryKey: [key] });
       setApproveFor(null); setReason(""); toast.success("Decision recorded");
     },
     onError: (e: Error) => toast.error(pmClaimError(e)),
   });
+
+  const pmBadges = usePmBadges(pmEntity?.entity_id ?? null);
 
   if (!isLoading && !user) return <Navigate to="/login" replace />;
 
@@ -207,8 +213,9 @@ export default function EntityPortal() {
 
       {section.id === "claims" && (
         <PmClaimsBoard
-          entityId={pmEntity?.entity_id ?? null}
+          entityId={pmMemberEntity?.entity_id ?? null}
           canDecide={!!pmEntity}
+          onGo={go}
           deciding={decide.isPending}
           onDecide={(card, decision, reasoning) => {
             if (!card.invoiceId) return;
@@ -220,21 +227,13 @@ export default function EntityPortal() {
       )}
 
       {section.id === "statements" && (
-        pmPicker.length === 0 ? <p className="text-sm text-muted-foreground">No plan-managed participants yet.</p> : (
-          <div>
-            <ParticipantPicker participants={pmPicker} value={pmPid} onChange={setSelectedPid} />
-            <Button className="min-h-[42px]" disabled={!pmPid} onClick={() => pmPid && setStatementFor({ id: pmPid, name: pmPicker.find((p) => p.id === pmPid)?.name ?? null })}>
-              Build statement
-            </Button>
-          </div>
-        )
+        <PmStatementsSection participants={pmPicker} selected={pmPid} onSelect={setSelectedPid} firmName={pmMemberEntity ? (pmMemberEntity.trading_name || pmMemberEntity.legal_name) : brandName} />
       )}
 
-      {section.id === "ndia" && <PmNdiaClaimsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
       {section.id === "submissions" && <PmSubmissionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
       {section.id === "rejections" && <PmRejectionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
-      {section.id === "remittance" && <PmRemittanceSection entityId={pmEntity?.entity_id ?? null} />}
-      {section.id === "payments" && pmEntity && <PmPaymentRunPanel entityId={pmEntity.entity_id} />}
+      {section.id === "remittance" && <PmRemittanceSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
+      {section.id === "risk" && <PmRiskSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
       {section.id === "billing" && <CoordinationBillingPanel />}
       {section.id === "organisation" && <EntityOrganisationPanel />}
       {section.id === "team" && ownedEntity && <TeamPanel entityId={ownedEntity.entity_id} entityType={ownedEntity.entity_type} />}
@@ -283,10 +282,10 @@ export default function EntityPortal() {
       userName={profile?.full_name ?? "Signed in"}
       userOrg={primary ? (hasSC && hasPM ? `${brandName} · coordinator & plan manager` : hasSC ? `${brandName} · coordinator` : brandName) : ""}
       sections={onboardingIncomplete ? [] : sections}
+      badges={{ ...badges, ...pmBadges.data }}
       active={section.id}
       onSelect={go}
       onSignOut={async () => { await signOut(); navigate("/login"); }}
-      badges={badges}
     >
       {content}
       {dialogs}

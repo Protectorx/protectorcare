@@ -1,6 +1,7 @@
 // Plan Manager — NDIA claiming sections (Desktop design: claims, submission queue, rejections,
 // remittance). The firm claims under its own NDIS registration; see use-pm-ndia.ts for the RPCs.
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { toast } from "sonner";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,11 +13,15 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Tag, WorkspaceCard } from "@/components/workspace/primitives";
 import { mapRejection } from "@/lib/claim-rejection-map";
-import { batchesFromClaims, claimableInvoiceIds, rejectionStats, type PmNdiaClaim } from "@/lib/pm-ndia";
+import { batchesFromClaims, claimableInvoiceIds, openRejections, rejectionStats, type PmNdiaClaim } from "@/lib/pm-ndia";
 import {
   useCancelClaim, useDraftClaims, useExportClaims, useImportOutcomes, usePmNdiaClaims, usePmPayees, usePmReviews, usePriceCap,
   type ClaimLineInput, type PmPayee, type PmReview,
 } from "@/hooks/use-pm-ndia";
+import {
+  useAlertCoordinator, usePmClaimsBoard, useReexportBatch, useRemittanceExceptions, useResolveRemittanceException, type RemittanceException,
+} from "@/hooks/use-pm-design";
+import PmPaymentRunPanel from "@/components/entities/PmPaymentRunPanel";
 
 const aud = (n: number | null | undefined) =>
   n == null ? "—" : Number(n).toLocaleString("en-AU", { style: "currency", currency: "AUD" });
@@ -190,163 +195,167 @@ function CloseLineDialog({ claim, onClose }: { claim: PmNdiaClaim | null; onClos
   );
 }
 
-// ── NDIA claims ───────────────────────────────────────────────────────────────────────────────────
-export function PmNdiaClaimsSection({ entityId, canAct }: { entityId: string | null; canAct: boolean }) {
+// ── Submission queue ──────────────────────────────────────────────────────────────────────────────
+// Design: "PRODA / B2B API batches with automatic retry". Live B2B lodgement needs Services Australia
+// vendor registration, so a batch is the NDIA bulk payment request file: drafted lines are exported,
+// uploaded by the firm in myplace, and the NDIA's results are imported back. "Retry" re-downloads the
+// lines of a batch that are still waiting for a result.
+export function PmSubmissionsSection({ entityId, canAct }: { entityId: string | null; canAct: boolean }) {
   const claims = usePmNdiaClaims(entityId);
-  const reviews = usePmReviews();
-  const payees = usePmPayees(entityId);
   const exportClaims = useExportClaims(entityId);
-  const [drafting, setDrafting] = useState<PmReview | null>(null);
+  const importOutcomes = useImportOutcomes(entityId);
+  const reexport = useReexportBatch(entityId);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [closing, setClosing] = useState<PmNdiaClaim | null>(null);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-
-  const payeeBy = useMemo(() => new Map((payees.data ?? []).map((p) => [p.invoice_id, p])), [payees.data]);
-  const approved = (reviews.data ?? []).filter((r) => r.decision === "approved");
-  const claimable = new Set(claimableInvoiceIds(approved.map((r) => r.invoice_id), claims.data ?? []));
-  const ready = approved.filter((r) => claimable.has(r.invoice_id) && !payeeBy.get(r.invoice_id)?.must_bill_via_prtcas);
-  const drafts = (claims.data ?? []).filter((c) => c.status === "draft");
-  const selected = drafts.filter((d) => picked.has(d.id)).map((d) => d.id);
+  const [picked, setPicked] = useState<Set<string> | null>(null);
 
   if (!entityId) return <p className="text-sm text-muted-foreground">NDIA claiming is managed by your firm’s administrators.</p>;
-  if (claims.isLoading || reviews.isLoading) return <Loading />;
+  if (claims.isLoading) return <Loading />;
+
+  const all = claims.data ?? [];
+  const drafts = all.filter((c) => c.status === "draft");
+  const batches = batchesFromClaims(all);
+  // Every draft is selected until the user narrows it.
+  const chosen = picked ?? new Set(drafts.map((d) => d.id));
+  const selected = drafts.filter((d) => chosen.has(d.id));
+  const selTotal = selected.reduce((t, c) => t + Number(c.total), 0);
 
   return (
-    <div>
-      <SubHead>Ready to claim</SubHead>
-      {ready.length === 0 ? <p className="text-sm text-muted-foreground">No approved invoices waiting for a claim.</p> : (
+    <div className="space-y-3">
+      {drafts.length > 0 && (
+        <WorkspaceCard
+          kicker={`Drafts · ${drafts.length} line item${drafts.length === 1 ? "" : "s"} · ${aud(drafts.reduce((t, c) => t + Number(c.total), 0))}`}
+          title="Validated — ready for the next NDIA upload"
+          meta="Checked against the NDIS price limits when drafted. Export the bulk payment request file and upload it in the myplace provider portal."
+          tag="Queued"
+          tone="neutral"
+          actions={canAct ? (
+            <Button className="min-h-[42px]" disabled={selected.length === 0 || exportClaims.isPending}
+              onClick={() => exportClaims.mutate(selected.map((d) => d.id), { onSuccess: () => setPicked(null) })}>
+              {exportClaims.isPending ? "Exporting…" : `Export ${selected.length} · ${aud(selTotal)}`}
+            </Button>
+          ) : null}
+        />
+      )}
+      {drafts.length > 0 && (
         <Table>
-          <TableHeader><TableRow><TableHead>Invoice</TableHead><TableHead>Participant</TableHead><TableHead>Payee</TableHead><TableHead className="text-right">Total</TableHead><TableHead /></TableRow></TableHeader>
+          <TableHeader><TableRow>
+            <TableHead className="w-8" /><TableHead>Reference</TableHead><TableHead>Participant</TableHead><TableHead>Item</TableHead>
+            <TableHead>Delivered</TableHead><TableHead className="text-right">Unit / limit</TableHead><TableHead className="text-right">Total</TableHead><TableHead />
+          </TableRow></TableHeader>
           <TableBody>
-            {ready.map((r) => (
-              <TableRow key={r.invoice_id}>
-                <TableCell className="text-[13px] font-semibold">{r.invoice_number ?? "Invoice"}</TableCell>
-                <TableCell className="text-[13px]">{r.participant_name ?? "—"}</TableCell>
-                <TableCell><PayeeTag payee={payeeBy.get(r.invoice_id)} /></TableCell>
-                <TableCell className="text-right text-[13px] tabular-nums">{aud(r.invoice_total)}</TableCell>
-                <TableCell className="text-right">
-                  {canAct && <Button variant="outline" className="h-[34px] px-2.5 text-xs" onClick={() => setDrafting(r)}>Draft claim</Button>}
+            {drafts.map((c) => (
+              <TableRow key={c.id}>
+                <TableCell>
+                  {canAct && <Checkbox aria-label={`Include ${c.claim_reference}`} checked={chosen.has(c.id)}
+                    onCheckedChange={(v) => { const n = new Set(chosen); if (v) n.add(c.id); else n.delete(c.id); setPicked(n); }} />}
                 </TableCell>
+                <TableCell className="text-[13px] font-semibold">{c.claim_reference}</TableCell>
+                <TableCell className="text-[13px]">{c.participant_name}</TableCell>
+                <TableCell className="text-[13px]">{c.support_item_number}</TableCell>
+                <TableCell className="text-[13px]">{day(c.delivered_from)}{c.delivered_to !== c.delivered_from ? ` – ${day(c.delivered_to)}` : ""} · {c.hours != null ? `${Number(c.hours)} h` : `× ${Number(c.quantity)}`}</TableCell>
+                <TableCell className="text-right text-[13px] tabular-nums">{aud(c.unit_price)} / {c.price_cap != null ? aud(c.price_cap) : "quotable"}</TableCell>
+                <TableCell className="text-right text-[13px] tabular-nums">{aud(c.total)}</TableCell>
+                <TableCell className="text-right">{canAct && <Button variant="ghost" className="h-8 px-2 text-xs" onClick={() => setClosing(c)}>Withdraw</Button>}</TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       )}
 
-      <SubHead>Drafts — validated, not yet sent</SubHead>
-      {drafts.length === 0 ? <p className="text-sm text-muted-foreground">No draft lines.</p> : (
-        <>
-          <Table>
-            <TableHeader><TableRow>
-              <TableHead className="w-8" />
-              <TableHead>Reference</TableHead><TableHead>Participant</TableHead><TableHead>Item</TableHead><TableHead>Delivered</TableHead>
-              <TableHead className="text-right">Unit / limit</TableHead><TableHead className="text-right">Total</TableHead><TableHead />
-            </TableRow></TableHeader>
-            <TableBody>
-              {drafts.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>
-                    {canAct && <Checkbox aria-label={`Select ${c.claim_reference}`} checked={picked.has(c.id)}
-                      onCheckedChange={(v) => setPicked((s) => { const n = new Set(s); if (v) n.add(c.id); else n.delete(c.id); return n; })} />}
-                  </TableCell>
-                  <TableCell className="text-[13px] font-semibold">{c.claim_reference}</TableCell>
-                  <TableCell className="text-[13px]">{c.participant_name}</TableCell>
-                  <TableCell className="text-[13px]">{c.support_item_number}</TableCell>
-                  <TableCell className="text-[13px]">{day(c.delivered_from)}{c.delivered_to !== c.delivered_from ? ` – ${day(c.delivered_to)}` : ""} · {c.hours != null ? `${Number(c.hours)} h` : `× ${Number(c.quantity)}`}</TableCell>
-                  <TableCell className="text-right text-[13px] tabular-nums">{aud(c.unit_price)} / {c.price_cap != null ? aud(c.price_cap) : "quotable"}</TableCell>
-                  <TableCell className="text-right text-[13px] tabular-nums">{aud(c.total)}</TableCell>
-                  <TableCell className="text-right">{canAct && <Button variant="ghost" className="h-8 px-2 text-xs" onClick={() => setClosing(c)}>Withdraw</Button>}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          {canAct && (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <Button className="min-h-[42px]" disabled={selected.length === 0 || exportClaims.isPending}
-                onClick={() => exportClaims.mutate(selected, { onSuccess: () => setPicked(new Set()) })}>
-                {exportClaims.isPending ? "Exporting…" : `Export ${selected.length || ""} for NDIA upload`}
-              </Button>
-              <Button variant="ghost" className="h-9 text-xs" onClick={() => setPicked(new Set(drafts.map((d) => d.id)))}>Select all</Button>
-              <p className="text-xs text-muted-foreground">Downloads the NDIA bulk payment request file under your firm’s registration. Upload it in the myplace provider portal.</p>
-            </div>
-          )}
-        </>
+      {batches.length === 0 && drafts.length === 0 && (
+        <p className="text-sm text-muted-foreground">Nothing queued. Approved invoices get a <b>Draft claim</b> button on the Claims board.</p>
       )}
+      {batches.map((b) => {
+        const tag = b.awaiting === b.lines ? { t: "Awaiting results", tone: "outline" as const }
+          : b.awaiting > 0 ? { t: "Partial", tone: "outline" as const }
+          : b.rejected > 0 ? { t: `${b.rejected} rejected`, tone: "accent" as const }
+          : { t: "Paid", tone: "neutral" as const };
+        return (
+          <WorkspaceCard
+            key={b.batch_number}
+            kicker={`${b.batch_number} · ${b.lines} line item${b.lines === 1 ? "" : "s"} · ${aud(b.total)}`}
+            title={b.awaiting === b.lines ? `Exported ${day(b.exported_at)} · awaiting NDIA results` : `Exported ${day(b.exported_at)} · ${b.paid} accepted · ${b.rejected} rejected`}
+            meta={b.awaiting > 0
+              ? `${b.awaiting} line${b.awaiting === 1 ? "" : "s"} waiting for a result. If the upload failed in myplace, download the file again and re-upload.`
+              : `NDIA paid ${aud(b.paidAmount)}${b.rejected ? " · rejected lines are under Rejections" : ""}`}
+            tag={tag.t}
+            tone={tag.tone}
+            actions={canAct && b.awaiting > 0 ? (
+              <Button variant="outline" className="min-h-[42px]" disabled={reexport.isPending} onClick={() => reexport.mutate(b.batch_number)}>Retry — download again</Button>
+            ) : null}
+          />
+        );
+      })}
 
-      <DraftClaimDialog review={drafting} onClose={() => setDrafting(null)} />
-      <CloseLineDialog claim={closing} onClose={() => setClosing(null)} />
-    </div>
-  );
-}
-
-// ── Submission queue ──────────────────────────────────────────────────────────────────────────────
-export function PmSubmissionsSection({ entityId, canAct }: { entityId: string | null; canAct: boolean }) {
-  const claims = usePmNdiaClaims(entityId);
-  const importOutcomes = useImportOutcomes(entityId);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const batches = batchesFromClaims(claims.data ?? []);
-
-  if (!entityId) return <p className="text-sm text-muted-foreground">NDIA claiming is managed by your firm’s administrators.</p>;
-  if (claims.isLoading) return <Loading />;
-
-  return (
-    <div className="space-y-4">
       {canAct && (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 pt-2">
           <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) importOutcomes.mutate(f); e.target.value = ""; }} />
-          <Button className="min-h-[42px]" disabled={importOutcomes.isPending} onClick={() => fileRef.current?.click()}>
+          <Button variant="outline" className="min-h-[42px]" disabled={importOutcomes.isPending} onClick={() => fileRef.current?.click()}>
             {importOutcomes.isPending ? "Importing…" : "Import NDIA results"}
           </Button>
           <p className="text-xs text-muted-foreground">The payment results file from myplace — each line is matched on its claim reference.</p>
         </div>
       )}
-      {batches.length === 0 ? <p className="text-sm text-muted-foreground">Nothing exported yet. Export drafts under NDIA claims.</p> : (
-        <div className="flex flex-col gap-3">
-          {batches.map((b) => {
-            const tag = b.awaiting === b.lines ? { t: "Awaiting NDIA results", tone: "outline" as const }
-              : b.awaiting > 0 ? { t: `Partial — ${b.awaiting} awaiting`, tone: "outline" as const }
-              : b.rejected > 0 ? { t: `${b.rejected} rejected`, tone: "accent" as const }
-              : { t: "All paid", tone: "neutral" as const };
-            return (
-              <WorkspaceCard
-                key={b.batch_number}
-                kicker={`${b.batch_number} · ${b.lines} line${b.lines === 1 ? "" : "s"} · ${aud(b.total)}`}
-                title={b.awaiting === b.lines ? "Exported — waiting for the NDIA" : `${b.paid} paid · ${b.rejected} rejected${b.awaiting ? ` · ${b.awaiting} awaiting` : ""}`}
-                meta={`Exported ${day(b.exported_at)}${b.paidAmount ? ` · NDIA paid ${aud(b.paidAmount)}` : ""}`}
-                tag={tag.t}
-                tone={tag.tone}
-              />
-            );
-          })}
-        </div>
-      )}
+      <CloseLineDialog claim={closing} onClose={() => setClosing(null)} />
     </div>
   );
 }
 
 // ── Rejections ────────────────────────────────────────────────────────────────────────────────────
+const MYPLACE_URL = "https://proda.humanservices.gov.au/";
+
 export function PmRejectionsSection({ entityId, canAct }: { entityId: string | null; canAct: boolean }) {
   const claims = usePmNdiaClaims(entityId);
   const reviews = usePmReviews();
+  const cancel = useCancelClaim();
+  const alert = useAlertCoordinator();
   const [drafting, setDrafting] = useState<PmReview | null>(null);
   const [closing, setClosing] = useState<PmNdiaClaim | null>(null);
+  // Coordinators already alerted this session — one alert per rejected line, not one per click.
+  const [alerted, setAlerted] = useState<Set<string>>(new Set());
 
   if (!entityId) return <p className="text-sm text-muted-foreground">NDIA claiming is managed by your firm’s administrators.</p>;
   if (claims.isLoading) return <Loading />;
 
   const all = claims.data ?? [];
   const stats = rejectionStats(all);
-  const rejected = all.filter((c) => c.status === "rejected");
+  // A line already re-claimed is history, not an open rejection.
+  const rejected = openRejections(all);
   const claimable = new Set(claimableInvoiceIds([...new Set(rejected.map((c) => c.invoice_id))], all));
   const reviewBy = new Map((reviews.data ?? []).map((r) => [r.invoice_id, r]));
 
+  const action = (c: PmNdiaClaim) => {
+    if (!canAct) return null;
+    const cause = mapRejection({ rejectCode: c.reject_code, rejectReason: c.reject_reason, supportItemNumber: c.support_item_number });
+    const btn = "h-[34px] px-2.5 text-xs";
+    if (cause.key === "duplicate_claim") {
+      return <Button variant="outline" className={btn} disabled={cancel.isPending}
+        onClick={() => cancel.mutate({ claimId: c.id, reason: "Duplicate claim — the original line is already paid" })}>Void</Button>;
+    }
+    if (cause.key === "no_funds") {
+      return alerted.has(c.id)
+        ? <Button variant="outline" className={btn} disabled>Coordinator alerted ✓</Button>
+        : <Button variant="outline" className={btn} disabled={alert.isPending}
+            onClick={() => alert.mutate(c.id, { onSuccess: () => setAlerted((s) => new Set(s).add(c.id)) })}>Alert coordinator</Button>;
+    }
+    if (cause.key === "service_booking_missing") {
+      return <Button variant="outline" className={btn} asChild><a href={MYPLACE_URL} target="_blank" rel="noopener noreferrer">Open myplace</a></Button>;
+    }
+    const review = reviewBy.get(c.invoice_id);
+    if (review && claimable.has(c.invoice_id)) return <Button variant="outline" className={btn} onClick={() => setDrafting(review)}>Fix & re-claim</Button>;
+    return <Button variant="outline" className={btn} onClick={() => setClosing(c)}>Close</Button>;
+  };
+
   return (
     <div>
-      <div className="mb-5 grid grid-cols-2 gap-3.5 lg:grid-cols-3">
+      <div className="mb-5 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         {[
-          { k: "Rejection rate", v: stats.rate30d == null ? "—" : `${(stats.rate30d * 100).toFixed(1)}%`, sub: "results in the last 30 days" },
-          { k: "Open rejections", v: String(stats.open), sub: `${claimable.size} invoice${claimable.size === 1 ? "" : "s"} ready to re-claim` },
-          { k: "Recovered", v: aud(stats.recovered), sub: "paid on a later claim" },
+          { k: "Rejection rate", v: stats.rate30d == null ? "—" : `${(stats.rate30d * 100).toFixed(1)}%`, sub: "last 30 days" },
+          { k: "Open rejections", v: String(stats.open), sub: `${claimable.size} ready to re-claim` },
+          { k: "Avg fix time", v: stats.avgFixDays == null ? "—" : `${stats.avgFixDays} d`, sub: "from rejection to re-claim" },
+          { k: "Recovered", v: aud(stats.recovered), sub: "this quarter" },
         ].map((s) => (
           <div key={s.k} className="bg-card p-3.5">
             <div className="text-[10px] uppercase tracking-[0.1em] text-primary">{s.k}</div>
@@ -361,19 +370,13 @@ export function PmRejectionsSection({ entityId, canAct }: { entityId: string | n
           <TableBody>
             {rejected.map((c) => {
               const cause = mapRejection({ rejectCode: c.reject_code, rejectReason: c.reject_reason, supportItemNumber: c.support_item_number });
-              const review = reviewBy.get(c.invoice_id);
               return (
                 <TableRow key={c.id}>
-                  <TableCell>{c.reject_code ? <Tag tone="accent">{c.reject_code}</Tag> : "—"}</TableCell>
-                  <TableCell className="text-[13px]">{cause.label}{c.reject_reason ? <div className="text-xs text-muted-foreground">{c.reject_reason}</div> : null}</TableCell>
-                  <TableCell className="text-[13px]">{c.claim_reference} · {aud(c.total)}<div className="text-xs text-muted-foreground">{c.participant_name}</div></TableCell>
+                  <TableCell><Tag tone="accent">{c.reject_code ?? "—"}</Tag></TableCell>
+                  <TableCell className="text-[13px]">{c.reject_reason ?? cause.label}</TableCell>
+                  <TableCell className="text-[13px]">{c.invoice_number ?? c.claim_reference} · {aud(c.total)}<div className="text-xs text-muted-foreground">{c.participant_name} · {c.claim_reference}</div></TableCell>
                   <TableCell className="text-[13px]">{cause.suggestedAction}</TableCell>
-                  <TableCell className="space-x-1.5 whitespace-nowrap text-right">
-                    {canAct && <Button variant="outline" className="h-[34px] px-2.5 text-xs" onClick={() => setClosing(c)}>Close</Button>}
-                    {canAct && review && claimable.has(c.invoice_id) && (
-                      <Button className="h-[34px] px-2.5 text-xs" onClick={() => setDrafting(review)}>Fix & re-claim</Button>
-                    )}
-                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-right">{action(c)}</TableCell>
                 </TableRow>
               );
             })}
@@ -388,38 +391,111 @@ export function PmRejectionsSection({ entityId, canAct }: { entityId: string | n
 }
 
 // ── Remittance ────────────────────────────────────────────────────────────────────────────────────
-export function PmRemittanceSection({ entityId }: { entityId: string | null }) {
+export function PmRemittanceSection({ entityId, canAct }: { entityId: string | null; canAct: boolean }) {
   const claims = usePmNdiaClaims(entityId);
   const payees = usePmPayees(entityId);
+  const board = usePmClaimsBoard(entityId);
+  const exceptions = useRemittanceExceptions(entityId);
+  const resolve = useResolveRemittanceException();
+  const [investigating, setInvestigating] = useState<RemittanceException | null>(null);
+  const [note, setNote] = useState("");
+  const [payFor, setPayFor] = useState<{ id: string; n: number } | null>(null);
+  const payRef = useRef<HTMLDivElement>(null);
+
   if (!entityId) return <p className="text-sm text-muted-foreground">Remittances are managed by your firm’s administrators.</p>;
-  if (claims.isLoading) return <Loading />;
+  // The board says whether the provider is paid yet — wait for it rather than guess "Provider paid".
+  if (claims.isLoading || exceptions.isLoading || board.isLoading || payees.isLoading) return <Loading />;
   const payeeBy = new Map((payees.data ?? []).map((p) => [p.invoice_id, p]));
+  const invBy = new Map((board.data ?? []).map((i) => [i.invoice_id, i]));
   const paid = (claims.data ?? []).filter((c) => c.status === "paid" || c.status === "partial");
+  const open = (exceptions.data ?? []);
+
+  const pay = (invoiceId: string) => {
+    setPayFor({ id: invoiceId, n: Date.now() });
+    toast.info("Ticked in the provider payment run below — create the run to pay it");
+    requestAnimationFrame(() => payRef.current?.scrollIntoView({ behavior: "smooth" }));
+  };
 
   return (
     <div>
-      {paid.length === 0 ? <p className="text-sm text-muted-foreground">No NDIA payments recorded yet. Import results under Submission queue.</p> : (
+      {paid.length === 0 && open.length === 0 ? <p className="text-sm text-muted-foreground">No NDIA payments recorded yet. Import results under Submission queue.</p> : (
         <Table>
-          <TableHeader><TableRow><TableHead>Claim</TableHead><TableHead className="text-right">Claimed</TableHead><TableHead className="text-right">NDIA paid</TableHead><TableHead>Match</TableHead><TableHead>Pay</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Remittance line</TableHead><TableHead>Claim</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Match</TableHead><TableHead /></TableRow></TableHeader>
           <TableBody>
             {paid.map((c) => {
               const short = Number(c.payment_amount ?? 0) < Number(c.total) - 0.005;
+              const inv = invBy.get(c.invoice_id);
+              // Not on the board = settled (NDIA paid and the provider paid).
+              const providerPaid = !inv || inv.invoice_paid;
+              const payee = payeeBy.get(c.invoice_id);
               return (
                 <TableRow key={c.id}>
-                  <TableCell className="text-[13px]">{c.claim_reference} · {c.invoice_number}<div className="text-xs text-muted-foreground">{c.participant_name} · {day(c.outcome_at)}</div></TableCell>
-                  <TableCell className="text-right text-[13px] tabular-nums">{aud(c.total)}</TableCell>
+                  <TableCell className="text-[13px]">{c.batch_number ?? "—"} · {day(c.outcome_at)}<div className="text-xs text-muted-foreground">{c.claim_reference}</div></TableCell>
+                  <TableCell className="text-[13px]">{c.invoice_number ?? "Invoice"} · {c.participant_name}</TableCell>
                   <TableCell className="text-right text-[13px] tabular-nums">{aud(c.payment_amount)}</TableCell>
-                  <TableCell>{short ? <Tag tone="accent">Short {aud(Number(c.total) - Number(c.payment_amount ?? 0))}</Tag> : <Tag tone="neutral">Matched</Tag>}</TableCell>
-                  <TableCell><PayeeTag payee={payeeBy.get(c.invoice_id)} /></TableCell>
+                  <TableCell>
+                    {providerPaid ? <Tag tone="neutral">Provider paid</Tag>
+                      : short ? <Tag tone="accent">Short {aud(Number(c.total) - Number(c.payment_amount ?? 0))}</Tag>
+                      : <Tag tone="neutral">Matched</Tag>}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-right">
+                    {canAct && !providerPaid && (inv?.payment_run
+                      ? <span className="text-xs text-muted-foreground">In {inv.payment_run}</span>
+                      : payee?.must_bill_via_prtcas ? <PayeeTag payee={payee} />
+                      : <Button variant="outline" className="h-[34px] px-2.5 text-xs" onClick={() => pay(c.invoice_id)}>Pay provider</Button>)}
+                  </TableCell>
                 </TableRow>
               );
             })}
+            {open.map((x) => (
+              <TableRow key={x.id}>
+                <TableCell className="text-[13px]">NDIA results file · {day(x.imported_at)}<div className="text-xs text-muted-foreground">{x.claim_reference ?? "no reference"}</div></TableCell>
+                <TableCell className="text-[13px]">{x.resolved_at ? x.resolution : "Unreferenced line — matches no claim"}</TableCell>
+                <TableCell className="text-right text-[13px] tabular-nums">{x.amount != null ? aud(x.amount) : "—"}</TableCell>
+                <TableCell>{x.resolved_at ? <Tag tone="neutral">Resolved</Tag> : <Tag tone="accent">Unmatched</Tag>}</TableCell>
+                <TableCell className="text-right">
+                  {canAct && !x.resolved_at && <Button variant="outline" className="h-[34px] px-2.5 text-xs" onClick={() => { setInvestigating(x); setNote(""); }}>Investigate</Button>}
+                </TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       )}
       <p className="mt-2 text-[11px] text-muted-foreground">
-        Pay providers from Payments. For supports delivered by a PRTCAS subcontractor you pay PRTCAS, which keeps its fee and pays the subcontractor; independent providers are paid in full.
+        For supports delivered by a PRTCAS subcontractor you pay PRTCAS, which keeps its fee and pays the subcontractor; independent providers are paid in full.
       </p>
+
+      {canAct && (
+        <div ref={payRef} className="mt-6">
+          <SubHead>Provider payments</SubHead>
+          <PmPaymentRunPanel entityId={entityId} preselect={payFor} />
+        </div>
+      )}
+
+      <Dialog open={!!investigating} onOpenChange={(o) => { if (!o) setInvestigating(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Unmatched remittance line</DialogTitle>
+            <DialogDescription>
+              {investigating?.claim_reference ? `Reference ${investigating.claim_reference}` : "No claim reference"}
+              {investigating?.amount != null ? ` · ${aud(investigating.amount)}` : ""}
+              {investigating?.status ? ` · ${investigating.status}` : ""}
+              {investigating?.reject_reason ? ` · ${investigating.reject_reason}` : ""}. It matched none of your exported claims. Record what you found — it stays with the line.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1">
+            <Label htmlFor="remit-note">What you found</Label>
+            <Textarea id="remit-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setInvestigating(null)}>Cancel</Button>
+            <Button disabled={!note.trim() || resolve.isPending}
+              onClick={() => investigating && resolve.mutate({ id: investigating.id, resolution: note }, { onSuccess: () => setInvestigating(null) })}>
+              Mark resolved
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -16,7 +16,7 @@ interface Props {
   active: EntitySectionId;
   onSelect: (id: EntitySectionId) => void;
   onSignOut: () => void;
-  /** Count shown as an accent tag at the end of a nav row (design sidebar badges). */
+  /** Design nav badges (accent tag, right-aligned) — counts of work waiting in a section. */
   badges?: Partial<Record<EntitySectionId, string>>;
   children: ReactNode;
 }
