@@ -143,6 +143,7 @@ export function useRespondOffer() {
     onSuccess: (_, v) => {
       qc.invalidateQueries({ queryKey: ["job-offers"] });
       qc.invalidateQueries({ queryKey: ["sub-mirror-clients"] });
+      qc.invalidateQueries({ queryKey: ["sub-client-scopes"] });
       toast.success(v.accept
         ? "Accepted — client added to My clients; visits will convert to invoice lines"
         : "Declined — the offer stays open to the other available subcontractors");

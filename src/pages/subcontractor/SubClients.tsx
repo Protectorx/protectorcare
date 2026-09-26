@@ -10,8 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tag } from "@/components/workspace/primitives";
 import { useAuth } from "@/contexts/AuthContext";
 import {
-  FUNDING_LABEL, agreedService, isBookable, onboardProblems, todayIso,
-  useMirrorClients, useMyProviderEntity, useSubOnboardingRequests, useSubShifts, useSubmitSubOnboarding, useWithdrawSubOnboarding,
+  FUNDING_LABEL, agreedService, isBookable, onboardProblems, scopeLabel, todayIso,
+  useMirrorClients, useMyProviderEntity, useSubClientScopes, useSubOnboardingRequests, useSubShifts, useSubmitSubOnboarding, useWithdrawSubOnboarding,
   type Funding, type OnboardDraft, type SubOnboardingRequest,
 } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
@@ -32,13 +32,10 @@ export default function SubClients() {
   const withdraw = useWithdrawSubOnboarding();
   const ids = useMemo(() => (clients.data ?? []).map((c) => c.id), [clients.data]);
   const shifts = useSubShifts(ids);
+  const scopes = useSubClientScopes();
+  const scopeFor = useMemo(() => new Map((scopes.data ?? []).map((x) => [x.client_id, x])), [scopes.data]);
   const [onboarding, setOnboarding] = useState(false);
   const today = todayIso();
-  // The request that brought each client on (by the PRTCAS participant it created or linked).
-  const requestFor = useMemo(
-    () => new Map((requests.data ?? []).filter((r) => r.status === "activated" && r.client_id).map((r) => [r.client_id!, r])),
-    [requests.data],
-  );
   const open = (requests.data ?? []).filter((r) => r.status === "submitted" || r.status === "declined");
   const empty = clients.data?.length === 0 && open.length === 0;
 
@@ -69,23 +66,26 @@ export default function SubClients() {
               const next = mine.filter((s) => s.shift_date >= today && s.status === "scheduled")
                 .sort((a, b) => a.shift_date.localeCompare(b.shift_date))[0];
               const recurring = mine.find((s) => s.is_recurring && s.recurrence_pattern);
+              const scope = scopeFor.get(c.id);
               const service = agreedService(mine, c.id);
-              const req = requestFor.get(c.source_participant_id);
               const bookable = isBookable(c);
               return (
                 <TableRow key={c.id}>
                   <TableCell className="text-[13px] font-semibold">{c.name}</TableCell>
                   <TableCell className="text-[13px]">
-                    {service ? (service.service_type ?? service.ndis_support_item_number)
-                      : req ? requestService(req)
+                    {scope ? scopeLabel(scope)
+                      : service ? (service.service_type ?? service.ndis_support_item_number)
                       : <span className="text-muted-foreground">No service on record</span>}
                   </TableCell>
                   <TableCell className="text-[13px]">
-                    {[recurring ? (RECURRENCE[recurring.recurrence_pattern!] ?? recurring.recurrence_pattern) : req?.schedule ?? null,
+                    {[recurring ? (RECURRENCE[recurring.recurrence_pattern!] ?? recurring.recurrence_pattern) : scope?.schedule ?? null,
                       next ? `next ${shortDate(next.shift_date)}` : null].filter(Boolean).join(" · ") || "—"}
                   </TableCell>
                   <TableCell>
                     <Tag tone={bookable ? "neutral" : "outline"}>{bookable ? "Active" : `Paused${c.status ? ` — ${c.status}` : ""}`}</Tag>
+                    {bookable && !c.has_location && (
+                      <div className="mt-1 text-xs text-muted-foreground">No service location yet — visits can’t be geofence-verified or billed until PRTCAS sets it.</div>
+                    )}
                   </TableCell>
                   <TableCell className="text-right">
                     {bookable && (

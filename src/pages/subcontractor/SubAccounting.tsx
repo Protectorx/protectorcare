@@ -57,7 +57,7 @@ export default function SubAccounting() {
   return (
     <SubcontractorShell
       title="Accounting integrations"
-      description="Connect your own accounting software — free for subcontractors."
+      description="Sync your invoices to PRTCAS to your own accounting software — free for subcontractors."
     >
       <SectionState loading={status.isLoading} error={status.error} empty={null}>
         <div className="flex flex-col gap-3">
@@ -70,7 +70,7 @@ export default function SubAccounting() {
                 kicker={p.kicker}
                 title={p.title}
                 meta={[
-                  "Invoices from your workspace push as drafts for you to approve there, and their status syncs back.",
+                  "Your invoices to PRTCAS post as draft sales invoices (customer: PRTCAS) once PRTCAS has priced every visit on them. Remittances and the 18% retention aren’t posted — record them from your bank feed.",
                   connected && s?.org_name ? `Organisation: ${s.org_name}.` : null,
                   connected && s?.last_sync_at ? `Last synced ${new Date(s.last_sync_at).toLocaleDateString("en-AU")}.` : null,
                   s?.last_error ? `Last error: ${s.last_error}` : null,

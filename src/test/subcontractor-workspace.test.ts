@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  agreedService, docHealth, invoiceLine, invoiceState, invoiceTitle, messageWhen, onboardProblems, shiftHours, subNavBadges, threadFrom,
-  type OnboardDraft, type SubInvoice, type SubShift, type SubVisit,
+  agreedService, bookingService, docHealth, invoiceLine, invoiceState, invoiceTitle, messageWhen, nextVisitDate, onboardProblems, parseLatLng,
+  scopeLabel, shiftHours, subNavBadges, threadFrom,
+  type OnboardDraft, type SubClientScope, type SubInvoice, type SubShift, type SubVisit,
 } from "@/hooks/use-subcontractor-workspace";
 
 const shift = (o: Partial<SubShift>): SubShift => ({
@@ -125,4 +126,43 @@ describe("docHealth", () => {
     expect(docHealth(doc({ expires_at: "2026-08-01" }), today).label).toBe("Expired — cannot deliver"));
   it("waits on PRTCAS for an unverified upload", () =>
     expect(docHealth(doc({ status: "pending", expires_at: "2027-01-01" }), today).label).toBe("Awaiting PRTCAS verification"));
+});
+
+describe("service scope", () => {
+  const scope: SubClientScope = { client_id: "c1", service: "Garden maintenance", funding: "HCP L2", schedule: "Fortnightly · Tue am", hours: 2, source: "onboarding" };
+  it("labels the service with its funding", () => {
+    expect(scopeLabel(scope)).toBe("Garden maintenance (HCP L2)");
+    expect(scopeLabel({ service: "Lawns", funding: null })).toBe("Lawns");
+  });
+  it("books a newly onboarded client from the agreement alone", () =>
+    expect(bookingService(scope, [], "c1")).toEqual({ service_type: "Garden maintenance", ndis_support_item_number: null, hours: 2 }));
+  it("keeps the agreed service but the last visit's item and length", () =>
+    expect(bookingService(scope, [shift({ service_type: "Old", ndis_support_item_number: "01_011", start_time: "09:00", end_time: "10:30" })], "c1"))
+      .toEqual({ service_type: "Garden maintenance", ndis_support_item_number: "01_011", hours: 1.5 }));
+  it("falls back to the last visit without a scope", () =>
+    expect(bookingService(undefined, [shift({ service_type: "Lawns" })], "c1")?.service_type).toBe("Lawns"));
+});
+
+describe("nextVisitDate", () => {
+  const today = "2026-08-20";
+  it("is today with no repeating visit", () => expect(nextVisitDate([shift({ shift_date: "2026-08-12" })], "c1", today)).toBe(today));
+  it("follows a fortnightly pattern", () =>
+    expect(nextVisitDate([shift({ shift_date: "2026-08-12", is_recurring: true, recurrence_pattern: "fortnightly" })], "c1", today)).toBe("2026-08-26"));
+  it("catches up a weekly pattern to the future", () =>
+    expect(nextVisitDate([shift({ shift_date: "2026-07-01", is_recurring: true, recurrence_pattern: "weekly" })], "c1", today)).toBe("2026-08-26"));
+  it("keeps month-end dates valid", () =>
+    expect(nextVisitDate([shift({ shift_date: "2026-01-31", is_recurring: true, recurrence_pattern: "monthly" })], "c1", "2026-02-01")).toBe("2026-02-28"));
+  it("ignores cancelled visits and other clients", () =>
+    expect(nextVisitDate([shift({ client_id: "c2", shift_date: "2026-08-19", is_recurring: true, recurrence_pattern: "weekly" }),
+      shift({ status: "cancelled", shift_date: "2026-08-19", is_recurring: true, recurrence_pattern: "weekly" })], "c1", today)).toBe(today));
+});
+
+describe("parseLatLng", () => {
+  it("reads a pair copied from a map", () => expect(parseLatLng("-33.7901, 150.9901")).toEqual({ lat: -33.7901, lng: 150.9901 }));
+  it("accepts a space separator", () => expect(parseLatLng("-33.79 150.99")).toEqual({ lat: -33.79, lng: 150.99 }));
+  it("rejects out-of-range or partial input", () => {
+    expect(parseLatLng("-95, 150")).toBeNull();
+    expect(parseLatLng("-33.79")).toBeNull();
+    expect(parseLatLng("Northmead")).toBeNull();
+  });
 });

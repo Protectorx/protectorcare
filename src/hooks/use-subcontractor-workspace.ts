@@ -22,6 +22,8 @@ export interface MirrorClient {
   suburb: string | null;
   /** The participant in the PRTCAS tenant this mirror stands for (job-board listings use it). */
   source_participant_id: string;
+  /** PRTCAS has pinned the service location — without it no check-in can be geofence-verified. */
+  has_location: boolean;
 }
 
 export interface SubShift {
@@ -83,14 +85,15 @@ export function useMirrorClients(enabled = true) {
     queryFn: async (): Promise<MirrorClient[]> => {
       const { data, error } = await dbUntyped
         .from("clients")
-        .select("id, name, status, segment, city, source_participant_id")
+        .select("id, name, status, segment, city, source_participant_id, latitude, longitude")
         .eq("tenant_id", tenant!.id)
         .not("source_participant_id", "is", null)
         .is("deleted_at", null)
         .order("name");
       if (error) throw error;
-      return (data ?? []).map((c: { id: string; name: string; status: string | null; segment: string | null; city: string | null; source_participant_id: string }) => ({
+      return (data ?? []).map((c: { id: string; name: string; status: string | null; segment: string | null; city: string | null; source_participant_id: string; latitude: number | null; longitude: number | null }) => ({
         id: c.id, name: c.name, status: c.status, segment: c.segment, suburb: c.city, source_participant_id: c.source_participant_id,
+        has_location: c.latitude != null && c.longitude != null,
       }));
     },
   });
@@ -203,6 +206,7 @@ export function subError(e: unknown): string {
   if (m.includes("message_too_long")) return "That message is too long (4,000 characters at most).";
   if (m.includes("not_a_participant")) return "You’re not part of that conversation.";
   if (m.includes("read_only")) return "Read-only access — changes aren’t allowed.";
+  if (m.includes("worker_has_no_login")) return "That worker hasn’t signed in to the worker app yet, so they can’t receive messages.";
   return "Something went wrong — please try again.";
 }
 
@@ -529,16 +533,33 @@ export function subNavBadges(i: SubNavInputs): Record<string, number> {
 export function useDecideSubOnboarding() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; activate: boolean; clientId?: string | null; notes?: string }) =>
-      rpc<string | null>("decide_sub_client_onboarding", { _request_id: v.id, _activate: v.activate, _client_id: v.clientId ?? null, _notes: v.notes ?? null }),
-    onSuccess: (_d, v) => {
+    mutationFn: async (v: { id: string; activate: boolean; clientId?: string | null; notes?: string; location?: { lat: number; lng: number; radius: number | null } | null; invite?: boolean }) => {
+      const clientId = await rpc<string | null>("decide_sub_client_onboarding", {
+        _request_id: v.id, _activate: v.activate, _client_id: v.clientId ?? null, _notes: v.notes ?? null,
+        _latitude: v.location?.lat ?? null, _longitude: v.location?.lng ?? null, _radius: v.location?.radius ?? null,
+      });
+      // On activation the client's portal invite goes out (the same invite PRTCAS sends any client).
+      let invited: boolean | null = null;
+      if (v.activate && v.invite && clientId) {
+        const { data, error } = await supabase.functions.invoke("portal-invite", { body: { kind: "client", record_id: clientId } });
+        invited = !error && !(data as { error?: string } | null)?.error;
+      }
+      return { invited };
+    },
+    onSuccess: ({ invited }, v) => {
       qc.invalidateQueries({ queryKey: ["sub-onboarding"] });
+      qc.invalidateQueries({ queryKey: ["sub-missing-locations"] });
       qc.invalidateQueries({ queryKey: ["portal-users"] });
-      toast.success(v.activate ? "Activated — the client is allocated to the subcontractor and appears in their My clients" : "Declined — the subcontractor has been told why");
+      if (!v.activate) { toast.success("Declined — the subcontractor has been told why"); return; }
+      toast.success(`Activated — the client is allocated to the subcontractor and appears in their My clients${invited ? "; portal invite sent" : ""}`);
+      if (invited === false) toast.error("The client’s portal invite couldn’t be sent — send it from the Client portal tab.");
     },
     onError: (e) => {
       const m = e instanceof Error ? e.message : "";
-      toast.error(m.includes("reason_required") ? "Give a reason for declining." : m.includes("already_decided") ? "Already decided." : subError(e));
+      toast.error(m.includes("reason_required") ? "Give a reason for declining."
+        : m.includes("already_decided") ? "Already decided."
+        : m.includes("invalid_location") ? "Those coordinates aren’t valid."
+        : subError(e));
     },
   });
 }
@@ -563,3 +584,143 @@ export function useAccountingStatus() {
   });
 }
 
+
+// ── Service scope (what the subcontractor was engaged to deliver) ─────────────────────────────────
+export interface SubClientScope {
+  client_id: string;             // the mirror client
+  service: string;
+  funding: string | null;
+  schedule: string | null;
+  hours: number | null;
+  source: "onboarding" | "job_board";
+}
+
+export function useSubClientScopes(enabled = true) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["sub-client-scopes", user?.id],
+    enabled: enabled && !!user,
+    queryFn: async () => (await rpc<SubClientScope[]>("get_my_subcontractor_client_scopes")) ?? [],
+  });
+}
+
+/** "Garden maintenance (HCP L2)" */
+export function scopeLabel(s: Pick<SubClientScope, "service" | "funding">): string {
+  return s.funding ? `${s.service} (${s.funding})` : s.service;
+}
+
+/** A booking's service: the agreed scope first, then what the client's last visit carried. */
+export function bookingService(scope: SubClientScope | undefined, shifts: SubShift[], clientId: string) {
+  const last = agreedService(shifts, clientId);
+  if (scope) {
+    return {
+      service_type: scope.service,
+      ndis_support_item_number: last?.ndis_support_item_number ?? null,
+      hours: last?.hours ?? scope.hours ?? null,
+    };
+  }
+  return last;
+}
+
+const addDays = (iso: string, n: number) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const addMonths = (iso: string, n: number) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
+};
+
+/** The date a new booking defaults to: the next date on the client's repeating pattern (from their
+ *  latest visit), otherwise today. Never in the past. */
+export function nextVisitDate(shifts: SubShift[], clientId: string, today = todayIso()): string {
+  const last = shifts
+    .filter((s) => s.client_id === clientId && s.status !== "cancelled")
+    .sort((a, b) => b.shift_date.localeCompare(a.shift_date))[0];
+  const step = last?.is_recurring ? last.recurrence_pattern : null;
+  if (!last || !step) return today;
+  let d = last.shift_date;
+  for (let i = 0; i < 60 && d <= today; i++) {
+    d = step === "weekly" ? addDays(d, 7) : step === "fortnightly" ? addDays(d, 14) : step === "monthly" ? addMonths(d, 1) : today;
+    if (step !== "weekly" && step !== "fortnightly" && step !== "monthly") break;
+  }
+  return d > today ? d : today;
+}
+
+// ── My portals ───────────────────────────────────────────────────────────────────────────────────
+export interface SubPortalUser {
+  kind: "client" | "family";
+  ref_id: string;
+  client_id: string;
+  client_name: string;
+  user_name: string;
+  relationship: string | null;
+  status: "none" | "invited" | "active" | "pending" | "suspended";
+}
+
+export function useSubPortalUsers() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["sub-portals", "people", user?.id],
+    enabled: !!user,
+    queryFn: async () => (await rpc<SubPortalUser[]>("get_my_subcontractor_portal_users")) ?? [],
+  });
+}
+
+export function useSetFamilyAccess() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; active: boolean }) => rpc<void>("set_subcontractor_family_access", { _family_id: v.id, _active: v.active }),
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["sub-portals"] });
+      toast.success(v.active ? "Reactivated" : "Suspended — family portal access stopped");
+    },
+    onError: (e) => toast.error(subError(e)),
+  });
+}
+
+// ── Messages: start a conversation with a worker ─────────────────────────────────────────────────
+export function useStartWorkerThread() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { employeeId: string; body: string }) => rpc<string>("start_subcontractor_worker_thread", { _employee_id: v.employeeId, _body: v.body }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["sub-threads"] }); toast.success("Message sent"); },
+    onError: (e) => toast.error(subError(e)),
+  });
+}
+
+// ── PRTCAS: service locations for subcontracted participants ─────────────────────────────────────
+export interface MissingLocation { client_id: string; client_name: string; address: string | null; subcontractors: string }
+
+export function useMissingServiceLocations() {
+  const { user, tenant } = useAuth();
+  return useQuery({
+    queryKey: ["sub-missing-locations", user?.id, tenant?.id],
+    enabled: !!user && !!tenant,
+    queryFn: async () => (await rpc<MissingLocation[]>("get_subcontracted_clients_missing_location")) ?? [],
+  });
+}
+
+/** "-33.7901, 150.9901" (as copied from a map) → coordinates, or null when it isn't a valid pair. */
+export function parseLatLng(text: string): { lat: number; lng: number } | null {
+  const m = text.trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)$/);
+  if (!m) return null;
+  const lat = Number(m[1]); const lng = Number(m[2]);
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+
+export function useSetServiceLocation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { clientId: string; lat: number; lng: number; radius: number | null }) =>
+      rpc<void>("set_participant_service_location", { _client_id: v.clientId, _latitude: v.lat, _longitude: v.lng, _radius: v.radius }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["sub-missing-locations"] });
+      toast.success("Location set — the subcontractor’s check-ins there can now be geofence-verified");
+    },
+    onError: (e) => toast.error(e instanceof Error && e.message.includes("invalid_location") ? "Those coordinates aren’t valid." : subError(e)),
+  });
+}

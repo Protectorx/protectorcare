@@ -12,9 +12,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 import {
-  GEOFENCE_LABEL, agreedService, invoiceLine, isBookable, shiftHours, todayIso,
-  useMirrorClients, useSubInvoices, useSubShifts, useSubVisits, useSubWorkers,
-  type MirrorClient, type SubShift, type SubWorker,
+  GEOFENCE_LABEL, bookingService, invoiceLine, isBookable, nextVisitDate, scopeLabel, shiftHours, todayIso,
+  useMirrorClients, useSubClientScopes, useSubInvoices, useSubShifts, useSubVisits, useSubWorkers,
+  type MirrorClient, type SubClientScope, type SubShift, type SubWorker,
 } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
 import { AUD, hhmm, shortDate } from "./format";
@@ -54,6 +54,8 @@ export default function SubShifts() {
   const workers = useSubWorkers();
   const visits = useSubVisits();
   const invoices = useSubInvoices();
+  const scopes = useSubClientScopes();
+  const scopeFor = useMemo(() => new Map((scopes.data ?? []).map((x) => [x.client_id, x])), [scopes.data]);
   const visitById = useMemo(() => new Map((visits.data ?? []).map((v) => [v.shift_id, v])), [visits.data]);
   const paidInvoices = useMemo(() => new Set((invoices.data ?? []).filter((i) => i.paid_at).map((i) => i.invoice_number)), [invoices.data]);
   const clientById = useMemo(() => new Map((clients.data ?? []).map((c) => [c.id, c])), [clients.data]);
@@ -67,12 +69,13 @@ export default function SubShifts() {
       actions={<Button className="min-h-[42px]" onClick={() => setBook(book ? null : "pick")}>+ Book service</Button>}
     >
       {book === "pick" && (
-        <ClientPicker clients={clients.data ?? []} shifts={shifts.data ?? []} onSelect={(id) => setBook(id)} />
+        <ClientPicker clients={clients.data ?? []} shifts={shifts.data ?? []} scopeFor={scopeFor} onSelect={(id) => setBook(id)} />
       )}
       {selected && (
         <DraftBooking
           key={selected.id}
           client={selected}
+          scope={scopeFor.get(selected.id)}
           shifts={shifts.data ?? []}
           workers={workers.data ?? []}
           tenantId={tenant!.id}
@@ -126,7 +129,7 @@ export default function SubShifts() {
   );
 }
 
-function ClientPicker({ clients, shifts, onSelect }: { clients: MirrorClient[]; shifts: SubShift[]; onSelect: (id: string) => void }) {
+function ClientPicker({ clients, shifts, scopeFor, onSelect }: { clients: MirrorClient[]; shifts: SubShift[]; scopeFor: Map<string, SubClientScope>; onSelect: (id: string) => void }) {
   const today = todayIso();
   if (clients.length === 0) {
     return <p className="text-sm text-muted-foreground">No clients to book yet — PRTCAS activates clients engaged to you.</p>;
@@ -136,7 +139,8 @@ function ClientPicker({ clients, shifts, onSelect }: { clients: MirrorClient[]; 
     <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(230px,1fr))]">
       {clients.map((c) => {
         const bookable = isBookable(c);
-        const service = agreedService(shifts, c.id);
+        const scope = scopeFor.get(c.id);
+        const service = bookingService(scope, shifts, c.id);
         const next = shifts.filter((s) => s.client_id === c.id && s.shift_date >= today && s.status === "scheduled")
           .sort((a, b) => a.shift_date.localeCompare(b.shift_date))[0];
         const recurring = shifts.find((s) => s.client_id === c.id && s.is_recurring && s.recurrence_pattern);
@@ -145,9 +149,9 @@ function ClientPicker({ clients, shifts, onSelect }: { clients: MirrorClient[]; 
             key={c.id}
             compact
             kicker="Choose a client"
-            title={`${c.name}${service ? ` · ${service.service_type ?? service.ndis_support_item_number}` : ""}`}
+            title={`${c.name}${scope ? ` · ${scopeLabel(scope)}` : service ? ` · ${service.service_type ?? service.ndis_support_item_number}` : ""}`}
             meta={bookable
-              ? [recurring ? (REPEAT_LABEL[recurring.recurrence_pattern!] ?? recurring.recurrence_pattern) : null,
+              ? [recurring ? (REPEAT_LABEL[recurring.recurrence_pattern!] ?? recurring.recurrence_pattern) : scope?.schedule ?? null,
                   next ? `next visit ${shortDate(next.shift_date)}` : "no visit scheduled"].filter(Boolean).join(" · ")
               : `Paused${c.status ? ` — ${c.status}` : ""} · booking unavailable until reactivated`}
             tag={bookable ? "Bookable" : "Paused"}
@@ -162,6 +166,7 @@ function ClientPicker({ clients, shifts, onSelect }: { clients: MirrorClient[]; 
 
 interface DraftProps {
   client: MirrorClient;
+  scope: SubClientScope | undefined;
   shifts: SubShift[];
   workers: SubWorker[];
   tenantId: string;
@@ -169,12 +174,12 @@ interface DraftProps {
   onDone: () => void;
 }
 
-function DraftBooking({ client, shifts, workers, tenantId, onBack, onDone }: DraftProps) {
+function DraftBooking({ client, scope, shifts, workers, tenantId, onBack, onDone }: DraftProps) {
   const { user, tenant } = useAuth();
   const tenantName = tenant?.name ?? "you";
   const qc = useQueryClient();
-  const service = agreedService(shifts, client.id);
-  const [date, setDate] = useState(todayIso());
+  const service = bookingService(scope, shifts, client.id);
+  const [date, setDate] = useState(() => nextVisitDate(shifts, client.id));
   const [start, setStart] = useState("09:00");
   const [duration, setDuration] = useState(String(service?.hours && DURATIONS.includes(String(service.hours)) ? service.hours : 2));
   // Pre-assign the first worker whose screening is current, as the design's draft does.
@@ -247,10 +252,10 @@ function DraftBooking({ client, shifts, workers, tenantId, onBack, onDone }: Dra
       <WorkspaceCard
         className="p-0"
         kicker="New booking — scope limited to their agreement"
-        title={`${client.name} · ${date ? shortDate(date) : "choose a date"} · ${duration} h`}
+        title={`${client.name} · ${scope ? scopeLabel(scope) : serviceName} · ${date ? shortDate(date) : "choose a date"} · ${duration} h`}
         tag="Draft booking"
         tone="accent"
-        meta={`${serviceName}. Service and duration are limited to what this client’s agreement with ${tenantName} covers (funded via PRTCAS). ${assigned ? `Assign: ${assigned.full_name} (screening current).` : "Only workers with current screening can be assigned."} Recurring available. On save the visit lands in the worker’s app; anything outside the approved scope needs a client request approved by the support coordinator first.`}
+        meta={`Service and duration are limited to what this client’s agreement with ${tenantName} covers (funded via PRTCAS). ${assigned ? `Assign: ${assigned.full_name} (screening current).` : "Only workers with current screening can be assigned."} Recurring available. On save the visit lands in the worker’s app; anything outside the approved scope needs a client request approved by the support coordinator first.`}
       />
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="space-y-1">

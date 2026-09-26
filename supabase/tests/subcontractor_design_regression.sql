@@ -11,6 +11,7 @@ declare
   v_own uuid; v_mgr uuid; v_x uuid; v_emp uuid; v_mirror uuid; v_sa uuid; v_sb uuid;
   v_d date := current_date - 1; v_inv uuid; v_inv2 uuid; v_req uuid; v_client uuid; v_thread uuid;
   v_n int; v_s text; v_num numeric; v_j jsonb; v_b boolean;
+  v_wk uuid; v_emp2 uuid; v_p2 uuid; v_fam uuid; v_thread2 uuid; v_claim uuid;
   fails text := '';
 begin
   -- ---- fixtures ----------------------------------------------------------------------------------
@@ -142,7 +143,11 @@ begin
     perform public.decide_sub_client_onboarding(v_req, false, null, ' ');
     fails := fails || '[O1d decline without reason] ';
   exception when others then if sqlerrm <> 'reason_required' then fails := fails || '[O1d unexpected: ' || sqlerrm || '] '; end if; end;
-  v_client := public.decide_sub_client_onboarding(v_req, true);
+  begin
+    perform public.decide_sub_client_onboarding(v_req, true, null, null, -33.8, null, null);
+    fails := fails || '[O1e half a location accepted] ';
+  exception when others then if sqlerrm <> 'invalid_location' then fails := fails || '[O1e unexpected: ' || sqlerrm || '] '; end if; end;
+  v_client := public.decide_sub_client_onboarding(v_req, true, null, null, -33.7550, 150.9870, 120);
   perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.clients where tenant_id = v_t1 and source_participant_id = v_client and deleted_at is null;
   if v_n <> 1 then fails := fails || '[O2a mirror not created] '; end if;
@@ -150,6 +155,10 @@ begin
   if v_n <> 0 then fails := fails || '[O2b other sub got the client] '; end if;
   select status into v_s from public.sub_client_onboarding_requests where id = v_req;
   if v_s is distinct from 'activated' then fails := fails || '[O2c request ' || coalesce(v_s, 'null') || '] '; end if;
+  -- O2e: the location PRTCAS pinned on activation is on the participant and its mirror
+  select string_agg(c.latitude::text || ',' || c.longitude::text || ',' || c.geofence_radius_meters::text, '|' order by c.tenant_id = v_t desc)
+    into v_s from public.clients c where c.id = v_client or (c.source_participant_id = v_client and c.tenant_id = v_t1);
+  if v_s is distinct from '-33.755,150.987,120|-33.755,150.987,120' then fails := fails || '[O2e location ' || coalesce(v_s, 'null') || '] '; end if;
   select count(*) into v_n from public.notifications where user_id = v_own and title = 'Client activated';
   if v_n <> 1 then fails := fails || '[O2d subcontractor not told] '; end if;
 
@@ -186,6 +195,120 @@ begin
     perform public.get_my_subcontractor_thread_messages(v_thread);
     fails := fails || '[MS3b outsider read] ';
   exception when others then if sqlerrm <> 'not_a_participant' then fails := fails || '[MS3b unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+
+  -- G1: a stored is_within_geofence flag never makes a visit billable — only the coordinates do
+  update public.client_attendance set is_within_geofence = true where shift_id = v_sb;
+  if public._sub_visit_geofence(v_sb) is distinct from 'outside' then fails := fails || '[G1 flag trusted: ' || coalesce(public._sub_visit_geofence(v_sb), 'null') || '] '; end if;
+  -- G2: check-in coordinates on a subcontracted visit cannot be rewritten
+  begin
+    update public.client_attendance set check_in_lat = -33.7901, check_in_lng = 150.9901 where shift_id = v_sb;
+    fails := fails || '[G2 check-in location rewritten] ';
+  exception when others then if sqlerrm <> 'checkin_location_locked' then fails := fails || '[G2 unexpected: ' || sqlerrm || '] '; end if; end;
+
+  -- S1: the service scope of a client comes from the onboarding request PRTCAS activated
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
+  select sc.service || '|' || coalesce(sc.funding, '-') || '|' || coalesce(sc.schedule, '-') || '|' || sc.source into v_s
+    from public.get_my_subcontractor_client_scopes() sc
+    join public.clients m on m.id = sc.client_id where m.source_participant_id = v_client;
+  if v_s is distinct from 'Lawns & access paths|NDIS core|Monthly · 1st Thu|onboarding' then fails := fails || '[S1 ' || coalesce(v_s, 'null') || '] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_subcontractor_client_scopes();
+  if v_n <> 0 then fails := fails || '[S2 other sub sees scopes ' || v_n || '] '; end if;
+
+  -- L1: PRTCAS sees a subcontracted participant with no location and can pin it; the mirror follows
+  perform set_config('role', 'postgres', true); reset role;
+  insert into public.clients (tenant_id, name, segment, status, address) values (v_t, 'June Okafor', 'aged_care', 'active', '4 Pine St, Northmead') returning id into v_p2;
+  insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_pr, v_p2, 'active');
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  select string_agg(ml.client_name || ':' || ml.subcontractors, ',') into v_s from public.get_subcontracted_clients_missing_location() ml;
+  if v_s is distinct from 'June Okafor:GreenLeaf Gardens' then fails := fails || '[L1a missing ' || coalesce(v_s, 'null') || '] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_subcontracted_clients_missing_location();
+  if v_n <> 0 then fails := fails || '[L1b subcontractor sees PRTCAS list ' || v_n || '] '; end if;
+  begin
+    perform public.set_participant_service_location(v_p2, -33.79, 150.99, 100);
+    fails := fails || '[L1c subcontractor set a location] ';
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[L1c unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.set_participant_service_location(v_p2, -33.7812, 150.9934, 80);
+  select count(*) into v_n from public.get_subcontracted_clients_missing_location();
+  if v_n <> 0 then fails := fails || '[L1d still listed] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  select latitude::text || ',' || geofence_radius_meters::text into v_s from public.clients where tenant_id = v_t1 and source_participant_id = v_p2;
+  if v_s is distinct from '-33.7812,80' then fails := fails || '[L1e mirror ' || coalesce(v_s, 'null') || '] '; end if;
+
+  -- P1: My portals reads the participant's family portal users; the subcontractor may suspend one
+  insert into public.family_portal_users (tenant_id, client_id, email, name, relationship, is_active, verified_at)
+  values (v_t, v_p, 'tom.hale@example.test', 'Tom Hale', 'son', true, now()) returning id into v_fam;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
+  select string_agg(pu.kind || ':' || pu.user_name || ':' || pu.status, ',' order by pu.kind, pu.user_name) into v_s
+    from public.get_my_subcontractor_portal_users() pu where pu.client_name = 'Margaret Hale';
+  if v_s is distinct from 'client:Margaret Hale:none,family:Tom Hale:active' then fails := fails || '[P1a ' || coalesce(v_s, 'null') || '] '; end if;
+  perform public.set_subcontractor_family_access(v_fam, false);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  begin
+    perform public.set_subcontractor_family_access(v_fam, true);
+    fails := fails || '[P1b other sub changed family access] ';
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[P1b unexpected: ' || sqlerrm || '] '; end if; end;
+  select count(*) into v_n from public.get_my_subcontractor_portal_users();
+  if v_n <> 0 then fails := fails || '[P1c other sub sees portal users ' || v_n || '] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  select is_active into v_b from public.family_portal_users where id = v_fam;
+  if v_b is distinct from false then fails := fails || '[P1d not suspended] '; end if;
+
+  -- W1: messaging a worker opens (then reuses) a one-to-one thread in the subcontractor's tenant
+  v_wk := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_wk, 'sd-wk-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, tenant_id, full_name) values (v_wk, v_t1, 'Sam Whitaker')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  update public.employees set user_id = v_wk where id = v_emp;
+  insert into public.employees (tenant_id, full_name, is_active, hire_date) values (v_t1, 'Leo Marsh', true, current_date - 10) returning id into v_emp2;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
+  v_thread2 := public.start_subcontractor_worker_thread(v_emp, 'Can you take Tuesday?');
+  if public.start_subcontractor_worker_thread(v_emp, 'Also Friday?') is distinct from v_thread2 then fails := fails || '[W1a thread not reused] '; end if;
+  select t.from_name || '|' || t.from_kind into v_s from public.get_my_subcontractor_threads() t where t.id = v_thread2;
+  if v_s is distinct from 'Sam Whitaker|worker' then fails := fails || '[W1b ' || coalesce(v_s, 'null') || '] '; end if;
+  begin
+    perform public.start_subcontractor_worker_thread(v_emp2, 'hello');
+    fails := fails || '[W1c messaged a worker with no login] ';
+  exception when others then if sqlerrm <> 'worker_has_no_login' then fails := fails || '[W1c unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  begin
+    perform public.start_subcontractor_worker_thread(v_emp, 'hello');
+    fails := fails || '[W1d other sub messaged the worker] ';
+  exception when others then if sqlerrm <> 'worker_has_no_login' then fails := fails || '[W1d unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.message_threads mt where mt.id = v_thread2 and mt.tenant_id = v_t1;
+  if v_n <> 1 then fails := fails || '[W1e thread not in the subcontractor tenant] '; end if;
+
+  -- A1: an invoice to PRTCAS posts to the subcontractor's accounting only once PRTCAS priced it
+  select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_t1);
+  if v_n <> 0 then fails := fails || '[A1a pushed before review ' || v_n || '] '; end if;
+  select id into v_claim from public.subcontractor_shift_claims where shift_id = v_sa;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.review_subcontractor_claim(v_claim, 'authorize', 170);
+  perform set_config('role', 'postgres', true); reset role;
+  select a.invoice_number || '|' || a.contact_name || '|' || jsonb_array_length(a.lines) || '|' || (a.lines->0->>'quantity') || '|' || (a.lines->0->>'unit_price')
+    into v_s from public.accounting_subcontractor_invoices_to_push(v_t1) a;
+  if v_s is distinct from 'INV-SC-001|SD PRTCAS|1|2.00|85.00' then fails := fails || '[A1b ' || coalesce(v_s, 'null') || '] '; end if;
+  select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_t2);
+  if v_n <> 0 then fails := fails || '[A1c other tenant got it] '; end if;
+  perform public.mark_subcontractor_invoice_synced(v_inv, 'ext-1', 'xero');
+  select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_t1);
+  if v_n <> 0 then fails := fails || '[A1d pushed twice] '; end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
+  begin
+    perform public.accounting_subcontractor_invoices_to_push(v_t1);
+    fails := fails || '[A1e authenticated read the push queue] ';
+  exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
   if fails <> '' then

@@ -100,12 +100,13 @@ create or replace function public._sub_visit_geofence(_shift_id uuid)
 returns text language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
 declare a record; c record; v_dist double precision;
 begin
-  select att.check_in, att.check_in_lat, att.check_in_lng, att.is_within_geofence into a
+  select att.check_in, att.check_in_lat, att.check_in_lng into a
     from public.client_attendance att
    where att.shift_id = _shift_id and att.check_in is not null
    order by att.check_in desc limit 1;
   if a.check_in is null then return 'no_check_in'; end if;
-  if a.is_within_geofence is true then return 'verified'; end if;
+  -- Always measured from the recorded coordinates: is_within_geofence is writable by the
+  -- subcontractor's own staff, so it is never trusted for billing.
   select cl.latitude, cl.longitude, coalesce(cl.geofence_radius_meters, 100) as radius into c
     from public.client_shifts s join public.clients cl on cl.id = s.client_id where s.id = _shift_id;
   if c.latitude is null or c.longitude is null or a.check_in_lat is null or a.check_in_lng is null then
@@ -512,7 +513,9 @@ grant execute on function public.withdraw_sub_client_onboarding(uuid) to authent
 
 -- PRTCAS decision. Activate creates the participant (or links an existing one, _client_id) and
 -- allocates them to the subcontractor — the mirror client appears in the subcontractor's tenant.
-create or replace function public.decide_sub_client_onboarding(_request_id uuid, _activate boolean, _client_id uuid default null, _notes text default null)
+-- PRTCAS may pin the service location at the same time (the check-in geofence billing relies on).
+create or replace function public.decide_sub_client_onboarding(_request_id uuid, _activate boolean, _client_id uuid default null, _notes text default null,
+  _latitude double precision default null, _longitude double precision default null, _radius integer default null)
 returns uuid language plpgsql security definer set search_path to 'public', 'ndis', 'pg_catalog' as $$
 declare v_uid uuid := auth.uid(); r public.sub_client_onboarding_requests%rowtype; v_client uuid; v_provider uuid; v_estatus text;
 begin
@@ -537,6 +540,11 @@ begin
 
   select b.provider_id, b.status into v_provider, v_estatus from public.business_entities b where b.id = r.entity_id;
   if v_provider is null or v_estatus <> 'active' then raise exception 'subcontractor_not_active'; end if;
+  if (_latitude is null) <> (_longitude is null)
+     or _latitude not between -90 and 90 or _longitude not between -180 and 180
+     or (_radius is not null and _radius not between 25 and 2000) then
+    raise exception 'invalid_location';
+  end if;
 
   if _client_id is not null then
     select c.id into v_client from public.clients c where c.id = _client_id and c.tenant_id = r.tenant_id and c.deleted_at is null;
@@ -546,6 +554,13 @@ begin
     values (r.tenant_id, r.client_name, r.email, r.phone, r.date_of_birth, r.address,
             case when r.funding in ('hcp', 'sah', 'chsp') then 'aged_care' else 'ndis' end, 'active')
     returning id into v_client;
+  end if;
+
+  -- before the allocation, so the mirror it creates carries the location
+  if _latitude is not null then
+    update public.clients c set latitude = _latitude, longitude = _longitude,
+           geofence_radius_meters = coalesce(_radius, c.geofence_radius_meters, 100), updated_at = now()
+     where c.id = v_client;
   end if;
 
   insert into ndis.provider_allocations (provider_id, participant_id, allocated_by, status, notes)
@@ -558,8 +573,8 @@ begin
     format('PRTCAS activated %s — they are now in My clients.', r.client_name), 'success', '/provider-portal/clients', false);
   return v_client;
 end; $$;
-revoke all on function public.decide_sub_client_onboarding(uuid, boolean, uuid, text) from public, anon;
-grant execute on function public.decide_sub_client_onboarding(uuid, boolean, uuid, text) to authenticated;
+revoke all on function public.decide_sub_client_onboarding(uuid, boolean, uuid, text, double precision, double precision, integer) from public, anon;
+grant execute on function public.decide_sub_client_onboarding(uuid, boolean, uuid, text, double precision, double precision, integer) to authenticated;
 
 -- ═════════════════════════════════════════════════════════════════════════════════════════════════
 -- 6. Messages — workers and clients (own tenant) and PRTCAS operations in one list.
@@ -669,3 +684,243 @@ begin
 end; $$;
 revoke all on function public.send_subcontractor_message(uuid, text) from public, anon;
 grant execute on function public.send_subcontractor_message(uuid, text) to authenticated;
+
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+-- 7. Check-in evidence for subcontracted visits is fixed once recorded. Billing reads the check-in
+--    coordinates (section 2), so they cannot be rewritten afterwards from the subcontractor's side.
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+create or replace function public.tg_lock_mirror_checkin_location()
+returns trigger language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+begin
+  if (old.check_in_lat is not null or old.check_in_lng is not null)
+     and (new.check_in_lat is distinct from old.check_in_lat or new.check_in_lng is distinct from old.check_in_lng)
+     and exists (select 1 from public.clients c where c.id = old.client_id and c.source_participant_id is not null) then
+    raise exception 'checkin_location_locked';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.tg_lock_mirror_checkin_location() from public, anon, authenticated;
+drop trigger if exists lock_mirror_checkin_location on public.client_attendance;
+create trigger lock_mirror_checkin_location before update of check_in_lat, check_in_lng on public.client_attendance
+  for each row execute function public.tg_lock_mirror_checkin_location();
+
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+-- 8. Service scope per client — what the subcontractor was engaged to deliver: the activated
+--    onboarding request, or the job-board listing it accepted. Bookings stay within it.
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+create or replace function public.get_my_subcontractor_client_scopes()
+returns table(client_id uuid, service text, funding text, schedule text, hours numeric, source text)
+language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_entity uuid := public._my_subcontractor_entity(); v_own uuid;
+begin
+  if v_entity is null then return; end if;
+  select b.own_tenant_id into v_own from public.business_entities b where b.id = v_entity;
+  return query
+  select m.id,
+         coalesce(rq.service, jl.service_summary),
+         case when rq.id is not null
+              then coalesce(rq.funding_detail, case rq.funding when 'ndis' then 'NDIS' when 'hcp' then 'Home Care Package'
+                                                               when 'sah' then 'Support at Home' when 'chsp' then 'CHSP' else 'Other' end)
+              else jl.funding_note end,
+         case when rq.id is not null then rq.schedule
+              else case jl.frequency when 'one_off' then 'One-off' when 'weekly' then 'Weekly'
+                                     when 'fortnightly' then 'Fortnightly' when 'monthly' then 'Monthly' end end,
+         case when rq.id is not null then null else jl.hours_per_visit end,
+         case when rq.id is not null then 'onboarding' else 'job_board' end
+    from public.clients m
+    left join lateral (select r.id, r.service, r.funding, r.funding_detail, r.schedule
+                         from public.sub_client_onboarding_requests r
+                        where r.entity_id = v_entity and r.client_id = m.source_participant_id and r.status = 'activated'
+                        order by r.decided_at desc nulls last limit 1) rq on true
+    left join lateral (select l.service_summary, l.funding_note, l.frequency, l.hours_per_visit
+                         from public.job_board_listings l
+                        where l.filled_by_entity_id = v_entity and l.participant_id = m.source_participant_id and l.status = 'filled'
+                        order by l.filled_at desc limit 1) jl on true
+   where m.tenant_id = v_own and m.source_participant_id is not null and m.deleted_at is null
+     and (rq.id is not null or jl.service_summary is not null);
+end; $$;
+revoke all on function public.get_my_subcontractor_client_scopes() from public, anon;
+grant execute on function public.get_my_subcontractor_client_scopes() to authenticated;
+
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+-- 9. Service locations (PRTCAS). Visits are billable only when geofence-verified, so PRTCAS pins
+--    each subcontracted participant's location; mirrors follow (tg_sync_mirror_location).
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+create or replace function public._is_umbrella_manager(_tenant uuid)
+returns boolean language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
+  select auth.uid() is not null and _tenant = public.get_user_tenant_id(auth.uid())
+     and (public.has_role(auth.uid(), 'manager'::app_role) or public.has_role(auth.uid(), 'company_admin'::app_role)
+          or public.has_role(auth.uid(), 'platform_admin'::app_role));
+$$;
+revoke all on function public._is_umbrella_manager(uuid) from public, anon, authenticated;
+
+create or replace function public.set_participant_service_location(_client_id uuid, _latitude double precision, _longitude double precision, _radius integer default null)
+returns void language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_tenant uuid;
+begin
+  if auth.uid() is null then raise exception 'unauthenticated'; end if;
+  if public.current_user_is_auditor() then raise exception 'read_only'; end if;
+  select c.tenant_id into v_tenant from public.clients c
+   where c.id = _client_id and c.source_participant_id is null and c.deleted_at is null;
+  if v_tenant is null or not public._is_umbrella_manager(v_tenant) then raise exception 'not_authorised'; end if;
+  if _latitude is null or _longitude is null or _latitude not between -90 and 90 or _longitude not between -180 and 180
+     or (_radius is not null and _radius not between 25 and 2000) then
+    raise exception 'invalid_location';
+  end if;
+  update public.clients c set latitude = _latitude, longitude = _longitude,
+         geofence_radius_meters = coalesce(_radius, c.geofence_radius_meters, 100), updated_at = now()
+   where c.id = _client_id;
+end; $$;
+revoke all on function public.set_participant_service_location(uuid, double precision, double precision, integer) from public, anon;
+grant execute on function public.set_participant_service_location(uuid, double precision, double precision, integer) to authenticated;
+
+-- Participants in the caller's (PRTCAS) tenant serviced by a subcontractor but with no location,
+-- so none of those visits can be verified yet.
+create or replace function public.get_subcontracted_clients_missing_location()
+returns table(client_id uuid, client_name text, address text, subcontractors text)
+language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_tenant uuid := public.get_user_tenant_id(auth.uid());
+begin
+  if v_tenant is null or not public._is_umbrella_manager(v_tenant) then return; end if;
+  return query
+  select p.id, p.name, p.address,
+         string_agg(distinct coalesce(b.trading_name, b.legal_name), ', ')
+    from public.clients p
+    join public.clients m on m.source_participant_id = p.id and m.deleted_at is null and m.status = 'active'
+    join public.business_entities b on b.own_tenant_id = m.tenant_id and b.entity_type = 'provider'
+   where p.tenant_id = v_tenant and p.deleted_at is null and (p.latitude is null or p.longitude is null)
+   group by p.id, p.name, p.address
+   order by p.name;
+end; $$;
+revoke all on function public.get_subcontracted_clients_missing_location() from public, anon;
+grant execute on function public.get_subcontracted_clients_missing_location() to authenticated;
+
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+-- 10. My portals — client and family portal access for the subcontractor's own clients. Those
+--     accounts belong to the participant (PRTCAS tenant), not the mirror, so they are read here.
+--     Family access may be suspended / reactivated for a client currently serviced by the caller.
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+create or replace function public.get_my_subcontractor_portal_users()
+returns table(kind text, ref_id uuid, client_id uuid, client_name text, user_name text, relationship text, status text)
+language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_entity uuid := public._my_subcontractor_entity(); v_own uuid;
+begin
+  if v_entity is null then return; end if;
+  select b.own_tenant_id into v_own from public.business_entities b where b.id = v_entity;
+  return query
+  with mine as (
+    select m.id as mirror_id, m.name as mname, p.id as pid, p.user_id as puser
+      from public.clients m join public.clients p on p.id = m.source_participant_id and p.deleted_at is null
+     where m.tenant_id = v_own and m.deleted_at is null and m.status = 'active'
+  )
+  select 'client'::text, mine.mirror_id, mine.mirror_id, mine.mname, mine.mname, null::text,
+         case when mine.puser is null then 'none'
+              when (select au.last_sign_in_at from auth.users au where au.id = mine.puser) is null then 'invited'
+              else 'active' end
+    from mine
+  union all
+  select 'family'::text, f.id, mine.mirror_id, mine.mname, coalesce(f.name, 'Family member'), f.relationship,
+         case when not coalesce(f.is_active, false) then 'suspended'
+              when f.approval_status = 'pending' then 'pending'
+              when f.verified_at is null then 'invited'
+              else 'active' end
+    from mine join public.family_portal_users f on f.client_id = mine.pid and f.revoked_at is null;
+end; $$;
+revoke all on function public.get_my_subcontractor_portal_users() from public, anon;
+grant execute on function public.get_my_subcontractor_portal_users() to authenticated;
+
+create or replace function public.set_subcontractor_family_access(_family_id uuid, _active boolean)
+returns void language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_entity uuid := public._my_subcontractor_entity(); v_own uuid;
+begin
+  if auth.uid() is null then raise exception 'unauthenticated'; end if;
+  if public.current_user_is_auditor() then raise exception 'read_only'; end if;
+  if v_entity is null then raise exception 'not_authorised'; end if;
+  select b.own_tenant_id into v_own from public.business_entities b where b.id = v_entity;
+  update public.family_portal_users f set is_active = _active, updated_at = now()
+   where f.id = _family_id and f.revoked_at is null
+     and exists (select 1 from public.clients m
+                  where m.source_participant_id = f.client_id and m.tenant_id = v_own
+                    and m.deleted_at is null and m.status = 'active');
+  if not found then raise exception 'not_authorised'; end if;
+end; $$;
+revoke all on function public.set_subcontractor_family_access(uuid, boolean) from public, anon;
+grant execute on function public.set_subcontractor_family_access(uuid, boolean) to authenticated;
+
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+-- 11. Messages — start a conversation with one of the subcontractor's own workers (their login is
+--     in the subcontractor's tenant, so they read and answer it in the worker app's messages).
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+create or replace function public.start_subcontractor_worker_thread(_employee_id uuid, _body text)
+returns uuid language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_uid uuid := auth.uid(); v_entity uuid := public._my_subcontractor_entity(); v_own uuid;
+        v_worker uuid; v_name text; v_thread uuid;
+begin
+  if v_uid is null or v_entity is null then raise exception 'not_authorised'; end if;
+  if public.current_user_is_auditor() then raise exception 'read_only'; end if;
+  if length(btrim(coalesce(_body, ''))) = 0 then raise exception 'empty_message'; end if;
+  if length(_body) > 4000 then raise exception 'message_too_long'; end if;
+  select b.own_tenant_id into v_own from public.business_entities b where b.id = v_entity;
+  select e.user_id, e.full_name into v_worker, v_name from public.employees e
+   where e.id = _employee_id and e.tenant_id = v_own and e.is_active and e.deleted_at is null;
+  if v_worker is null then raise exception 'worker_has_no_login'; end if;
+  if v_worker = v_uid then raise exception 'not_authorised'; end if;
+
+  -- reuse the existing one-to-one conversation with this worker
+  select mt.id into v_thread from public.message_threads mt
+   where mt.tenant_id = v_own and mt.thread_type = 'direct'
+     and exists (select 1 from public.thread_participants a where a.thread_id = mt.id and a.user_id = v_uid)
+     and exists (select 1 from public.thread_participants a where a.thread_id = mt.id and a.user_id = v_worker)
+     and (select count(*) from public.thread_participants a where a.thread_id = mt.id) = 2
+   order by mt.updated_at desc limit 1;
+  if v_thread is null then
+    insert into public.message_threads (tenant_id, thread_type, title, created_by)
+    values (v_own, 'direct', v_name, v_uid) returning id into v_thread;
+    insert into public.thread_participants (thread_id, user_id, role) values (v_thread, v_uid, 'owner'), (v_thread, v_worker, 'member');
+  end if;
+  return public.send_subcontractor_message(v_thread, _body);
+end; $$;
+revoke all on function public.start_subcontractor_worker_thread(uuid, text) from public, anon;
+grant execute on function public.start_subcontractor_worker_thread(uuid, text) to authenticated;
+
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+-- 12. Accounting integrations — invoices to PRTCAS post to the subcontractor's own accounting
+--     software as draft sales invoices (customer: PRTCAS) once PRTCAS has priced every visit on
+--     them. Read and marked by the accounting-sync edge function (service role only).
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════
+alter table public.subcontractor_invoices
+  add column if not exists external_id text,
+  add column if not exists external_provider text;
+
+create or replace function public.accounting_subcontractor_invoices_to_push(_tenant_id uuid, _limit integer default 25)
+returns table(id uuid, invoice_number text, contact_name text, issued_date date, due_date date, lines jsonb)
+language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
+begin
+  return query
+  select si.id, si.invoice_number, ut.name, si.submitted_at::date, (si.submitted_at::date + 14),
+         jsonb_agg(jsonb_build_object(
+           'description', format('%s · %s · %s', coalesce(c.service_type, 'Service'), coalesce(mc.name, 'Client'), to_char(c.shift_date, 'DD Mon YYYY')),
+           'quantity', coalesce(nullif(c.hours, 0), 1),
+           'unit_price', round(pr.gross_amount / coalesce(nullif(c.hours, 0), 1), 2),
+           'gst_treatment', null) order by c.shift_date, c.created_at)
+    from public.subcontractor_invoices si
+    join public.tenants ut on ut.id = si.tenant_id
+    join public.subcontractor_shift_claims c on c.sub_invoice_id = si.id and c.status = 'authorized'
+    join public.provider_remittances pr on pr.id = c.remittance_id
+    left join public.clients mc on mc.id = c.mirror_client_id
+   where si.subcontractor_tenant_id = _tenant_id and si.status = 'submitted' and si.external_id is null
+     and not exists (select 1 from public.subcontractor_shift_claims x where x.sub_invoice_id = si.id and x.status = 'pending_review')
+   group by si.id, si.invoice_number, ut.name, si.submitted_at
+   order by si.submitted_at
+   limit greatest(1, least(coalesce(_limit, 25), 100));
+end; $$;
+revoke all on function public.accounting_subcontractor_invoices_to_push(uuid, integer) from public, anon, authenticated;
+grant execute on function public.accounting_subcontractor_invoices_to_push(uuid, integer) to service_role;
+
+create or replace function public.mark_subcontractor_invoice_synced(_invoice_id uuid, _external_id text, _provider text)
+returns void language sql security definer set search_path to 'public', 'pg_catalog' as $$
+  update public.subcontractor_invoices si set external_id = _external_id, external_provider = _provider, updated_at = now()
+   where si.id = _invoice_id and si.external_id is null;
+$$;
+revoke all on function public.mark_subcontractor_invoice_synced(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.mark_subcontractor_invoice_synced(uuid, text, text) to service_role;

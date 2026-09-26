@@ -4,8 +4,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { Tag } from "@/components/workspace/primitives";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useAuth } from "@/contexts/AuthContext";
 import {
-  messageWhen, threadFrom, useSendSubMessage, useSubThreadMessages, useSubThreads, type SubThread,
+  messageWhen, threadFrom, useSendSubMessage, useStartWorkerThread, useSubThreadMessages, useSubThreads, useSubWorkers, type SubThread,
 } from "@/hooks/use-subcontractor-workspace";
 import { cn } from "@/lib/utils";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
@@ -15,15 +18,15 @@ import { SectionState, SubcontractorShell } from "./SubcontractorShell";
 export default function SubMessages() {
   const threads = useSubThreads();
   const rows = threads.data ?? [];
-  // null = closed; "new" = a new conversation with PRTCAS; otherwise the thread being read.
+  // null = closed; "new" = a new conversation; otherwise the thread being read.
   const [open, setOpen] = useState<SubThread | "new" | null>(null);
-  const hasPrtcas = rows.some((t) => t.from_kind === "prtcas");
+  const prtcas = rows.find((t) => t.from_kind === "prtcas") ?? null;
 
   return (
     <SubcontractorShell
       title="Messages"
       description="PRTCAS, your clients and your workers — all in one thread list."
-      actions={!hasPrtcas && !threads.isLoading ? <Button variant="outline" className="min-h-[42px]" onClick={() => setOpen("new")}>Message PRTCAS</Button> : undefined}
+      actions={!threads.isLoading ? <Button variant="outline" className="min-h-[42px]" onClick={() => setOpen("new")}>New message</Button> : undefined}
     >
       <SectionState
         loading={threads.isLoading}
@@ -59,13 +62,14 @@ export default function SubMessages() {
         </Table>
       </SectionState>
 
-      {open && <ThreadDialog thread={open === "new" ? null : open} onClose={() => setOpen(null)} />}
+      {open === "new" && <NewMessageDialog prtcas={prtcas} onOpenThread={(t) => setOpen(t)} onClose={() => setOpen(null)} />}
+      {open && open !== "new" && <ThreadDialog thread={open} onClose={() => setOpen(null)} />}
     </SubcontractorShell>
   );
 }
 
-function ThreadDialog({ thread, onClose }: { thread: SubThread | null; onClose: () => void }) {
-  const messages = useSubThreadMessages(thread?.id ?? null);
+function ThreadDialog({ thread, onClose }: { thread: SubThread; onClose: () => void }) {
+  const messages = useSubThreadMessages(thread.id);
   const send = useSendSubMessage();
   const [body, setBody] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
@@ -75,30 +79,77 @@ function ThreadDialog({ thread, onClose }: { thread: SubThread | null; onClose: 
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{thread ? threadFrom(thread) : "PRTCAS operations"}</DialogTitle>
-          {!thread && <DialogDescription>Starts a conversation with the PRTCAS operations team.</DialogDescription>}
+          <DialogTitle>{threadFrom(thread)}</DialogTitle>
         </DialogHeader>
-        {thread && (
-          <div className="max-h-[50vh] space-y-2 overflow-y-auto border-2 border-border p-3">
-            {(messages.data ?? []).map((m) => (
-              <div key={m.id} className={cn("max-w-[85%] px-3 py-2 text-[13px]", m.mine ? "ml-auto bg-primary/10" : "bg-muted")}>
-                <div className="text-[11px] font-semibold text-muted-foreground">{m.mine ? "You" : m.sender_name} · {messageWhen(m.created_at)}</div>
-                <div className="whitespace-pre-wrap">{m.body ?? "—"}</div>
-              </div>
-            ))}
-            {messages.isLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
-            <div ref={endRef} />
-          </div>
-        )}
+        <div className="max-h-[50vh] space-y-2 overflow-y-auto border-2 border-border p-3">
+          {(messages.data ?? []).map((m) => (
+            <div key={m.id} className={cn("max-w-[85%] px-3 py-2 text-[13px]", m.mine ? "ml-auto bg-primary/10" : "bg-muted")}>
+              <div className="text-[11px] font-semibold text-muted-foreground">{m.mine ? "You" : m.sender_name} · {messageWhen(m.created_at)}</div>
+              <div className="whitespace-pre-wrap">{m.body ?? "—"}</div>
+            </div>
+          ))}
+          {messages.isLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
+          <div ref={endRef} />
+        </div>
         <Textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={4000} placeholder="Write a reply" aria-label="Message" />
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Close</Button>
           <Button
             disabled={!body.trim() || send.isPending}
-            onClick={() => send.mutate({ threadId: thread?.id ?? null, body: body.trim() }, { onSuccess: () => { setBody(""); if (!thread) onClose(); } })}
+            onClick={() => send.mutate({ threadId: thread.id, body: body.trim() }, { onSuccess: () => setBody("") })}
           >
             {send.isPending ? "Sending…" : "Send"}
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const PRTCAS = "prtcas";
+
+// A new conversation: with PRTCAS operations (an existing one is reopened) or one of your workers
+// who has signed in to the worker app.
+function NewMessageDialog({ prtcas, onOpenThread, onClose }: { prtcas: SubThread | null; onOpenThread: (t: SubThread) => void; onClose: () => void }) {
+  const { user } = useAuth();
+  const workers = useSubWorkers();
+  const startWorker = useStartWorkerThread();
+  const sendPrtcas = useSendSubMessage();
+  const [to, setTo] = useState(PRTCAS);
+  const [body, setBody] = useState("");
+  const reachable = (workers.data ?? []).filter((w) => w.user_id && w.user_id !== user?.id);
+  const pending = startWorker.isPending || sendPrtcas.isPending;
+
+  const send = () => {
+    const text = body.trim();
+    if (to === PRTCAS) sendPrtcas.mutate({ threadId: prtcas?.id ?? null, body: text }, { onSuccess: onClose });
+    else startWorker.mutate({ employeeId: to, body: text }, { onSuccess: onClose });
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>New message</DialogTitle>
+          <DialogDescription>Workers read and reply in the worker app; PRTCAS operations reply from their messaging centre.</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-1.5">
+          <Label>To</Label>
+          <Select value={to} onValueChange={setTo}>
+            <SelectTrigger aria-label="To"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={PRTCAS}>PRTCAS operations</SelectItem>
+              {reachable.map((w) => <SelectItem key={w.id} value={w.id}>{w.full_name} (worker)</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {to === PRTCAS && prtcas && (
+            <button type="button" className="text-left text-xs underline" onClick={() => onOpenThread(prtcas)}>Open your conversation with PRTCAS</button>
+          )}
+        </div>
+        <Textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={4000} placeholder="Write a message" aria-label="Message" />
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button disabled={!body.trim() || pending} onClick={send}>{pending ? "Sending…" : "Send"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
