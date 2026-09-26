@@ -1,9 +1,6 @@
-import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { WorkspaceCard, type TagTone } from "@/components/workspace/primitives";
-import { RaiseListingDialog } from "@/components/job-board/RaiseListingDialog";
 import { fmtDay, listingLine, useMyJobOffers, useRespondOffer, type JobOffer } from "@/hooks/use-job-board";
-import { isBookable, useMirrorClients } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
 
 function offerTag(o: JobOffer): { label: string; tone: TagTone } {
@@ -23,20 +20,12 @@ function offerTag(o: JobOffer): { label: string; tone: TagTone } {
 export default function SubJobs() {
   const offers = useMyJobOffers();
   const respond = useRespondOffer();
-  const clients = useMirrorClients();
-  const [raiseOpen, setRaiseOpen] = useState(false);
-  // A subcontractor can only list services it can't deliver for its OWN clients.
-  const raiseFor = useMemo(
-    () => (clients.data ?? []).filter(isBookable).map((c) => ({ id: c.source_participant_id, name: c.name })),
-    [clients.data],
-  );
   const rows = offers.data ?? [];
 
   return (
     <SubcontractorShell
       title="Job board"
-      description="Service requests from clients who consented to a different subcontractor — every listing is approved by the client’s support coordinator before it appears here, then offered to all eligible subcontractors. The first to accept takes it on."
-      actions={<Button variant="outline" className="min-h-[42px]" disabled={raiseFor.length === 0} onClick={() => setRaiseOpen(true)}>List a service you can’t deliver</Button>}
+      description="Service requests from clients who consented to a different subcontractor — every listing is approved by the client’s support coordinator before it appears here, then offered to every eligible subcontractor — the first to accept takes it on."
     >
       <SectionState
         loading={offers.isLoading}
@@ -72,13 +61,6 @@ export default function SubJobs() {
           })}
         </div>
       </SectionState>
-
-      <RaiseListingDialog
-        open={raiseOpen}
-        onOpenChange={setRaiseOpen}
-        participants={raiseFor}
-        description="For a service one of your clients needs that you can’t deliver. Their support coordinator approves it (with the client’s consent) before other subcontractors are offered it; you won’t be offered it back."
-      />
     </SubcontractorShell>
   );
 }

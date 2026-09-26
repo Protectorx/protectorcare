@@ -17,6 +17,7 @@ import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { Tag } from "@/components/workspace/primitives";
 import { DesignTable, TableEmpty } from "@/components/admin/design";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 
 // Flat shape returned by the get_subcontractor_review_claims RPC (the PostgREST embed it
 // replaced 400'd — subcontractor_shift_claims has no FKs to clients/business_entities).
@@ -43,6 +44,7 @@ export default function SubcontractorClaims() {
   const [gross, setGross] = useState("");
   const [note, setNote] = useState("");
   const [tier, setTier] = useState<string>("direct");
+  const [payConfirm, setPayConfirm] = useState<{ id: string; name: string; amount: number } | null>(null);
 
   const { data: feeRaw } = useQuery({
     queryKey: ["umbrella_fee_schedule", tenant?.id],
@@ -268,7 +270,7 @@ export default function SubcontractorClaims() {
                 <p className="text-sm font-medium truncate">{r.subcontractor_name || "Subcontractor"} <span className="text-muted-foreground font-normal">· {r.participant_name || "participant"}</span></p>
                 <p className="text-[11px] text-muted-foreground">Gross {AUD(r.gross_amount)} · fee {AUD(r.platform_fee_amount)}{r.fee_tier ? ` (${r.fee_tier})` : ""} · remit <span className="font-medium">{AUD(r.remittance_amount)}</span></p>
               </div>
-              <Button size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => markPaid.mutate(r.id)}><Check className="h-4 w-4 mr-1" /> Mark paid</Button>
+              <Button size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setPayConfirm({ id: r.id, name: r.subcontractor_name || "the subcontractor", amount: r.remittance_amount })}><Check className="h-4 w-4 mr-1" /> Mark paid</Button>
             </div>
           ))}
         </CardContent>
@@ -319,6 +321,15 @@ export default function SubcontractorClaims() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmActionDialog
+        open={!!payConfirm}
+        onOpenChange={(o) => { if (!o) setPayConfirm(null); }}
+        title="Mark this remittance as paid?"
+        description={payConfirm ? <p>Record that <strong>{AUD(payConfirm.amount)}</strong> has been transferred to {payConfirm.name}. Only confirm after the transfer has been made.</p> : null}
+        confirmLabel="Yes, mark paid"
+        onConfirm={() => { if (payConfirm) markPaid.mutate(payConfirm.id); setPayConfirm(null); }}
+      />
     </div>
   );
 }

@@ -28,6 +28,8 @@ import { describeSaveError } from "@/lib/form-feedback";
 interface CarePlanUploadProps {
   segment: "ndis" | "aged_care";
   onPlanCreated?: () => void;
+  /** Replaces the default "New … Plan" button (e.g. the provider intake page's upload card). */
+  trigger?: React.ReactNode;
 }
 
 interface ExtractedData {
@@ -218,7 +220,7 @@ async function extractDocumentText(file: File) {
     .slice(0, MAX_EXTRACTION_CHARS);
 }
 
-export default function CarePlanUpload({ segment, onPlanCreated }: CarePlanUploadProps) {
+export default function CarePlanUpload({ segment, onPlanCreated, trigger }: CarePlanUploadProps) {
   const { tenantId, user, tenant } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -893,10 +895,12 @@ support_categories must be an array of objects with category, support_item_numbe
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) resetForm(); if (o) loadClients(); }}>
       <DialogTrigger asChild>
-        <Button>
-          <Plus className="h-4 w-4 mr-2" />
-          New {segment === "ndis" ? "NDIS" : "Aged Care"} Plan
-        </Button>
+        {trigger ?? (
+          <Button>
+            <Plus className="h-4 w-4 mr-2" />
+            New {segment === "ndis" ? "NDIS" : "Aged Care"} Plan
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>

@@ -1,7 +1,7 @@
 // Data for the Portals page. Every read is tenant-scoped by RLS; family rows select explicit
 // columns because token material is column-revoked (20260925150000).
 import { useQuery } from "@tanstack/react-query";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   clientRows, coordinatorRows, entityRow, familyRows, workerRows,
@@ -37,11 +37,11 @@ async function load(tab: PortalKey, tenantId: string): Promise<PortalUserRow[]> 
   switch (tab) {
     case "worker": {
       const [emps, invites] = await Promise.all([
-        rows<EmployeeLike>(dbUntyped.from("employees").select("id, full_name, position, schads_level, user_id, is_active, onboarding_status")
+        rows<EmployeeLike>(dbUntyped.from("employees").select("id, full_name, position, schads_level, user_id, is_active, onboarding_status, email")
           .eq("tenant_id", tenantId).is("deleted_at", null).order("full_name")),
-        // Invites are admin-readable only (wmi_admin_all); a manager sees pending invitees as
-        // "No access", which is also what they can act on — only admins can send invites.
-        rows<InviteLike>(dbUntyped.from("worker_mobile_invites").select("employee_id, created_at, used_at, expires_at").eq("tenant_id", tenantId)),
+        // The invite table is admin-only (it holds the setup token); this returns status columns
+        // to any tenant staff, so a manager sees who is invited too.
+        dbRpc<InviteLike[]>("portal_worker_invites").then(({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; }),
       ]);
       return workerRows(emps, invites);
     }

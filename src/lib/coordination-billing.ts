@@ -3,7 +3,7 @@
 // mark the entry billed. Human-in-the-loop: entries stay 'draft' until a coordinator
 // approves here.
 import { supabase } from "@/integrations/supabase/client";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { logAuditAction } from "@/lib/audit-log";
 import { checkFunding, spendFunding } from "@/lib/funding-engine";
 import { insertMutation } from "@/lib/migrate-mutation";
@@ -26,9 +26,10 @@ export async function approveCoordinationBilling(
 
   const hours = Math.round((Number(entry.duration_minutes) / 60) * 100) / 100;
 
-  const { count } = await supabase
-    .from("invoices").select("id", { count: "exact", head: true }).eq("tenant_id", tenantId);
-  const invoiceNumber = `INV-COORD-${String(((count as unknown as number) || 0) + 1).padStart(4, "0")}`;
+  // Per-tenant counter, not count(*)+1: a count collides with the live-number unique index as soon
+  // as any invoice has been deleted or numbered by another path.
+  const { data: invoiceNumber, error: numErr } = await dbRpc<string>("next_invoice_number", { _tenant: tenantId, _prefix: "INV-COORD" });
+  if (numErr || !invoiceNumber) return { ok: false, error: `invoice number: ${numErr?.message ?? "none returned"}` };
 
   const { data: invoice, error } = await supabase.from("invoices").insert({
     tenant_id: tenantId,
@@ -40,7 +41,7 @@ export async function approveCoordinationBilling(
     notes: `Support Coordination (0106): ${entry.duration_minutes} min.`,
   } as never).select("id").single();
 
-  if (error || !invoice) return { ok: false, error: "invoice_failed" };
+  if (error || !invoice) return { ok: false, error: `invoice not created: ${error?.message ?? "no row returned"}` };
 
   await insertMutation("invoice_line_items", {
     tenant_id: tenantId, invoice_id: invoice.id,
@@ -71,9 +72,12 @@ export async function approveCoordinationBilling(
     console.warn("Coordination NDIS claim draft failed (non-fatal):", e);
   }
 
-  await dbUntyped.from("coordinator_billing_entries").update({
+  const { data: marked, error: markErr } = await dbUntyped.from("coordinator_billing_entries").update({
     status: "billed", invoice_id: invoice.id, updated_at: new Date().toISOString(),
-  }).eq("id", entryId);
+  }).eq("id", entryId).select("id");
+  if (markErr || !marked || marked.length === 0) {
+    return { ok: false, error: `invoice ${invoiceNumber} was created but the entry could not be marked billed${markErr ? `: ${markErr.message}` : ""}` };
+  }
 
   logAuditAction(tenantId, userId, "coordination_billed", "coordinator_billing_entries", entryId, null, {
     invoice_id: invoice.id, total, client_id: entry.client_id,

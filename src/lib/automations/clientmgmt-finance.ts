@@ -275,7 +275,15 @@ export async function onClientShiftCompleted(
   // Fairness: if this participant has an engaged plan manager, queue the invoice for PM review
   // (resolves participant/PM entity/provider/affiliation server-side). Best-effort — a participant
   // who self-manages or agency-manages simply has no PM engaged, and this is a no-op.
-  try { await dbRpc("ensure_pm_invoice_review", { _invoice_id: invoice.id }); } catch { /* non-blocking */ }
+  // request_pm_invoice_review checks the caller is staff of the invoice's tenant. A failure does not
+  // undo the invoice, but it must be visible: the plan manager would otherwise never see it.
+  {
+    const { error: pmErr } = await dbRpc("request_pm_invoice_review", { _invoice_id: invoice.id });
+    if (pmErr) {
+      console.error("[clientmgmt-finance] PM review queue failed", pmErr);
+      toast.warning(`Invoice created, but it couldn't be queued for plan-manager review: ${pmErr.message}`);
+    }
+  }
 
   // Create invoice line items for the shift's own charge (skipped entirely
   // when the occurrence priced to zero — the active lines then carry the bill).

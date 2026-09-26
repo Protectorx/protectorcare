@@ -60,7 +60,7 @@ export default function FamilyPortalTab() {
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("family_portal_users")
         // Explicit columns: token material is not selectable (hashed, column-revoked).
-        .select("id, tenant_id, client_id, user_id, name, email, relationship, is_active, last_login, approval_status, verified_at, revoked_at, expires_at, created_at, clients(name)")
+        .select("id, tenant_id, client_id, user_id, name, email, relationship, is_active, last_login, approval_status, verified_at, revoked_at, expires_at, created_at, access_scope, access_scope_set_at, clients(name)")
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data || [];
@@ -247,6 +247,20 @@ export default function FamilyPortalTab() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  // Record the participant's sharing choice given on paper or verbally (for participants who don't
+  // sign in to the app). Managers and admins only; the server writes the consent record.
+  const setAccess = useMutation({
+    mutationFn: async ({ id, scope }: { id: string; scope: "full" | "care" }) => {
+      const { error } = await dbRpc("mportal_set_family_access", { _family_id: id, _scope: scope });
+      if (error) throw new Error(error.message === "not_authorised" ? "Only managers and admins can record a consent." : error.message);
+    },
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["family-portal-users"] });
+      toast.success(v.scope === "full" ? "Consent recorded — full access" : "Consent recorded — care updates only");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   // Send a login invite: creates the auth account (admin API), grants the family
   // role, links the record, and activates it. Works for staff-created records and
   // for approving self-requested (pending) ones.
@@ -401,6 +415,18 @@ export default function FamilyPortalTab() {
                           {invite.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <><Mail className="h-3 w-3 mr-1" /> Invite to log in</>}
                         </Button>
                       )}
+                      <Select value={u.access_scope_set_at ? u.access_scope : "undecided"}
+                        onValueChange={(v) => { if (v === "full" || v === "care") setAccess.mutate({ id: u.id, scope: v }); }}
+                        disabled={setAccess.isPending}>
+                        <SelectTrigger className="h-7 w-[190px] text-xs" aria-label="What the participant shares with this contact" title="The participant's consent — set by them in the app, or recorded here from paper/verbal consent">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="undecided" disabled>Sharing not decided (care only)</SelectItem>
+                          <SelectItem value="care">Care updates only</SelectItem>
+                          <SelectItem value="full">Full access</SelectItem>
+                        </SelectContent>
+                      </Select>
                       <Badge variant={u.is_active ? "default" : "secondary"}>{u.is_active ? "Active" : "Disabled"}</Badge>
                       <Switch checked={u.is_active} onCheckedChange={v => toggleActive.mutate({ id: u.id, active: v })} />
                     </div>

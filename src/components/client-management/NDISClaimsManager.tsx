@@ -175,72 +175,27 @@ export default function NDISClaimsManager() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  // Invoice + submit in ONE server transaction (invoice_ndis_claims): claims only flip to
+  // "submitted" once their invoice exists, and claims already billed on a shift invoice are linked,
+  // never invoiced a second time. Any refusal leaves every selected claim untouched.
+  type ClaimInvoiceResult = {
+    claim_count: number; invoice_count: number; already_invoiced: number;
+    invoices: Array<{ invoice_id: string; invoice_number: string; total: number; claims: number }>;
+  };
   const bulkSubmitMut = useMutation({
     mutationFn: async () => {
       if (!tenant || !user || selected.length === 0) throw new Error("Select claims to submit");
-
-      // 1. Update claim statuses to submitted
-      const { error } = await dbUntyped.from("ndis_claims")
-        .update({ status: "submitted", submitted_at: new Date().toISOString() })
-        .in("id", selected);
-      // 2. Group selected claims by client and generate one invoice per client
-      const selectedClaims = claims.filter((c: any) => selected.includes(c.id));
-      const byClient = selectedClaims.reduce((acc: Record<string, any[]>, c: any) => {
-        const cid = c.client_id;
-        if (!acc[cid]) acc[cid] = [];
-        acc[cid].push(c);
-        return acc;
-      }, {} as Record<string, any[]>);
-
-      const invoiceIds: string[] = [];
-
-      for (const [clientId, clientClaims] of Object.entries(byClient)) {
-        const total = (clientClaims as any[]).reduce((s: number, c: any) => s + Number(c.total), 0);
-        const clientName = (clientClaims as any[])[0]?.clients?.name || "Client";
-
-        const { count } = await supabase.from("invoices").select("id", { count: "exact", head: true }).eq("tenant_id", tenant.id).is("deleted_at", null);
-        const invoiceNumber = `NDIS-${String((count || 0) + 1).padStart(4, "0")}`;
-
-        const invoice = await insertMutation("invoices", {
-          tenant_id: tenant.id,
-          invoice_number: invoiceNumber,
-          subtotal: total,
-          tax_amount: 0,
-          total,
-          status: "draft",
-          due_date: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
-          created_by: user.id,
-          source_type: "ndis_claim",
-          notes: `NDIS claims for ${clientName}: ${(clientClaims as any[]).length} item(s)`,
-        }, { select: "id", single: true }) as any;
-        if (!invoice) throw new Error("Invoice creation failed");
-
-        // Create invoice line items
-        for (const claim of clientClaims as any[]) {
-          await insertMutation("invoice_items", {
-            invoice_id: invoice.id,
-            description: `NDIS ${claim.support_item_number} — ${claim.quantity}h`,
-            quantity: Number(claim.quantity),
-            unit_price: Number(claim.unit_price),
-            total: Number(claim.total),
-          });
-        }
-
-        // Link claims to the invoice
-        const claimIds = (clientClaims as any[]).map((c: any) => c.id);
-        await dbUntyped.from("ndis_claims")
-          .update({ invoice_id: invoice.id })
-          .in("id", claimIds);
-
-        invoiceIds.push(invoice.id);
-      }
-
-      return { invoiceCount: invoiceIds.length, claimCount: selected.length };
+      const { data, error } = await dbRpc<ClaimInvoiceResult>("invoice_ndis_claims", { _claim_ids: selected, _submit: true });
+      if (error) throw new Error(error.message);
+      if (!data) throw new Error("Claims were not submitted: the server returned no result.");
+      return data;
     },
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["ndis-claims"] });
       qc.invalidateQueries({ queryKey: ["invoices"] });
-      toast.success(`${result.claimCount} claim(s) submitted → ${result.invoiceCount} invoice(s) generated`, {
+      const already = result.already_invoiced > 0 ? ` (${result.already_invoiced} already on an invoice)` : "";
+      toast.success(`${result.claim_count} claim(s) submitted → ${result.invoice_count} new invoice(s)${already}`, {
+        description: result.invoices.map((i) => i.invoice_number).join(", ") || undefined,
         action: { label: "View Invoices", onClick: () => window.location.assign("/finance") },
       });
       setSelected([]);
@@ -285,32 +240,17 @@ export default function NDISClaimsManager() {
   const generateInvoiceMut = useMutation({
     mutationFn: async () => {
       if (!tenant || selected.length === 0) throw new Error("Select claims");
-      const selectedClaims = claims.filter((c: any) => selected.includes(c.id));
-      const total = selectedClaims.reduce((s: number, c: any) => s + Number(c.total), 0);
-
-      const { count } = await supabase.from("invoices").select("id", { count: "exact", head: true }).eq("tenant_id", tenant.id).is("deleted_at", null);
-      const invoiceNumber = `NDIS-${String((count || 0) + 1).padStart(4, "0")}`;
-
-      const invoice = await insertMutation("invoices", {
-        tenant_id: tenant.id,
-        invoice_number: invoiceNumber,
-        subtotal: total,
-        tax_amount: 0,
-        total,
-        status: "draft",
-        due_date: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
-        created_by: user?.id,
-        source_type: "ndis_claim",
-        notes: `NDIS bulk claim: ${selected.length} items`,
-      }, { select: "id", single: true }) as any;
-
-      await Promise.all(selected.map((claimId: string) => updateMutation("ndis_claims", claimId, { invoice_id: invoice.id })));
-
-      return invoice;
+      const { data, error } = await dbRpc<ClaimInvoiceResult>("invoice_ndis_claims", { _claim_ids: selected, _submit: false });
+      if (error) throw new Error(error.message);
+      if (!data || data.invoice_count === 0) throw new Error("No invoice was created for the selected claims.");
+      return data;
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["ndis-claims"] });
-      toast.success("Invoice generated from selected claims");
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      toast.success(`${result.invoice_count} invoice(s) generated from ${result.claim_count} claim(s)`, {
+        description: result.invoices.map((i) => i.invoice_number).join(", "),
+      });
       setSelected([]);
     },
     onError: (e: any) => toast.error(e.message),

@@ -45,6 +45,19 @@ const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
 const MobileOnShift = lazy(() => import("./pages/mobile/OnShift"));
 const MobileCompleteShift = lazy(() => import("./pages/mobile/CompleteShift"));
 const MobileShiftDone = lazy(() => import("./pages/mobile/ShiftDone"));
+// Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs).
+import { PortalLayout } from "@/components/mobile/PortalLayout";
+const PortalConsent = lazy(() => import("./pages/mobile/portal/Consent"));
+const PortalClientHome = lazy(() => import("./pages/mobile/portal/ClientHome"));
+const PortalClientNotes = lazy(() => import("./pages/mobile/portal/ClientNotes"));
+const PortalClientBudget = lazy(() => import("./pages/mobile/portal/ClientBudget"));
+const PortalClientMessages = lazy(() => import("./pages/mobile/portal/ClientMessages"));
+const PortalSettings = lazy(() => import("./pages/mobile/portal/Settings"));
+const PortalCoordHome = lazy(() => import("./pages/mobile/portal/CoordHome"));
+const PortalCoordCaseload = lazy(() => import("./pages/mobile/portal/CoordCaseload"));
+const PortalCoordCase = lazy(() => import("./pages/mobile/portal/CoordCase"));
+const PortalCoordApprovals = lazy(() => import("./pages/mobile/portal/CoordApprovals"));
+const PortalCoordMessages = lazy(() => import("./pages/mobile/portal/CoordMessages"));
 const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
 
 // ── Core ──
@@ -57,6 +70,15 @@ const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
 const AppsModules = lazy(() => import("./pages/AppsModules"));
 const Portals = lazy(() => import("./pages/Portals"));
+// Provider workspace (Desktop design → Provider Operations).
+const ProvIntakePipeline = lazy(() => import("./pages/provider/IntakePipeline"));
+const ProvCarePlanIntake = lazy(() => import("./pages/provider/CarePlanIntake"));
+const ProvAgreements = lazy(() => import("./pages/provider/Agreements"));
+const ProvRosterBuilder = lazy(() => import("./pages/provider/RosterBuilder"));
+const ProvComplianceRegister = lazy(() => import("./pages/provider/ComplianceRegister"));
+const ProvCosting = lazy(() => import("./pages/provider/Costing"));
+const ProvCapacity = lazy(() => import("./pages/provider/Capacity"));
+const ProvPlanReviews = lazy(() => import("./pages/provider/PlanReviews"));
 const IntegrationStatus = lazy(() => import("./pages/IntegrationStatus"));
 const AppStore = lazy(() => import("./pages/AppStore"));
 const Admin = lazy(() => import("./pages/Admin"));
@@ -108,6 +130,9 @@ const SubCompliance = lazy(() => import("./pages/subcontractor/SubCompliance"));
 const SubWorkers = lazy(() => import("./pages/subcontractor/SubWorkers"));
 const SubPortals = lazy(() => import("./pages/subcontractor/SubPortals"));
 const SubJobs = lazy(() => import("./pages/subcontractor/SubJobs"));
+const SubMessages = lazy(() => import("./pages/subcontractor/SubMessages"));
+const SubAccounting = lazy(() => import("./pages/subcontractor/SubAccounting"));
+const SubApi = lazy(() => import("./pages/subcontractor/SubApi"));
 const JobBoardApprovals = lazy(() => import("./pages/JobBoardApprovals"));
 const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
 const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals"));
@@ -431,6 +456,24 @@ const App = () => (
                     <Route path="shift/:id/complete" element={<LP><MobileCompleteShift /></LP>} />
                     <Route path="shift/:id/done" element={<LP><MobileShiftDone /></LP>} />
                   </Route>
+                  {/* ── Participant / family / coordinator phone portals (Supabase login, not the PIN session) ── */}
+                  <Route element={<PortalMfaGate><PortalLayout /></PortalMfaGate>}>
+                    <Route path="/m/consent" element={<LP><PortalConsent /></LP>} />
+                    <Route path="/m/me" element={<LP><PortalSettings /></LP>} />
+                    <Route path="/m/p" element={<LP><PortalClientHome /></LP>} />
+                    <Route path="/m/p/notes" element={<LP><PortalClientNotes /></LP>} />
+                    <Route path="/m/p/budget" element={<LP><PortalClientBudget /></LP>} />
+                    <Route path="/m/p/messages" element={<LP><PortalClientMessages /></LP>} />
+                    <Route path="/m/f" element={<LP><PortalClientHome /></LP>} />
+                    <Route path="/m/f/notes" element={<LP><PortalClientNotes /></LP>} />
+                    <Route path="/m/f/budget" element={<LP><PortalClientBudget /></LP>} />
+                    <Route path="/m/f/messages" element={<LP><PortalClientMessages /></LP>} />
+                    <Route path="/m/c" element={<LP><PortalCoordHome /></LP>} />
+                    <Route path="/m/c/caseload" element={<LP><PortalCoordCaseload /></LP>} />
+                    <Route path="/m/c/case/:id" element={<LP><PortalCoordCase /></LP>} />
+                    <Route path="/m/c/approvals" element={<LP><PortalCoordApprovals /></LP>} />
+                    <Route path="/m/c/messages" element={<LP><PortalCoordMessages /></LP>} />
+                  </Route>
                   {/* ── Public ── */}
                   <Route path="/" element={<LP><NdisHome /></LP>} />
                   <Route path="/software" element={<Landing />} />
@@ -513,12 +556,21 @@ const App = () => (
                   <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
                   {/* Apps & modules (Desktop design → Tenant Admin): plan cards, plan detail, switch confirmation. */}
-                  <Route path="/apps" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><AppsModules /></ModuleRoute>} />
+                  <Route path="/apps" element={<ModuleRoute roles={MANAGER_ROLES}><AppsModules /></ModuleRoute>} />
                   <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
                   <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStoreRoute /></ModuleRoute>} />
                   <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />
                   <Route path="/requests" element={<ModuleRoute roles={MANAGER_ROLES}><Requests /></ModuleRoute>} />
                   {/* Portals (Desktop design → Tenant Admin): requests + who can reach each portal. */}
+                  {/* Provider workspace — each section gated by the module it runs on (Desktop design). */}
+                  <Route path="/ops/pipeline" element={<ModuleRoute moduleId="crm" roles={MANAGER_ROLES}><ProvIntakePipeline /></ModuleRoute>} />
+                  <Route path="/ops/care-plan" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvCarePlanIntake /></ModuleRoute>} />
+                  <Route path="/ops/agreements" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvAgreements /></ModuleRoute>} />
+                  <Route path="/ops/roster" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><ProvRosterBuilder /></ModuleRoute>} />
+                  <Route path="/ops/compliance" element={<ModuleRoute moduleId="compliance-docs" roles={MANAGER_ROLES}><ProvComplianceRegister /></ModuleRoute>} />
+                  <Route path="/ops/costing" element={<ModuleRoute moduleId="timesheets" roles={MANAGER_ROLES}><ProvCosting /></ModuleRoute>} />
+                  <Route path="/ops/capacity" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><ProvCapacity /></ModuleRoute>} />
+                  <Route path="/ops/reviews" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvPlanReviews /></ModuleRoute>} />
                   <Route path="/portals" element={<ModuleRoute roles={MANAGER_ROLES}><Portals /></ModuleRoute>} />
                   {/* Any signed-in tenant user; get_job_board_approvals returns only participants they coordinate. */}
                   <Route path="/job-board-approvals" element={<ModuleRoute><JobBoardApprovals /></ModuleRoute>} />
@@ -564,6 +616,9 @@ const App = () => (
                   <Route path="/provider-portal/workers" element={<PortalMfaGate><LP><SubWorkers /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/portals" element={<PortalMfaGate><LP><SubPortals /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/jobs" element={<PortalMfaGate><LP><SubJobs /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/messages" element={<PortalMfaGate><LP><SubMessages /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/accounting" element={<PortalMfaGate><LP><SubAccounting /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/api" element={<PortalMfaGate><LP><SubApi /></LP></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />

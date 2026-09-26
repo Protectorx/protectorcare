@@ -143,9 +143,10 @@ export function useRespondOffer() {
     onSuccess: (_, v) => {
       qc.invalidateQueries({ queryKey: ["job-offers"] });
       qc.invalidateQueries({ queryKey: ["sub-mirror-clients"] });
+      qc.invalidateQueries({ queryKey: ["sub-client-scopes"] });
       toast.success(v.accept
-        ? "Accepted — the client is added to My clients; visits bill through PRTCAS"
-        : "Declined — the listing stays with the other subcontractors");
+        ? "Accepted — client added to My clients; visits will convert to invoice lines"
+        : "Declined — the offer stays open to the other available subcontractors");
     },
     onError: (e) => toast.error(jobBoardError(e)),
   });

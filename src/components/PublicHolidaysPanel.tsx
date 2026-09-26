@@ -26,19 +26,23 @@ const fmt = (d: string) => new Date(d).toLocaleDateString("en-AU", { weekday: "s
 export default function PublicHolidaysPanel() {
   const { tenant, hasRole } = useAuth();
   const qc = useQueryClient();
-  const canEdit = hasRole?.("company_admin") || hasRole?.("platform_admin");
+  // Public holidays are national reference data shared by every tenant (they drive SCHADS penalty
+  // rates and billing everywhere), so only platform admins edit them; the load-public-holidays job
+  // keeps them current.
+  const canEdit = !!hasRole?.("platform_admin");
   const defaultJur = jurisdictionFromTimezone((tenant as { timezone?: string } | null)?.timezone);
   const [jur, setJur] = useState<Jurisdiction>(defaultJur);
   const [newDate, setNewDate] = useState("");
   const [newName, setNewName] = useState("");
   const todayISO = new Date().toISOString().split("T")[0];
 
-  const { data: holidays = [] } = useQuery({
+  const { data: holidays = [], error: holidaysError } = useQuery({
     queryKey: ["public_holidays", jur],
     queryFn: async (): Promise<Holiday[]> => {
       const codes = jur === "NATIONAL" ? ["NATIONAL"] : ["NATIONAL", jur];
-      const { data } = await dbUntyped.from("public_holidays").select("id, jurisdiction, holiday_date, name")
+      const { data, error } = await dbUntyped.from("public_holidays").select("id, jurisdiction, holiday_date, name")
         .in("jurisdiction", codes).gte("holiday_date", todayISO).order("holiday_date");
+      if (error) throw error;
       return (data ?? []) as Holiday[];
     },
     enabled: !!tenant,
@@ -85,7 +89,9 @@ export default function PublicHolidaysPanel() {
           </Select>
         </CardHeader>
         <CardContent className="space-y-1">
-          {holidays.length === 0 ? (
+          {holidaysError ? (
+            <p className="text-sm text-destructive py-4 text-center">Couldn't load public holidays: {(holidaysError as Error).message}</p>
+          ) : holidays.length === 0 ? (
             <p className="text-sm text-muted-foreground py-4 text-center">No upcoming holidays for {jur}. {canEdit ? "Add them below." : ""}</p>
           ) : holidays.map((h) => (
             <div key={h.id} className="flex items-center justify-between gap-2 py-1 border-b last:border-0 text-sm">
@@ -104,7 +110,9 @@ export default function PublicHolidaysPanel() {
               <Button size="sm" className="h-8" onClick={() => addMut.mutate()} disabled={addMut.isPending}><Plus className="h-4 w-4" /></Button>
             </div>
           )}
-          <p className="text-[11px] text-muted-foreground pt-1">Seeded with nationally-observed 2026 dates. Add your state's holidays (King's Birthday, Labour Day, regional days) from the official source.</p>
+          <p className="text-[11px] text-muted-foreground pt-1">{canEdit
+            ? "Shared by every organisation. Add state holidays (King's Birthday, Labour Day, regional days) from the official source."
+            : "Maintained centrally for every organisation. If a holiday is missing or wrong, contact support."}</p>
         </CardContent>
       </Card>
 

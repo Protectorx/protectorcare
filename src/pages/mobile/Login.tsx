@@ -1,19 +1,25 @@
 // Worker design → Login. One sign-in: email + password for workers with a login (the phone then
 // asks for a PIN), or email + the 4-digit PIN for workers set up from an invite link.
-// The design's "Demo account" role picker is a prototype control and isn't shipped.
+// Participants, family contacts and coordinators with a caseload sign in with the same form and go
+// to their own portal (/m/p, /m/f, /m/c). The design's "Demo account" role picker is a prototype
+// control and isn't shipped.
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { ProviderLogo } from "@/components/mobile/auth-kit";
+import { useQueryClient } from "@tanstack/react-query";
 import { brandVars, pinVerifyMessage, rememberedBrand, verifyPin } from "@/lib/worker-auth";
+import { portalHomePath, type PortalContext } from "@/lib/mobile-portal";
 
 type SessionRow = { session_token: string; employee_id: string; expires_at: string; has_pin: boolean };
 type LoginRpc = (fn: string, a: object) => Promise<{ data: SessionRow[] | null; error: { message: string } | null }>;
+type ContextRpc = (fn: string, a: object) => Promise<{ data: PortalContext | null; error: { message: string } | null }>;
 
 export default function MobileLogin() {
   const navigate = useNavigate();
   const { setSession } = useWorkerSession();
+  const qc = useQueryClient();
   const brand = rememberedBrand();
   const provider = brand?.provider_name ?? "ProtectorCare";
   const [email, setEmail] = useState("");
@@ -43,15 +49,27 @@ export default function MobileLogin() {
       if (authErr) { setError("Email or password isn’t right."); return; }
       const { data, error: rpcErr } = await (supabase.rpc as unknown as LoginRpc)(
         "worker_mobile_session_from_login", { _device_info: { user_agent: navigator.userAgent } });
-      // The phone app runs on its own session; don't leave a browser login behind on the phone.
-      await supabase.auth.signOut({ scope: "local" });
       const row = Array.isArray(data) ? data[0] : null;
       if (rpcErr || !row) {
+        if (rpcErr?.message.includes("not_a_worker")) {
+          // Not a worker: participants, family contacts and coordinators with a caseload keep this
+          // login and go to their own portal — the credentials decide what they see.
+          const { data: ctx } = await (supabase.rpc as unknown as ContextRpc)("mportal_context", {});
+          const dest = portalHomePath(ctx);
+          if (dest) {
+            await qc.invalidateQueries({ queryKey: ["mp-context"] });
+            navigate(dest, { replace: true });
+            return;
+          }
+        }
+        await supabase.auth.signOut({ scope: "local" });
         setError(rpcErr?.message.includes("not_a_worker")
-          ? "This login isn’t linked to a worker profile. Coordinators, providers, plan managers and admins use the browser workspace."
+          ? "This login isn’t linked to a worker, participant or family profile. Providers, plan managers and admins use the browser workspace."
           : "Couldn’t sign you in. Try again.");
         return;
       }
+      // The worker app runs on its own session; don't leave a browser login behind on the phone.
+      await supabase.auth.signOut({ scope: "local" });
       setSession({ token: row.session_token, employee_id: row.employee_id, expires_at: row.expires_at });
       navigate("/m/pin", { replace: true });
     } catch {
@@ -79,8 +97,8 @@ export default function MobileLogin() {
       </div>
       {error && <div role="alert" style={{ marginTop: 12, fontSize: 13, color: "var(--color-accent-700)", lineHeight: 1.5 }}>{error}</div>}
       <button type="submit" className="btn btn-primary btn-block" disabled={busy} style={{ marginTop: 20, minHeight: 48 }}>{busy ? "Signing in…" : "Sign in"}</button>
-      <div style={{ marginTop: 14, fontSize: 12, color: "var(--color-neutral-600)", lineHeight: 1.5 }}>One login for everyone — your credentials decide what you see: worker, participant or family. Coordinators, providers, plan managers and admins use the browser workspace.</div>
-      <div style={{ marginTop: "auto", paddingTop: 16, fontSize: 11, color: "var(--color-neutral-500)" }}>© {new Date().getFullYear()} {provider} · worker app</div>
+      <div style={{ marginTop: 14, fontSize: 12, color: "var(--color-neutral-600)", lineHeight: 1.5 }}>One login for everyone — your credentials decide what you see: worker, participant or family. Providers, plan managers and admins use the browser workspace.</div>
+      <div style={{ marginTop: "auto", paddingTop: 16, fontSize: 11, color: "var(--color-neutral-500)" }}>© {new Date().getFullYear()} {provider}</div>
     </form>
   );
 }

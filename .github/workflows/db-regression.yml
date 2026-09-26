@@ -112,8 +112,12 @@ jobs:
             integrations_audit_regression.sql \
             nfr_gates_regression.sql \
             auditor_portal_regression.sql \
+            mobile_portals_regression.sql \
+            subcontractor_design_regression.sql \
+            provider_workspace_regression.sql \
             worker_mobile_volatility_guard.sql \
             admin_prtcas_design_regression.sql \
+            audit_money_security_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then

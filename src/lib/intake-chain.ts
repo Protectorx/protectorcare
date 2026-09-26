@@ -20,7 +20,7 @@ export type ApprovalResult = {
 export type InviteOutcome = { record_id: string; kind: PortalCandidate["kind"]; ok: boolean; texted: boolean; error?: string };
 
 const APPROVAL_ERRORS: Record<string, string> = {
-  admin_role_required: "Only a company admin can approve care plans.",
+  approver_role_required: "Only a manager or company admin can approve care plans.",
   not_pending_review: "Already approved or rejected.",
   cross_tenant_denied: "This plan belongs to another organisation.",
   care_plan_not_found: "Care plan not found.",

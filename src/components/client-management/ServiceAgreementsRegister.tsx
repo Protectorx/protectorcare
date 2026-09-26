@@ -185,7 +185,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "wa
   );
 }
 
-function EditDraftDialog({ row, onClose }: { row: RegisterRow; onClose: () => void }) {
+export function EditDraftDialog({ row, onClose }: { row: RegisterRow; onClose: () => void }) {
   const [lines, setLines] = useState<AgreementLine[]>(row.lines?.length ? row.lines : [{ description: "" }]);
   const [start, setStart] = useState(row.start_date ?? "");
   const [end, setEnd] = useState(row.end_date ?? "");
@@ -249,7 +249,7 @@ function EditDraftDialog({ row, onClose }: { row: RegisterRow; onClose: () => vo
   );
 }
 
-function VaryDialog({ row, onClose }: { row: RegisterRow; onClose: () => void }) {
+export function VaryDialog({ row, onClose }: { row: RegisterRow; onClose: () => void }) {
   const [reason, setReason] = useState(row.threshold === "over_80" || row.threshold === "exhausted" ? "Agreement value nearly used" : "");
   const vary = useMutation({
     mutationFn: async () => {
@@ -278,7 +278,7 @@ function VaryDialog({ row, onClose }: { row: RegisterRow; onClose: () => void })
   );
 }
 
-function SignedDialog({ row, tenantId, onClose }: { row: RegisterRow; tenantId: string; onClose: () => void }) {
+export function SignedDialog({ row, tenantId, onClose }: { row: RegisterRow; tenantId: string; onClose: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const sign = useMutation({
     mutationFn: async () => {

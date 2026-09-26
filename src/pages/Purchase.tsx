@@ -211,9 +211,11 @@ export default function Purchase() {
   const receiveMutation = useMutation({
     mutationFn: async (orderId: string) => {
       if (!user) throw new Error("Not authenticated");
-      const { data, error } = await dbRpc("receive_purchase_order", {
+      const { data, error } = await dbRpc<{ invoice_id: string; invoice_number: string; items_received: number }>("receive_purchase_order", {
         _order_id: orderId, _user_id: user.id,
       });
+      if (error) throw new Error(error.message);
+      if (!data?.invoice_id) throw new Error("Goods were not received: no vendor bill came back.");
       return data;
     },
     onSuccess: (data: any, orderId: string) => {

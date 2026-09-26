@@ -6,7 +6,9 @@ import { getAdapter } from "../_shared/accounting/registry.ts";
 // deploy with verify_jwt=false. The single-use `state` (tied to tenant + provider) is the CSRF gate.
 serveWithSentry("accounting-callback", async (req) => {
   const appOrigin = Deno.env.get("PUBLIC_SITE_ORIGIN") ?? "";
-  const back = (provider: string, status: string) => new Response(null, { status: 302, headers: { Location: `${appOrigin}/finance?tab=invoices&accounting=${provider}:${status}` } });
+  // Subcontractors (a provider entity's own tenant) manage this under Accounting integrations.
+  let page = "/finance?tab=invoices&";
+  const back = (provider: string, status: string) => new Response(null, { status: 302, headers: { Location: `${appOrigin}${page}accounting=${provider}:${status}` } });
   try {
     const u = new URL(req.url);
     const code = u.searchParams.get("code");
@@ -17,6 +19,8 @@ serveWithSentry("accounting-callback", async (req) => {
     const { data: st } = await admin.from("accounting_oauth_states").select("*").eq("state", state).maybeSingle();
     if (!st) return back("", "error");
     await admin.from("accounting_oauth_states").delete().eq("state", state); // one-time use
+    const { data: sub } = await admin.from("business_entities").select("id").eq("own_tenant_id", st.tenant_id).eq("entity_type", "provider").limit(1).maybeSingle();
+    if (sub) page = "/provider-portal/accounting?";
 
     const adapter = getAdapter(st.provider);
     if (!adapter) return back(st.provider, "error");

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tag, type TagTone } from "@/components/workspace/primitives";
+import { useAuth } from "@/contexts/AuthContext";
+import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { supabase } from "@/integrations/supabase/client";
 import { useMyProviderEntity, useSubWorkers, type SubWorker } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
@@ -19,6 +22,13 @@ const SCREENING: Record<SubWorker["screening"], { label: string; tone: TagTone }
 };
 
 export default function SubWorkers() {
+  const { user } = useAuth();
+  const { isModuleEnabled } = useTenantModules();
+  // Wages are the subcontractor's own: timesheets and pay runs stay one click away.
+  const payLinks = [
+    isModuleEnabled("timesheets") ? { to: "/timesheets", label: "Timesheets" } : null,
+    isModuleEnabled("payroll") ? { to: "/payroll", label: "Pay runs" } : null,
+  ].filter(Boolean) as Array<{ to: string; label: string }>;
   const workers = useSubWorkers();
   const entity = useMyProviderEntity();
   const [open, setOpen] = useState(false);
@@ -71,7 +81,7 @@ export default function SubWorkers() {
               const st = SCREENING[w.screening];
               return (
                 <TableRow key={w.id}>
-                  <TableCell className="text-[13px] font-semibold">{w.full_name}</TableCell>
+                  <TableCell className="text-[13px] font-semibold">{w.full_name}{user && w.user_id === user.id ? " (you)" : ""}</TableCell>
                   <TableCell className="text-[13px]">{w.position ?? "—"}</TableCell>
                   <TableCell className="text-[13px]">
                     {[w.check_number, w.screening_expiry ? `to ${new Date(`${w.screening_expiry}T00:00:00`).toLocaleDateString("en-AU", { month: "short", year: "numeric" })}` : null].filter(Boolean).join(" · ") || "—"}
@@ -82,6 +92,12 @@ export default function SubWorkers() {
             })}
           </TableBody>
         </Table>
+        {payLinks.length > 0 && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Paying your workers:{" "}
+            {payLinks.map((l, i) => <span key={l.to}>{i > 0 && " · "}<Link className="underline" to={l.to}>{l.label}</Link></span>)}
+          </p>
+        )}
       </SectionState>
 
       <Dialog open={open} onOpenChange={setOpen}>

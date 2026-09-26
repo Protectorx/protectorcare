@@ -101,10 +101,14 @@ export default function Sales() {
   const confirmMutation = useMutation({
     mutationFn: async (orderId: string) => {
       if (!tenant || !user) throw new Error("Not authenticated");
-      const { data, error } = await dbRpc("confirm_sales_order", {
+      // The RPC derives the caller from the session (auth.uid()); _user_id is only honoured for
+      // service-role callers. Nothing is logged or announced unless the confirmation committed.
+      const { data, error } = await dbRpc<{ invoice_id: string; invoice_number: string; stock_movements_created: number }>("confirm_sales_order", {
         _order_id: orderId,
         _user_id: user.id,
       });
+      if (error) throw new Error(error.message);
+      if (!data?.invoice_id) throw new Error("The order was not confirmed: no invoice came back.");
       logAuditAction(tenant.id, user.id, "confirmed", "sales_order", orderId, null, data as any);
       return data;
     },
