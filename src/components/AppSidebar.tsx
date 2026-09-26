@@ -20,6 +20,8 @@ import { SegmentSwitcher } from "@/components/SegmentSwitcher";
 import { cn } from "@/lib/utils";
 import { GROUP_LABEL_CLASS, NAV_ACTIVE_CLASS, NAV_ITEM_CLASS } from "@/components/workspace/nav-styles";
 import { entitySections, resolveEntitySection } from "@/lib/entity-sections";
+import { useEntitySectionBadges } from "@/hooks/use-entity-badges";
+import { Tag } from "@/components/workspace/primitives";
 
 type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "portals" | "platform";
 type SidebarGroupDef = { key: GroupKey; label: string; categories: ModuleCategory[] };
@@ -303,6 +305,7 @@ export function AppSidebar() {
   };
   const isPartnerWorkspace = !!tenant && partnerEntities.length > 0;
   const partnerSections = isPartnerWorkspace ? entitySections(partnerCaps) : [];
+  const partnerBadges = useEntitySectionBadges(isPartnerWorkspace && partnerCaps.hasSC);
   const activePartnerSection = location.pathname === "/entity"
     ? resolveEntitySection(new URLSearchParams(location.search).get("s"), partnerCaps).id
     : null;
@@ -460,6 +463,7 @@ export function AppSidebar() {
                         className={cn(NAV_ITEM_CLASS, activePartnerSection === sec.id && NAV_ACTIVE_CLASS)}
                       >
                         {collapsed ? <HeartHandshake className="h-3.5 w-3.5 shrink-0" /> : <span>{sec.label}</span>}
+                        {!collapsed && partnerBadges[sec.id] && <Tag tone="accent" className="ml-auto">{partnerBadges[sec.id]}</Tag>}
                       </Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>

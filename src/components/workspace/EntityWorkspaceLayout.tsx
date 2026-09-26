@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { cn } from "@/lib/utils";
 import type { EntitySection, EntitySectionId } from "@/lib/entity-sections";
-import { Tag } from "./primitives";
 import { GROUP_LABEL_CLASS, NAV_ACTIVE_CLASS, NAV_ITEM_CLASS } from "./nav-styles";
+import { Tag } from "./primitives";
 
 interface Props {
   brandName: string;
@@ -25,7 +25,8 @@ interface Props {
  * Desktop-design workspace frame for partner members WITHOUT their own tenant (support coordinators
  * and plan managers working in PRTCAS's umbrella). Same geometry as AppSidebar: 232px rail on the
  * page colour, brand kicker + role title, flat grouped nav, user + sign out in the footer. On phones
- * the rail becomes a section picker above the content.
+ * the rail becomes a section picker above the content. The first group runs unlabelled straight under
+ * the role title (design); later groups get their label.
  */
 export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg, sections, active, onSelect, onSignOut, badges, children }: Props) {
   const groups = sections.reduce<Array<{ group: string; items: EntitySection[] }>>((acc, s) => {
@@ -36,22 +37,22 @@ export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg,
 
   return (
     <div className="min-h-screen md:flex bg-background">
-      <aside className="hidden md:flex w-[232px] shrink-0 flex-col border-r-2 border-sidebar-border bg-sidebar md:sticky md:top-0 md:h-screen">
+      <aside className="hidden md:flex print:!hidden w-[232px] shrink-0 flex-col border-r-2 border-sidebar-border bg-sidebar md:sticky md:top-0 md:h-screen">
         <div className="border-b-2 border-sidebar-border px-[18px] pt-[18px] pb-3.5">
           <div className="truncate text-xs font-semibold uppercase tracking-[0.14em] text-sidebar-primary">{brandName}</div>
           <div className="mt-1 truncate text-base font-bold leading-tight">{roleTitle}</div>
         </div>
         <nav className="flex-1 overflow-auto py-2" aria-label="Workspace sections">
-          {groups.map((g) => (
+          {groups.map((g, gi) => (
             <div key={g.group}>
-              <div className={GROUP_LABEL_CLASS}>{g.group}</div>
+              {gi > 0 && <div className={GROUP_LABEL_CLASS}>{g.group}</div>}
               {g.items.map((s) => (
                 <button
                   key={s.id}
                   type="button"
                   aria-current={s.id === active ? "page" : undefined}
                   onClick={() => onSelect(s.id)}
-                  className={cn("flex w-full items-center text-left", NAV_ITEM_CLASS, s.id === active && NAV_ACTIVE_CLASS)}
+                  className={cn("flex w-full items-center gap-2 text-left", NAV_ITEM_CLASS, s.id === active && NAV_ACTIVE_CLASS)}
                 >
                   {s.label}
                   {badges?.[s.id] && <Tag tone="accent" className="ml-auto">{badges[s.id]}</Tag>}
@@ -74,7 +75,7 @@ export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg,
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Phone: brand, section picker and sign-out in one strip. */}
-        <div className="flex items-center gap-2 border-b-2 px-4 py-3 md:hidden">
+        <div className="flex items-center gap-2 border-b-2 px-4 py-3 md:hidden print:hidden">
           <div className="min-w-0 flex-1">
             <div className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-sidebar-primary">{brandName}</div>
             <select

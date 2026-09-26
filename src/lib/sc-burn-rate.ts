@@ -14,7 +14,7 @@ export interface BurnRow {
   /** How many times faster than plan pace the category is burning (1.0 = on pace), or null. */
   paceMultiple: number | null;
   alert: string | null;
-  /** Hot enough to draw in the accent colour. */
+  /** Over 78% used — the design draws these bars in the accent colour (the alert line carries the pace warning). */
   hot: boolean;
 }
 
@@ -39,7 +39,8 @@ export function burnRows(buckets: FundingBucketInput[], opts: Opts): BurnRow[] {
         : "Fully used.";
     } else if (u.exhaustsBeforePlanEnd && u.projectedExhaustDate && opts.planEndDate) {
       const weeksEarly = Math.round((daysBetween(u.projectedExhaustDate, opts.planEndDate) ?? 0) / 7);
-      alert = `Burn rate ${paceMultiple ?? "—"}× plan pace — funds run out ~${weeksEarly} week${weeksEarly === 1 ? "" : "s"} before plan end (straight-line estimate). Suggest a plan review or frequency change.`;
+      // Design copy; the page footnote says projections are straight-line estimates.
+      alert = `Burn rate ${paceMultiple ?? "—"}× plan pace — funds exhaust ~${weeksEarly} week${weeksEarly === 1 ? "" : "s"} before plan end. Suggest plan review or frequency change.`;
     }
 
     return {
@@ -50,7 +51,7 @@ export function burnRows(buckets: FundingBucketInput[], opts: Opts): BurnRow[] {
       elapsedPct: pct(u.elapsedRatio),
       paceMultiple,
       alert,
-      hot: alert != null || (u.ratio != null && u.ratio > 0.78),
+      hot: u.ratio != null && u.ratio > 0.78,
     };
   });
 }

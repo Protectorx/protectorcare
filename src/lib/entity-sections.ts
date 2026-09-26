@@ -3,7 +3,7 @@
 // (members whose entity has its own tenant), so a section is added in exactly one place.
 
 export type EntitySectionId =
-  | "overview" | "rfs" | "participants" | "job-board" | "budgets" | "goals" | "notes" | "reports" | "providers"
+  | "overview" | "rfs" | "participants" | "job-board" | "approvals" | "budgets" | "goals" | "notes" | "reports" | "providers"
   | "agreements" | "onboarding"
   | "billing" | "pmonboard" | "invoices" | "claims" | "validation" | "submissions" | "rejections" | "remittance" | "risk"
   | "statements" | "organisation" | "team";
@@ -29,17 +29,18 @@ export interface EntityCaps {
 const scShared = (c: EntityCaps) => c.hasSC || !c.hasPM;
 
 const ALL: Array<EntitySection & { when: (c: EntityCaps) => boolean }> = [
-  { id: "overview", label: "Home", group: "Coordination", title: "Home", description: "New requests, work that needs you, and family requests across your caseload.", when: scShared },
-  { id: "rfs", label: "RFS inbox", group: "Coordination", title: "RFS inbox", description: "Requests for service — provider referrals, NDIA requests (PACE) and My Aged Care referrals. Accept to start onboarding, or decline with a reason.", when: (c) => c.hasSC },
-  { id: "participants", label: "Participants", group: "Coordination", title: "Participants", description: "Profile hub — plan, supports and funding for each participant engaged with you.", when: scShared },
-  { id: "job-board", label: "Job board approvals", group: "Coordination", title: "Job board approvals", description: "Nothing reaches the job board without your approval — client/family service requests, and services the current provider or subcontractor can’t deliver.", when: (c) => c.hasSC },
-  { id: "budgets", label: "Plan & budgets", group: "Coordination", title: "Plan & budgets", description: "Utilisation by support category with burn-rate alerts against the plan’s elapsed time.", when: scShared },
-  { id: "goals", label: "Goals", group: "Coordination", title: "Goals", description: "Plan goals with progress, linked to case notes and shift records.", when: (c) => c.hasSC },
-  { id: "notes", label: "Case notes", group: "Coordination", title: "Case notes", description: "Progress notes for each participant, with your billable coordination time.", when: (c) => c.hasSC },
-  { id: "reports", label: "Report builder", group: "Coordination", title: "Report builder", description: "NDIA-ready reports compiled from goals, shift records, notes and budgets — review and edit before submitting.", when: (c) => c.hasSC },
-  { id: "providers", label: "Provider directory", group: "Coordination", title: "Provider directory", description: "Registered providers you can recommend — options are presented to the participant, who chooses.", when: (c) => c.hasSC },
+  { id: "overview", label: "Home", group: "Coordination", title: "Home", description: "New requests and what needs your attention across your caseload.", when: scShared },
+  { id: "rfs", label: "RFS inbox", group: "Coordination", title: "RFS inbox", description: "Requests for service from the NDIA (PACE payloads) and My Aged Care referrals.", when: (c) => c.hasSC },
+  { id: "participants", label: "Participants", group: "Coordination", title: "Participants", description: "Profile hub — identity, plan, contacts, consents.", when: scShared },
+  { id: "job-board", label: "Job board approvals", group: "Coordination", title: "Job board approvals", description: "Nothing reaches the job board without your approval — client/family service requests, and services the onboarding provider or subcontractor can’t deliver.", when: (c) => c.hasSC },
+  { id: "budgets", label: "Plan & budgets", group: "Coordination", title: "Plan & budgets", description: "Utilisation by support category with burn-rate alerts.", when: scShared },
+  { id: "goals", label: "Goals", group: "Coordination", title: "Goals", description: "Goal hierarchy with progress, linked to case notes and shift records.", when: (c) => c.hasSC },
+  { id: "notes", label: "Case notes", group: "Coordination", title: "Case notes", description: "Goal-linked notes with billable / non-billable split.", when: (c) => c.hasSC },
+  { id: "reports", label: "Report builder", group: "Coordination", title: "Report builder", description: "NDIA-ready reports compiled from goals, shift records, notes and budgets.", when: (c) => c.hasSC },
+  { id: "providers", label: "Provider directory", group: "Coordination", title: "Provider directory", description: "Registered providers — send referrals directly, or recommend options for the participant to choose from.", when: (c) => c.hasSC },
   { id: "agreements", label: "Agreements & consents", group: "Coordination", title: "Agreements & consents", description: "Service agreements and consent instruments across your caseload.", when: (c) => c.hasSC },
   { id: "onboarding", label: "Onboarding board", group: "Coordination", title: "Onboarding board", description: "Referral → consent → agreement → service booking → active.", when: (c) => c.hasSC },
+  { id: "approvals", label: "Approvals", group: "Coordination", title: "Approvals", description: "Delivered shifts to release for payment, client and family service requests, and job board listings.", when: (c) => c.hasSC },
   // Plan Manager — Desktop design order and copy (pmonboard … statements).
   { id: "pmonboard", label: "Onboard client", group: "Plan management", title: "Onboard client", description: "Bring a plan-managed client on — send their NDIS plan to the provider, who confirms the record and loads the budgets.", when: (c) => c.pmAdmin },
   { id: "invoices", label: "Invoice intake", group: "Plan management", title: "Invoice intake", description: "Invoices arrive as uploads — details are read and matched automatically, then staged for your review.", when: (c) => c.pmAdmin },
