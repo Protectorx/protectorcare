@@ -440,6 +440,27 @@ begin
     and (p.provolatile <> 'v' or not p.prosecdef or not exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%'));
   if v_t is not null then fails := fails || '[V1 not volatile/definer/search_path: ' || v_t || '] '; end if;
 
+  -- V2: the staff-only write policies are only safe if every SQL writer of those tables runs as the
+  --     owner. A SECURITY INVOKER function (or trigger) that writes them on a worker's behalf would
+  --     start failing under the new policies; one that calls a service-only function would be
+  --     refused. Fails the build if any migration adds such a function.
+  select string_agg(distinct p.oid::regprocedure::text || ' -> ' || t.n, ', ') into v_t
+  from pg_proc p
+  cross join unnest(array['invoices', 'invoice_items', 'invoice_line_items', 'invoice_adjustments', 'invoice_settings',
+    'payments', 'payroll_runs', 'payroll_entries', 'payslips', 'super_records', 'super_batches',
+    'payroll_payment_batches', 'payroll_bank_sessions', 'ndis_claims', 'ndis_price_guide',
+    'hcp_price_guide', 'schads_pay_rates', 'funding_buckets', 'bank_accounts',
+    'coordinator_billing_entries', 'tenant_ccss_credentials', 'role_permissions', 'api_keys', 'ip_allowlists']) as t(n)
+  where p.pronamespace = 'public'::regnamespace and not p.prosecdef
+    and p.prosrc ~* ('(insert\s+into|update|delete\s+from)\s+(public\.)?' || t.n || '\M');
+  if v_t is not null then fails := fails || '[V2 SECURITY INVOKER writers of staff-only tables: ' || v_t || '] '; end if;
+
+  select string_agg(p.oid::regprocedure::text, ', ') into v_t
+  from pg_proc p
+  where p.pronamespace = 'public'::regnamespace and not p.prosecdef
+    and p.prosrc ~* '(ensure_pm_invoice_review|worker_mobile_invite_code_issue|worker_mobile_invite_code_verify|worker_mobile_set_pin|bill_completed_shift)\s*\(';
+  if v_t is not null then fails := fails || '[V3 SECURITY INVOKER callers of service-only functions: ' || v_t || '] '; end if;
+
   if fails <> '' then raise exception 'audit_money_security_regression FAIL: %', fails; end if;
   raise notice 'audit_money_security_regression PASS';
 end $$;

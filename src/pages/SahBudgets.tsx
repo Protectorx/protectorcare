@@ -42,7 +42,7 @@ export default function SahBudgets() {
   const isAdmin = roles.includes("platform_admin");
   const qc = useQueryClient();
 
-  const { data: budgets = [] } = useQuery({
+  const { data: budgets = [], error: budgetsError } = useQuery({
     queryKey: ["sah_class_budgets"],
     queryFn: async () => {
       const { data, error } = await sb.from("sah_classification_budgets").select("*").order("classification");
@@ -134,7 +134,12 @@ export default function SahBudgets() {
         description="Quarterly classification budgets, the 10% care-management reserve, and $1,000/10% carryover."
       />
 
-      {budgets.length === 0 && (
+      {budgetsError && (
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          Couldn't load classification budgets: {(budgetsError as Error).message}
+        </div>
+      )}
+      {!budgetsError && budgets.length === 0 && (
         <div className="rounded-md border border-warning/15 bg-warning/15 p-3 text-sm text-warning-emphasis">
           No classification budgets loaded — provisioning is blocked until they are loaded. {isAdmin ? <>Enter the current amounts from the Dept of Health "Support at Home classifications and budgets" publication (health.gov.au).</> : <>They are national figures loaded by the platform administrator — contact support.</>}
         </div>

@@ -45,10 +45,14 @@ export default function ShiftInvoiceGenerator() {
       if (error) throw error;
       // Every shift invoice is keyed to its own shift (source_type client_shift, source_id = the
       // shift), the same key the automatic server billing uses, so this filter is exact.
+      // Scoped to the shifts on screen, so the lookup can never be truncated by the row cap.
+      const shiftIds = (shifts || []).map((s: any) => s.id as string);
+      if (shiftIds.length === 0) return [];
       const { data: invoicedSources, error: invErr } = await supabase
         .from("invoices")
         .select("source_id")
         .eq("source_type", "client_shift")
+        .in("source_id", shiftIds)
         .is("deleted_at", null);
       if (invErr) throw invErr;
 
