@@ -131,19 +131,6 @@ export function groupByDay<T extends { shift_date: string }>(rows: T[]): Array<[
 }
 
 // ── part 2 ────────────────────────────────────────────────────────────────────────────────────
-export const BOARD_STAGES = [
-  { key: "offered", label: "Offered" },
-  { key: "accepted", label: "Accepted" },
-  { key: "in_progress", label: "In progress" },
-  { key: "submitted", label: "Submitted" },
-  { key: "paid", label: "Paid" },
-] as const;
-
-export const LEAVE_TYPES: Array<[string, string]> = [
-  ["annual", "Annual leave"], ["personal", "Personal / carer’s leave"], ["sick", "Sick leave"],
-  ["unpaid", "Unpaid leave"], ["fdv", "Family & domestic violence leave"],
-];
-
 /** Languages offered for dictation; the note is then translated to English for the record. */
 export const DICTATION_LANGUAGES: Array<[string, string, string]> = [
   // [ISO 639-1 for translation, BCP-47 for speech recognition, label]

@@ -2,6 +2,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Worker mobile: upload a qualification document using a custom session token.
 // Body: multipart form-data with `session_token`, `qualification_id`, `file`.
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { platformVisionConfigured, resolveTenantAi, visionRead } from '../_shared/tenant-ai.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -77,5 +78,41 @@ serveWithSentry("worker-mobile-qualification-upload", async (req) => {
     return json({ error: setErr.message }, 500)
   }
 
-  return json({ ok: true, document_url: path })
+  // Read the certificate (expiry / issue date / number) with the tenant's AI connection or the
+  // platform key. Best-effort: the upload stands even when nothing can read it, and a manager ticks
+  // the details off either way.
+  let aiRead: Record<string, unknown> | null = null
+  try {
+    const isPdf = file.type === 'application/pdf'
+    const conn = await resolveTenantAi(admin, row.tenant_id)
+    if ((conn || platformVisionConfigured()) && buf.length <= 6 * 1024 * 1024) {
+      let bin = ''
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+      const vr = await visionRead(conn, {
+        prompt: 'You read Australian workforce certificates (first aid, CPR, NDIS worker screening, police check, WWCC, licences). ' +
+          'Return ONLY a JSON object with keys: document (string, what it is), holder_name (string), number (string), ' +
+          'issue_date (YYYY-MM-DD), expiry_date (YYYY-MM-DD), confidence (0-1). Use null for anything not clearly legible. No prose.',
+        b64: btoa(bin), mediaType: file.type, isPdf, maxTokens: 400, label: 'qualification-read', svc: admin, tenantId: row.tenant_id,
+      })
+      if ('text' in vr && vr.text) {
+        const m = vr.text.match(/\{[\s\S]*\}/)
+        if (m) {
+          const p = JSON.parse(m[0])
+          const d = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)
+          aiRead = {
+            document: typeof p.document === 'string' ? p.document.slice(0, 120) : null,
+            holder_name: typeof p.holder_name === 'string' ? p.holder_name.slice(0, 120) : null,
+            number: typeof p.number === 'string' ? p.number.slice(0, 60) : null,
+            issue_date: d(p.issue_date), expiry_date: d(p.expiry_date),
+            confidence: typeof p.confidence === 'number' ? p.confidence : null,
+          }
+          await admin.rpc('worker_mobile_set_qualification_ai_read', { _session_token: sessionToken, _qualification_id: qualId, _read: aiRead })
+        }
+      }
+    }
+  } catch (e) {
+    console.error('qualification read failed', e)
+  }
+
+  return json({ ok: true, document_url: path, ai_read: aiRead })
 })

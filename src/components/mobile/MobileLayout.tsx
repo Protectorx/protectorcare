@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { LockScreen } from "./LockScreen";
 import { markActive, shouldLock } from "@/lib/biometric-unlock";
@@ -7,7 +8,9 @@ import { Navigate, Outlet, useLocation, useNavigate, Link } from "react-router-d
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { Loader2 } from "lucide-react";
 import { PWAInstallPrompt } from "./PWAInstallPrompt";
-import { useWorkerBrand } from "@/hooks/use-worker-mobile";
+import { rpc, useWorkerBrand } from "@/hooks/use-worker-mobile";
+import { flushQueue, queued, useQueue } from "@/lib/worker-queue";
+import { workerMobileError } from "@/lib/worker-mobile";
 import { brandVars as brandStyle, rememberBrand } from "@/lib/worker-auth";
 import { ProviderLogo } from "./auth-kit";
 import "./worker-ds.css";
@@ -43,6 +46,32 @@ export function MobileLayout() {
   }, [session]);
 
   const online = useOnline();
+  const waiting = useQueue();
+  const qc = useQueryClient();
+
+  // Send what was saved offline once the phone is back online.
+  useEffect(() => {
+    if (!session || !online || queued().length === 0) return;
+    flushQueue(session.token, rpc).then(({ sent, refused }) => {
+      if (sent.length) toast(`Back online — ${sent.length} saved ${sent.length === 1 ? "item" : "items"} sent`);
+      refused.forEach(({ item, message }) => toast.error(`${item.display.title}: ${workerMobileError(message)}`));
+      if (sent.length || refused.length) qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("wm-") });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.token, online]);
+  // A revoked or expired session makes every worker RPC fail; sign out once instead of leaving
+  // each screen stuck on an error.
+  useEffect(() => {
+    if (!session) return;
+    return qc.getQueryCache().subscribe((e) => {
+      const err = e.type === "updated" ? e.query.state.error : null;
+      if (err instanceof Error && err.message.includes("Invalid or expired session")) {
+        toast.error(workerMobileError(err.message), { id: "wm-session-ended" });
+        qc.removeQueries();
+        signOut();
+      }
+    });
+  }, [session, qc, signOut]);
   const { data: brand } = useWorkerBrand();
   const { data: selfEmail = null } = useQuery({
     queryKey: ["wm-self-email", session?.token],
@@ -139,7 +168,7 @@ export function MobileLayout() {
           </div>
           {!online && (
             <div style={{ background: "var(--color-neutral-800)", color: "var(--color-neutral-100)", fontSize: 12, padding: "7px 20px", display: "flex", justifyContent: "space-between" }}>
-              <span>Offline — changes saved to this device</span><span>Saved locally</span>
+              <span>Offline — changes saved to this device</span><span>{waiting.length ? `${waiting.length} queued` : "Saved locally"}</span>
             </div>
           )}
         </>

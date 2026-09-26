@@ -40,7 +40,6 @@ const MobileMessages = lazy(() => import("./pages/mobile/Messages"));
 const MobileOnboarding = lazy(() => import("./pages/mobile/Onboarding"));
 const MobileBiometric = lazy(() => import("./pages/mobile/Biometric"));
 const MobileProfile = lazy(() => import("./pages/mobile/Profile"));
-const MobileQualifications = lazy(() => import("./pages/mobile/MyQualifications"));
 const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
 const MobileOnShift = lazy(() => import("./pages/mobile/OnShift"));
 const MobileCompleteShift = lazy(() => import("./pages/mobile/CompleteShift"));
@@ -404,7 +403,7 @@ const App = () => (
                     <Route path="messages" element={<LP><MobileMessages /></LP>} />
                     <Route path="setup-details" element={<Navigate to="/m/profile" replace />} />
                     <Route path="profile" element={<LP><MobileProfile /></LP>} />
-                    <Route path="qualifications" element={<LP><MobileQualifications /></LP>} />
+                    <Route path="qualifications" element={<Navigate to="/m/profile?sec=quals" replace />} />
                     <Route path="shift/:id/checkin" element={<LP><MobileCheckIn /></LP>} />
                     <Route path="shift/:id/on" element={<LP><MobileOnShift /></LP>} />
                     <Route path="shift/:id/complete" element={<LP><MobileCompleteShift /></LP>} />

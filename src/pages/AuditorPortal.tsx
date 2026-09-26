@@ -13,36 +13,30 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import {
   Shield, AlertTriangle, CheckCircle2, XCircle, FileText, Clock, Eye,
-  BarChart3, ClipboardCheck, Loader2, Search, Filter, Download, Users, LogOut, ListChecks, Gavel,
+  BarChart3, ClipboardCheck, Loader2, Search, Filter, Download, Users, LogOut, ListChecks, Gavel, ScrollText,
 } from "lucide-react";
 import { AuditorEmployeesTab } from "@/components/auditor/AuditorEmployeesTab";
 import { AuditorSectionsTab, AuditorResultPanel, AuditNoteButton } from "@/components/auditor/AuditorNotes";
+import { AuditorAuditLogTab } from "@/components/auditor/AuditorAuditLogTab";
+import { AuditorParticipantsTab } from "@/components/auditor/AuditorParticipantsTab";
+import { exportAuditorCsv, exportAuditorText } from "@/components/auditor/auditor-export";
 
-function exportAuditPdf(audits: any[], assignment: any) {
-  const lines = [
+function auditHistoryLines(audits: any[], assignment: any): string[] {
+  return [
     "PROTECTORCARE COMPLIANCE AUDIT REPORT",
-    "================================",
-    `Assignment Date: ${new Date(assignment.assigned_at).toLocaleDateString()}`,
-    assignment.expires_at ? `Expires: ${new Date(assignment.expires_at).toLocaleDateString()}` : "",
-    `Total Audits: ${audits.length}`,
+    `Assignment date: ${new Date(assignment.assigned_at).toLocaleDateString("en-AU")}`,
+    `Total audits: ${audits.length}`,
     `Pass: ${audits.filter(a => a.result === "pass").length}  |  Fail: ${audits.filter(a => a.result !== "pass").length}`,
     "",
     ...audits.flatMap((a, i) => [
       `--- Audit #${i + 1} ---`,
       `Result: ${a.result?.toUpperCase()}`,
-      `Date: ${new Date(a.completed_at).toLocaleDateString()}`,
+      `Date: ${new Date(a.completed_at).toLocaleDateString("en-AU")}`,
       `Follow-up: ${a.follow_up_required ? "YES" + (a.follow_up_date ? " — " + a.follow_up_date : "") : "No"}`,
       `Notes: ${a.notes || "—"}`,
       "",
     ]),
   ];
-  const blob = new Blob([lines.join("\n")], { type: "text/plain" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `audit-report-${new Date().toISOString().split("T")[0]}.txt`;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 import { logAuditAction } from "@/lib/audit-log";
 import { AuditorShiftReview } from "@/components/auditor/AuditorShiftReview";
@@ -88,6 +82,9 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
       // "access ended" screen. Check expired BEFORE the null-id guard so it isn't misread as "no assignment".
       if (s?.expired) return { __expired: true } as any;
       if (!s?.assignment_id) return null;                    // never an auditor / no assignment
+      // The tenant switched the Auditor Portal module (or Compliance Docs) off: the server has not
+      // stamped the tenant, so nothing is readable until it is switched back on.
+      if (s.module_enabled === false) return { __moduleDisabled: true } as any;
       const { data } = await supabase
         .from("auditor_assignments").select("*").eq("id", s.assignment_id).maybeSingle();
       if (!data) return { __expired: true } as any;
@@ -241,7 +238,45 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     );
   }
 
+  if ((assignment as any)?.__moduleDisabled) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[60vh] text-center p-8">
+        <Shield className="h-16 w-16 text-muted-foreground mb-4" />
+        <h2 className="text-xl font-bold mb-2">Auditor Portal is switched off</h2>
+        <p className="text-muted-foreground max-w-md mb-4">
+          The organisation you are auditing has not enabled the Auditor Portal module (it requires Compliance
+          Docs). Your assignment is still open, but no records can be viewed until their admin switches it on.
+        </p>
+        <Button variant="outline" onClick={() => signOut()}>
+          <LogOut className="h-4 w-4 mr-1" />Sign out
+        </Button>
+      </div>
+    );
+  }
+
   const locked = (assignment as any)?.status === "result_submitted";
+
+  const exportShifts = async () => {
+    const rows = (shifts || []).map((s: any) => [
+      s.shift_date, s.start_time ?? "", s.end_time ?? "", s.clients?.name ?? "", s.employees?.full_name ?? "",
+      s.status ?? "", s.compliance_status ?? "draft", s.sync_status ?? "pending",
+    ]);
+    try {
+      await exportAuditorCsv("shifts", "shift-review", ["Date", "Start", "End", "Client", "Worker", "Status", "Compliance", "Sync"], rows);
+      toast.success("Export prepared — watermarked and recorded in the audit log");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Export failed");
+    }
+  };
+
+  const exportHistory = async () => {
+    try {
+      await exportAuditorText("audit_history", "audit-report", auditHistoryLines(existingAudits || [], assignment), existingAudits?.length ?? 0);
+      toast.success("Export prepared — watermarked and recorded in the audit log");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Export failed");
+    }
+  };
 
   if (!assignment) {
     return (
@@ -264,7 +299,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
         <Helmet><title>Shift Audit Review | ProtectorCare</title></Helmet>
         {/* READ-ONLY banner */}
         <div className="bg-destructive/10 border-b border-destructive/30 px-4 py-2 flex items-center gap-2 text-sm font-semibold text-destructive">
-          <Eye className="h-4 w-4" /> READ-ONLY AUDIT MODE — No operational data can be modified
+          <Eye className="h-4 w-4" /> TIER 1 — AUDITOR · Read-only everything, exports watermarked. Cannot alter records, approve payments or edit rosters.
         </div>
         <div className="p-4">
           <Button variant="outline" onClick={() => setSelectedShiftId(null)} className="mb-4">
@@ -290,13 +325,13 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
       <Helmet><title>Auditor Portal | ProtectorCare</title></Helmet>
       {/* READ-ONLY banner */}
       <div className="bg-destructive/10 border-b border-destructive/30 px-4 py-2 flex items-center gap-2 text-sm font-semibold text-destructive">
-        <Eye className="h-4 w-4" /> READ-ONLY AUDIT MODE — No operational data can be modified
+        <Eye className="h-4 w-4" /> TIER 1 — AUDITOR · Read-only everything, exports watermarked. Cannot alter records, approve payments or edit rosters.
       </div>
 
       <div className="p-4 md:p-6 space-y-6">
         <ModuleHeader
           icon={Shield}
-          title="Compliance Audit Portal"
+          title="Auditor Portal"
           description={<>
             Assignment active since {new Date(assignment.assigned_at).toLocaleDateString()}
             {locked
@@ -324,7 +359,9 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
             <TabsTrigger value="dashboard"><BarChart3 className="h-4 w-4 mr-1" /> Dashboard</TabsTrigger>
             <TabsTrigger value="sections"><ListChecks className="h-4 w-4 mr-1" /> Sections</TabsTrigger>
             <TabsTrigger value="shifts"><ClipboardCheck className="h-4 w-4 mr-1" /> Shifts</TabsTrigger>
+            <TabsTrigger value="participants"><Users className="h-4 w-4 mr-1" /> Participants</TabsTrigger>
             <TabsTrigger value="employees"><Users className="h-4 w-4 mr-1" /> Employees</TabsTrigger>
+            <TabsTrigger value="auditlog"><ScrollText className="h-4 w-4 mr-1" /> Audit log</TabsTrigger>
             <TabsTrigger value="result"><Gavel className="h-4 w-4 mr-1" /> Result</TabsTrigger>
             <TabsTrigger value="history"><FileText className="h-4 w-4 mr-1" /> History</TabsTrigger>
           </TabsList>
@@ -341,6 +378,14 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
               result={(assignment as any).result ?? null}
               resultNotes={(assignment as any).result_notes ?? null}
             />
+          </TabsContent>
+
+          <TabsContent value="participants" className="space-y-4">
+            <AuditorParticipantsTab tenantId={tenantId!} />
+          </TabsContent>
+
+          <TabsContent value="auditlog" className="space-y-4">
+            <AuditorAuditLogTab />
           </TabsContent>
 
           <TabsContent value="employees" className="space-y-4">
@@ -420,6 +465,9 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
               <Input value={clientFilter} onChange={e => setClientFilter(e.target.value)} placeholder="Filter by client" className="w-40" />
               <Input value={workerFilter} onChange={e => setWorkerFilter(e.target.value)} placeholder="Filter by worker" className="w-40" />
               <Button variant="ghost" size="sm" onClick={() => { setDateFilter(""); setClientFilter(""); setWorkerFilter(""); }}>Clear</Button>
+              <Button variant="outline" size="sm" className="ml-auto" onClick={exportShifts} disabled={!shifts || shifts.length === 0}>
+                <Download className="h-3 w-3 mr-1" /> Export (watermarked CSV)
+              </Button>
             </div>
 
             <Card>
@@ -483,8 +531,8 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
               <CardHeader className="pb-2 flex flex-row items-center justify-between">
                 <CardTitle className="text-sm">Completed Audits</CardTitle>
                 {existingAudits && existingAudits.length > 0 && (
-                  <Button size="sm" variant="outline" onClick={() => exportAuditPdf(existingAudits, assignment)}>
-                    <Download className="h-3 w-3 mr-1" /> Export (.txt)
+                  <Button size="sm" variant="outline" onClick={exportHistory}>
+                    <Download className="h-3 w-3 mr-1" /> Export (watermarked .txt)
                   </Button>
                 )}
               </CardHeader>

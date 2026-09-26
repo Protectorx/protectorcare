@@ -14,6 +14,8 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Plus, Trash2, ShieldCheck, Loader2, Copy, KeyRound, Check } from "lucide-react";
+import { AuditorTierCard } from "@/components/auditor/AuditorTierCard";
+import { useAuditorSeatSummary } from "@/hooks/use-auditor-seat-summary";
 
 type Assignment = {
   id: string; auditor_user_id: string; auditor_email: string | null; auditor_name: string | null;
@@ -42,6 +44,10 @@ export function AuditorAssignmentManager() {
   // (PRTCAS) manages across all tenants. Server RPCs + the create-auditor fn enforce the tenant scoping.
   const canManage = isPlatform || hasRole("company_admin");
   const queryClient = useQueryClient();
+  // A tenant admin issues auditor logins for their own organisation only while the Auditor Portal module
+  // (which requires Compliance Docs) is on. The DB trigger on auditor_assignments enforces the same rule.
+  const { data: seats } = useAuditorSeatSummary(canManage && !isPlatform);
+  const moduleBlocked = !isPlatform && seats?.module_enabled === false;
 
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
@@ -86,6 +92,7 @@ export function AuditorAssignmentManager() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["prtcas_auditor_assignments"] });
+      queryClient.invalidateQueries({ queryKey: ["auditor_seat_summary"] });
       setMinted({ email: data.credentials.email, password: data.credentials.password, tenant: data.tenant_name });
       setEmail(""); setFullName(""); setTenantId("");
     },
@@ -99,6 +106,7 @@ export function AuditorAssignmentManager() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["prtcas_auditor_assignments"] });
+      queryClient.invalidateQueries({ queryKey: ["auditor_seat_summary"] });
       toast.success("Result confirmed — auditor access ended");
     },
     onError: (e: any) => toast.error(e.message),
@@ -111,6 +119,7 @@ export function AuditorAssignmentManager() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["prtcas_auditor_assignments"] });
+      queryClient.invalidateQueries({ queryKey: ["auditor_seat_summary"] });
       toast.success("Auditor access revoked");
     },
     onError: (e: any) => toast.error(e.message),
@@ -202,13 +211,17 @@ export function AuditorAssignmentManager() {
   );
 
   return (
+    <div className="space-y-4">
+    {!isPlatform && <AuditorTierCard />}
     <Card>
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
             <ShieldCheck className="h-4 w-4" /> External auditor logins
           </CardTitle>
-          <Button size="sm" className="gap-1.5" onClick={() => { setMinted(null); setOpen(true); }}>
+          <Button size="sm" className="gap-1.5" onClick={() => { setMinted(null); setOpen(true); }}
+            disabled={moduleBlocked}
+            title={moduleBlocked ? "Switch on the Auditor Portal module (requires Compliance Docs) in Apps & modules first" : undefined}>
             <Plus className="h-3.5 w-3.5" /> Create auditor login
           </Button>
         </div>
@@ -289,5 +302,6 @@ export function AuditorAssignmentManager() {
         </DialogContent>
       </Dialog>
     </Card>
+    </div>
   );
 }
