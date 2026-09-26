@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from
 import { useEffect } from "react";
 import { HelmetProvider } from "react-helmet-async";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
+import { usePrtcasOperator } from "@/hooks/use-prtcas-operator";
 import { WorkerSessionProvider } from "@/contexts/WorkerSessionContext";
 import { MobileLayout } from "@/components/mobile/MobileLayout";
 import { I18nProvider } from "@/lib/i18n";
@@ -380,9 +381,9 @@ function PortalMfaGate({ children }: { children: React.ReactNode }) {
 // PRTCAS umbrella tenant — the same rule as public.is_prtcas_operator(), which every backing RPC
 // checks. A tenant admin who types the URL lands on the dashboard.
 function PrtcasOnly({ children }: { children: React.ReactNode }) {
-  const { tenant, hasRole, isLoading } = useAuth();
+  const { isLoading } = useAuth();
+  const ok = usePrtcasOperator();
   if (isLoading) return null;
-  const ok = hasRole("platform_admin") || (hasRole("company_admin") && !!tenant?.is_platform);
   if (!ok) return <Navigate to="/dashboard" replace />;
   return <>{children}</>;
 }
