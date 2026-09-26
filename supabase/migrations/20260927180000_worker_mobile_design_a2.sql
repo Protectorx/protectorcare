@@ -217,3 +217,44 @@ begin
 end; $$;
 revoke all on function public.worker_mobile_request_profile_change(text, text, jsonb) from public;
 grant execute on function public.worker_mobile_request_profile_change(text, text, jsonb) to anon, authenticated;
+
+-- ── fix: invite-link setup never worked ──────────────────────────────────────────────────────────
+-- worker_mobile_complete_setup returned a column named expires_at and also filtered on the invite's
+-- unqualified expires_at, so every call failed with "column reference expires_at is ambiguous" —
+-- no worker could finish setting up a PIN from an invite link. Same behaviour, columns qualified.
+create or replace function public.worker_mobile_complete_setup(_token text, _pin_hash text, _device_info jsonb default null)
+returns table(session_token text, employee_id uuid, expires_at timestamptz)
+language plpgsql security definer set search_path to 'public' as $$
+declare
+  _invite record;
+  _session_token text;
+  _session_token_hash text;
+  _expires_at timestamptz := now() + interval '30 days';
+begin
+  select * into _invite from public.worker_mobile_invites wmi
+   where wmi.invite_token = _token and wmi.used_at is null and wmi.expires_at > now()
+   limit 1;
+  if _invite is null then raise exception 'Invalid or expired invite'; end if;
+
+  update public.worker_mobile_invites wmi
+     set used_at = now(), used_ip = nullif(_device_info->>'ip', '')
+   where wmi.id = _invite.id;
+
+  insert into public.worker_mobile_credentials as c (tenant_id, employee_id, pin_hash)
+  values (_invite.tenant_id, _invite.employee_id, _pin_hash)
+  on conflict on constraint worker_mobile_credentials_employee_id_key do update
+    set pin_hash = excluded.pin_hash, pin_set_at = now(), failed_attempts = 0, locked_until = null, updated_at = now();
+
+  _session_token := encode(gen_random_bytes(32), 'base64');
+  _session_token := replace(replace(replace(_session_token, '+', '-'), '/', '_'), '=', '');
+  _session_token_hash := encode(digest(_session_token, 'sha256'), 'hex');
+
+  insert into public.worker_mobile_sessions (tenant_id, employee_id, session_token_hash, device_info, expires_at)
+  values (_invite.tenant_id, _invite.employee_id, _session_token_hash, _device_info, _expires_at);
+
+  insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data, ip_address)
+  values (_invite.tenant_id, null, 'worker_mobile_setup_completed', 'employees', _invite.employee_id,
+          jsonb_build_object('invite_id', _invite.id), nullif(_device_info->>'ip', ''));
+
+  return query select _session_token, _invite.employee_id, _expires_at;
+end; $$;
