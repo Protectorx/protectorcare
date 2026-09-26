@@ -14,7 +14,7 @@ import { complianceSummary, employmentLabel, fyLabel, qualLabel, qualRow, suburb
 import { money } from "@/lib/worker-work";
 import { SUPER_OPTIONS } from "@/lib/worker-mobile";
 import { BankForm, SuperForm } from "@/components/mobile/BankSuperForms";
-import { smallCaps } from "@/components/mobile/ds";
+import { smallCaps, LoadError } from "@/components/mobile/ds";
 
 type Section = "details" | "summaries" | "bank" | "emergency" | "quals" | "docs";
 const MENU: Array<[Section, string]> = [["details", "My details"], ["summaries", "Payment summaries"], ["bank", "Bank & super"], ["emergency", "Emergency contacts"], ["quals", "Qualifications"], ["docs", "Other documents"]];
@@ -37,7 +37,7 @@ export default function Profile() {
   const { session, signOut } = useWorkerSession();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { data: p, isLoading } = useWorkerProfile();
+  const { data: p, isLoading, isError, refetch, isFetching } = useWorkerProfile();
   const [params] = useSearchParams();
   const [sec, setSec] = useState<Section | null>(() => (MENU.find(([k]) => k === params.get("sec"))?.[0] ?? null));
   const summaries = usePaymentSummaries(sec === "summaries");
@@ -79,6 +79,7 @@ export default function Profile() {
     onError: (e) => toast.error((e as Error).message),
   });
 
+  if (isError) return <LoadError what="your profile" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading || !p) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
 
   const comp = complianceSummary(p.qualifications);

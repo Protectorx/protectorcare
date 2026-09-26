@@ -6,12 +6,12 @@ import { toast } from "sonner";
 import { useExpenses, useSubmitOrQueue } from "@/hooks/use-worker-work";
 import { useQueue } from "@/lib/worker-queue";
 import { EXPENSE_CATS, money, statusTag } from "@/lib/worker-work";
-import { ListHead, Seg, TagRow, smallCaps } from "@/components/mobile/ds";
+import { ListHead, Seg, TagRow, smallCaps, LoadError } from "@/components/mobile/ds";
 
 const CAT_LABEL: Record<string, string> = { participant_activity: "Client activity", supplies: "Consumables", travel: "Parking" };
 
 export function Expenses() {
-  const { data = [], isLoading } = useExpenses();
+  const { data = [], isLoading, isError, refetch, isFetching } = useExpenses();
   const waiting = useQueue("expense");
   const submit = useSubmitOrQueue();
   const [open, setOpen] = useState(false);
@@ -30,6 +30,7 @@ export function Expenses() {
     }, { onSuccess: (r) => { setOpen(false); setCat(null); setAmt(""); setNote(""); toast(r === "queued" ? "Saved — will sync when online" : "Expense claim submitted"); } });
   };
 
+  if (isError) return <LoadError what="your expenses" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
   const rows = [
     ...waiting.map((q) => ({ key: q.id, title: q.display.title, sub: q.display.sub, st: "queued" as const })),

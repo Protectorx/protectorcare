@@ -59,6 +59,19 @@ export function MobileLayout() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.token, online]);
+  // A revoked or expired session makes every worker RPC fail; sign out once instead of leaving
+  // each screen stuck on an error.
+  useEffect(() => {
+    if (!session) return;
+    return qc.getQueryCache().subscribe((e) => {
+      const err = e.type === "updated" ? e.query.state.error : null;
+      if (err instanceof Error && err.message.includes("Invalid or expired session")) {
+        toast.error(workerMobileError(err.message), { id: "wm-session-ended" });
+        qc.removeQueries();
+        signOut();
+      }
+    });
+  }, [session, qc, signOut]);
   const { data: brand } = useWorkerBrand();
   const { data: selfEmail = null } = useQuery({
     queryKey: ["wm-self-email", session?.token],

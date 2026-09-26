@@ -5,11 +5,13 @@ import { Loader2 } from "lucide-react";
 import { useRosterWeek } from "@/hooks/use-worker-work";
 import { rangeBare } from "@/lib/worker-shift";
 import { fundingShort, isoDay, mondayOf, weekLabel } from "@/lib/worker-work";
+import { LoadError } from "@/components/mobile/ds";
 
 export function Roster() {
   const today = new Date();
   const week = isoDay(mondayOf(today));
-  const { data = [], isLoading } = useRosterWeek(week);
+  const { data = [], isLoading, isError, refetch, isFetching } = useRosterWeek(week);
+  if (isError) return <LoadError what="your roster" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
 
   const days = Array.from({ length: 7 }, (_, i) => isoDay(addDays(parseISO(week), i)));

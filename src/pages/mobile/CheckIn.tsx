@@ -6,6 +6,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useCheckIn, useShift } from "@/hooks/use-worker-mobile";
 import { distanceLabel, metresBetween, t12 } from "@/lib/worker-shift";
+import { LoadError } from "@/components/mobile/ds";
 
 const backBtnStyle: React.CSSProperties = { background: "none", border: 0, cursor: "pointer", color: "var(--color-text)", width: 36, height: 36, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0 };
 
@@ -39,10 +40,11 @@ function useWatchPosition(): Fix {
 export default function CheckIn() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { data: shift, isLoading } = useShift(id);
+  const { data: shift, isLoading, isError, refetch, isFetching } = useShift(id);
   const fix = useWatchPosition();
   const checkIn = useCheckIn();
 
+  if (isError) return <LoadError what="this shift" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading || !shift) {
     return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}><Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--color-neutral-600)" }} /></div>;
   }

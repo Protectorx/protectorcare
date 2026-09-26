@@ -9,14 +9,14 @@ import { useLeaveBasis, useSubmitOrQueue } from "@/hooks/use-worker-work";
 import { useQueue } from "@/lib/worker-queue";
 import { computeFdvBalance, computeLeaveBalances } from "@/lib/leave-engine";
 import { LEAVE_TYPES, isoDay, leaveTitle, mondayOf, statusTag } from "@/lib/worker-work";
-import { ListHead, Seg, TagRow, smallCaps } from "@/components/mobile/ds";
+import { ListHead, Seg, TagRow, smallCaps, LoadError } from "@/components/mobile/ds";
 
 const fmtD = (d: Date) => format(d, "EEE d MMM");
 const navBtn: React.CSSProperties = { background: "none", border: 0, cursor: "pointer", color: "var(--color-text)", width: 32, height: 32, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0 };
 const dateBtn = (active: boolean): React.CSSProperties => ({ width: "100%", textAlign: "left", padding: "12px 14px", minHeight: 44, border: `2px solid ${active ? "var(--color-accent)" : "var(--color-divider)"}`, background: "var(--color-bg)", fontFamily: "var(--font-body)", fontSize: 14, fontWeight: 600, cursor: "pointer", color: "var(--color-text)" });
 
 export function Leave() {
-  const { data: leaves = [], isLoading } = useMobileLeave();
+  const { data: leaves = [], isLoading, isError, refetch, isFetching } = useMobileLeave();
   const { data: basis } = useLeaveBasis();
   const waiting = useQueue("leave");
   const submit = useSubmitOrQueue();
@@ -72,6 +72,7 @@ export function Leave() {
     })),
   ];
 
+  if (isError) return <LoadError what="your leave" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
   return (
     <div data-screen-label="Leave">
