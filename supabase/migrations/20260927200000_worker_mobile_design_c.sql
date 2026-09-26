@@ -95,7 +95,7 @@ begin
     from public.document_compliance d where d.employee_id = e.id;
 
   return jsonb_build_object(
-    'full_name', e.full_name, 'job_position', e.job_position, 'address', e.address,
+    'full_name', e.full_name, 'job_position', e.position, 'address', e.address,
     'date_of_birth', e.date_of_birth, 'phone', e.phone, 'email', e.email,
     'employment_type', coalesce(m.employment_type, e.schads_employment_type),
     'schads', case when m.classification_level is not null then 'SCHADS L' || m.classification_level || coalesce('.' || m.pay_point, '') end,
