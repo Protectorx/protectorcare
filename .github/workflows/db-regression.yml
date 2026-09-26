@@ -108,6 +108,7 @@ jobs:
             employee_link_regression.sql \
             api_webhooks_regression.sql \
             nfr_gates_regression.sql \
+            subcontractor_design_regression.sql \
             worker_mobile_volatility_guard.sql \
             ; do
             echo "Running $t…"
