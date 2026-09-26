@@ -151,20 +151,32 @@ export interface RejectionStats {
   /** Rejected / all outcomes received in the window, or null when there were none. */
   rate30d: number | null;
   open: number;
-  /** Value of lines paid on a later claim for an invoice that had a rejection. */
+  /** Mean days from a rejection to the next claim drafted for the same invoice, or null. */
+  avgFixDays: number | null;
+  /** NDIA payments this quarter on invoices that had an earlier rejection. */
   recovered: number;
 }
+
+const quarterStart = (d: Date) => new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1).getTime();
 
 export function rejectionStats(claims: PmNdiaClaim[], asOf: Date = new Date()): RejectionStats {
   const since = asOf.getTime() - 30 * 86400000;
   const recent = claims.filter((c) => c.outcome_at && Date.parse(c.outcome_at) >= since && ["paid", "partial", "rejected"].includes(c.status));
-  const rejectedInvoices = new Set(claims.filter((c) => c.status === "rejected" || (c.status === "cancelled" && c.reject_code)).map((c) => c.invoice_id));
+  const rejections = claims.filter((c) => (c.status === "rejected" || (c.status === "cancelled" && c.reject_code)) && c.outcome_at);
+  const rejectedInvoices = new Set(rejections.map((c) => c.invoice_id));
+  const q = quarterStart(asOf);
   const recovered = claims
-    .filter((c) => (c.status === "paid" || c.status === "partial") && rejectedInvoices.has(c.invoice_id))
+    .filter((c) => (c.status === "paid" || c.status === "partial") && rejectedInvoices.has(c.invoice_id) && c.outcome_at && Date.parse(c.outcome_at) >= q)
     .reduce((s, c) => s + Number(c.payment_amount ?? 0), 0);
+  const fixes = rejections.flatMap((r) => {
+    const at = Date.parse(r.outcome_at!);
+    const next = claims.filter((c) => c.invoice_id === r.invoice_id && Date.parse(c.created_at) > at).map((c) => Date.parse(c.created_at));
+    return next.length ? [(Math.min(...next) - at) / 86400000] : [];
+  });
   return {
     rate30d: recent.length ? recent.filter((c) => c.status === "rejected").length / recent.length : null,
     open: claims.filter((c) => c.status === "rejected").length,
+    avgFixDays: fixes.length ? Math.round((fixes.reduce((a, b) => a + b, 0) / fixes.length) * 10) / 10 : null,
     recovered: Math.round(recovered * 100) / 100,
   };
 }

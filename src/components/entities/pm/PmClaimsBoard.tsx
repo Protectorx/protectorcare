@@ -1,11 +1,14 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tag } from "@/components/workspace/primitives";
 import { dbRpc } from "@/integrations/supabase/db";
-import {
-  buildPmBoard, type Batch, type BatchItem, type BoardCard, type IntakeItem, type PayableItem, type ReviewItem,
-} from "@/lib/pm-claims-board";
+import { buildPmBoard, type BoardCard, type BoardInvoice, type IntakeItem } from "@/lib/pm-claims-board";
+import type { EntitySectionId } from "@/lib/entity-sections";
+import { usePmClaimsBoard } from "@/hooks/use-pm-design";
+import type { PmReview } from "@/hooks/use-pm-ndia";
+import { DraftClaimDialog } from "./PmNdiaSections";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   const { data, error } = await dbRpc<T>(name, args);
@@ -14,96 +17,100 @@ async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 interface Props {
-  /** Plan-management entity the caller administers; without it only the review lane data is visible. */
+  /** Plan-management entity the caller belongs to. */
   entityId: string | null;
   onDecide: (card: BoardCard, decision: "approved" | "queried" | "rejected", reasoning?: string) => void;
   deciding: boolean;
-  /** Only the firm's owners/admins may record a decision (record_pm_invoice_decision). */
+  /** Only the firm's owners/admins may decide, claim or pay. */
   canDecide: boolean;
+  onGo: (section: EntitySectionId) => void;
 }
 
+const asReview = (i: BoardInvoice): PmReview => ({
+  review_id: i.review_id, invoice_id: i.invoice_id, invoice_number: i.invoice_number, invoice_total: i.invoice_total,
+  participant_name: i.participant_name, provider_name: i.provider_name, provider_affiliated: i.provider_affiliated,
+  decision: i.decision, created_at: i.created_at,
+});
+
 /**
- * Claims board (Desktop design → Plan Manager). Lanes are derived from the invoice's real state —
- * intake, review decision, payment run, payment — so a card moves by the decision that moves it,
- * never by dragging. Pending and queried reviews carry their decision buttons on the card.
+ * Claims board (Desktop design → Plan Manager): To Review → Awaiting Approval → Ready for Claim →
+ * Pending Payment → Exceptions. Lanes are derived from each invoice's real state, so a card moves by
+ * the decision, claim or payment that moves it — each card carries the button for its next step.
  */
-export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide }: Props) {
-  const reviews = useQuery({ queryKey: ["pm_invoice_queue"], queryFn: () => rpc<ReviewItem[]>("get_pm_invoice_queue") });
+export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide, onGo }: Props) {
+  const invoices = usePmClaimsBoard(entityId);
+  const intake = useQuery({ queryKey: ["pm_board_intake", entityId], enabled: !!entityId && canDecide, queryFn: () => rpc<IntakeItem[]>("get_pm_intake_queue", { _entity_id: entityId }) });
   // A PRTCAS subcontractor must bill through PRTCAS; its direct invoice can only be sent back.
   const payees = useQuery({ queryKey: ["pm_payees", entityId], enabled: !!entityId, queryFn: () => rpc<Array<{ invoice_id: string; must_bill_via_prtcas: boolean }>>("get_pm_invoice_payees", { _entity_id: entityId }) });
   const redirect = new Set((payees.data ?? []).filter((p) => p.must_bill_via_prtcas).map((p) => p.invoice_id));
-  const intake = useQuery({ queryKey: ["pm_board_intake", entityId], enabled: !!entityId, queryFn: () => rpc<IntakeItem[]>("get_pm_intake_queue", { _entity_id: entityId }) });
-  const payable = useQuery({ queryKey: ["pm_board_payable", entityId], enabled: !!entityId, queryFn: () => rpc<PayableItem[]>("get_pm_payable_invoices", { _entity_id: entityId }) });
-  const batches = useQuery({ queryKey: ["pm_board_batches", entityId], enabled: !!entityId, queryFn: () => rpc<Batch[]>("get_pm_payment_batches", { _entity_id: entityId }) });
-  const draft = (batches.data ?? []).filter((b) => b.status === "draft");
-  const runItems = useQuery({
-    queryKey: ["pm_board_run_items", draft.map((b) => b.id)],
-    enabled: draft.length > 0,
-    queryFn: async () => {
-      const lists = await Promise.all(draft.map(async (b) => (await rpc<BatchItem[]>("get_pm_payment_batch_items", { _batch_id: b.id })).map((i) => ({ ...i, batch: b }))));
-      return lists.flat();
-    },
-  });
+  const [drafting, setDrafting] = useState<PmReview | null>(null);
 
-  const loading = reviews.isLoading || (!!entityId && (intake.isLoading || payable.isLoading || batches.isLoading));
-  const error = reviews.error || intake.error || payable.error || batches.error || runItems.error;
-  if (loading) return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
-  if (error) return <p className="py-8 text-center text-sm text-destructive">Couldn’t load the claims board.</p>;
+  if (!entityId) return <p className="text-sm text-muted-foreground">No plan-management business is linked to your account.</p>;
+  if (invoices.isLoading || intake.isLoading) return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  if (invoices.error || intake.error) return <p className="py-8 text-center text-sm text-destructive">Couldn’t load the claims board.</p>;
 
-  const lanes = buildPmBoard({
-    intake: intake.data ?? [],
-    reviews: reviews.data ?? [],
-    payable: payable.data ?? [],
-    openBatchItems: runItems.data ?? [],
-    paidBatches: (batches.data ?? []).filter((b) => b.status === "paid").slice(0, 8),
-  });
+  const byId = new Map((invoices.data ?? []).map((i) => [i.invoice_id, i]));
+  const lanes = buildPmBoard({ intake: intake.data ?? [], invoices: invoices.data ?? [] });
+
+  const actions = (c: BoardCard, laneId: string) => {
+    if (!canDecide) return null;
+    const btn = "h-8 px-2.5 text-xs";
+    if (c.invoiceId && redirect.has(c.invoiceId) && c.reviewId) {
+      return (
+        <Button variant="outline" className={btn} disabled={deciding}
+          onClick={() => onDecide(c, "rejected", "Provider is a PRTCAS subcontractor — it must invoice PRTCAS, and PRTCAS invoices the plan manager.")}>
+          Send back — bill via PRTCAS
+        </Button>
+      );
+    }
+    switch (c.action) {
+      case "enter": return <Button className={btn} onClick={() => onGo("invoices")}>Check & enter</Button>;
+      case "decide": return (
+        <>
+          <Button className={btn} disabled={deciding} onClick={() => onDecide(c, "approved")}>Approve</Button>
+          {laneId === "awaiting_approval" && <Button variant="outline" className={btn} disabled={deciding} onClick={() => onDecide(c, "queried")}>Query</Button>}
+          <Button variant="outline" className={btn} disabled={deciding} onClick={() => onDecide(c, "rejected")}>Reject</Button>
+        </>
+      );
+      case "draft_claim": {
+        const inv = c.invoiceId ? byId.get(c.invoiceId) : undefined;
+        return inv ? <Button className={btn} onClick={() => setDrafting(asReview(inv))}>Draft claim</Button> : null;
+      }
+      case "export": return <Button variant="outline" className={btn} onClick={() => onGo("submissions")}>Export in queue</Button>;
+      case "pay_provider": return <Button className={btn} onClick={() => onGo("remittance")}>Pay provider</Button>;
+      case "fix_rejection": return <Button variant="outline" className={btn} onClick={() => onGo("rejections")}>Fix & re-claim</Button>;
+      default: return null;
+    }
+  };
 
   return (
     <div className="space-y-2">
-      {!entityId && (
-        <p className="text-xs text-muted-foreground">Intake and payment lanes are visible to your firm’s administrators; you see the review lanes.</p>
-      )}
-      <div className="flex gap-3 overflow-x-auto pb-2">
+      <div className="flex items-start gap-3 overflow-x-auto pb-2">
         {lanes.map((lane) => (
-          <section key={lane.id} aria-label={lane.name} className="flex min-w-[220px] flex-1 flex-col bg-card">
-            <header className="flex items-baseline justify-between border-b-2 px-3 py-2.5">
-              <h2 className="text-xs font-bold uppercase tracking-[0.08em]">{lane.name}</h2>
-              <span className="text-xs tabular-nums text-muted-foreground">{lane.cards.length}</span>
+          <section key={lane.id} aria-label={lane.name} className="flex min-w-[200px] flex-1 flex-col">
+            <header className="flex items-baseline justify-between border-b-2 border-foreground pb-1.5">
+              <h2 className="text-[11px] font-bold uppercase tracking-[0.1em]">{lane.name}</h2>
+              <span className="text-[11px] tabular-nums text-muted-foreground">{lane.cards.length}</span>
             </header>
-            <div className="flex flex-col gap-2 p-2">
-              {lane.cards.length === 0 && <p className="px-1 py-3 text-xs text-muted-foreground">Nothing here.</p>}
-              {lane.cards.map((c) => (
-                <article key={c.key} className="bg-background p-3">
-                  <div className="text-[13px] font-semibold leading-snug">{c.title}</div>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">{c.sub}</div>
-                  {c.tag && <Tag tone={c.tone} className="mt-2">{c.tag}</Tag>}
-                  {c.invoiceId && redirect.has(c.invoiceId) && (
-                    <Tag tone="accent" className="mt-2">PRTCAS subcontractor — must bill through PRTCAS</Tag>
-                  )}
-                  {c.reviewId && canDecide && c.invoiceId && redirect.has(c.invoiceId) && (
-                    <div className="mt-2.5">
-                      <Button variant="outline" className="h-8 px-2.5 text-xs" disabled={deciding}
-                        onClick={() => onDecide(c, "rejected", "Provider is a PRTCAS subcontractor — it must invoice PRTCAS, and PRTCAS invoices the plan manager.")}>
-                        Send back — bill via PRTCAS
-                      </Button>
-                    </div>
-                  )}
-                  {c.reviewId && canDecide && !(c.invoiceId && redirect.has(c.invoiceId)) && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      <Button className="h-8 px-2.5 text-xs" disabled={deciding} onClick={() => onDecide(c, "approved")}>Approve</Button>
-                      {lane.id === "awaiting_approval" && (
-                        <Button variant="outline" className="h-8 px-2.5 text-xs" disabled={deciding} onClick={() => onDecide(c, "queried")}>Query</Button>
-                      )}
-                      <Button variant="outline" className="h-8 px-2.5 text-xs" disabled={deciding} onClick={() => onDecide(c, "rejected")}>Reject</Button>
-                    </div>
-                  )}
-                </article>
-              ))}
+            <div className="flex min-h-[60px] flex-col gap-2 pt-2.5">
+              {lane.cards.map((c) => {
+                const a = actions(c, lane.id);
+                return (
+                  <article key={c.key} className="bg-card px-3 py-2.5">
+                    <div className="text-[13px] font-bold leading-snug">{c.title}</div>
+                    <div className="mt-[3px] text-[11px] leading-[1.45] text-muted-foreground">{c.sub}</div>
+                    {c.tag && <div className="mt-1.5"><Tag tone={c.tone}>{c.tag}</Tag></div>}
+                    {c.invoiceId && redirect.has(c.invoiceId) && <div className="mt-1.5"><Tag tone="accent">PRTCAS subcontractor — must bill through PRTCAS</Tag></div>}
+                    {a && <div className="mt-2.5 flex flex-wrap gap-1.5">{a}</div>}
+                  </article>
+                );
+              })}
             </div>
           </section>
         ))}
       </div>
-      <p className="text-[11px] text-muted-foreground">Approved invoices move to Ready to pay; add them to a payment run under Payments. NDIA claiming for plan-managed participants runs through PRTCAS.</p>
+      <p className="text-xs text-muted-foreground">Cards move as each decision, claim and payment is recorded — use the button on a card for its next step.</p>
+      <DraftClaimDialog review={drafting} onClose={() => { setDrafting(null); void invoices.refetch(); }} />
     </div>
   );
 }

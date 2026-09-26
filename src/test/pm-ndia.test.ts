@@ -62,10 +62,10 @@ describe("claim bookkeeping", () => {
     const asOf = new Date("2026-09-01T00:00:00Z");
     const s = rejectionStats([
       claim({ invoice_id: "i1", status: "cancelled", reject_code: "PC0002", outcome_at: "2026-08-20T00:00:00Z" }),
-      claim({ invoice_id: "i1", status: "paid", payment_amount: 180, outcome_at: "2026-08-28T00:00:00Z" }),
+      claim({ invoice_id: "i1", status: "paid", payment_amount: 180, outcome_at: "2026-08-28T00:00:00Z", created_at: "2026-08-21T12:00:00Z" }),
       claim({ invoice_id: "i2", status: "rejected", outcome_at: "2026-08-25T00:00:00Z" }),
       claim({ invoice_id: "i3", status: "paid", payment_amount: 50, outcome_at: "2026-06-01T00:00:00Z" }),
     ], asOf);
-    expect(s).toEqual({ rate30d: 0.5, open: 1, recovered: 180 });
+    expect(s).toEqual({ rate30d: 0.5, open: 1, avgFixDays: 1.5, recovered: 180 });
   });
 });

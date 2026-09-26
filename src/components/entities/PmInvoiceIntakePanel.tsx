@@ -2,16 +2,16 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, Upload, FileText, Sparkles, AlertTriangle, Download } from "lucide-react";
-import { format, parseISO } from "date-fns";
+import { Loader2, Upload, Sparkles, AlertTriangle, Download } from "lucide-react";
+import { PmCard } from "@/components/entities/pm/PmCard";
+import type { TagTone } from "@/components/workspace/primitives";
+import { format, isToday, parseISO } from "date-fns";
 import { toast } from "sonner";
 
 /**
@@ -62,20 +62,31 @@ const money = (v: number | string | null | undefined) => {
   return n == null ? "—" : n.toLocaleString(undefined, { style: "currency", currency: "AUD" });
 };
 
-const STATUS_STYLE: Record<string, string> = {
-  received: "bg-info/15 text-info border-info/15",
-  extracted: "bg-primary/15 text-primary border-primary/15",
-  needs_info: "bg-warning/15 text-warning-emphasis border-warning/15",
-  converted: "bg-success/15 text-success border-success/15",
-  rejected: "bg-muted text-muted-foreground",
-};
 const STATUS_LABEL: Record<string, string> = {
   received: "Received",
-  extracted: "Read, needs checking",
+  extracted: "Extracted — review",
   needs_info: "Needs information",
-  converted: "Entered",
+  converted: "On claims board",
   rejected: "Rejected",
 };
+const STATUS_TONE: Record<string, TagTone> = { received: "outline", extracted: "accent", needs_info: "outline", converted: "neutral", rejected: "neutral" };
+
+/** The design's "Extraction: …" line — only what the reader actually found, each marked ✓ or missing. */
+function intakeBody(row: IntakeRow): string {
+  if (row.scan_status === "infected") return "Flagged by malware scanning — the document cannot be opened.";
+  if (row.status === "rejected") return `Rejected: ${row.rejected_reason ?? "no reason recorded"}`;
+  if (row.extraction_status === "unavailable") return "Automatic reading isn’t configured — enter the details yourself.";
+  if (row.extraction_status === "failed") return `Couldn’t be read automatically${row.extraction_error ? ` (${row.extraction_error})` : ""} — enter the details yourself.`;
+  const abn = (row.provider_abn ?? "").replace(/\D/g, "");
+  const parts = [
+    row.support_item_number ? `${row.support_item_number} ✓` : "no support item read",
+    abn.length === 11 ? "ABN ✓" : abn ? "ABN needs checking" : "no ABN read",
+    row.invoice_number ? "invoice number ✓" : "no invoice number — duplicate check can’t run",
+    row.participant_id ? "participant matched ✓" : "participant to choose",
+    num(row.total) != null ? `total ${money(row.total)} ✓` : "no total read",
+  ];
+  return `${row.status === "converted" ? "Entered" : "Extraction"}: ${parts.join(" · ")}`;
+}
 
 type ConfirmForm = {
   participant_id: string;
@@ -165,6 +176,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
     try {
       const res = await upload.mutateAsync(file);
       await qc.invalidateQueries({ queryKey: ["pm_intake_queue", entityId] });
+      qc.invalidateQueries({ queryKey: ["pm_badges"] });
       toast.success("Invoice received");
       await runExtraction(res.intakeId);
     } catch {
@@ -219,11 +231,12 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["pm_intake_queue", entityId] });
       qc.invalidateQueries({ queryKey: ["pm_invoice_queue"] });
+      for (const k of ["pm_claims_board", "pm_board_intake", "pm_badges"]) qc.invalidateQueries({ queryKey: [k] });
       setConfirmRow(null);
       setForm(null);
       // Never imply it reached the review queue when it did not — that only happens when the
       // participant has an active plan-management engagement.
-      toast.success(res?.queued_for_review ? "Invoice entered and sent for review" : "Invoice entered");
+      toast.success(res?.queued_for_review ? "Added to the claims board — awaiting approval" : "Invoice entered");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -236,6 +249,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pm_intake_queue", entityId] });
+      for (const k of ["pm_board_intake", "pm_badges"]) qc.invalidateQueries({ queryKey: [k] });
       setRejectRow(null);
       setRejectReason("");
       toast.success("Invoice rejected");
@@ -284,12 +298,11 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
     Number(form.total) > 0;
 
   return (
-    <Card>
-      <CardHeader className="pb-3 flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-base flex items-center gap-2">
-          <FileText className="h-4 w-4" /> Invoices received
-          {pending.length > 0 && <Badge variant="secondary">{pending.length} to process</Badge>}
-        </CardTitle>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          {pending.length > 0 ? `${pending.length} to process. ` : ""}Upload a provider’s invoice (PDF or photo) — it is read, you check every figure, then it goes on the claims board.
+        </p>
         <div>
           <input
             id="pm-invoice-file"
@@ -302,81 +315,58 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
               if (f) void handleFile(f);
             }}
           />
-          <Button size="sm" disabled={uploading} onClick={() => document.getElementById("pm-invoice-file")?.click()}>
+          <Button className="min-h-[42px]" disabled={uploading} onClick={() => document.getElementById("pm-invoice-file")?.click()}>
             {uploading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Upload className="h-4 w-4 mr-1" />}
             Add invoice
           </Button>
         </div>
-      </CardHeader>
+      </div>
 
-      <CardContent className="p-0 divide-y">
-        {isLoading ? (
-          <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-        ) : rows.length === 0 ? (
-          <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-            No invoices received yet. Attach a provider's invoice and it will be read, checked by you, then queued for approval and payment.
-          </p>
-        ) : (
-          rows.map((row) => (
-            <div key={row.id} className="flex items-start justify-between gap-3 px-4 py-3">
-              <div className="min-w-0 space-y-1">
-                <p className="text-sm font-medium truncate">
-                  {row.provider_name || "Unidentified provider"}
-                  {row.invoice_number ? ` · ${row.invoice_number}` : ""}
-                  {num(row.total) != null ? ` · ${money(row.total)}` : ""}
-                </p>
-                <p className="text-[11px] text-muted-foreground truncate">
-                  {row.participant_name || "Participant not yet set"} · received {format(parseISO(row.created_at), "d MMM")}
-                  {row.invoice_date ? ` · dated ${format(parseISO(row.invoice_date), "d MMM yyyy")}` : ""}
-                </p>
-                {row.status === "rejected" && row.rejected_reason && (
-                  <p className="text-[11px] text-muted-foreground">Rejected: {row.rejected_reason}</p>
-                )}
-                {row.extraction_status === "unavailable" && row.status !== "converted" && (
-                  <p className="text-[11px] text-muted-foreground">Read it yourself — automatic reading isn't configured.</p>
-                )}
-                {/* An unscanned file is readable but worth flagging; an infected one is blocked. */}
-                {row.scan_status === "infected" && (
-                  <p className="text-[11px] text-destructive flex items-center gap-1">
-                    <AlertTriangle className="h-3 w-3" /> Flagged by malware scanning — the document cannot be opened.
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1 shrink-0">
-                <Badge variant="outline" className={`text-[10px] ${STATUS_STYLE[row.status] ?? ""}`}>
-                  {STATUS_LABEL[row.status] ?? row.status}
-                </Badge>
-                {row.file_path && row.scan_status !== "infected" && (
-                  <Button size="sm" variant="ghost" className="h-7 px-2" title="Open the document" onClick={() => void openDocument(row)}>
-                    <Download className="h-3.5 w-3.5" />
-                  </Button>
-                )}
-                {row.status !== "converted" && row.status !== "rejected" && (
-                  <>
-                    {row.file_path && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2"
-                        title="Read the document again"
-                        disabled={extractingId === row.id}
-                        onClick={() => void runExtraction(row.id)}
-                      >
-                        {extractingId === row.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                      </Button>
-                    )}
-                    <Button size="sm" className="h-7 text-xs" onClick={() => openConfirm(row)}>Check & enter</Button>
-                    <Button size="sm" variant="outline" className="h-7 text-xs text-destructive" onClick={() => { setRejectRow(row); setRejectReason(""); }}>
-                      Reject
+      {isLoading ? (
+        <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+      ) : rows.length === 0 ? (
+        <p className="border-2 border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
+          No invoices received yet. Attach a provider's invoice and it will be read, checked by you, then added to the claims board.
+        </p>
+      ) : (
+        rows.map((row) => {
+          const open = row.status !== "converted" && row.status !== "rejected";
+          const received = parseISO(row.created_at);
+          return (
+            <PmCard
+              key={row.id}
+              kicker={`${row.source === "email" ? "Email" : "Upload"} · ${format(received, isToday(received) ? "HH:mm" : "d MMM")}`}
+              title={`${row.provider_name || "Unidentified provider"} — ${row.invoice_number || "no number"}${num(row.total) != null ? ` · ${money(row.total)}` : ""}`}
+              meta={`${row.participant_name || "Participant not yet set"}${row.invoice_date ? ` · dated ${format(parseISO(row.invoice_date), "d MMM yyyy")}` : ""}`}
+              body={intakeBody(row)}
+              tag={STATUS_LABEL[row.status] ?? row.status}
+              tone={STATUS_TONE[row.status] ?? "outline"}
+              actions={(open || (row.file_path && row.scan_status !== "infected")) ? (
+                <>
+                  {open && (
+                    <Button className="min-h-[42px]" onClick={() => openConfirm(row)}>
+                      {row.status === "needs_info" ? "Review flagged details" : "Add to claims board"}
                     </Button>
-                  </>
-                )}
-              </div>
-            </div>
-          ))
-        )}
-      </CardContent>
+                  )}
+                  {row.file_path && row.scan_status !== "infected" && (
+                    <Button variant="outline" className="min-h-[42px]" onClick={() => void openDocument(row)}>
+                      <Download className="h-3.5 w-3.5 mr-1" /> Open {row.file_mime === "application/pdf" ? "PDF" : "document"}
+                    </Button>
+                  )}
+                  {open && row.file_path && (
+                    <Button variant="ghost" className="min-h-[42px]" disabled={extractingId === row.id} onClick={() => void runExtraction(row.id)}>
+                      {extractingId === row.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Read again
+                    </Button>
+                  )}
+                  {open && (
+                    <Button variant="ghost" className="min-h-[42px] text-destructive" onClick={() => { setRejectRow(row); setRejectReason(""); }}>Reject</Button>
+                  )}
+                </>
+              ) : null}
+            />
+          );
+        })
+      )}
 
       {/* Confirm-and-enter */}
       <Dialog open={!!confirmRow} onOpenChange={(o) => { if (!o) { setConfirmRow(null); setForm(null); setReaderIssues([]); } }}>
@@ -488,6 +478,6 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </Card>
+    </div>
   );
 }

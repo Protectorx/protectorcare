@@ -85,7 +85,7 @@ export function usePriceCap(item: string, date: string, geography: string) {
 
 function useInvalidateClaims() {
   const qc = useQueryClient();
-  return () => qc.invalidateQueries({ queryKey: ["pm_ndia_claims"] });
+  return () => { for (const k of ["pm_ndia_claims", "pm_claims_board", "pm_badges", "pm_remit_exceptions"]) qc.invalidateQueries({ queryKey: [k] }); };
 }
 
 export function useDraftClaims() {

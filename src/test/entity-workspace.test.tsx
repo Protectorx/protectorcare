@@ -10,16 +10,21 @@ describe("entitySections", () => {
     const ids = entitySections({ hasSC: true, hasPM: false, pmAdmin: false, owner: false }).map((s) => s.id);
     expect(ids).toEqual(["overview", "rfs", "participants", "job-board", "budgets", "goals", "notes", "reports", "providers", "agreements", "onboarding", "billing", "organisation"]);
   });
-  it("gates payments and team to administrators", () => {
+  it("gives a plan manager the design's sections in the design's order", () => {
     const ids = entitySections({ hasSC: false, hasPM: true, pmAdmin: true, owner: true }).map((s) => s.id);
-    expect(ids).toContain("payments");
-    expect(ids).toContain("team");
-    expect(ids).not.toContain("job-board");
+    expect(ids).toEqual(["pmonboard", "invoices", "claims", "validation", "submissions", "rejections", "remittance", "risk", "statements", "organisation", "team"]);
   });
-  it("falls back to the first section for an unknown or forbidden ?s=", () => {
+  it("gives a plain plan-management member the claims board and statements only", () => {
+    const ids = entitySections({ hasSC: false, hasPM: true, pmAdmin: false, owner: false }).map((s) => s.id);
+    expect(ids).toEqual(["claims", "statements", "organisation"]);
+  });
+  it("falls back to the first section for an unknown or forbidden ?s=, and follows moved sections", () => {
     const caps = { hasSC: false, hasPM: true, pmAdmin: false, owner: false };
-    expect(resolveEntitySection("job-board", caps).id).toBe("overview");
-    expect(resolveEntitySection(null, caps).id).toBe("overview");
+    expect(resolveEntitySection("job-board", caps).id).toBe("claims");
+    expect(resolveEntitySection(null, caps).id).toBe("claims");
+    const admin = { hasSC: false, hasPM: true, pmAdmin: true, owner: false };
+    expect(resolveEntitySection("payments", admin).id).toBe("remittance");
+    expect(resolveEntitySection("ndia", admin).id).toBe("submissions");
   });
 });
 
@@ -50,5 +55,20 @@ describe("EntityWorkspaceLayout", () => {
     fireEvent.click(screen.getByRole("button", { name: "Case notes" }));
     fireEvent.change(screen.getByLabelText("Section"), { target: { value: "providers" } });
     expect(onSelect.mock.calls).toEqual([["notes"], ["providers"]]);
+  });
+});
+
+describe("EntityWorkspaceLayout badges", () => {
+  it("shows a section's badge as an accent tag", () => {
+    const sections = entitySections({ hasSC: false, hasPM: true, pmAdmin: true, owner: false });
+    render(
+      <EntityWorkspaceLayout brandName="Precision PM" roleTitle="Plan Management" userName="Priya" userOrg="Precision PM · owner"
+        sections={sections} active="claims" onSelect={() => {}} onSignOut={() => {}} badges={{ invoices: "2", risk: "1" }}>
+        <p />
+      </EntityWorkspaceLayout>,
+    );
+    expect(screen.getByRole("button", { name: "Invoice intake 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Risk review 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Validation" })).toBeInTheDocument();
   });
 });

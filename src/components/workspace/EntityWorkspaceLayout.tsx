@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { cn } from "@/lib/utils";
 import type { EntitySection, EntitySectionId } from "@/lib/entity-sections";
+import { Tag } from "./primitives";
 import { GROUP_LABEL_CLASS, NAV_ACTIVE_CLASS, NAV_ITEM_CLASS } from "./nav-styles";
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
   active: EntitySectionId;
   onSelect: (id: EntitySectionId) => void;
   onSignOut: () => void;
+  /** Design nav badges (accent tag, right-aligned) — counts of work waiting in a section. */
+  badges?: Partial<Record<EntitySectionId, string>>;
   children: ReactNode;
 }
 
@@ -24,7 +27,7 @@ interface Props {
  * page colour, brand kicker + role title, flat grouped nav, user + sign out in the footer. On phones
  * the rail becomes a section picker above the content.
  */
-export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg, sections, active, onSelect, onSignOut, children }: Props) {
+export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg, sections, active, onSelect, onSignOut, badges, children }: Props) {
   const groups = sections.reduce<Array<{ group: string; items: EntitySection[] }>>((acc, s) => {
     const last = acc[acc.length - 1];
     if (last && last.group === s.group) last.items.push(s); else acc.push({ group: s.group, items: [s] });
@@ -51,6 +54,7 @@ export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg,
                   className={cn("flex w-full items-center text-left", NAV_ITEM_CLASS, s.id === active && NAV_ACTIVE_CLASS)}
                 >
                   {s.label}
+                  {badges?.[s.id] && <Tag tone="accent" className="ml-auto">{badges[s.id]}</Tag>}
                 </button>
               ))}
             </div>
@@ -79,7 +83,7 @@ export function EntityWorkspaceLayout({ brandName, roleTitle, userName, userOrg,
               value={active}
               onChange={(e) => onSelect(e.target.value as EntitySectionId)}
             >
-              {sections.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              {sections.map((s) => <option key={s.id} value={s.id}>{s.label}{badges?.[s.id] ? ` (${badges[s.id]})` : ""}</option>)}
             </select>
           </div>
           <NotificationCenter />
