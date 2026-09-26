@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 
 // CORS headers — inlined because @supabase/supabase-js does not export
 // a /cors subpath. The previous import path would fail to resolve at
@@ -145,6 +146,7 @@ serveWithSentry("submit-super-batch", async (req) => {
     return json(500, { error: "internal_error" });
   }
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
+  if (await callerIsAuditor(admin, user.id)) return json(403, AUDITOR_READ_ONLY_ERROR);
 
   // Has this batch already been submitted?
   const { data: existing, error: existingErr } = await admin

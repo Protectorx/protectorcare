@@ -6,9 +6,20 @@
 // like migrateMutation can consult it. AuthContext keeps it in sync with roles.
 
 let _readOnly = false;
+let _guardLoaded = false;
 
 export function setReadOnlyMode(v: boolean): void {
   _readOnly = v;
+  // Auditor exports are watermarked: while read-only (a live auditor session) every in-app download is
+  // logged and watermarked, or refused if its format can't carry the mark. Loaded lazily so this
+  // module stays dependency-free for the mutation chokepoint.
+  if (typeof window !== "undefined" && (v || _guardLoaded)) {
+    _guardLoaded = true;
+    void import("@/lib/auditor-download-guard").then((m) => {
+      if (_readOnly) m.installAuditorDownloadGuard();
+      else m.uninstallAuditorDownloadGuard();
+    });
+  }
 }
 
 export function isReadOnlyMode(): boolean {

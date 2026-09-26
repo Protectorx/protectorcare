@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 const BASIQ_API_URL = "https://au-api.basiq.io";
 
 const corsHeaders = {
@@ -63,6 +64,12 @@ serveWithSentry("basiq-connect", async (req) => {
         JSON.stringify({ error: "no_tenant" }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
+    }
+    if (await callerIsAuditor(adminClientForProfile, user.id)) {
+      return new Response(JSON.stringify(AUDITOR_READ_ONLY_ERROR), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     // Per-tenant rate cap on Basiq /token + /users calls. Best-effort
