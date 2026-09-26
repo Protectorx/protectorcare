@@ -63,7 +63,7 @@ export interface CoordHome {
   today: string; window_hours: number;
   stats: { participants: number; shifts_today: number; open_items: number };
   requests: PortalRequest[];
-  attention: Array<{ kind: string; title: string; sub: string; tag: string; accent: boolean }>;
+  attention: Array<{ kind: string; title: string; sub: string; tag: string; accent: boolean; client_id?: string }>;
   today_rows: Array<{ id: string; client: string; worker: string | null; service: string; start: string | null; end: string | null; status: string; checked_in: boolean; notice_hours: number }>;
 }
 export const useCoordHome = () => useQuery({ queryKey: ["mc-home"], queryFn: () => mcall<CoordHome>("mportal_coord_home"), refetchInterval: 30_000 });

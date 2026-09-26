@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  budgetSub, cancelCopy, canCancelVisit, dayLabel, longDate, paceNote, planGroups, portalHomePath, requestColumns, requestCopy,
+  budgetSub, cancelCopy, canCancelVisit, caseloadImportRows, groupNote, parseCsv, dayLabel, longDate, paceNote, planGroups, portalHomePath, requestColumns, requestCopy,
   routingText, statementCsv, visitTag, visitWho, wellbeingRows, type PortalRequest, type Visit,
 } from "@/lib/mobile-portal";
 
@@ -109,5 +109,32 @@ describe("wellbeing", () => {
   it("summarises the last visits' checks", () => {
     const rows = wellbeingRows({ visits: 5, mood_good: 4, mood_recorded: 5, meals_well: 5, meals_recorded: 5, incidents_30d: 0 });
     expect(rows.map((r) => `${r.k}:${r.v}:${r.tag}`)).toEqual(["Mood:Good on 4 of 5 visits:Steady", "Meals:Ate well on 5 of 5:Great", "Incidents:None in the last 30 days:Clear"]);
+  });
+});
+
+describe("caseload import", () => {
+  it("parses quoted CSV cells, doubled quotes and CRLF", () => {
+    expect(parseCsv('a,"b, c","say ""hi"""\r\n1,2,3\r\n')).toEqual([["a", "b, c", 'say "hi"'], ["1", "2", "3"]]);
+  });
+  it("reads this app's own caseload export back in", () => {
+    const csv = 'Participant,Plan,Next visit,Worker,Plan ends,Onboarding\nSarah Mitchell,NDIS · Self-managed,,,,done\n"Hale, Robert",Support at Home,,,,pending\n';
+    expect(caseloadImportRows(csv)).toEqual({ rows: [{ name: "Sarah Mitchell", funding: "NDIS" }, { name: "Hale, Robert", funding: "Support at Home" }], error: null });
+  });
+  it("maps other systems' funding words and drops blanks and repeats", () => {
+    const csv = "﻿Name,Funding\nAnn Lee,HCP Level 2\nBo Chan,CHSP\n,NDIS\nann lee,NDIS\nCy Doe,\n";
+    expect(caseloadImportRows(csv).rows).toEqual([
+      { name: "Ann Lee", funding: "Support at Home" }, { name: "Bo Chan", funding: "CHSP" }, { name: "Cy Doe", funding: "NDIS" },
+    ]);
+  });
+  it("needs a name column", () => {
+    expect(caseloadImportRows("Id,Plan\n1,NDIS\n").error).toMatch(/name column/);
+    expect(caseloadImportRows("Name\n").error).toMatch(/no participant rows/);
+  });
+});
+
+describe("plan rows", () => {
+  it("say the pace and the plan end, as the design's Core / Capacity building rows do", () => {
+    expect(groupNote({ pct: 45, from: "2026-03-01", until: "2027-02-28" }, "2026-08-12")).toBe("On track · plan ends 28 Feb 2027");
+    expect(groupNote({ pct: 10, from: null, until: null }, "2026-08-12")).toBe("");
   });
 });

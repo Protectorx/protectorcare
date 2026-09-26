@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { usePortalAction, usePortalHome } from "@/hooks/use-mobile-portal";
 import {
-  cancelCopy, canCancelVisit, firstName, longDate, longDay, money, paceNote, planGroups, requestColumns, requestCopy,
+  cancelCopy, canCancelVisit, firstName, groupNote, longDate, money, planGroups, requestColumns, requestCopy,
   visitTag, visitWhen, visitWho, wellbeingRows, type PortalRequest, type Visit,
 } from "@/lib/mobile-portal";
 import { clock12, range12, t12 } from "@/lib/worker-shift";
@@ -42,7 +42,7 @@ export default function ClientHome() {
       <div style={dateKicker}>{family ? `${clientFirst}’s care · ` : ""}{longDate(h.today)}</div>
       <div style={{ ...h1, marginTop: 4 }}>Hi, {firstName(ctx.name) || "there"}</div>
 
-      <LeadVisit v={lead} today={h.today} family={family} clientFirst={clientFirst} />
+      <LeadVisit v={lead} today={h.today} family={family} clientFirst={clientFirst} notesShared={!!ctx.notes_shared} />
 
       {full && (
         <>
@@ -142,7 +142,7 @@ export default function ClientHome() {
                 <span style={{ fontVariantNumeric: "tabular-nums" }}>{b.total != null ? `${money((b.total ?? 0) - (b.used ?? 0), false)} left of ${money(b.total, false)}` : `${b.pct ?? 0}% used`}</span>
               </div>
               <Bar pct={b.pct} />
-              <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 4 }}>{paceNote(b, h.today)}{b.until ? ` · plan ends ${longDay(b.until)}` : ""}</div>
+              <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 4 }}>{groupNote(b, h.today)}</div>
             </div>
           ))}
         </div>
@@ -151,7 +151,7 @@ export default function ClientHome() {
   );
 }
 
-function LeadVisit({ v, today, family, clientFirst }: { v: Visit | null; today: string; family: boolean; clientFirst: string }) {
+function LeadVisit({ v, today, family, clientFirst, notesShared }: { v: Visit | null; today: string; family: boolean; clientFirst: string; notesShared: boolean }) {
   if (!v) {
     return (
       <div className="card elev-sm" style={{ marginTop: 18, borderLeft: "4px solid var(--color-accent)", padding: 16 }}>
@@ -163,11 +163,13 @@ function LeadVisit({ v, today, family, clientFirst }: { v: Visit | null; today: 
   const isToday = v.date === today;
   const done = v.status === "completed" || !!v.checked_out_at;
   const wFirst = firstName(v.worker);
+  // Design: the participant's kicker is "Today’s visit · completed"; family also see the finish time.
   const kicker = done
-    ? `Today’s visit · completed${v.checked_out_at ? " " + clock12(v.checked_out_at) : ""}`
+    ? `Today’s visit · completed${family && v.checked_out_at ? " " + clock12(v.checked_out_at) : ""}`
     : isToday ? `Today · ${t12(v.start)}` : `Next visit · ${visitWhen(v, today).split(" · ")[0]} · ${t12(v.start)}`;
   const meta = !v.worker ? "A worker is being matched for this visit — you’ll see who here."
-    : done ? (v.has_note ? `${wFirst}’s note is in Care notes.` : `${wFirst} has finished the visit.`)
+    : done ? [v.has_note && (!family || notesShared) ? `${wFirst}’s note is in Care notes.` : `${wFirst} has finished the visit.`,
+              family && notesShared ? (v.has_incident ? "An incident was reported at this visit." : "No incidents reported.") : null].filter(Boolean).join(" ")
     : v.checked_in_at ? `${wFirst} checked in at ${clock12(v.checked_in_at)}.`
     : family ? `You’ll see ${wFirst}’s check-in here the moment they arrive.` : `${wFirst} checks in when they arrive — you’ll see it here.`;
   const tag = family ? visitTag(v) : null;

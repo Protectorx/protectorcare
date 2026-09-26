@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { Navigate } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { mcall, usePortalAction, usePortalBudget, usePortalHome } from "@/hooks/use-mobile-portal";
-import { budgetSub, dayLabel, downloadText, firstName, money, monthName, monthOnly, paceNote, planGroups, portalError, shortDate, statementCsv, type Funding } from "@/lib/mobile-portal";
+import { budgetSub, dayLabel, downloadText, firstName, groupNote, money, monthName, monthOnly, paceNote, planGroups, portalError, shortDate, statementCsv, type Funding } from "@/lib/mobile-portal";
 import { Bar, LoadFail, Spinner, caps, h1, muted, ruled, rowBtn, sub } from "./ui";
 
 export default function ClientBudget() {
@@ -74,14 +74,15 @@ export default function ClientBudget() {
                   <span style={{ fontVariantNumeric: "tabular-nums" }}>{g.total != null ? `${money((g.total ?? 0) - (g.used ?? 0), false)} left of ${money(g.total, false)}` : `${g.pct ?? 0}% used`}</span>
                 </div>
                 <Bar pct={g.pct} />
-                {!family && <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 4 }}>{paceNote(g, today)}</div>}
+                {!family && <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 4 }}>{groupNote(g, today)}</div>}
               </div>
             ))}
           </div>
         </>
       )}
 
-      {f === "plan_managed" && (
+      {/* Design: the family budget has the lanes, invoices and statements only — no funding-route cards. */}
+      {!family && f === "plan_managed" && (
         <div className="card" style={{ marginTop: 18, padding: 14 }}>
           <span className="card-kicker">Plan-managed</span>
           <div style={{ fontSize: 13, lineHeight: 1.55, marginTop: 6 }}>
@@ -90,7 +91,7 @@ export default function ClientBudget() {
           </div>
         </div>
       )}
-      {f === "ndia_managed" && (
+      {!family && f === "ndia_managed" && (
         <div className="card" style={{ marginTop: 18, padding: 14 }}>
           <span className="card-kicker">NDIA-managed</span>
           <div style={{ fontSize: 13, lineHeight: 1.55, marginTop: 6 }}>
@@ -101,11 +102,11 @@ export default function ClientBudget() {
       )}
       {aged && (
         <>
-          <div className="card" style={{ marginTop: 18, padding: 14 }}>
+          {!family && <div className="card" style={{ marginTop: 18, padding: 14 }}>
             <span className="card-kicker">Support at Home</span>
             <div style={{ fontSize: 13, lineHeight: 1.55, marginTop: 6 }}>{family ? `${ctx.client?.first_name}’s` : "Your"} provider manages the package funding and handles all invoicing — {family ? "no invoices are sent" : "you’ll never receive an invoice"}. Below are the itemised service charges.</div>
-          </div>
-          <div style={ruled}>
+          </div>}
+          <div style={family ? { ...ruled, marginTop: 14 } : ruled}>
             <div style={{ ...caps, marginBottom: 6 }}>Itemised services · {monthOnly(b.month)}</div>
             {b.charges.length === 0 && <div style={muted}>No charges yet this month.</div>}
             {b.charges.map((c, i) => (
@@ -114,9 +115,11 @@ export default function ClientBudget() {
                 <span style={{ fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums", flex: "0 0 auto" }}>{money(c.amt)}</span>
               </div>
             ))}
-            <div style={{ display: "flex", justifyContent: "space-between", padding: "12px 0", borderBottom: "2px solid var(--color-divider)", fontSize: 14 }}>
-              <span style={{ fontWeight: 700 }}>{monthOnly(b.month)} to date</span><span style={{ fontFamily: "var(--font-heading)", fontWeight: 700 }}>{money(chargesTotal)}</span>
-            </div>
+            {!family && (
+              <div style={{ display: "flex", justifyContent: "space-between", padding: "12px 0", borderBottom: "2px solid var(--color-divider)", fontSize: 14 }}>
+                <span style={{ fontWeight: 700 }}>{monthOnly(b.month)} to date</span><span style={{ fontFamily: "var(--font-heading)", fontWeight: 700 }}>{money(chargesTotal)}</span>
+              </div>
+            )}
           </div>
         </>
       )}

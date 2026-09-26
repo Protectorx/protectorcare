@@ -1,7 +1,7 @@
 // Worker design → "Family access consent" (first sign-in, one-time setup): the participant chooses
 // what each nominated contact can see and do. Recorded on the contact and as a consent record.
 import { toast } from "sonner";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { usePortalAction } from "@/hooks/use-mobile-portal";
 import { firstName } from "@/lib/mobile-portal";
@@ -19,7 +19,8 @@ export default function Consent() {
       if (pending.length <= 1) navigate("/m/p", { replace: true });
     },
   });
-  if (!who) return null;
+  // Nothing left to decide (e.g. the context refetched after the last choice): straight home.
+  if (!who) return <Navigate to="/m/p" replace />;
   return (
     <div data-screen-label="Family access consent" style={{ flex: 1, display: "flex", flexDirection: "column", padding: 24, paddingTop: "calc(24px + env(safe-area-inset-top))", paddingBottom: "calc(24px + env(safe-area-inset-bottom))", overflow: "auto" }}>
       <div style={{ borderTop: "2px solid var(--color-divider)", paddingTop: 14 }}>

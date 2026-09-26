@@ -53,12 +53,19 @@ export default function CoordHome() {
       <div style={ruled}>
         <div style={{ ...caps, marginBottom: 8 }}>Needs your attention</div>
         {h.attention.length === 0 && <div style={muted}>Nothing needs you right now.</div>}
-        {h.attention.map((a, i) => (
-          <button key={i} type="button" onClick={a.kind === "unfilled" || a.kind === "document" ? undefined : toApprovals} style={{ ...rowBtn, cursor: a.kind === "unfilled" || a.kind === "document" ? "default" : "pointer" }}>
-            <div style={{ minWidth: 0 }}><div style={{ fontSize: 14, fontWeight: 600 }}>{a.title}</div><div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>{a.sub}</div></div>
-            <span className={`tag ${a.accent ? "tag-accent" : "tag-outline"}`} style={{ flex: "0 0 auto" }}>{a.tag}</span>
-          </button>
-        ))}
+        {h.attention.map((a, i) => {
+          const body = (
+            <>
+              <div style={{ minWidth: 0 }}><div style={{ fontSize: 14, fontWeight: 600 }}>{a.title}</div><div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>{a.sub}</div></div>
+              <span className={`tag ${a.accent ? "tag-accent" : "tag-outline"}`} style={{ flex: "0 0 auto" }}>{a.tag}</span>
+            </>
+          );
+          // Approvals items open Approvals; an unfilled visit opens that participant's case. An
+          // expiring worker document has no coordinator screen on the phone, so it isn't a button.
+          if (a.kind === "document") return <div key={i} style={{ ...rowBtn, cursor: "default" }}>{body}</div>;
+          const go = a.kind === "unfilled" && a.client_id ? () => navigate(`/m/c/case/${a.client_id}`) : toApprovals;
+          return <button key={i} type="button" onClick={go} style={rowBtn}>{body}</button>;
+        })}
       </div>
 
       <div style={ruled}>

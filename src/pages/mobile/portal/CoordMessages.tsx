@@ -3,7 +3,12 @@
 import { useState } from "react";
 import { useCoordThread, useCoordThreads, usePortalAction } from "@/hooks/use-mobile-portal";
 import { clock12 } from "@/lib/worker-shift";
+import { dayLabel } from "@/lib/mobile-portal";
 import { LoadFail, Spinner, Thread, h1, muted } from "./ui";
+
+// "8:44 AM" today, otherwise the day ("Yesterday", "Fri 8 Aug").
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const threadTime = (at: string) => { const day = localDay(new Date(at)); const today = localDay(new Date()); return day === today ? clock12(at) : dayLabel(day, today); };
 
 export default function CoordMessages() {
   const q = useCoordThreads();
@@ -39,7 +44,7 @@ export default function CoordMessages() {
               <div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>{t.role}</div>
               <div style={{ fontSize: 13, color: "var(--color-neutral-700)", marginTop: 4 }}>{t.last ?? "No messages yet"}</div>
             </div>
-            <span style={{ fontSize: 11, color: "var(--color-neutral-500)", flex: "0 0 auto" }}>{clock12(t.at)}</span>
+            <span style={{ fontSize: 11, color: "var(--color-neutral-500)", flex: "0 0 auto" }}>{threadTime(t.at)}</span>
           </button>
         ))}
       </div>

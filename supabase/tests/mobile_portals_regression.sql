@@ -9,7 +9,7 @@ do $$
 declare
   v_t uuid; v_t2 uuid; v_c uuid; v_c2 uuid; v_pm_c uuid; v_emp_a uuid; v_emp_b uuid; v_part uuid; v_fam uuid; v_coord uuid; v_other uuid;
   v_fu uuid; v_sh_done uuid; v_sh_soon uuid; v_sh_later uuid; v_sh_other uuid; v_inv1 uuid; v_inv2 uuid; v_note uuid;
-  v_j jsonb; v_r jsonb; v_req uuid; v_req2 uuid; v_shift uuid; v_offer uuid; v_n int; v_s text; v_thread uuid; v_today date;
+  v_pmu uuid; v_sh_pm uuid; v_j jsonb; v_r jsonb; v_req uuid; v_req2 uuid; v_shift uuid; v_offer uuid; v_n int; v_s text; v_thread uuid; v_today date;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('Harbour Care', 'mp-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
@@ -204,6 +204,55 @@ begin
   perform public.mportal_coord_onboard('Robert Hale', 'Support at Home');
   select count(*) into v_n from jsonb_array_elements(public.mportal_coord_caseload()) x where x->>'name' = 'Robert Hale' and x->>'segment' = 'aged_care';
   if v_n <> 1 then fails := fails || '[O1] '; end if;
+
+  -- G1: the sharing choice can't be changed by a direct table write (only through the consent RPC).
+  begin update public.family_portal_users set access_scope = 'care' where id = v_fu; fails := fails || '[G1 direct write allowed] ';
+  exception when others then if sqlerrm <> 'use_mportal_set_family_access' then fails := fails || '[G1 ' || sqlerrm || '] '; end if; end;
+  insert into public.family_portal_users (tenant_id, client_id, email, name, is_active, access_scope, access_scope_set_at)
+  values (v_t, v_c, 'mp-sneaky@example.test', 'Sneaky Contact', true, 'full', now()) returning id into v_offer;
+  if (select access_scope || coalesce(access_scope_set_at::text, '') from public.family_portal_users where id = v_offer) is distinct from 'care' then
+    fails := fails || '[G1 insert widened access] ';
+  end if;
+
+  -- S1: an offer nobody answers lapses, and the next best match is offered automatically.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
+  v_req2 := (public.mportal_request_service('Community access', v_today + 12, '14:00', '15:00')->>'id')::uuid;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_coord, 'role', 'authenticated')::text, true);
+  v_shift := (public.mportal_coord_decide_request(v_req2, true, null)->>'shift_id')::uuid;
+  update public.shift_offers set expires_at = now() - interval '1 minute' where shift_id = v_shift and status = 'pending';
+  if public.mportal_lapse_stale_offers() < 1 then fails := fails || '[S1 nothing lapsed] '; end if;
+  select count(*) into v_n from public.shift_offers where shift_id = v_shift and status = 'pending';
+  if v_n <> 1 or (select count(*) from public.shift_offers where shift_id = v_shift and status = 'expired') <> 1 then
+    fails := fails || '[S1 no re-offer after lapse: ' || v_n || '] ';
+  end if;
+
+  -- IM1: import from another system — new names added to the caseload, existing and blank ones skipped.
+  v_j := public.mportal_coord_import('[{"name":"Robert Hale","funding":"NDIS"},{"name":"Nina New","funding":"CHSP"},{"name":"x"}]'::jsonb);
+  if (v_j->>'added')::int <> 1 or jsonb_array_length(v_j->'skipped') <> 2 then fails := fails || '[IM1 ' || v_j::text || '] '; end if;
+  if not exists (select 1 from jsonb_array_elements(public.mportal_coord_caseload()) x where x->>'name' = 'Nina New' and x->>'segment' = 'aged_care') then
+    fails := fails || '[IM1 not on caseload] ';
+  end if;
+
+  -- P2: a plan-managed participant sees no dollar figures — buckets, visit fees or activity.
+  v_pmu := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role) values
+    (v_pmu, 'mp-peter-' || substr(md5(random()::text),1,8) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}', '{}', 'authenticated','authenticated');
+  update public.clients set user_id = v_pmu where id = v_pm_c;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, service_type, unit_price)
+  values (v_t, v_pm_c, v_emp_b, v_today + 1, '06:00', '07:00', 'scheduled', 'Daily activities', 60) returning id into v_sh_pm;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pmu, 'role', 'authenticated')::text, true);
+  v_j := public.mportal_home();
+  if exists (select 1 from jsonb_array_elements(v_j->'buckets') b where b->'total' <> 'null'::jsonb or b->'used' <> 'null'::jsonb)
+     or exists (select 1 from jsonb_array_elements(v_j->'visits') x where x->'fee' <> 'null'::jsonb)
+     or jsonb_array_length(v_j->'buckets') <> 1 or jsonb_array_length(v_j->'visits') <> 1 then
+    fails := fails || '[P2 home ' || v_j::text || '] ';
+  end if;
+  v_j := public.mportal_budget();
+  if v_j->>'funding' is distinct from 'plan_managed'
+     or exists (select 1 from jsonb_array_elements(v_j->'buckets') b where b->'total' <> 'null'::jsonb) then
+    fails := fails || '[P2 budget ' || v_j::text || '] ';
+  end if;
+  if (public.mportal_cancel_visit(v_sh_pm))->'fee' <> 'null'::jsonb then fails := fails || '[P2 cancel fee shown] '; end if;
 
   -- T1: tenant isolation — another organisation's coordinator and a stranger get nothing.
   perform set_config('request.jwt.claims', json_build_object('sub', v_other, 'role', 'authenticated')::text, true);

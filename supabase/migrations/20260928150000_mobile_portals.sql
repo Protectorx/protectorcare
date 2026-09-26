@@ -10,20 +10,23 @@
 --    wellbeing) or 'full' (plus budget, invoices & approvals, requesting services, cancelling
 --    visits). New and existing contacts start at 'care' — nothing about money is shared until the
 --    participant says so on first sign-in (or staff record a paper/verbal consent). Every choice is
---    also written to client_consents (superseding the previous one) as the auditable record.
+--    also written to client_consents (superseding the previous one) as the auditable record, and a
+--    guard trigger stops a direct table write from changing the choice around that record.
 -- 2. Participant / family reads: home (visits combined with requests and plan glance), care notes,
 --    budget by funding route (self-managed invoices + approve/query; plan-managed without dollar
 --    figures; NDIA claim batches; aged care itemised charges, never invoices), statements.
 -- 3. Request a service: only services the plan funds (active funding buckets with money left) →
 --    the coordinator approves → a shift is created and offered to the best eligible worker (the
 --    participant's regular workers first; leave, unavailability, clashes, capacity and compliance
---    excluded). A decline re-offers to the next best match automatically.
+--    excluded). A decline — or an offer left unanswered past its expiry (15-minute sweep) —
+--    re-offers to the next best match automatically.
 -- 4. Cancel a visit under the tenant's CANC-01 notice window (48h default): the cancellation is
 --    recorded with the notice arithmetic, the worker's cancellation pay is queued when inside the
 --    window, and the provider gets an ops-inbox card to decide the short-notice charge.
 -- 5. Messages with the coordinator (secure_messages, same encoding as every other thread).
 -- 6. Coordinator mobile: home, caseload + case record (notes, documents), approvals (visit sign-off,
---    extra service requests, invoice queries, leave), messages, onboarding a participant.
+--    extra service requests, invoice queries, leave), messages, onboarding a participant, and
+--    importing participants from another system's CSV export.
 
 -- ── 1. consent columns ────────────────────────────────────────────────────────────────────────────
 alter table public.family_portal_users
@@ -33,6 +36,27 @@ alter table public.family_portal_users
 do $$ begin
   alter table public.family_portal_users add constraint family_portal_users_access_scope_check check (access_scope in ('full', 'care'));
 exception when duplicate_object then null; end $$;
+
+-- The sharing choice is consent: it changes only through mportal_set_family_access (which also
+-- writes the client_consents record). A direct table write by staff can't widen a contact's access
+-- or mark the choice as made without that record.
+create or replace function public.tg_family_access_scope_guard() returns trigger
+language plpgsql set search_path to 'public', 'pg_catalog' as $$
+begin
+  if coalesce(current_setting('app.mportal_scope', true), '') = 'on' then return new; end if;
+  if tg_op = 'INSERT' then
+    new.access_scope := 'care'; new.access_scope_set_at := null; new.access_scope_set_by := null;
+  elsif new.access_scope is distinct from old.access_scope
+        or new.access_scope_set_at is distinct from old.access_scope_set_at
+        or new.access_scope_set_by is distinct from old.access_scope_set_by then
+    raise exception 'use_mportal_set_family_access';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.tg_family_access_scope_guard() from public, anon, authenticated;
+drop trigger if exists family_access_scope_guard on public.family_portal_users;
+create trigger family_access_scope_guard before insert or update on public.family_portal_users
+  for each row execute function public.tg_family_access_scope_guard();
 
 -- ── helpers ───────────────────────────────────────────────────────────────────────────────────────
 -- Who is signed in to the portal. Participant wins over family wins over coordinator.
@@ -283,9 +307,11 @@ begin
     raise exception 'not_authorised';
   end if;
 
+  perform set_config('app.mportal_scope', 'on', true);
   update public.family_portal_users
      set access_scope = _scope, access_scope_set_at = now(), access_scope_set_by = v_uid, updated_at = now()
    where id = f.id;
+  perform set_config('app.mportal_scope', 'off', true);
 
   select cc.id into v_prev from public.client_consents cc
    where cc.client_id = f.client_id and cc.consent_type = 'family_portal_access'
@@ -371,7 +397,10 @@ begin
       'checked_in_at', a.check_in, 'checked_out_at', a.check_out,
       'has_note', exists (select 1 from public.client_notes n where n.shift_id = s.id and n.note_type = 'progress'),
       'notice_hours', round((extract(epoch from (((s.shift_date + coalesce(s.start_time, time '00:00')) at time zone v_tz) - now())) / 3600.0)::numeric, 1),
-      'fee', case when s.unit_price is not null then round(public._mportal_hours(s.start_time, s.end_time) * s.unit_price, 2) end,
+      -- The booked amount is money: never for plan-managed participants or care-updates-only family.
+      'fee', case when s.unit_price is not null and v_funding <> 'plan_managed' and v.vscope = 'full'
+                  then round(public._mportal_hours(s.start_time, s.end_time) * s.unit_price, 2) end,
+      'has_incident', exists (select 1 from public.incidents i where i.shift_id = s.id),
       'cancel', (select jsonb_build_object('by', sc.cancelled_by_kind, 'late', sc.notice_hours < sc.worker_pay_window_hours)
                    from public.shift_cancellations sc where sc.shift_id = s.id),
       'from_request', exists (select 1 from public.portal_requests pr2 where pr2.client_id = s.client_id and pr2.payload->>'shift_id' = s.id::text)
@@ -690,11 +719,13 @@ begin
 end; $$;
 revoke all on function public._mportal_offer_next(uuid, uuid) from public, anon, authenticated;
 
--- A declined offer on a request-created shift moves straight to the next best match.
+-- A declined (or lapsed) offer on a request-created shift moves straight to the next best match.
+-- Accepting expires the other offers and cancelling closes the shift; _mportal_offer_next then finds
+-- the shift filled / cancelled and offers nothing.
 create or replace function public.tg_mportal_reoffer() returns trigger
 language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
 begin
-  if new.status = 'declined' and old.status = 'pending'
+  if new.status in ('declined', 'expired') and old.status = 'pending'
      and exists (select 1 from public.portal_requests pr where pr.payload->>'shift_id' = new.shift_id::text and pr.status = 'approved') then
     perform public._mportal_offer_next(new.shift_id, new.offered_by);
   end if;
@@ -704,6 +735,28 @@ revoke all on function public.tg_mportal_reoffer() from public, anon, authentica
 drop trigger if exists mportal_reoffer on public.shift_offers;
 create trigger mportal_reoffer after update of status on public.shift_offers
   for each row execute function public.tg_mportal_reoffer();
+
+-- An offer nobody answers would hold a requested visit at "awaiting confirmation" forever: lapse
+-- pending offers past their expiry on request-created shifts, which re-offers through the trigger.
+create or replace function public.mportal_lapse_stale_offers()
+returns integer language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare n int;
+begin
+  update public.shift_offers o set status = 'expired', responded_at = now()
+   where o.status = 'pending' and o.expires_at is not null and o.expires_at <= now()
+     and exists (select 1 from public.portal_requests pr
+                  where pr.payload->>'shift_id' = o.shift_id::text and pr.status = 'approved');
+  get diagnostics n = row_count;
+  return n;
+end; $$;
+revoke all on function public.mportal_lapse_stale_offers() from public, anon, authenticated;
+grant execute on function public.mportal_lapse_stale_offers() to service_role;
+do $$ begin
+  if exists (select 1 from pg_namespace where nspname = 'cron') then
+    perform cron.schedule('mportal-lapse-stale-offers', '*/15 * * * *', 'select public.mportal_lapse_stale_offers();')
+     where not exists (select 1 from cron.job where jobname = 'mportal-lapse-stale-offers');
+  end if;
+end $$;
 
 -- ── cancel a visit (48h policy) ───────────────────────────────────────────────────────────────────
 create or replace function public._mportal_cancel(_shift_id uuid, _kind text, _uid uuid)
@@ -783,7 +836,8 @@ begin
       to_char(s.shift_date, 'Dy DD Mon') || ' ' || to_char(s.start_time, 'HH24:MI') || ' was cancelled by your coordinator.', 'info');
   end if;
   return jsonb_build_object('late', v_late, 'notice_hours', round(v_notice, 1), 'window_hours', v_window::int,
-                            'fee', case when v_late then v_fee end, 'worker_paid', v_payable);
+                            'fee', case when v_late and public._mportal_funding(s.client_id) <> 'plan_managed' then v_fee end,
+                            'worker_paid', v_payable);
 end; $$;
 revoke all on function public._mportal_cancel(uuid, text, uuid) from public, anon, authenticated;
 
@@ -977,7 +1031,7 @@ begin
                     || case when exists (select 1 from public.shift_offers o where o.shift_id = s.id and o.status = 'pending')
                             then ' · offered, awaiting the worker' else ' · no worker yet' end,
              'tag', case when exists (select 1 from public.shift_offers o where o.shift_id = s.id and o.status = 'pending') then 'Matching' else 'Unfilled' end,
-             'accent', false)
+             'accent', false, 'client_id', c.id)
       from public.client_shifts s join public.clients c on c.id = s.client_id
      where s.client_id in (select public._mportal_caseload(v_uid)) and s.employee_id is null
        and s.status in ('scheduled', 'approved') and s.shift_date between v_today and v_today + 7
@@ -1328,3 +1382,41 @@ begin
 end; $$;
 revoke all on function public.mportal_coord_onboard(text, text) from public, anon;
 grant execute on function public.mportal_coord_onboard(text, text) to authenticated;
+
+-- Import participants from another system's export (a CSV the phone parses into name + funding
+-- rows). Each new name is onboarded like mportal_coord_onboard; a name already in the coordinator's
+-- organisation is skipped rather than duplicated. Returns what happened to every row.
+create or replace function public.mportal_coord_import(_rows jsonb)
+returns jsonb language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare v record; r jsonb; v_name text; v_funding text; v_id uuid; v_added int := 0; v_skipped jsonb := '[]'::jsonb;
+begin
+  select * into v from public._mportal_coordinator() as (vrole text, vtenant uuid, vclient uuid, vfamily uuid, vscope text, vname text);
+  if _rows is null or jsonb_typeof(_rows) <> 'array' or jsonb_array_length(_rows) = 0 then raise exception 'nothing_to_import'; end if;
+  if jsonb_array_length(_rows) > 200 then raise exception 'too_many_rows'; end if;
+  for r in select * from jsonb_array_elements(_rows) loop
+    v_name := btrim(coalesce(r->>'name', ''));
+    v_funding := coalesce(nullif(btrim(r->>'funding'), ''), 'NDIS');
+    if length(v_name) < 2 then
+      v_skipped := v_skipped || jsonb_build_object('name', v_name, 'reason', 'name_required'); continue;
+    end if;
+    if v_funding not in ('NDIS', 'Support at Home', 'CHSP') then
+      v_skipped := v_skipped || jsonb_build_object('name', v_name, 'reason', 'invalid_funding'); continue;
+    end if;
+    if exists (select 1 from public.clients cl where cl.tenant_id = v.vtenant and cl.deleted_at is null
+                and lower(btrim(cl.name)) = lower(v_name)) then
+      v_skipped := v_skipped || jsonb_build_object('name', v_name, 'reason', 'already_exists'); continue;
+    end if;
+    insert into public.clients (tenant_id, name, segment, status, created_by, metadata)
+    values (v.vtenant, v_name, case v_funding when 'NDIS' then 'ndis' else 'aged_care' end, 'active', auth.uid()::text,
+            jsonb_build_object('program', v_funding, 'onboarded_via', 'coordinator_mobile_import'))
+    returning id into v_id;
+    insert into public.coordinator_assignments (tenant_id, user_id, client_id, is_active) values (v.vtenant, auth.uid(), v_id, true);
+    v_added := v_added + 1;
+  end loop;
+  insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
+  values (v.vtenant, auth.uid(), 'mportal_caseload_imported', 'client', null,
+          jsonb_build_object('added', v_added, 'skipped', jsonb_array_length(v_skipped)));
+  return jsonb_build_object('added', v_added, 'skipped', v_skipped);
+end; $$;
+revoke all on function public.mportal_coord_import(jsonb) from public, anon;
+grant execute on function public.mportal_coord_import(jsonb) to authenticated;

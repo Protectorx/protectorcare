@@ -28,6 +28,7 @@ export interface Visit {
   worker: string | null; worker_photo: string | null; offered_to: string | null;
   checked_in_at: string | null; checked_out_at: string | null; has_note: boolean;
   notice_hours: number; fee: number | null; cancel: { by: string; late: boolean } | null; from_request: boolean;
+  has_incident?: boolean;
 }
 export type RequestStage = "sent" | "approved" | "matched" | "scheduled" | "rejected" | "cancelled";
 export interface PortalRequest {
@@ -150,7 +151,7 @@ export function requestCopy(r: PortalRequest, coordinator: string | null | undef
     case "cancelled":
       return { tag: "Cancelled", cls: "tag-outline", title, settled: true, body: "This extra visit was cancelled." };
     case "matched":
-      return { tag: "Worker matched", cls: "tag-accent", title, settled: false,
+      return { tag: "Worker matched", cls: "tag-accent", title, settled: true,
         body: r.declines > 0
           ? `The first worker couldn’t take this one, so it went to the next best match: ${r.worker} (available, with the right qualifications). Awaiting their confirmation.`
           : `${r.worker} — with the right qualifications and availability (workers on leave or unavailable are excluded) — was matched and offered the shift. Awaiting their confirmation.` };
@@ -176,17 +177,23 @@ export function requestColumns(r: PortalRequest, today: string, coordinator: str
   }));
 }
 
-/** Pace of a funding bucket against the time elapsed in its period. */
-export function paceNote(b: Pick<Bucket, "pct" | "from" | "until">, today: string): string {
+/** Pace of a funding bucket against the time elapsed in its period: "34% used · On track" (the
+ *  lanes); with withPct = false just "On track" (the design's Core / Capacity building rows). */
+export function paceNote(b: Pick<Bucket, "pct" | "from" | "until">, today: string, withPct = true): string {
   if (b.pct == null) return "";
-  if (!b.from || !b.until) return `${b.pct}% used`;
+  const used = withPct ? `${b.pct}% used` : "";
+  if (!b.from || !b.until) return used;
   const span = parseDay(b.until) - parseDay(b.from);
-  if (span <= 0) return `${b.pct}% used`;
+  if (span <= 0) return used;
   const elapsed = Math.max(0, Math.min(100, Math.round(((parseDay(today) - parseDay(b.from)) / span) * 100)));
   const diff = b.pct - elapsed;
   const pace = diff > 10 ? "Faster than planned" : diff < -15 ? "Underspent" : "On track";
-  return `${b.pct}% used · ${pace}`;
+  return withPct ? `${used} · ${pace}` : pace;
 }
+
+/** The note under a Core / Capacity building row: "On track · plan ends 28 Feb 2027". */
+export const groupNote = (g: Pick<Bucket, "pct" | "from" | "until">, today: string) =>
+  [paceNote(g, today, false) || null, g.until ? `plan ends ${longDay(g.until)}` : null].filter(Boolean).join(" · ");
 
 /** Core / Capacity building / Capital roll-up of NDIS buckets (the "Plan at a glance" rows). */
 export function planGroups(buckets: Bucket[]): Array<{ name: string; total: number | null; used: number | null; pct: number | null; from: string | null; until: string | null }> {
@@ -296,6 +303,10 @@ export function portalError(e: unknown): string {
     empty_note: "Write a note first.",
     name_required: "Enter the participant’s name.",
     invalid_scope: "Pick full access or care updates only.",
+    not_authorised: "You don’t have permission to do this.",
+    use_mportal_set_family_access: "Family access is changed through the participant’s consent choice.",
+    nothing_to_import: "The file has no participant rows.",
+    too_many_rows: "Import up to 200 participants at a time.",
   };
   return map[msg] ?? (msg || "Something went wrong — try again.");
 }
@@ -306,4 +317,55 @@ export function downloadText(filename: string, text: string, type = "text/csv") 
   const a = document.createElement("a");
   a.href = url; a.download = filename; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Split CSV text into rows of cells (quoted cells, doubled quotes and CRLF handled). */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = []; let cell = ""; let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); cell = "";
+      if (row.some((c) => c.trim() !== "")) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  row.push(cell);
+  if (row.some((c) => c.trim() !== "")) rows.push(row);
+  return rows;
+}
+
+export type OnboardFunding = "NDIS" | "Support at Home" | "CHSP";
+
+/** "Import from another system": participants out of another system's CSV export (this app's own
+ *  "Export caseload data" file included). Needs a name column; the funding column is optional. */
+export function caseloadImportRows(text: string): { rows: Array<{ name: string; funding: OnboardFunding }>; error: string | null } {
+  const all = parseCsv(text.replace(/^\uFEFF/, ""));
+  if (all.length < 2) return { rows: [], error: "The file has no participant rows." };
+  const head = all[0].map((h) => h.trim().toLowerCase());
+  const nameCol = head.findIndex((h) => /^(participant|client|name|full name|participant name|client name)$/.test(h));
+  const fundCol = head.findIndex((h) => /^(plan|funding|program|programme|funding type)$/.test(h));
+  if (nameCol < 0) return { rows: [], error: "No name column found — the first row needs a “Participant” or “Name” heading." };
+  const fundingOf = (v: string): OnboardFunding => {
+    const s = v.toLowerCase();
+    if (/chsp|commonwealth home support/.test(s)) return "CHSP";
+    if (/support at home|\bsah\b|\bhcp\b|home care|\baged\b/.test(s)) return "Support at Home";
+    return "NDIS";
+  };
+  const seen = new Set<string>();
+  const rows = all.slice(1).flatMap((r) => {
+    const name = (r[nameCol] ?? "").trim().replace(/\s+/g, " ");
+    if (!name || seen.has(name.toLowerCase())) return [];
+    seen.add(name.toLowerCase());
+    return [{ name, funding: fundingOf(fundCol >= 0 ? r[fundCol] ?? "" : "") }];
+  });
+  return rows.length ? { rows, error: null } : { rows: [], error: "The file has no participant rows." };
 }
