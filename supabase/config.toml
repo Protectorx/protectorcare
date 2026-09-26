@@ -40,6 +40,12 @@ project_id = "vdvjthiuabourrnhmgjr"
   # would pass. Do not flip this off.
   [functions.proda-refresh-key]
     verify_jwt = true
+  # Pinned true: execute-workflow trusts gateway-verified JWT claims (isServiceRoleAuth) for the
+  # server-side dispatcher (public.dispatch_workflow_events posts with the vault service_role key).
+  # Without verification an unsigned JWT claiming role=service_role could run any tenant's
+  # workflows. Do not flip this off.
+  [functions.execute-workflow]
+    verify_jwt = true
   # Self-authenticating (anon rejected; service key or a verified user JWT required). It is
   # invoked service-to-service (worker invites, Stripe receipts, family access) with the runtime
   # SUPABASE_SERVICE_ROLE_KEY, which is the new key format the gateway's verify_jwt does not

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2, RefreshCw, AlertTriangle, CheckCircle2, BellRing, Database } from "lucide-react";
 import { PROGRAM_LABEL, PROGRAM_REGISTRAR } from "@/lib/registration";
+import { edgeFunctionMessage } from "@/lib/edge-function-error";
 
 type Source = {
   id: string; label: string; url: string; configured: boolean; format: string;
@@ -90,7 +91,7 @@ export function RegistrationWorkflowPanel() {
   const refreshRegister = useMutation({
     mutationFn: async () => {
       const { data, error } = await supabase.functions.invoke("refresh-provider-register", { body: {} });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(await edgeFunctionMessage(error, data, "Register refresh failed"));
       return data;
     },
     onSuccess: (data: any) => {
