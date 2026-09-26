@@ -8,7 +8,7 @@ vi.mock("@/components/NotificationCenter", () => ({ NotificationCenter: () => nu
 describe("entitySections", () => {
   it("gives a support coordinator the coordination sections and no plan-management ones", () => {
     const ids = entitySections({ hasSC: true, hasPM: false, pmAdmin: false, owner: false }).map((s) => s.id);
-    expect(ids).toEqual(["overview", "rfs", "participants", "job-board", "budgets", "goals", "notes", "reports", "providers", "agreements", "onboarding", "billing", "organisation"]);
+    expect(ids).toEqual(["overview", "rfs", "participants", "job-board", "approvals", "budgets", "goals", "notes", "reports", "providers", "agreements", "onboarding", "billing", "organisation"]);
   });
   it("gates payments and team to administrators", () => {
     const ids = entitySections({ hasSC: false, hasPM: true, pmAdmin: true, owner: true }).map((s) => s.id);
@@ -36,8 +36,21 @@ describe("EntityWorkspaceLayout", () => {
     expect(screen.getAllByText("Harbour SC").length).toBe(2); // rail + phone strip
     expect(screen.getByText("Support Coordination")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Plan & budgets" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("Coordination")).toBeInTheDocument();
+    // First group runs unlabelled under the role title (design); later groups keep their label.
+    expect(screen.queryByText("Coordination")).not.toBeInTheDocument();
+    expect(screen.getByText("Finance")).toBeInTheDocument();
     expect(screen.getByText("body")).toBeInTheDocument();
+  });
+
+  it("shows sidebar badges", () => {
+    render(
+      <EntityWorkspaceLayout brandName="B" roleTitle="R" userName="U" userOrg="O" sections={sections} active="overview" onSelect={() => {}} onSignOut={() => {}}
+        badges={{ rfs: "2", budgets: "" }}>
+        <p />
+      </EntityWorkspaceLayout>,
+    );
+    expect(screen.getByRole("button", { name: /^RFS inbox\s*2$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Plan & budgets" })).toBeInTheDocument();
   });
 
   it("selects a section from the rail and from the phone picker", () => {
