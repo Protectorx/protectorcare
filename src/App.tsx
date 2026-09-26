@@ -57,6 +57,15 @@ const EducatorQualifications = lazy(() => import("./pages/EducatorQualifications
 const SubscriptionSettings = lazy(() => import("./pages/SubscriptionSettings"));
 const AppsModules = lazy(() => import("./pages/AppsModules"));
 const Portals = lazy(() => import("./pages/Portals"));
+// Provider workspace (Desktop design → Provider Operations).
+const ProvIntakePipeline = lazy(() => import("./pages/provider/IntakePipeline"));
+const ProvCarePlanIntake = lazy(() => import("./pages/provider/CarePlanIntake"));
+const ProvAgreements = lazy(() => import("./pages/provider/Agreements"));
+const ProvRosterBuilder = lazy(() => import("./pages/provider/RosterBuilder"));
+const ProvComplianceRegister = lazy(() => import("./pages/provider/ComplianceRegister"));
+const ProvCosting = lazy(() => import("./pages/provider/Costing"));
+const ProvCapacity = lazy(() => import("./pages/provider/Capacity"));
+const ProvPlanReviews = lazy(() => import("./pages/provider/PlanReviews"));
 const IntegrationStatus = lazy(() => import("./pages/IntegrationStatus"));
 const AppStore = lazy(() => import("./pages/AppStore"));
 const Admin = lazy(() => import("./pages/Admin"));
@@ -513,12 +522,21 @@ const App = () => (
                   <Route path="/settings/educator-qualifications" element={<ModuleRoute roles={["company_admin", "platform_admin", "manager"]}><EducatorQualifications /></ModuleRoute>} />
                   <Route path="/settings/subscription" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><SubscriptionSettings /></ModuleRoute>} />
                   {/* Apps & modules (Desktop design → Tenant Admin): plan cards, plan detail, switch confirmation. */}
-                  <Route path="/apps" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><AppsModules /></ModuleRoute>} />
+                  <Route path="/apps" element={<ModuleRoute roles={MANAGER_ROLES}><AppsModules /></ModuleRoute>} />
                   <Route path="/settings/integrations" element={<ModuleRoute roles={["company_admin", "platform_admin"]}><IntegrationStatus /></ModuleRoute>} />
                   <Route path="/app-store" element={<ModuleRoute moduleId="app-store"><AppStoreRoute /></ModuleRoute>} />
                   <Route path="/reporting" element={<ModuleRoute moduleId="reporting" roles={MANAGER_ROLES}><Reporting /></ModuleRoute>} />
                   <Route path="/requests" element={<ModuleRoute roles={MANAGER_ROLES}><Requests /></ModuleRoute>} />
                   {/* Portals (Desktop design → Tenant Admin): requests + who can reach each portal. */}
+                  {/* Provider workspace — each section gated by the module it runs on (Desktop design). */}
+                  <Route path="/ops/pipeline" element={<ModuleRoute moduleId="crm" roles={MANAGER_ROLES}><ProvIntakePipeline /></ModuleRoute>} />
+                  <Route path="/ops/care-plan" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvCarePlanIntake /></ModuleRoute>} />
+                  <Route path="/ops/agreements" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvAgreements /></ModuleRoute>} />
+                  <Route path="/ops/roster" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><ProvRosterBuilder /></ModuleRoute>} />
+                  <Route path="/ops/compliance" element={<ModuleRoute moduleId="compliance-docs" roles={MANAGER_ROLES}><ProvComplianceRegister /></ModuleRoute>} />
+                  <Route path="/ops/costing" element={<ModuleRoute moduleId="timesheets" roles={MANAGER_ROLES}><ProvCosting /></ModuleRoute>} />
+                  <Route path="/ops/capacity" element={<ModuleRoute moduleId="planning" roles={MANAGER_ROLES}><ProvCapacity /></ModuleRoute>} />
+                  <Route path="/ops/reviews" element={<ModuleRoute moduleId="client-management" roles={MANAGER_ROLES}><ProvPlanReviews /></ModuleRoute>} />
                   <Route path="/portals" element={<ModuleRoute roles={MANAGER_ROLES}><Portals /></ModuleRoute>} />
                   {/* Any signed-in tenant user; get_job_board_approvals returns only participants they coordinate. */}
                   <Route path="/job-board-approvals" element={<ModuleRoute><JobBoardApprovals /></ModuleRoute>} />

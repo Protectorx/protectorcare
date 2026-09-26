@@ -111,6 +111,7 @@ jobs:
             api_webhooks_regression.sql \
             nfr_gates_regression.sql \
             auditor_portal_regression.sql \
+            provider_workspace_regression.sql \
             worker_mobile_volatility_guard.sql \
             admin_prtcas_design_regression.sql \
             ; do

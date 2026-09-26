@@ -1,5 +1,6 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
-// Issue a magic-link mobile invite for a worker. Admin-only.
+// Issue a magic-link mobile invite for a worker. Tenant staff only (manager / company_admin /
+// platform_admin) — workers join via a manager's invite — and only for the caller's own tenant.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const corsHeaders = {
@@ -60,13 +61,12 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
   const admin = createClient(SUPABASE_URL, SERVICE_KEY)
 
   // Fetch caller tenant + role
-  const [{ data: tenantId }, { data: isCompanyAdmin }, { data: isPlatformAdmin }] = await Promise.all([
+  const [{ data: tenantId }, { data: isStaff }] = await Promise.all([
     admin.rpc('get_user_tenant_id', { _user_id: callerId }),
-    admin.rpc('has_role', { _user_id: callerId, _role: 'company_admin' }),
-    admin.rpc('has_role', { _user_id: callerId, _role: 'platform_admin' }),
+    admin.rpc('is_tenant_staff', { _uid: callerId }),
   ])
   if (!tenantId) return json({ error: 'No tenant' }, 403)
-  if (!isCompanyAdmin && !isPlatformAdmin) return json({ error: 'Admin role required' }, 403)
+  if (!isStaff) return json({ error: 'Manager or admin role required' }, 403)
 
   // Fetch employee (must be in same tenant)
   const { data: employee, error: empErr } = await admin

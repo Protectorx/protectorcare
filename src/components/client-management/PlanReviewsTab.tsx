@@ -119,7 +119,7 @@ export default function PlanReviewsTab() {
   );
 }
 
-function EvidenceDialog({ row, onClose, onRebuild, rebuilding }: { row: BoardRow; onClose: () => void; onRebuild: () => void; rebuilding: boolean }) {
+export function EvidenceDialog({ row, onClose, onRebuild, rebuilding }: { row: BoardRow; onClose: () => void; onRebuild: () => void; rebuilding: boolean }) {
   const qc = useQueryClient();
   const { data: review, isLoading } = useQuery({
     queryKey: ["plan_review_evidence", row.care_plan_id],
