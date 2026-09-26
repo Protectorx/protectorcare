@@ -36,7 +36,9 @@ serveWithSentry("qualification-expiry-reminders", async (req) => {
   const today = new Date()
   today.setUTCHours(0, 0, 0, 0)
 
+  // Worker design: reminders at 90, 30 and 7 days before expiry (and on the day).
   const targets = [
+    { offset: 90, label: '90_days' },
     { offset: 30, label: '30_days' },
     { offset: 7, label: '7_days' },
     { offset: 0, label: 'today' },
@@ -60,7 +62,7 @@ serveWithSentry("qualification-expiry-reminders", async (req) => {
     for (const q of quals as any[]) {
       const { data: emp } = await supabase
         .from('employees')
-        .select('first_name:full_name, full_name, email')
+        .select('first_name:full_name, full_name, email, user_id')
         .eq('id', q.employee_id)
         .maybeSingle()
       if (!emp) continue
@@ -72,12 +74,22 @@ serveWithSentry("qualification-expiry-reminders", async (req) => {
         .maybeSingle()
       const enabled = Boolean((settingsRow?.settings as any)?.expiry_reminders_enabled)
 
+      const when = t.label === 'today' ? 'today' : `in ${t.offset} days`
+
+      // In-app reminder: the worker (web login) gets a notification; the phone app shows the same
+      // reminder on Today from the qualification's expiry date.
+      if (emp.user_id) {
+        await supabase.rpc('_notify_user', {
+          _tenant: q.tenant_id, _user: emp.user_id,
+          _title: 'Document expiring', _msg: `Your ${String(q.qualification_type).replace(/_/g, ' ')} expires ${when}. Upload the renewal from your profile.`,
+          _type: t.offset <= 7 ? 'warning' : 'info', _link: '/worker',
+        }).then(() => {}, (e: unknown) => console.error('notify failed', e))
+      }
+
       const recipient = emp.email
       if (!recipient) continue
 
-      const subject = `${emp.full_name}'s ${q.qualification_type} expires ${
-        t.label === 'today' ? 'today' : `in ${t.offset} days`
-      }`
+      const subject = `${emp.full_name}'s ${q.qualification_type} expires ${when}`
 
       // NOTHING is actually sent: the email pipeline (Bundle D) is not built,
       // so there is no real send here regardless of the per-tenant flag. We log
