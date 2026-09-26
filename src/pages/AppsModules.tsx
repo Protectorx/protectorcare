@@ -23,13 +23,16 @@ const segmentsLimit = (p: SubscriptionPlanRow) =>
   p.max_capabilities == null ? "unlimited care segments" : `${p.max_capabilities} care segment${p.max_capabilities === 1 ? "" : "s"}`;
 
 export default function AppsModules() {
-  const { tenant } = useAuth();
+  const { tenant, hasRole } = useAuth();
+  const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
   const [params, setParams] = useSearchParams();
   const ps = usePlanSwitch();
   const { enabledModuleIds } = useTenantModules();
   const cycle = ps.sub?.billing_cycle === "annual" ? "annual" : "monthly";
   const publicPlans = ps.plans.filter((p) => p.is_public);
-  const currentCode = (ps.sub?.plan_code ?? null) as PlanCode | null;
+  // Managers (Provider Operations) can't read the billing subscription; the tenant's entitlement
+  // tier names the same plan for them.
+  const currentCode = (ps.sub?.plan_code ?? (!isAdmin && tenant?.plan && tenant.plan !== "free" ? tenant.plan : null)) as PlanCode | null;
   const current = ps.plans.find((p) => p.code === currentCode);
   const tenantName = tenant?.name ?? "Your organisation";
 
@@ -49,7 +52,7 @@ export default function AppsModules() {
     return d === "upgrade" ? "Upgrade" : "Downgrade";
   };
 
-  if (switchView) return <SwitchConfirm plan={switchView} ps={ps} current={current} cycle={cycle} onBack={() => go(null)} />;
+  if (switchView) return <SwitchConfirm plan={switchView} ps={ps} current={current} cycle={cycle} canConfirm={isAdmin} onBack={() => go(null)} />;
 
   if (planView) {
     const tier = tierForCode(planView.code);
@@ -204,11 +207,13 @@ function ModuleGrid({ tier, enabled, showState }: { tier: ReturnType<typeof tier
   );
 }
 
-function SwitchConfirm({ plan, ps, current, cycle, onBack }: {
+function SwitchConfirm({ plan, ps, current, cycle, canConfirm, onBack }: {
   plan: SubscriptionPlanRow;
   ps: ReturnType<typeof usePlanSwitch>;
   current: SubscriptionPlanRow | undefined;
   cycle: "monthly" | "annual";
+  /** Plan changes are billing decisions: tenant admins confirm (the billing functions enforce it). */
+  canConfirm: boolean;
   onBack: () => void;
 }) {
   const q = quoteSwitch(current, plan, ps.workers, cycle);
@@ -264,9 +269,10 @@ function SwitchConfirm({ plan, ps, current, cycle, onBack }: {
           meta={`${lostOnDowngrade ? "Records in removed modules are kept, not deleted — they come back if you upgrade again. " : ""}A connected API/MCP carries over unchanged.`}
           tag="Per tenant"
           actions={<>
-            <Button size="sm" disabled={ps.switching} onClick={() => ps.switchPlan(plan.code)} data-testid="confirm-plan-switch">
+            <Button size="sm" disabled={ps.switching || !canConfirm} onClick={() => ps.switchPlan(plan.code)} data-testid="confirm-plan-switch">
               {ps.switching ? "Working…" : confirmLabel}
             </Button>
+            {!canConfirm && <span className="self-center text-xs text-foreground/60">Your tenant admin confirms plan changes.</span>}
             <Button size="sm" variant="outline" onClick={onBack}>Cancel — keep {fromName}</Button>
           </>}
         />

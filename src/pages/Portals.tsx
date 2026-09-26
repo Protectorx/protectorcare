@@ -18,6 +18,7 @@ import { portalStats, type PortalKey, type PortalStatus, type PortalUserRow } fr
 import Requests from "@/pages/Requests";
 import { PmOnboardingInbox } from "@/components/portals/PmOnboardingInbox";
 import { cn } from "@/lib/utils";
+import { useProviderNavCounts } from "@/hooks/use-provider-workspace";
 
 type TabKey = "requests" | PortalKey;
 
@@ -70,6 +71,8 @@ export default function Portals() {
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab") as TabKey | null;
   const tab: TabKey = TABS.some((t) => t.key === requested) ? requested! : "requests";
+  const { data: counts } = useProviderNavCounts(true);
+  const pendingRequests = Number(counts?.portals ?? 0);
 
   return (
     <div className="space-y-5">
@@ -90,7 +93,7 @@ export default function Portals() {
                 active ? "border-b-background bg-background text-primary" : "bg-sidebar-active text-foreground/60 hover:text-foreground",
               )}
             >
-              {t.label}
+              {t.key === "requests" && pendingRequests > 0 ? `${t.label} (${pendingRequests})` : t.label}
             </button>
           );
         })}
@@ -120,6 +123,19 @@ function PortalTab({ portal }: { portal: PortalKey }) {
       </div>
 
       {portal === "pm" && <PmOnboardingInbox />}
+
+      {portal !== "sub" && (
+        <div className="border-2 border-border bg-card p-4">
+          <div className="flex items-baseline justify-between gap-2.5">
+            <span className="text-[10px] uppercase tracking-[0.1em] text-primary">Automatic portal-user creation</span>
+            <Tag>On onboarding</Tag>
+          </div>
+          <div className="mt-1.5 text-[17px] font-bold">Portal users are created at client onboarding</div>
+          <div className="mt-0.5 text-[12px] leading-normal text-foreground/60">
+            When a client’s care plan is approved, portal accounts are created for the client and any consented family member with an email on file — each gets an email with a link to confirm and open the portal, and the client also gets a text when a mobile number is on file. Workers get their app invite from a manager.
+          </div>
+        </div>
+      )}
 
       {portal === "client" || portal === "family" ? (
         <p className="border-l-2 border-primary pl-3 text-xs text-foreground/60">

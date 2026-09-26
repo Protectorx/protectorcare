@@ -20,6 +20,8 @@ import { SegmentSwitcher } from "@/components/SegmentSwitcher";
 import { cn } from "@/lib/utils";
 import { GROUP_LABEL_CLASS, NAV_ACTIVE_CLASS, NAV_ITEM_CLASS } from "@/components/workspace/nav-styles";
 import { entitySections, resolveEntitySection } from "@/lib/entity-sections";
+import { ProviderSidebarBody } from "@/components/provider/ProviderSidebarBody";
+import { PROVIDER_ROUTES } from "@/lib/provider-workspace";
 
 type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "portals" | "platform";
 type SidebarGroupDef = { key: GroupKey; label: string; categories: ModuleCategory[] };
@@ -138,6 +140,7 @@ const SIDEBAR_ROUTES: string[] = Array.from(new Set([
   ...MODULE_REGISTRY.map((m) => m.route),
   ...TENANT_QUICK_LINKS.map((l) => l.route),
   ...FIXED_LINKS.map((l) => l.route),
+  ...PROVIDER_ROUTES,
   "/provider-portal",
 ]));
 
@@ -321,6 +324,9 @@ export function AppSidebar() {
     showOpsInbox: devBypass || isReadOnly || isModuleEnabled("manager-dashboard"),
   };
 
+  // Provider Operations (a tenant's manager): the design's plan-gated provider sidebar.
+  const isProviderOps = !devBypass && !isReadOnly && !isWorkerOnly && roles.includes("manager") && !isAdmin && !isPlatformRole && !isEntityMember;
+
   const fixedLinksFor = (group: GroupKey, lead: boolean) =>
     FIXED_LINKS.filter((l) => l.group === group && !!l.lead === lead)
       .filter((l) => l.show(navCtx))
@@ -468,7 +474,15 @@ export function AppSidebar() {
             </SidebarGroupContent>
           </SidebarGroup>
         )}
-        {SIDEBAR_GROUPS.map(renderGroup)}
+        {isProviderOps ? (
+          <ProviderSidebarBody
+            collapsed={collapsed}
+            tenantName={tenantName}
+            isModuleEnabled={isModuleEnabled}
+            siblingRoutes={SIDEBAR_ROUTES}
+            href={href}
+          />
+        ) : SIDEBAR_GROUPS.map(renderGroup)}
       </SidebarContent>
 
       <SidebarFooter className="mt-auto gap-0 border-t-2 border-sidebar-border p-0">
