@@ -636,8 +636,8 @@ function ProductionLaunchChecklist() {
           status: "manual",
         },
         {
-          label: "NDIS claim: shift → claim → PRODA queue",
-          detail: "Verify NDIS claim appears in proda_claim_queue after a completed shift with NDIS funding.",
+          label: "NDIS claim: shift → claim → Bulk Claim CSV",
+          detail: "Verify a completed NDIS-funded shift produces a draft claim that exports in the Bulk Claim CSV (direct PRODA lodgement needs vendor registration and is not wired).",
           status: "manual",
         },
       ],
