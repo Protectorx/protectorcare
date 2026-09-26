@@ -44,6 +44,19 @@ const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
 const MobileOnShift = lazy(() => import("./pages/mobile/OnShift"));
 const MobileCompleteShift = lazy(() => import("./pages/mobile/CompleteShift"));
 const MobileShiftDone = lazy(() => import("./pages/mobile/ShiftDone"));
+// Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs).
+import { PortalLayout } from "@/components/mobile/PortalLayout";
+const PortalConsent = lazy(() => import("./pages/mobile/portal/Consent"));
+const PortalClientHome = lazy(() => import("./pages/mobile/portal/ClientHome"));
+const PortalClientNotes = lazy(() => import("./pages/mobile/portal/ClientNotes"));
+const PortalClientBudget = lazy(() => import("./pages/mobile/portal/ClientBudget"));
+const PortalClientMessages = lazy(() => import("./pages/mobile/portal/ClientMessages"));
+const PortalSettings = lazy(() => import("./pages/mobile/portal/Settings"));
+const PortalCoordHome = lazy(() => import("./pages/mobile/portal/CoordHome"));
+const PortalCoordCaseload = lazy(() => import("./pages/mobile/portal/CoordCaseload"));
+const PortalCoordCase = lazy(() => import("./pages/mobile/portal/CoordCase"));
+const PortalCoordApprovals = lazy(() => import("./pages/mobile/portal/CoordApprovals"));
+const PortalCoordMessages = lazy(() => import("./pages/mobile/portal/CoordMessages"));
 const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
 
 // ── Core ──
@@ -408,6 +421,24 @@ const App = () => (
                     <Route path="shift/:id/on" element={<LP><MobileOnShift /></LP>} />
                     <Route path="shift/:id/complete" element={<LP><MobileCompleteShift /></LP>} />
                     <Route path="shift/:id/done" element={<LP><MobileShiftDone /></LP>} />
+                  </Route>
+                  {/* ── Participant / family / coordinator phone portals (Supabase login, not the PIN session) ── */}
+                  <Route element={<PortalMfaGate><PortalLayout /></PortalMfaGate>}>
+                    <Route path="/m/consent" element={<LP><PortalConsent /></LP>} />
+                    <Route path="/m/me" element={<LP><PortalSettings /></LP>} />
+                    <Route path="/m/p" element={<LP><PortalClientHome /></LP>} />
+                    <Route path="/m/p/notes" element={<LP><PortalClientNotes /></LP>} />
+                    <Route path="/m/p/budget" element={<LP><PortalClientBudget /></LP>} />
+                    <Route path="/m/p/messages" element={<LP><PortalClientMessages /></LP>} />
+                    <Route path="/m/f" element={<LP><PortalClientHome /></LP>} />
+                    <Route path="/m/f/notes" element={<LP><PortalClientNotes /></LP>} />
+                    <Route path="/m/f/budget" element={<LP><PortalClientBudget /></LP>} />
+                    <Route path="/m/f/messages" element={<LP><PortalClientMessages /></LP>} />
+                    <Route path="/m/c" element={<LP><PortalCoordHome /></LP>} />
+                    <Route path="/m/c/caseload" element={<LP><PortalCoordCaseload /></LP>} />
+                    <Route path="/m/c/case/:id" element={<LP><PortalCoordCase /></LP>} />
+                    <Route path="/m/c/approvals" element={<LP><PortalCoordApprovals /></LP>} />
+                    <Route path="/m/c/messages" element={<LP><PortalCoordMessages /></LP>} />
                   </Route>
                   {/* ── Public ── */}
                   <Route path="/" element={<LP><NdisHome /></LP>} />
