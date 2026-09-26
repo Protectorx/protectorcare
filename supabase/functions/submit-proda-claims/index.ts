@@ -21,8 +21,8 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 //     submitClaimsToNdis() once the contract is finalised.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import {
 import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
+import {
   buildAssertion,
   exchangeForAccessToken,
   expiringWithinDays,
