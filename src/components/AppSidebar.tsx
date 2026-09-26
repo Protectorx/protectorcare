@@ -112,7 +112,7 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "ops-inbox", label: "Ops Inbox", icon: AlertTriangle, route: "/ops-inbox", group: "care", lead: true, show: (c) => umbrella(c) && c.showOpsInbox },
   { id: "job-board-approvals", label: "Job board approvals", icon: ClipboardCheck, route: "/job-board-approvals", group: "care", lead: true, show: umbrella },
   // The design's "Portals" destination: portal requests plus who can reach each portal.
-  { id: "portals", label: "Portals", icon: Inbox, route: "/portals", group: "care", show: umbrella },
+  { id: "portals", label: "Portals", icon: Inbox, route: "/portals", group: "care", show: umbrella, badge: "portal_requests" },
   { id: "billing-ops", label: "Billing Ops", icon: Banknote, route: "/admin/billing-ops", group: "finance", lead: true, show: umbrella },
   { id: "subcontractor-claims", label: "Subcontractor Claims", icon: HandCoins, route: "/admin/subcontractor-claims", group: "finance", lead: true, show: umbrella, badge: "subcontractor_claims" },
   // Tenant-visible: the tenant's own payment guardrail, not platform ops.
@@ -293,8 +293,10 @@ export function AppSidebar() {
   // PRTCAS operators may switch to the tenant-admin view; everyone else is always tenant-scoped.
   const isPrtcasOperator = isPlatformRole || isPlatformAdmin;
   const prtcasView = isPrtcasOperator && workspaceView === "prtcas";
+  // As in the design, switching lands on that view's home: PRTCAS Approvals, or Apps & modules.
   const chooseView = (view: WorkspaceView) => {
     setWorkspaceView(view);
+    navigate(href(view === "prtcas" ? "/prtcas-approvals" : "/apps"));
     try {
       localStorage.setItem(VIEW_STORAGE_KEY, view);
     } catch {
@@ -468,7 +470,7 @@ export function AppSidebar() {
             })}
           </div>
         )}
-        {!collapsed && planName && isManagerPlus && !isEntityMember && !devBypass && (
+        {!collapsed && planName && isManagerPlus && !isAdmin && !isEntityMember && !devBypass && (
           <div className={GROUP_LABEL_CLASS}>{planName} plan — features follow billing</div>
         )}
         {partnerSections.length > 0 && (
@@ -543,7 +545,10 @@ export function AppSidebar() {
                         {devBypass ? "Demo User" : (profile?.full_name || "User")}
                       </span>
                       <span className="mt-0.5 text-[11px] text-sidebar-muted truncate">
-                        {tenantName} · {tenantPlan}
+                        {/* Design footer: the admin's org line; everyone else keeps tenant · plan. */}
+                        {isPrtcasOperator && prtcasView ? "PRTCAS · platform operations"
+                          : isAdmin && !isEntityMember && !devBypass ? `${tenantName} · tenant admin`
+                          : `${tenantName} · ${tenantPlan}`}
                       </span>
                     </div>
                     <ChevronDown

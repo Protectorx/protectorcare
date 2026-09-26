@@ -20,9 +20,10 @@ import { formatDate } from "@/lib/display-format";
 import { pct, rpcMessage } from "@/lib/admin-design";
 
 type Pack = {
-  shifts: number; shifts_with_notes: number; open_incidents: number; active_workers: number; qualifications_expiring_60d: number;
+  shifts: number; shifts_with_notes: number; open_incidents: number; active_workers: number; workers_current: number; qualifications_expiring_60d: number;
   chain: { verified_ok: boolean | null; anchored_at: string; hashed_entries: number } | null; from: string; to: string;
 };
+type Screening = { worker_name: string | null; qualification_type: string | null; qualification_number: string | null; expiry_date: string | null; verified: boolean; standing: string };
 type Sample = { shift_id: string; shift_date: string; client_name: string | null; worker_name: string | null; has_note: boolean; checked_in: boolean; in_geofence: boolean; billed: boolean };
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -72,6 +73,23 @@ export default function AuditEvidence() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const screening = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await dbRpc<Screening[]>("prtcas_screening_audit", { _tenant: tenant });
+      if (error) throw new Error(rpcMessage(error.message));
+      return data ?? [];
+    },
+    onSuccess: (rows) => {
+      if (rows.length === 0) { toast.error("No active workers in this tenant."); return; }
+      downloadCsv(`screening-audit_${slug}_${iso(new Date())}.csv`, toCsv([
+        ["Worker", "Qualification", "Number", "Expires", "Verified", "Standing"],
+        ...rows.map((r) => [r.worker_name ?? "", r.qualification_type ?? "", r.qualification_number ?? "", r.expiry_date ?? "", r.verified ? "yes" : "no", r.standing]),
+      ]));
+      toast.success("Screening & qualification audit exported.");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   const exportPack = () => {
     if (!pack) return;
     downloadCsv(`compliance-evidence_${slug}_${from}_${to}.csv`, toCsv([
@@ -114,9 +132,9 @@ export default function AuditEvidence() {
             className="border-2 border-border"
             kicker="Rolling · worker screening"
             title="Screening & qualification audit"
-            meta={`${pack.active_workers} active worker${pack.active_workers === 1 ? "" : "s"} · ${pack.qualifications_expiring_60d} qualification${pack.qualifications_expiring_60d === 1 ? "" : "s"} expiring within 60 days`}
+            meta={`${pack.workers_current === pack.active_workers ? `All ${pack.active_workers}` : `${pack.workers_current} of ${pack.active_workers}`} active worker${pack.active_workers === 1 ? "" : "s"} current · ${pack.qualifications_expiring_60d} qualification${pack.qualifications_expiring_60d === 1 ? "" : "s"} expiring within 60 days`}
             tag="Ready"
-            actions={<Button variant="outline" className="min-h-[42px]" onClick={exportPack}>Export</Button>}
+            actions={<Button variant="outline" className="min-h-[42px]" disabled={screening.isPending} onClick={() => screening.mutate()}>Export</Button>}
           />
           <WorkspaceCard
             className="border-2 border-border"

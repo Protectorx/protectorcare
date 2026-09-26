@@ -8,6 +8,7 @@ declare
   v_plat uuid; v_t uuid; v_other uuid;
   v_pa uuid; v_ta uuid; v_mgr uuid; v_mgr2 uuid; v_oth uuid;
   v_client uuid; v_other_client uuid; v_r uuid; v_j jsonb; v_s text; v_n numeric; v_cnt int; v_b boolean;
+  v_wf uuid; v_inst uuid; v_restr uuid;
   fails text := '';
 begin
   -- the PRTCAS umbrella tenant may already exist (seeded); reuse it, else create one
@@ -150,6 +151,45 @@ begin
   if (v_j->>'verified')::boolean then fails := fails || '[W3 unverified tenant shown verified] '; end if;
   begin perform public.set_tenant_branding('Harbour Care', 'javascript:alert(1)'); fails := fails || '[W4 bad logo url] ';
   exception when others then if sqlerrm <> 'invalid_logo_url' then fails := fails || '[W4 ' || sqlerrm || '] '; end if; end;
+
+  -- ── review follow-ups ─────────────────────────────────────────────────────────────────────────
+  -- PRTCAS approval queue: all pending instances in the umbrella tenant, n of m, awaiting-me flag
+  perform set_config('role', 'postgres', true);
+  insert into public.approval_workflows (tenant_id, entity_type, name, steps)
+  values (v_plat, 'expense', 'Purchases', '[{"key":"m","label":"Manager","approver_role":"manager"},{"key":"a","label":"Compliance","approver_role":"company_admin"}]'::jsonb)
+  returning id into v_wf;
+  insert into public.approval_instances (tenant_id, workflow_id, entity_type, subject, current_step, status, created_by)
+  values (v_plat, v_wf, 'expense', 'Hoist sling replacement', 0, 'pending', v_pa) returning id into v_inst;
+  perform set_config('role', 'authenticated', true);
+
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ta, 'role', 'authenticated')::text, true);
+  begin perform public.prtcas_approval_queue(); fails := fails || '[Q1 queue open to tenant] ';
+  exception when others then if sqlerrm <> 'prtcas_only' then fails := fails || '[Q1 ' || sqlerrm || '] '; end if; end;
+  begin perform public.prtcas_screening_audit(v_t); fails := fails || '[Q2 screening open to tenant] ';
+  exception when others then if sqlerrm <> 'prtcas_only' then fails := fails || '[Q2 ' || sqlerrm || '] '; end if; end;
+  begin perform public.verify_audit_chain(v_other, 10); fails := fails || '[Q3 tenant verified another chain] ';
+  exception when others then if sqlerrm <> 'not your audit chain' then fails := fails || '[Q3 ' || sqlerrm || '] '; end if; end;
+  if not (public.admin_nav_badges() ? 'portal_requests') then fails := fails || '[Q4 no portal_requests badge] '; end if;
+
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated')::text, true);
+  select count(*) into v_cnt from public.prtcas_approval_queue() q
+   where q.id = v_inst and q.step_no = 1 and q.step_total = 2 and q.raised_by = 'PRTCAS Admin' and q.awaiting_me = false;
+  if v_cnt <> 1 then fails := fails || '[Q5 queue row wrong] '; end if;
+  v_j := public.verify_audit_chain(v_t, 10);
+  if (v_j ? 'ok') is not true then fails := fails || '[Q6 PRTCAS chain verify ' || coalesce(v_j::text, 'null') || '] '; end if;
+  select count(*) into v_cnt from public.prtcas_screening_audit(v_t);
+  if v_cnt <> 0 then fails := fails || '[Q7 screening rows ' || v_cnt || '] '; end if;
+  v_j := public.prtcas_audit_pack(v_t, current_date - 90, current_date);
+  if not (v_j ? 'workers_current') then fails := fails || '[Q8 pack ' || coalesce(v_j::text, 'null') || '] '; end if;
+
+  -- held invoices: tenant-isolated
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_restr := public.restrict_payee('Held Co', '53 004 085 616', 'probation');
+  select count(*) into v_cnt from public.list_restricted_held_invoices(v_restr);
+  if v_cnt <> 0 then fails := fails || '[Q9 held rows ' || v_cnt || '] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_oth, 'role', 'authenticated')::text, true);
+  begin perform public.list_restricted_held_invoices(v_restr); fails := fails || '[Q10 held invoices cross-tenant] ';
+  exception when others then if sqlerrm <> 'not_found' then fails := fails || '[Q10 ' || sqlerrm || '] '; end if; end;
 
   if fails <> '' then raise exception 'admin_prtcas_design regression FAILED: %', fails; end if;
   raise notice 'admin_prtcas_design regression PASS';

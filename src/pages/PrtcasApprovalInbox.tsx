@@ -3,9 +3,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { useAuth } from "@/contexts/AuthContext";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { updateMutation } from "@/lib/migrate-mutation";
-import { getMyPendingApprovals, actOnApproval, type PendingApproval } from "@/lib/approval-engine";
+import { actOnApproval } from "@/lib/approval-engine";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import SubcontractorReviewDialog from "@/components/entities/SubcontractorReviewDialog";
@@ -23,6 +23,15 @@ import { DesignTable, Loading, TableEmpty } from "@/components/admin/design";
 type Row = {
   key: string; request: string; raisedBy: string; level: string; status: string; tone: "accent" | "outline" | "neutral";
   action: ReactNode;
+};
+
+type QueueRow = {
+  id: string; entity_type: string; subject: string | null; raised_by: string; step_no: number; step_total: number;
+  step_label: string | null; approver_role: string | null; awaiting_me: boolean; created_at: string;
+};
+
+const ROLE_LABEL: Record<string, string> = {
+  manager: "manager", company_admin: "compliance admin", platform_admin: "platform admin", auditor: "auditor",
 };
 
 const ENTITY_LABEL: Record<string, string> = {
@@ -65,9 +74,15 @@ export default function PrtcasApprovalInbox() {
     enabled: !!tenant,
   });
 
+  // Every pending multi-level approval in the umbrella tenant — the caller's steps and those still
+  // with another approver role (prtcas_approval_queue refuses non-PRTCAS callers).
   const { data: approvals = [], isLoading: la } = useQuery({
     queryKey: ["prtcas_multilevel", user?.id],
-    queryFn: getMyPendingApprovals,
+    queryFn: async () => {
+      const { data, error } = await dbRpc<QueueRow[]>("prtcas_approval_queue");
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
     enabled: !!user,
   });
 
@@ -90,27 +105,24 @@ export default function PrtcasApprovalInbox() {
   const act = useMutation({
     mutationFn: async ({ id, action }: { id: string; action: "approve" | "reject" }) => actOnApproval(id, action),
     onSuccess: (_d, v) => {
-      qc.invalidateQueries({ queryKey: ["prtcas_multilevel"] });
-      toast.success(v.action === "approve" ? "Approved — actioned and audit-logged" : "Rejected — requester notified");
+      qc.invalidateQueries({ queryKey: ["prtcas_multilevel"] }); refreshBadges();
+      toast.success(v.action === "approve" ? "Approved — recorded in the request's approval history" : "Rejected — recorded in the request's approval history");
     },
     onError: (e: Error) => toast.error(e.message),
   });
-
-  const levelOf = (a: PendingApproval) => {
-    const done = (a.history ?? []).filter((h) => (h as { action?: string }).action === "approve").length;
-    return `${a.step_label ?? "Step"} · level ${a.current_step + 1}${done ? ` (${done} approved)` : ""}`;
-  };
 
   const rows: Row[] = [
     ...approvals.map((a): Row => ({
       key: `a-${a.id}`,
       request: `${ENTITY_LABEL[a.entity_type] ?? a.entity_type.replace(/_/g, " ")} — ${a.subject ?? a.step_label ?? "approval"}`,
-      raisedBy: "Approval workflow",
-      level: levelOf(a), status: "Awaiting you", tone: "accent",
-      action: <div className="flex justify-end gap-1.5">
+      raisedBy: a.raised_by,
+      level: `${a.step_no} of ${a.step_total}${a.step_label ? ` · ${a.step_label}` : ""}`,
+      status: a.awaiting_me ? "Awaiting you" : `With ${ROLE_LABEL[a.approver_role ?? ""] ?? "approver"}`,
+      tone: a.awaiting_me ? "accent" : "outline",
+      action: a.awaiting_me ? <div className="flex justify-end gap-1.5">
         <Button size="sm" variant="outline" disabled={act.isPending} onClick={() => act.mutate({ id: a.id, action: "reject" })}>Reject</Button>
         <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ id: a.id, action: "approve" })}>Approve</Button>
-      </div>,
+      </div> : null,
     })),
     ...entities.map((e): Row => ({
       key: `e-${e.id}`,

@@ -144,23 +144,49 @@ export default function SubcontractorClaims() {
 
   const entName = (c: Claim) => c.entity_trading_name || c.entity_legal_name || "Subcontractor";
 
-  // Checks column: the subcontractor's standing with PRTCAS (ABN on file, onboarding approved).
+  // Checks column: the subcontractor's standing with PRTCAS — ABN on file, public liability
+  // insurance current (from its onboarding documents) and the subcontractor agreement signed.
   const entityIds = useMemo(() => Array.from(new Set(claims.map((c) => c.entity_id))), [claims]);
+  type EntityCheck = { abn: string | null; insurance: { expires_at: string | null; ok: boolean } | null; agreement: boolean };
   const { data: entityChecks = {} } = useQuery({
     queryKey: ["subclaim_entity_checks", entityIds],
-    queryFn: async (): Promise<Record<string, { abn: string | null; onboarding_status: string | null; status: string | null }>> => {
-      const { data, error } = await dbUntyped.from("business_entities").select("id, abn, onboarding_status, status").in("id", entityIds);
-      if (error) throw error;
-      return Object.fromEntries((data ?? []).map((e: { id: string; abn: string | null; onboarding_status: string | null; status: string | null }) => [e.id, e]));
+    queryFn: async (): Promise<Record<string, EntityCheck>> => {
+      const [ents, docs] = await Promise.all([
+        dbUntyped.from("business_entities").select("id, abn").in("id", entityIds),
+        dbUntyped.from("business_entity_documents").select("entity_id, doc_type, file_path, expires_at, status")
+          .in("entity_id", entityIds).in("doc_type", ["public_liability_insurance", "subcontractor_agreement"]),
+      ]);
+      if (ents.error) throw ents.error;
+      if (docs.error) throw docs.error;
+      const today = new Date().toISOString().slice(0, 10);
+      type DocRow = { entity_id: string; doc_type: string; file_path: string | null; expires_at: string | null; status: string };
+      const docRows = (docs.data ?? []) as DocRow[];
+      return Object.fromEntries((ents.data ?? []).map((e: { id: string; abn: string | null }) => {
+        const mine = docRows.filter((d) => d.entity_id === e.id && d.status !== "rejected" && !!d.file_path);
+        const ins = mine.filter((d) => d.doc_type === "public_liability_insurance")
+          .sort((a, b) => (b.expires_at ?? "9999").localeCompare(a.expires_at ?? "9999"))[0];
+        return [e.id, {
+          abn: e.abn,
+          insurance: ins ? { expires_at: ins.expires_at, ok: !ins.expires_at || ins.expires_at >= today } : null,
+          agreement: mine.some((d) => d.doc_type === "subcontractor_agreement"),
+        }];
+      }));
     },
     enabled: entityIds.length > 0,
   });
   const checksFor = (id: string) => {
     const e = entityChecks[id];
     if (!e) return { ok: false, label: "Checking…" };
-    const abn = !!e.abn;
-    const approved = e.onboarding_status === "approved" || e.status === "active";
-    return { ok: abn && approved, label: `ABN ${abn ? "✓" : "missing"} · onboarding ${approved ? "✓" : "not approved"}` };
+    const soon = e.insurance?.expires_at && e.insurance.ok
+      && new Date(e.insurance.expires_at).getTime() - Date.now() < 60 * 86_400_000;
+    const ins = !e.insurance ? "insurance missing"
+      : !e.insurance.ok ? "insurance expired"
+      : soon ? `insurance expires ${new Date(e.insurance.expires_at!).toLocaleDateString("en-AU", { day: "numeric", month: "short" })}`
+      : "insurance ✓";
+    return {
+      ok: !!e.abn && !!e.insurance?.ok && e.agreement,
+      label: `ABN ${e.abn ? "✓" : "missing"} · ${ins} · agreement ${e.agreement ? "✓" : "missing"}`,
+    };
   };
 
   return (

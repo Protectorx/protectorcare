@@ -20,6 +20,7 @@ import { rpcMessage } from "@/lib/admin-design";
 type Branding = { name: string; logo_url: string | null; verified: boolean; registration_number: string | null };
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+const LOGO_URL_TTL_SECONDS = 10 * 365 * 24 * 60 * 60;
 
 export default function WhiteLabel() {
   const { tenantId, hasRole } = useAuth();
@@ -59,11 +60,16 @@ export default function WhiteLabel() {
     setUploading(true);
     try {
       const ext = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
-      const path = `${tenantId}/logo.${ext}`;
-      const { error } = await supabase.storage.from("files").upload(path, file, { upsert: true, contentType: file.type });
+      // A new object per upload: the files bucket has no UPDATE policy, so overwriting would fail.
+      const path = `${tenantId}/branding/logo-${Date.now()}.${ext}`;
+      const { error } = await supabase.storage.from("files").upload(path, file, { contentType: file.type });
       if (error) throw error;
-      const { data } = supabase.storage.from("files").getPublicUrl(path);
-      setLogo(`${data.publicUrl}?v=${Date.now()}`);
+      // The files bucket is private, so a "public" URL would 400. The logo is shown before sign-in
+      // (worker app login) and on printed invoices, so it gets a long-lived signed URL for this one
+      // object — it grants nothing beyond the logo itself.
+      const { data, error: signErr } = await supabase.storage.from("files").createSignedUrl(path, LOGO_URL_TTL_SECONDS);
+      if (signErr || !data?.signedUrl) throw signErr ?? new Error("sign");
+      setLogo(data.signedUrl);
       toast.success("Logo uploaded — save to apply it.");
     } catch {
       toast.error("Upload failed.");

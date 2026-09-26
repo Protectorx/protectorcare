@@ -350,7 +350,7 @@ export default function SubmissionsInbox() {
                       <Button size="sm" onClick={() => runCheck(sub.id)} disabled={checking === sub.id}>
                         {checking === sub.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />} Check document
                       </Button>
-                      {aiResults[sub.id]?.is_trained && <span className="rounded-md bg-success/15 px-2 py-0.5 text-xs font-medium text-success">Auto-approve available</span>}
+                      {aiResults[sub.id]?.auto_approve_eligible && <span className="rounded-md bg-success/15 px-2 py-0.5 text-xs font-medium text-success">Document checks passed</span>}
                     </div>
                     {aiResults[sub.id] && (() => {
                       const r = aiResults[sub.id];
@@ -373,7 +373,7 @@ export default function SubmissionsInbox() {
                           {typeof r.confidence === "number" && <p className="mt-2 text-xs text-muted-foreground">Reader confidence {Math.round(r.confidence * 100)}% · recommendation: <span className="font-medium capitalize text-foreground">{r.recommendation}</span></p>}
                           {Array.isArray(r.issues) && r.issues.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-warning-emphasis">{r.issues.map((i: string, k: number) => <li key={k}>• {i}</li>)}</ul>}
                           <div className="mt-3 flex flex-wrap gap-2">
-                            {r.auto_approve_eligible && <Button size="sm" disabled={transition.isPending} onClick={() => claimVerdict(sub, "auto_approved")}><Sparkles className="h-3.5 w-3.5 mr-1" /> Auto-approve</Button>}
+                            {r.auto_approve_eligible && <Button size="sm" disabled={transition.isPending} onClick={() => claimVerdict(sub, "auto_approved")}>Approve — checks passed</Button>}
                             <Button size="sm" variant={r.auto_approve_eligible ? "outline" : "default"} disabled={transition.isPending} onClick={() => claimVerdict(sub, "approved")}>Approve</Button>
                             <Button size="sm" variant="destructive" disabled={transition.isPending} onClick={() => claimVerdict(sub, "rejected")}>Reject</Button>
                           </div>

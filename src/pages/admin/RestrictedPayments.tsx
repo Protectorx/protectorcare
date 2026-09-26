@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WorkspaceCard } from "@/components/workspace/primitives";
-import { Loading } from "@/components/admin/design";
+import { DesignTable, Loading, TableEmpty } from "@/components/admin/design";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatDate } from "@/lib/display-format";
@@ -28,6 +28,8 @@ type Restriction = {
   held_count: number; held_value: number; dual_factor: boolean;
 };
 
+type HeldInvoice = { intake_id: string; invoice_number: string | null; invoice_date: string | null; participant_name: string | null; total: number | null; status: string };
+
 const money = (n: number) => new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(Number(n) || 0);
 
 export default function RestrictedPayments() {
@@ -37,6 +39,18 @@ export default function RestrictedPayments() {
   const [form, setForm] = useState({ name: "", abn: "", reason: "" });
   const [releasing, setReleasing] = useState<Restriction | null>(null);
   const [note, setNote] = useState("");
+  const [viewing, setViewing] = useState<Restriction | null>(null);
+
+  // The invoices a restriction is holding — the evidence behind the held value on each card.
+  const { data: held = [], isLoading: heldLoading } = useQuery({
+    queryKey: ["restricted_held_invoices", viewing?.id],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<HeldInvoice[]>("list_restricted_held_invoices", { _restriction_id: viewing!.id });
+      if (error) throw new Error(rpcMessage(error.message));
+      return data ?? [];
+    },
+    enabled: !!viewing,
+  });
 
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["payment_restrictions", tenantId],
@@ -120,21 +134,46 @@ export default function RestrictedPayments() {
                 </>}
                 tag={r.status === "cleared" ? "Cleared" : r.status === "release_requested" ? "Awaiting 2nd approver" : "Restricted"}
                 tone={r.status === "cleared" ? "neutral" : r.status === "release_requested" ? "outline" : "accent"}
-                actions={r.status === "restricted" ? (
-                  <Button className="min-h-[42px]" onClick={() => { setReleasing(r); setNote(""); }}>
-                    {r.dual_factor ? "Release (needs 2nd approver)" : "Release"}
-                  </Button>
-                ) : r.status === "release_requested" ? (
-                  <Button className="min-h-[42px]" disabled={mine || approve.isPending} onClick={() => approve.mutate(r.id)}
-                    title={mine ? "A different Tier 2 approver must approve" : undefined}>
-                    {mine ? "Waiting for a second approver" : "Approve release"}
-                  </Button>
-                ) : undefined}
+                actions={r.status === "cleared" ? undefined : <>
+                  {r.status === "restricted" ? (
+                    <Button className="min-h-[42px]" onClick={() => { setReleasing(r); setNote(""); }}>
+                      {r.dual_factor ? "Release (needs 2nd approver)" : "Release"}
+                    </Button>
+                  ) : (
+                    <Button className="min-h-[42px]" disabled={mine || approve.isPending} onClick={() => approve.mutate(r.id)}
+                      title={mine ? "A different Tier 2 approver must approve" : undefined}>
+                      {mine ? "Waiting for a second approver" : "Approve release"}
+                    </Button>
+                  )}
+                  {r.held_count > 0 && <Button variant="outline" className="min-h-[42px]" onClick={() => setViewing(r)}>View held invoices</Button>}
+                </>}
               />
             );
           })}
         </div>
       )}
+
+      <Dialog open={!!viewing} onOpenChange={(o) => { if (!o) setViewing(null); }}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Held — {viewing?.payee_name}</DialogTitle>
+            <DialogDescription>Invoices from this ABN received and not yet in a payment run. They go out on the next run once the restriction is released.</DialogDescription>
+          </DialogHeader>
+          {heldLoading ? <Loading /> : (
+            <DesignTable cols={["Invoice", "Date", "Participant", "Amount", "Status"]} empty={held.length === 0 ? <TableEmpty>Nothing held.</TableEmpty> : null}>
+              {held.map((h) => (
+                <tr key={h.intake_id}>
+                  <td className="font-semibold">{h.invoice_number ?? "—"}</td>
+                  <td>{h.invoice_date ? formatDate(h.invoice_date) : "—"}</td>
+                  <td>{h.participant_name ?? "—"}</td>
+                  <td className="tabular-nums">{money(Number(h.total ?? 0))}</td>
+                  <td>{h.status.replace(/_/g, " ")}</td>
+                </tr>
+              ))}
+            </DesignTable>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={adding} onOpenChange={setAdding}>
         <DialogContent>

@@ -295,6 +295,30 @@ export default function NdisProviderAdmin() {
       return data ?? [];
     },
   });
+  // Registrations declared at signup that PRTCAS has not yet verified (platform_admin only — the
+  // same gate as this route). Verifying is what turns on the provider's own branding and claiming.
+  const qc = useQueryClient();
+  const { data: pendingRegs = [] } = useQuery({
+    queryKey: ["pending_tenant_registrations"],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<Array<{ tenant_id: string; program: string; registration_number: string | null }>>("list_pending_tenant_registrations");
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
+  });
+  const verify = useMutation({
+    mutationFn: async ({ tenantId, program, approve }: { tenantId: string; program: string; approve: boolean }) => {
+      const { error } = await dbRpc("verify_tenant_registration", { _tenant_id: tenantId, _program: program, _approve: approve });
+      if (error) throw new Error(error.message);
+      return approve;
+    },
+    onSuccess: (approve) => {
+      toast.success(approve ? "Registration verified — the tenant's branding and direct claiming are now on" : "Registration declined — the tenant operates under the PRTCAS umbrella");
+      qc.invalidateQueries({ queryKey: ["pending_tenant_registrations"] });
+      qc.invalidateQueries({ queryKey: ["prtcas_registered_providers"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
   // Unregistered providers onboarding under the umbrella (business_entities of the PRTCAS tenant).
   const { data: unregistered = [] } = useQuery({
     queryKey: ["prtcas_unregistered_entities", tenant?.id],
@@ -326,7 +350,7 @@ export default function NdisProviderAdmin() {
         {tab === "reg" ? (
           <div className="space-y-4">
             {isLoading ? <Loading /> : (
-              <DesignTable cols={["Provider", "Registration", "Groups", "Tenancy & plan", "Status"]}
+              <DesignTable cols={["Provider", "Registration", "Groups", "Tenancy & plan", "Status", ""]}
                 empty={registered.length === 0 ? <TableEmpty>No registered providers yet.</TableEmpty> : null}>
                 {registered.map((r) => {
                   const trial = r.trial_ends_at && new Date(r.trial_ends_at).getTime() > Date.now();
@@ -337,6 +361,16 @@ export default function NdisProviderAdmin() {
                       <td>{r.programs ? r.programs.replace(/_/g, " ") : "—"}</td>
                       <td>Own tenant · {planLabel(r.plan)}{trial ? " trial" : ""} ({r.modules_enabled} modules)</td>
                       <td><Tag tone={r.verified ? "neutral" : "outline"}>{r.verified ? "Registered" : r.registration_status === "none" ? "No registration on file" : "Awaiting verification"}</Tag></td>
+                      <td className="text-right">
+                        {pendingRegs.filter((p) => p.tenant_id === r.tenant_id).map((p) => (
+                          <div key={p.program} className="flex justify-end gap-1.5">
+                            <Button size="sm" variant="outline" disabled={verify.isPending} onClick={() => { if (window.confirm(`Decline ${r.tenant_name}'s registration? It will operate under the PRTCAS umbrella until it re-declares.`)) verify.mutate({ tenantId: r.tenant_id, program: p.program, approve: false }); }}>Decline</Button>
+                            <Button size="sm" disabled={verify.isPending} onClick={() => verify.mutate({ tenantId: r.tenant_id, program: p.program, approve: true })}>
+                              Verify {p.program === "aged_care" ? "aged-care" : "NDIS"} registration
+                            </Button>
+                          </div>
+                        ))}
+                      </td>
                     </tr>
                   );
                 })}

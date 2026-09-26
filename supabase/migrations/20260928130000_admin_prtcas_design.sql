@@ -601,7 +601,7 @@ grant execute on function public.prtcas_audit_log(uuid, integer) to authenticate
 -- Audit reports: an evidence pack for one tenant and period, computed from records.
 create or replace function public.prtcas_audit_pack(_tenant uuid, _from date, _to date)
 returns jsonb language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
-declare v jsonb; v_shifts int; v_noted int; v_open_inc int; v_workers int; v_expiring int; v_chain jsonb;
+declare v_shifts int; v_noted int; v_open_inc int; v_workers int; v_current int; v_expiring int; v_chain jsonb;
 begin
   perform public._require_prtcas();
   if _from is null or _to is null or _to < _from then raise exception 'invalid_period'; end if;
@@ -612,15 +612,19 @@ begin
    where s.tenant_id = _tenant and s.status = 'completed' and s.shift_date between _from and _to;
   select count(*) into v_open_inc from public.incidents x
    where x.tenant_id = _tenant and x.created_at::date <= _to and coalesce(x.status, 'open') not in ('closed', 'resolved');
-  select count(*) into v_workers from public.employees e where e.tenant_id = _tenant and coalesce(e.is_active, true);
+  select count(*), count(*) filter (where not exists (
+           select 1 from public.employee_qualifications q
+            where q.employee_id = e.id and q.deleted_at is null and q.expiry_date < current_date))
+    into v_workers, v_current
+    from public.employees e where e.tenant_id = _tenant and coalesce(e.is_active, true) and e.deleted_at is null;
   select count(*) into v_expiring from public.employee_qualifications q
    join public.employees e on e.id = q.employee_id
-   where e.tenant_id = _tenant and coalesce(e.is_active, true)
+   where e.tenant_id = _tenant and coalesce(e.is_active, true) and e.deleted_at is null and q.deleted_at is null
      and q.expiry_date between current_date and current_date + 60;
   select jsonb_build_object('verified_ok', a.verified_ok, 'anchored_at', a.anchored_at, 'hashed_entries', a.hashed_entries)
     into v_chain from public.audit_chain_anchors a where a.tenant_id = _tenant order by a.anchored_at desc limit 1;
   return jsonb_build_object('shifts', v_shifts, 'shifts_with_notes', v_noted, 'open_incidents', v_open_inc,
-    'active_workers', v_workers, 'qualifications_expiring_60d', v_expiring, 'chain', v_chain,
+    'active_workers', v_workers, 'workers_current', v_current, 'qualifications_expiring_60d', v_expiring, 'chain', v_chain,
     'from', _from, 'to', _to);
 end; $$;
 revoke all on function public.prtcas_audit_pack(uuid, date, date) from public, anon;
@@ -716,8 +720,17 @@ begin
     'profile_change_approvals', (select count(*) from public.profile_change_requests r where r.tenant_id = v_tenant and r.status = 'pending'),
     'subcontractor_claims', (select count(*) from public.subcontractor_shift_claims c where c.tenant_id = v_tenant and c.status = 'pending_review'),
     'restricted_payments', (select count(*) from public.payment_restrictions p where p.tenant_id = v_tenant and p.status <> 'cleared'),
+    -- Portals → Portal Requests: portal requests plus worker-access requests still pending.
+    'portal_requests',
+        (select count(*) from public.portal_requests pr where pr.tenant_id = v_tenant and pr.status = 'pending')
+      + (select count(*) from public.approval_requests ar where ar.tenant_id = v_tenant and ar.request_type = 'worker_access' and ar.status = 'pending'),
     'prtcas_approvals', case when v_prtcas then
-        (select count(*) from public.business_entities b where b.tenant_id = v_tenant and b.onboarding_status in ('submitted', 'changes_requested'))
+        (select count(*) from public.approval_instances i join public.approval_workflows w on w.id = i.workflow_id
+          where i.tenant_id = v_tenant and i.status = 'pending'
+            and (public.has_role(v_uid, 'platform_admin'::app_role)
+                 or exists (select 1 from public.user_roles ur where ur.user_id = v_uid
+                             and ur.role::text = (coalesce(i.steps, w.steps) -> i.current_step ->> 'approver_role'))))
+      + (select count(*) from public.business_entities b where b.tenant_id = v_tenant and b.onboarding_status in ('submitted', 'changes_requested'))
       + (select count(*) from public.employees e where e.tenant_id = v_tenant and e.onboarding_status = 'submitted')
       + (select count(*) from public.care_plans cp where cp.tenant_id = v_tenant and cp.review_status = 'pending_review') end,
     'regulatory_notices', case when v_prtcas then
@@ -728,6 +741,139 @@ begin
 end; $$;
 revoke all on function public.admin_nav_badges() from public, anon;
 grant execute on function public.admin_nav_badges() to authenticated;
+
+-- ── 10. review follow-ups ───────────────────────────────────────────────────────────────────────
+-- PRTCAS Approvals: every multi-level approval pending in the umbrella tenant, not only the caller's
+-- step — the design shows who raised it, the level as "n of m", and whether it is awaiting the
+-- caller or still with another approver role.
+create or replace function public.prtcas_approval_queue()
+returns table(id uuid, entity_type text, subject text, raised_by text, step_no integer, step_total integer,
+              step_label text, approver_role text, awaiting_me boolean, created_at timestamptz)
+language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_uid uuid := public._require_prtcas(); v_tenant uuid;
+begin
+  v_tenant := public.get_user_tenant_id(v_uid);
+  return query
+  select i.id, i.entity_type, i.subject,
+         coalesce((select p.full_name from public.profiles p where p.id = i.created_by), 'Approval workflow'),
+         i.current_step + 1,
+         jsonb_array_length(coalesce(i.steps, w.steps)),
+         coalesce(i.steps, w.steps) -> i.current_step ->> 'label',
+         coalesce(i.steps, w.steps) -> i.current_step ->> 'approver_role',
+         (public.has_role(v_uid, 'platform_admin'::app_role)
+          or exists (select 1 from public.user_roles ur where ur.user_id = v_uid
+                      and ur.role::text = (coalesce(i.steps, w.steps) -> i.current_step ->> 'approver_role'))),
+         i.created_at
+    from public.approval_instances i
+    join public.approval_workflows w on w.id = i.workflow_id
+   where i.tenant_id = v_tenant and i.status = 'pending'
+   order by i.sla_deadline nulls last, i.created_at;
+end; $$;
+revoke all on function public.prtcas_approval_queue() from public, anon;
+grant execute on function public.prtcas_approval_queue() to authenticated;
+
+-- Audit Reports → Screening & qualification audit: one row per active worker's qualification.
+create or replace function public.prtcas_screening_audit(_tenant uuid)
+returns table(worker_name text, qualification_type text, qualification_number text,
+              expiry_date date, verified boolean, standing text)
+language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
+begin
+  perform public._require_prtcas();
+  return query
+  select e.full_name, q.qualification_type, q.qualification_number, q.expiry_date, q.verified_at is not null,
+         case when q.id is null then 'no qualifications recorded'
+              when q.expiry_date is null then 'no expiry'
+              when q.expiry_date < current_date then 'expired'
+              when q.expiry_date <= current_date + 60 then 'expiring within 60 days'
+              else 'current' end
+    from public.employees e
+    left join public.employee_qualifications q on q.employee_id = e.id and q.deleted_at is null
+   where e.tenant_id = _tenant and coalesce(e.is_active, true) and e.deleted_at is null
+   order by e.full_name, q.expiry_date nulls last;
+end; $$;
+revoke all on function public.prtcas_screening_audit(uuid) from public, anon;
+grant execute on function public.prtcas_screening_audit(uuid) to authenticated;
+
+-- Restricted payments → the invoices a restriction is holding (the evidence behind the held value).
+create or replace function public.list_restricted_held_invoices(_restriction_id uuid)
+returns table(intake_id uuid, invoice_number text, invoice_date date, participant_name text, total numeric, status text)
+language plpgsql stable security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_uid uuid := auth.uid(); r public.payment_restrictions;
+begin
+  if v_uid is null or not public.is_tenant_staff(v_uid) then raise exception 'not_authorised' using errcode = '42501'; end if;
+  select * into r from public.payment_restrictions pr where pr.id = _restriction_id;
+  if r.id is null or r.tenant_id <> public.get_user_tenant_id(v_uid) then raise exception 'not_found'; end if;
+  if r.payee_abn is null or r.status = 'cleared' then return; end if;
+  return query
+  select i.id, i.invoice_number, i.invoice_date, c.name, i.total, i.status
+    from public.pm_invoice_intake i
+    left join public.clients c on c.id = i.participant_id
+   where i.tenant_id = r.tenant_id
+     and regexp_replace(coalesce(i.provider_abn, ''), '\D', '', 'g') = r.payee_abn
+     and i.status <> 'rejected'
+     and not exists (select 1 from public.pm_payment_batch_items b
+                      where b.invoice_id = i.invoice_id and not coalesce(b.cancelled, false))
+   order by i.invoice_date nulls last, i.created_at;
+end; $$;
+revoke all on function public.list_restricted_held_invoices(uuid) from public, anon;
+grant execute on function public.list_restricted_held_invoices(uuid) to authenticated;
+
+-- Audit log: a PRTCAS operator (not only a platform_admin) may verify any tenant's chain — same
+-- body as before, only the gate follows is_prtcas_operator().
+create or replace function public.verify_audit_chain(_tenant uuid, _last_n integer default 1000)
+returns jsonb
+language plpgsql stable
+security definer set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  v_uid uuid := auth.uid();
+  r record;
+  v_prev text := null;
+  v_first_seq bigint := null;
+  v_break bigint := null;
+  v_checked int := 0;
+  v_unhashed bigint;
+begin
+  if v_uid is not null
+     and not public.is_prtcas_operator(v_uid)
+     and _tenant is distinct from public.get_user_tenant_id(v_uid) then
+    raise exception 'not your audit chain' using errcode = '42501';
+  end if;
+  select min(seq) into v_first_seq from (
+    select chain_seq as seq from public.audit_logs
+     where tenant_id = _tenant and chain_seq is not null
+     order by chain_seq desc limit _last_n) tail;
+  if v_first_seq is null then
+    return jsonb_build_object('checked', 0, 'ok', true, 'note', 'no hashed entries yet');
+  end if;
+
+  for r in
+    select chain_seq, prev_hash, entry_hash, tenant_id, action, entity_type, entity_id, new_data, created_at
+      from public.audit_logs
+     where tenant_id = _tenant and chain_seq >= v_first_seq
+     order by chain_seq
+  loop
+    if v_checked = 0 then
+      v_prev := r.prev_hash;
+    elsif r.prev_hash is distinct from v_prev then
+      v_break := r.chain_seq; exit;
+    end if;
+    if r.entry_hash is distinct from public.audit_entry_hash(
+         r.prev_hash, r.tenant_id, r.action, r.entity_type, r.entity_id, r.new_data, r.created_at) then
+      v_break := r.chain_seq; exit;
+    end if;
+    v_prev := r.entry_hash;
+    v_checked := v_checked + 1;
+  end loop;
+
+  select count(*) into v_unhashed from public.audit_logs
+   where tenant_id = _tenant and chain_seq is null
+     and created_at > (select min(created_at) from public.audit_logs
+                        where tenant_id = _tenant and chain_seq is not null);
+
+  return jsonb_build_object('checked', v_checked, 'ok', v_break is null,
+                            'first_break_seq', v_break, 'unhashed_after_genesis', v_unhashed);
+end $$;
 
 -- ── auditor write block on the new tables (RLS-enabled; writes go through the RPCs above) ─────────
 do $$
