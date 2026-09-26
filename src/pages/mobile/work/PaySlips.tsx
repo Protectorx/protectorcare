@@ -8,14 +8,14 @@ import { supabase } from "@/integrations/supabase/client";
 import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { usePayContext, usePayslipDetail, usePayslips, type PayslipListRow } from "@/hooks/use-worker-work";
 import { money, payRows } from "@/lib/worker-work";
-import { emptyText } from "@/components/mobile/ds";
+import { emptyText, LoadError } from "@/components/mobile/ds";
 
 const rowStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, width: "100%", padding: "13px 0", background: "none", border: 0, borderBottom: "1px solid var(--color-neutral-300)", cursor: "pointer", minHeight: 44, fontFamily: "var(--font-body)", color: "var(--color-text)" };
 const payDate = (p: PayslipListRow) => format(parseISO((p.paid_at ?? p.period_end).slice(0, 10)), "EEE, d MMM yyyy");
 
 export function PaySlips() {
   const { session } = useWorkerSession();
-  const { data: slips = [], isLoading } = usePayslips();
+  const { data: slips = [], isLoading, isError, refetch, isFetching } = usePayslips();
   const { data: ctx } = usePayContext();
   const [sel, setSel] = useState<PayslipListRow | null>(null);
   const { data: detail, isLoading: loadingDetail } = usePayslipDetail(sel?.kind === "entry" ? sel.id : null);
@@ -44,6 +44,7 @@ export function PaySlips() {
     }
   };
 
+  if (isError) return <LoadError what="your pay slips" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
 
   if (!sel) {

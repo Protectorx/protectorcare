@@ -8,7 +8,7 @@ import { useSubmitOrQueue, useUnavailability, type Unavailability as U } from "@
 import { useQueue } from "@/lib/worker-queue";
 import { rangeBare } from "@/lib/worker-shift";
 import { isoDay, statusTag } from "@/lib/worker-work";
-import { ListHead, TagRow, emptyText } from "@/components/mobile/ds";
+import { ListHead, TagRow, emptyText, LoadError } from "@/components/mobile/ds";
 
 const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const d = (iso: string) => format(parseISO(iso), "EEE d MMM");
@@ -21,7 +21,7 @@ function label(u: U): string {
 }
 
 export function Unavailability() {
-  const { data = [], isLoading } = useUnavailability();
+  const { data = [], isLoading, isError, refetch, isFetching } = useUnavailability();
   const waiting = useQueue("unav");
   const submit = useSubmitOrQueue();
   const [open, setOpen] = useState(false);
@@ -36,6 +36,7 @@ export function Unavailability() {
     }, { onSuccess: (r) => { setOpen(false); setF(blank); toast(r === "queued" ? "Saved — will sync when online" : "Unavailability added"); } });
   };
 
+  if (isError) return <LoadError what="your unavailability" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
   const rows = [
     ...waiting.map((q) => ({ key: q.id, title: q.display.title, sub: q.display.sub, st: "queued" as const })),

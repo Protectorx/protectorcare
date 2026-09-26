@@ -13,7 +13,7 @@ import {
   type IncidentChoice, type Meals, type MedChoice, type Mobility, type Mood, type Severity, type ShiftDraft,
 } from "@/lib/worker-shift";
 import { TaskRows, Tick, tickBox } from "./OnShift";
-import { Seg } from "@/components/mobile/ds";
+import { Seg, LoadError } from "@/components/mobile/ds";
 
 const label11: React.CSSProperties = { fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)", marginBottom: 6 };
 const h22: React.CSSProperties = { fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700 };
@@ -54,7 +54,7 @@ function useNoteDictation(onEnglish: (text: string) => void, onHeard: (orig: str
 export default function CompleteShift() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { data: shift, isLoading } = useShift(id);
+  const { data: shift, isLoading, isError, refetch, isFetching } = useShift(id);
   const complete = useCompleteShift();
   const [d, setD] = useState<ShiftDraft | null>(null);
   const [wiz, setWiz] = useState(1);
@@ -75,6 +75,7 @@ export default function CompleteShift() {
     (orig, lang) => setD((p) => p && ({ ...p, incHeard: orig ? (p.incHeard ? `${p.incHeard} ${orig}` : orig) : p.incHeard, heardLang: lang })),
     () => set("incTranslated", true));
 
+  if (isError) return <LoadError what="this shift" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading || !shift || !d) {
     return <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}><Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--color-neutral-600)" }} /></div>;
   }

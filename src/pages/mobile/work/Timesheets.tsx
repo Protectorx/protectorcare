@@ -8,13 +8,13 @@ import { useSubmitOrQueue, useTimesheetWeek } from "@/hooks/use-worker-work";
 import { useQueue } from "@/lib/worker-queue";
 import { hoursLabel, range12 } from "@/lib/worker-shift";
 import { isoDay, mondayOf, statusTag, weekLabel } from "@/lib/worker-work";
-import { ListHead, TagRow, emptyText } from "@/components/mobile/ds";
+import { ListHead, TagRow, emptyText, LoadError } from "@/components/mobile/ds";
 
 const hm = (t: string | null) => t?.slice(0, 5) ?? "";
 
 export function Timesheets() {
   const week = isoDay(mondayOf(new Date()));
-  const { data, isLoading } = useTimesheetWeek(week);
+  const { data, isLoading, isError, refetch, isFetching } = useTimesheetWeek(week);
   const waiting = useQueue("timesheet");
   const submit = useSubmitOrQueue();
   const [open, setOpen] = useState(false);
@@ -30,6 +30,7 @@ export function Timesheets() {
     });
   };
 
+  if (isError) return <LoadError what="your timesheets" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading || !data) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
   const rows = [
     ...waiting.map((q) => ({ key: q.id, title: q.display.title, sub: q.display.sub, st: "queued" as const })),
