@@ -102,8 +102,10 @@ begin
   -- ── restricted payments (tenant) ──────────────────────────────────────────────────────────────
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   v_r := public.restrict_payee('BrightPath Therapy', '51 824 753 556', 'risk review');
+  perform set_config('role', 'postgres', true);  -- payee_is_restricted is internal (trigger helper)
   if not public.payee_is_restricted(v_t, '51824753556') then fails := fails || '[R1 not restricted] '; end if;
   if public.payee_is_restricted(v_other, '51824753556') then fails := fails || '[R2 leaked to other tenant] '; end if;
+  perform set_config('role', 'authenticated', true);
   begin perform public.restrict_payee('Dup', '51824753556', 'again'); fails := fails || '[R3 duplicate] ';
   exception when others then if sqlerrm <> 'already_restricted' then fails := fails || '[R3 ' || sqlerrm || '] '; end if; end;
   begin perform public.request_payment_release(v_r, 'cleared'); fails := fails || '[R4 release without MFA] ';
@@ -120,7 +122,9 @@ begin
   if v_cnt <> 0 then fails := fails || '[R8 other tenant sees restriction] '; end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr2, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_s := public.approve_payment_release(v_r);
+  perform set_config('role', 'postgres', true);
   if v_s is distinct from 'cleared' or public.payee_is_restricted(v_t, '51824753556') then fails := fails || '[R9 not cleared] '; end if;
+  perform set_config('role', 'authenticated', true);
 
   -- ── reportable incident ───────────────────────────────────────────────────────────────────────
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
