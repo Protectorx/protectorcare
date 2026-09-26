@@ -97,7 +97,9 @@ begin
     perform public.submit_subcontractor_invoice(v_inv);
     fails := fails || '[I3b submitted twice] ';
   exception when others then if sqlerrm <> 'already_submitted' then fails := fails || '[I3b unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;   -- claims are PRTCAS-side rows (RLS)
   select sub_invoice_id into v_inv2 from public.subcontractor_shift_claims where shift_id = v_sb;
+  perform set_config('role', 'authenticated', true);
   select string_agg(invoice_number || ':' || status, ',' order by invoice_number) into v_s from public.subcontractor_invoices where entity_id = v_e;
   if v_s is distinct from 'INV-SC-001:submitted,INV-SC-002:draft' or v_inv2 = v_inv then fails := fails || '[I3c invoices ' || coalesce(v_s, 'null') || '] '; end if;
   begin
