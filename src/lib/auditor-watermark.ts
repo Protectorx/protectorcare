@@ -74,3 +74,36 @@ export function shortHash(h: string | null): string {
 export function seatsLabel(n: number): string {
   return `${n} ${n === 1 ? "seat" : "seats"} active.`;
 }
+
+/**
+ * Any other in-app download an auditor makes (a report CSV, a JSON data export …). Text formats get
+ * the watermark block at the top and bottom; formats that cannot carry a text watermark (spreadsheets,
+ * PDFs, archives, images) are refused rather than handed out unmarked.
+ */
+export type DownloadKind = "csv" | "text" | "blocked";
+
+export function classifyDownload(filename: string, mime: string): DownloadKind {
+  const name = filename.toLowerCase();
+  const type = (mime || "").toLowerCase();
+  if (name.endsWith(".csv") || name.endsWith(".tsv") || type.startsWith("text/csv")) return "csv";
+  if (/\.(txt|json|md|log|xml|html?)$/.test(name) || type.startsWith("text/") || type.startsWith("application/json")) {
+    return "text";
+  }
+  return "blocked";
+}
+
+/** Data rows in a text download, for the export log (CSV: lines less the header). */
+export function downloadRowCount(text: string, kind: DownloadKind): number {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
+  return kind === "csv" ? Math.max(0, lines.length - 1) : lines.length;
+}
+
+/** Wrap an existing text download with the watermark. CSV keeps its columns: each line is one cell. */
+export function watermarkDownloadText(stamp: ExportStamp, text: string, kind: Exclude<DownloadKind, "blocked">): string {
+  if (kind === "csv") {
+    const nl = text.includes("\r\n") ? "\r\n" : "\n";
+    const lines = watermarkLines(stamp).map((l) => csvCell(l));
+    return [...lines, "", text.replace(/^\uFEFF/, ""), "", ...lines].join(nl);
+  }
+  return watermarkedText(stamp, text.split(/\r?\n/));
+}

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   watermarkLines, watermarkTag, watermarkedCsv, watermarkedText, watermarkedFilename, formatStampTime, shortHash, seatsLabel,
+  classifyDownload, downloadRowCount, watermarkDownloadText,
   type ExportStamp,
 } from "@/lib/auditor-watermark";
 
@@ -58,5 +59,38 @@ describe("auditor export watermark", () => {
     expect(shortHash(null)).toBe("unhashed");
     expect(seatsLabel(1)).toBe("1 seat active.");
     expect(seatsLabel(2)).toBe("2 seats active.");
+  });
+});
+
+describe("auditor in-app download watermark", () => {
+  it("classifies text formats as watermarkable and binary ones as refused", () => {
+    expect(classifyDownload("invoices.csv", "")).toBe("csv");
+    expect(classifyDownload("x", "text/csv;charset=utf-8")).toBe("csv");
+    expect(classifyDownload("data.json", "application/json")).toBe("text");
+    expect(classifyDownload("report.txt", "")).toBe("text");
+    expect(classifyDownload("report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).toBe("blocked");
+    expect(classifyDownload("plan.pdf", "application/pdf")).toBe("blocked");
+    expect(classifyDownload("bundle.zip", "")).toBe("blocked");
+  });
+
+  it("counts CSV data rows without the header", () => {
+    expect(downloadRowCount("a,b\r\n1,2\r\n3,4\r\n", "csv")).toBe(2);
+    expect(downloadRowCount("one\ntwo", "text")).toBe(2);
+  });
+
+  it("wraps an existing CSV top and bottom and keeps its body intact", () => {
+    const body = "\uFEFFDate,Client\r\n2026-09-01,Sarah";
+    const out = watermarkDownloadText(stamp, body, "csv");
+    const lines = out.split("\r\n");
+    expect(lines[0]).toContain("TIER 1 AUDITOR EXPORT");
+    expect(lines[lines.length - 1]).toContain(stamp.exportRef);
+    expect(out).toContain("Date,Client\r\n2026-09-01,Sarah");
+    expect(out.startsWith("\uFEFF")).toBe(false);
+  });
+
+  it("wraps text downloads with the header and footer block", () => {
+    const out = watermarkDownloadText(stamp, "{\"a\":1}", "text");
+    expect(out.split("Harbour Care").length - 1).toBe(2);
+    expect(out).toContain("{\"a\":1}");
   });
 });

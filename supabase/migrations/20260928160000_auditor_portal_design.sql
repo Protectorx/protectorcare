@@ -12,10 +12,12 @@
 --
 -- Gaps this migration closes:
 --   1. SECURITY DEFINER functions bypass RLS, so the RESTRICTIVE policies alone do not stop an auditor
---      reaching a roster/payment/record write through an RPC. A statement-level trigger on the roster,
---      money and core-record tables now refuses any write whose JWT belongs to an auditor, whichever
---      path it takes (PostgREST or a definer RPC). Service-role/cron writes (auth.uid() null) and
---      every non-auditor are unaffected.
+--      reaching a write through an RPC (e.g. record_ai_extraction_feedback, link_my_employee_record,
+--      any RPC that authorises by tenant only). A statement-level trigger on EVERY public table (bar
+--      the auditor workflow's own) refuses any write whose JWT belongs to an auditor, whichever path it
+--      takes, with a CI gate for tables added later. Service-role/cron writes (auth.uid() null) and
+--      every non-auditor are unaffected. Storage writes, forged audit-log entries and module toggles
+--      are closed too.
 --   2. Module gating: the portal and new auditor access follow the tenant's "Auditor Portal" module,
 --      which depends on "Compliance Docs". A disabled module blocks new/re-activated assignments (the
 --      create-auditor edge function inserts through this gate too) and auditor_begin_session() stops
@@ -30,6 +32,9 @@
 --   6. "N seats active" — auditor_seat_summary() counts the tenant's live auditor logins.
 --   7. auditors_view_own_assignments only admitted status='active'; a result_submitted auditor lost
 --      sight of their own row before the tenant stamp. Widened to the live set.
+--   8. Module off must end access at once, without the auditor's co-operation: switching the module (or
+--      Compliance Docs) off clears the tenant stamp on that tenant's auditor logins, and every
+--      assignment-based auditor RPC (notes, result, Employees tab) now follows the module gate.
 
 -- ---------------------------------------------------------------------------------------------------
 -- 1. Module gate helper
@@ -71,12 +76,33 @@ create trigger trg_auditor_assignment_module_gate
 -- ---------------------------------------------------------------------------------------------------
 -- 2. Read-only enforcement that definer RPCs cannot bypass
 -- ---------------------------------------------------------------------------------------------------
+-- The trigger goes on EVERY table in public (not a hand-picked list): 125 SECURITY DEFINER functions
+-- that write are executable by `authenticated`, and many only check the caller's tenant — which an
+-- auditor holds. A table list would silently miss the next one. The only tables left writable are the
+-- auditor workflow's own (audit trail, results, findings, notes, its assignment, the managers'
+-- notification) and rate-limit bookkeeping. profiles/user_roles are writable by an auditor only inside
+-- auditor_begin_session(), which sets a transaction-local flag no client can set (PostgREST exposes
+-- only functions in `public`, and set_config is not one of them).
+create or replace function public._auditor_write_exempt_tables()
+returns text[]
+language sql immutable set search_path to 'public', 'pg_catalog'
+as $$
+  select array['audit_logs', 'audit_results', 'audit_section_reviews', 'audit_notes', 'auditor_assignments',
+               'notifications', 'rate_limit_counters', 'rate_limit_log']::text[];
+$$;
+revoke all on function public._auditor_write_exempt_tables() from public, anon, authenticated;
+
 create or replace function public.tg_block_auditor_writes()
 returns trigger
 language plpgsql security definer set search_path to 'public', 'pg_catalog'
 as $$
 begin
-  if auth.uid() is not null and public.current_user_is_auditor() then
+  if auth.uid() is null then return null; end if;   -- service role, cron, migrations
+  if tg_table_name in ('profiles', 'user_roles')
+     and coalesce(current_setting('protectorcare.auditor_self_service', true), '') = 'on' then
+    return null;
+  end if;
+  if public.current_user_is_auditor() then
     raise exception 'auditor_read_only: Tier 1 auditor access is read-only — % cannot be changed', tg_table_name
       using errcode = '42501';
   end if;
@@ -84,35 +110,75 @@ begin
 end $$;
 revoke all on function public.tg_block_auditor_writes() from public, anon, authenticated;
 
-do $$
-declare
-  t text;
-  -- Rosters, money (invoices, claims, payments, payroll, remittances) and the core records an auditor
-  -- reviews. Attached only where the table exists in this database.
-  tables text[] := array[
-    'client_shifts', 'roster_templates', 'roster_template_shifts', 'roster_publications',
-    'shift_offers', 'shift_bids', 'shift_cancellations', 'shift_notes', 'shift_pay',
-    'shift_service_entries', 'sil_coverage_shifts',
-    'timesheets', 'worker_timesheets', 'timesheet_manual_entries',
-    'invoices', 'invoice_items', 'invoice_line_items', 'invoice_adjustments', 'supplier_invoices',
-    'payments', 'payroll_runs', 'payroll_entries', 'payroll_payment_batches', 'payslips',
-    'provider_remittances', 'subcontractor_shift_claims',
-    'billing_runs', 'billing_run_items',
-    'ndis_claims', 'aged_care_claims', 'proda_claim_queue',
-    'pm_invoice_intake', 'pm_invoice_reviews', 'pm_payment_batches', 'pm_payment_batch_items',
-    'pm_ndia_claims', 'pm_ndia_claim_batches',
-    'clients', 'employees', 'incidents', 'client_consents'
-  ];
+create or replace function public._attach_auditor_write_block()
+returns integer
+language plpgsql security definer set search_path to 'public', 'pg_catalog'
+as $$
+declare r record; n int := 0;
 begin
-  foreach t in array tables loop
-    if to_regclass('public.' || t) is not null then
-      execute format('drop trigger if exists trg_auditor_read_only on public.%I', t);
-      execute format(
-        'create trigger trg_auditor_read_only before insert or update or delete on public.%I '
-        'for each statement execute function public.tg_block_auditor_writes()', t);
-    end if;
+  for r in
+    select c.relname from pg_class c join pg_namespace ns on ns.oid = c.relnamespace
+     where ns.nspname = 'public' and c.relkind in ('r', 'p')
+       and c.relname <> all(public._auditor_write_exempt_tables())
+       and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e')
+       and not exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'trg_auditor_read_only')
+  loop
+    execute format(
+      'create trigger trg_auditor_read_only before insert or update or delete or truncate on public.%I '
+      'for each statement execute function public.tg_block_auditor_writes()', r.relname);
+    n := n + 1;
   end loop;
+  return n;
 end $$;
+revoke all on function public._attach_auditor_write_block() from public, anon, authenticated;
+grant execute on function public._attach_auditor_write_block() to service_role;
+
+select public._attach_auditor_write_block();
+
+-- CI gate: tables created by later migrations must carry the block too (asserted empty by
+-- supabase/tests/auditor_portal_regression.sql). A new migration fixes a hit by calling
+-- public._attach_auditor_write_block().
+create or replace function public._tables_missing_auditor_write_trigger()
+returns table(tablename text)
+language sql stable security definer set search_path to 'public', 'pg_catalog'
+as $$
+  select c.relname::text from pg_class c join pg_namespace ns on ns.oid = c.relnamespace
+   where ns.nspname = 'public' and c.relkind in ('r', 'p')
+     and c.relname <> all(public._auditor_write_exempt_tables())
+     and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e')
+     and not exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'trg_auditor_read_only')
+   order by 1;
+$$;
+revoke all on function public._tables_missing_auditor_write_trigger() from public, anon, authenticated;
+grant execute on function public._tables_missing_auditor_write_trigger() to service_role;
+
+-- Storage: the 'files' bucket lets any tenant member upload/delete under their tenant folder, and the
+-- auditor holds the tenant stamp. The public-schema sweep never reached storage.objects.
+drop policy if exists auditor_no_insert on storage.objects;
+create policy auditor_no_insert on storage.objects as restrictive for insert to authenticated
+  with check (not public.current_user_is_auditor());
+drop policy if exists auditor_no_update on storage.objects;
+create policy auditor_no_update on storage.objects as restrictive for update to authenticated
+  using (not public.current_user_is_auditor());
+drop policy if exists auditor_no_delete on storage.objects;
+create policy auditor_no_delete on storage.objects as restrictive for delete to authenticated
+  using (not public.current_user_is_auditor());
+
+-- audit_logs is exempt from the block (every user's view/action logging inserts into it), but its
+-- permissive insert policy only checks the tenant — an auditor could write entries attributed to
+-- someone else, or forge the server-only auditor events. Auditors may only log as themselves.
+drop policy if exists auditor_audit_log_self_only on public.audit_logs;
+create policy auditor_audit_log_self_only on public.audit_logs as restrictive for insert to authenticated
+  with check (
+    not public.current_user_is_auditor()
+    or (user_id = auth.uid()
+        and action not in ('auditor_export', 'auditor_consent_bypass', 'auditor_session_started'))
+  );
+
+-- Audit results/findings only while the module is on for the audited tenant.
+drop policy if exists auditor_results_module_gate on public.audit_results;
+create policy auditor_results_module_gate on public.audit_results as restrictive for insert to authenticated
+  with check (not public.current_user_is_auditor() or public.auditor_portal_enabled(tenant_id));
 
 -- ---------------------------------------------------------------------------------------------------
 -- 3. Own-assignment visibility for the whole live window
@@ -136,6 +202,8 @@ declare
   v_uid uuid := auth.uid();
 begin
   if v_uid is null then return; end if;
+  -- The only place an auditor may write their own profile/role row (see tg_block_auditor_writes).
+  perform set_config('protectorcare.auditor_self_service', 'on', true);
 
   select aa.* into a from public.auditor_assignments aa
    where aa.auditor_user_id = v_uid and aa.status in ('active', 'result_submitted')
@@ -145,6 +213,7 @@ begin
     if exists (select 1 from public.auditor_assignments aa where aa.auditor_user_id = v_uid) then
       update public.profiles set tenant_id = null, updated_at = now()
        where id = v_uid and tenant_id is not null;
+      perform set_config('protectorcare.auditor_self_service', 'off', true);
       return query select null::uuid, null::timestamptz, null::timestamptz, true, null::boolean;
     end if;
     return;
@@ -154,6 +223,7 @@ begin
   if not public.auditor_portal_enabled(a.tenant_id) then
     update public.profiles set tenant_id = null, updated_at = now()
      where id = v_uid and tenant_id is not null;
+    perform set_config('protectorcare.auditor_self_service', 'off', true);
     return query select a.id, a.first_signed_in_at, null::timestamptz, false, false;
     return;
   end if;
@@ -168,6 +238,7 @@ begin
   on conflict (id) do update set tenant_id = excluded.tenant_id, updated_at = now();
   insert into public.user_roles (user_id, role) values (v_uid, 'auditor')
   on conflict (user_id, role) do nothing;
+  perform set_config('protectorcare.auditor_self_service', 'off', true);
 
   -- One session-start entry per 8 hours (the portal re-checks every minute).
   if not exists (
@@ -186,6 +257,83 @@ $function$;
 revoke all on function public.auditor_begin_session() from public, anon;
 grant execute on function public.auditor_begin_session() to authenticated;
 
+-- The caller's live assignment, now only while the tenant has the Auditor Portal module on. Every
+-- auditor RPC built on it (notes, result submission, the new reads) follows the module gate; before,
+-- only the tenant stamp did, so notes/results/definer reads kept working after the module was off.
+create or replace function public._auditor_live_assignment()
+returns public.auditor_assignments
+language sql stable security definer set search_path to 'public', 'pg_catalog'
+as $$
+  select aa.* from public.auditor_assignments aa
+   where aa.auditor_user_id = auth.uid() and aa.status in ('active', 'result_submitted')
+     and public.auditor_portal_enabled(aa.tenant_id)
+   order by aa.assigned_at desc nulls last limit 1;
+$$;
+revoke all on function public._auditor_live_assignment() from public, anon, authenticated;
+
+-- The two employee reads (Employees tab) checked the assignment but not the module; same gate now.
+create or replace function public.list_tenant_employees_for_auditor(_tenant_id uuid)
+returns table(id uuid, full_name text, email text, schads_level integer, schads_employment_type text,
+              is_active boolean, compliance_grace_until timestamptz)
+language sql stable security definer set search_path to 'public', 'pg_catalog'
+as $$
+  select e.id, e.full_name, e.email, e.schads_level, e.schads_employment_type, e.is_active, e.compliance_grace_until
+    from public.employees e
+   where e.tenant_id = _tenant_id
+     and e.deleted_at is null
+     and (public._auditor_live_assignment()).tenant_id = _tenant_id
+   order by e.full_name;
+$$;
+revoke all on function public.list_tenant_employees_for_auditor(uuid) from public, anon;
+grant execute on function public.list_tenant_employees_for_auditor(uuid) to authenticated;
+
+create or replace function public.list_employee_qualifications_for_auditor(_employee_id uuid)
+returns table(id uuid, qualification_type public.qualification_type_enum, qualification_number text,
+              issuing_state text, issue_date date, expiry_date date, document_url text, notes text,
+              created_at timestamptz, is_expired boolean, days_until_expiry integer)
+language sql stable security definer set search_path to 'public', 'pg_catalog'
+as $$
+  select eq.id, eq.qualification_type, eq.qualification_number, eq.issuing_state,
+         eq.issue_date, eq.expiry_date, eq.document_url, eq.notes, eq.created_at,
+         (eq.expiry_date < current_date) as is_expired,
+         (eq.expiry_date - current_date)::int as days_until_expiry
+    from public.employee_qualifications eq
+    join public.employees e on e.id = eq.employee_id
+   where eq.employee_id = _employee_id
+     and eq.deleted_at is null
+     and (public._auditor_live_assignment()).tenant_id = e.tenant_id
+   order by eq.expiry_date asc;
+$$;
+revoke all on function public.list_employee_qualifications_for_auditor(uuid) from public, anon;
+grant execute on function public.list_employee_qualifications_for_auditor(uuid) to authenticated;
+
+-- Switching the module (or Compliance Docs) off, or removing it, ends tenant reads at once: the
+-- tenant stamp on the tenant's auditor logins is cleared here, not on the auditor's next page load
+-- (a hostile auditor would simply never call auditor_begin_session again).
+create or replace function public.tg_tenant_modules_auditor_unstamp()
+returns trigger
+language plpgsql security definer set search_path to 'public', 'pg_catalog'
+as $$
+declare v_tenant uuid := coalesce(new.tenant_id, old.tenant_id);
+begin
+  if coalesce(new.module_id, old.module_id) in ('auditor-portal', 'compliance-docs')
+     and not public.auditor_portal_enabled(v_tenant) then
+    update public.profiles p set tenant_id = null, updated_at = now()
+     where p.tenant_id = v_tenant
+       and exists (select 1 from public.auditor_assignments aa where aa.auditor_user_id = p.id and aa.tenant_id = v_tenant)
+       and exists (select 1 from public.user_roles ur where ur.user_id = p.id and ur.role = 'auditor')
+       and not exists (select 1 from public.user_roles ur where ur.user_id = p.id
+                        and ur.role in ('company_admin', 'manager', 'platform_admin', 'employee'));
+  end if;
+  return null;
+end $$;
+revoke all on function public.tg_tenant_modules_auditor_unstamp() from public, anon, authenticated;
+
+drop trigger if exists trg_tenant_modules_auditor_unstamp on public.tenant_modules;
+create trigger trg_tenant_modules_auditor_unstamp
+  after update or delete on public.tenant_modules
+  for each row execute function public.tg_tenant_modules_auditor_unstamp();
+
 -- Internal: the caller's live assignment on an enabled tenant, or an exception.
 create or replace function public._auditor_require_live()
 returns public.auditor_assignments
@@ -194,9 +342,12 @@ as $$
 declare a public.auditor_assignments;
 begin
   a := public._auditor_live_assignment();
-  if a.id is null then raise exception 'no live audit assignment' using errcode = '42501'; end if;
-  if not public.auditor_portal_enabled(a.tenant_id) then
-    raise exception 'auditor_portal_not_enabled' using errcode = '42501';
+  if a.id is null then
+    if exists (select 1 from public.auditor_assignments aa
+                where aa.auditor_user_id = auth.uid() and aa.status in ('active', 'result_submitted')) then
+      raise exception 'auditor_portal_not_enabled' using errcode = '42501';
+    end if;
+    raise exception 'no live audit assignment' using errcode = '42501';
   end if;
   return a;
 end $$;
@@ -242,7 +393,7 @@ grant execute on function public.auditor_verify_audit_chain() to authenticated;
 -- ---------------------------------------------------------------------------------------------------
 -- 6. Exports watermarked (and logged)
 -- ---------------------------------------------------------------------------------------------------
-create or replace function public.auditor_record_export(_export_kind text, _row_count integer)
+create or replace function public.auditor_record_export(_export_kind text, _row_count integer, _file_name text default null)
 returns table(export_ref uuid, auditor_name text, auditor_email text, tenant_name text, exported_at timestamptz)
 language plpgsql security definer set search_path to 'public', 'pg_catalog', 'auth'
 as $$
@@ -253,7 +404,9 @@ declare
   v_name text; v_email text; v_tenant text;
 begin
   a := public._auditor_require_live();
-  if _export_kind is null or _export_kind not in ('shifts', 'audit_log', 'audit_history', 'participant_record') then
+  -- app_download: any other in-app download made during an auditor session (see
+  -- src/lib/auditor-download-guard.ts), re-issued with this watermark.
+  if _export_kind is null or _export_kind not in ('shifts', 'audit_log', 'audit_history', 'participant_record', 'app_download') then
     raise exception 'invalid export kind';
   end if;
   select p.full_name into v_name from public.profiles p where p.id = auth.uid();
@@ -263,13 +416,14 @@ begin
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
   values (a.tenant_id, auth.uid(), 'auditor_export', 'auditor_export', v_ref,
           jsonb_build_object('kind', _export_kind, 'rows', greatest(coalesce(_row_count, 0), 0),
+                             'file', left(nullif(btrim(coalesce(_file_name, '')), ''), 200),
                              'assignment_id', a.id, 'watermarked', true));
 
   return query select v_ref, coalesce(nullif(btrim(v_name), ''), split_part(coalesce(v_email, ''), '@', 1)),
                       v_email, v_tenant, v_at;
 end $$;
-revoke all on function public.auditor_record_export(text, integer) from public, anon;
-grant execute on function public.auditor_record_export(text, integer) to authenticated;
+revoke all on function public.auditor_record_export(text, integer, text) from public, anon;
+grant execute on function public.auditor_record_export(text, integer, text) to authenticated;
 
 -- ---------------------------------------------------------------------------------------------------
 -- 7. Consent-gated: Bypass logged

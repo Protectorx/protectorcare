@@ -19,6 +19,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
+import { callerIsAuditor } from "../_shared/auditor-guard.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -112,6 +113,15 @@ ${body}
   This document is confidential. Unauthorised disclosure or copying is prohibited.
 </div>
 </body></html>`;
+}
+
+// Tier 1 auditor prints are exports, and auditor exports are watermarked (Access & roles: "Read-only
+// everything, exports watermarked"). A banner at the top and bottom plus a repeated diagonal mark
+// carry the auditor, the audited organisation, the server time and the audit-log reference.
+function auditorWatermark(html: string, lines: string[], tag: string): string {
+  const banner = `<div style="border:2px solid #991b1b;color:#991b1b;padding:6px 10px;margin:0 0 12px;font-size:10px;line-height:1.5">${lines.map(esc).join("<br>")}</div>`;
+  const mark = `<div aria-hidden="true" style="position:fixed;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;z-index:9999"><div style="transform:rotate(-30deg);font-size:28px;font-weight:700;color:rgba(153,27,27,0.12);text-align:center;white-space:pre-line">${esc(tag)}</div></div>`;
+  return html.replace("<body>", `<body>\n${mark}\n${banner}`).replace("</body>", `${banner}\n</body>`);
 }
 
 // ─── Builders ────────────────────────────────────────────────────────
@@ -478,6 +488,33 @@ serveWithSentry("print-document", async (req: Request) => {
         break;
       default:
         return json(400, { error: `unknown document type: ${type}` });
+    }
+
+    // Tier 1 auditor: the print is an export — log it first (no log, no export) and watermark it.
+    if (await callerIsAuditor(db, user.id)) {
+      const exportRef = crypto.randomUUID();
+      const exportedAt = new Date().toISOString();
+      const { data: who } = await db.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
+      const name = (who?.full_name as string | undefined)?.trim() || (user.email ?? "").split("@")[0] || "Auditor";
+      const { error: logErr } = await db.from("audit_logs").insert({
+        tenant_id: profile.tenant_id,
+        user_id: user.id,
+        action: "auditor_export",
+        entity_type: "auditor_export",
+        entity_id: exportRef,
+        new_data: { kind: `print_${type}`, document_id: id, watermarked: "html" in result },
+      });
+      if (logErr) return json(500, { error: "export_not_recorded" });
+      if ("html" in result) {
+        const lines = [
+          "CONFIDENTIAL — TIER 1 AUDITOR EXPORT (READ-ONLY)",
+          `Exported by: ${name}${user.email ? ` <${user.email}>` : ""}`,
+          `Organisation audited: ${tenantName}`,
+          `Exported at: ${exportedAt}`,
+          `Export reference: ${exportRef} (recorded in the audit log)`,
+        ];
+        result = { ...result, html: auditorWatermark(result.html, lines, `${name}\n${tenantName}\n${exportedAt}`) };
+      }
     }
 
     // Best-effort audit — record EVERY print regardless of branch.

@@ -11,8 +11,8 @@ do $$
 declare
   v_a uuid; v_b uuid; v_c uuid;           -- A: audited (module on), B: another tenant, C: module off
   v_admin uuid; v_aud uuid; v_aud2 uuid;
-  v_client_a uuid; v_client_b uuid; v_shift_a uuid;
-  v_n int; v_j jsonb; v_r record; v_ok boolean;
+  v_client_a uuid; v_client_b uuid; v_shift_a uuid; v_emp_a uuid;
+  v_n int; v_j jsonb; v_r record; v_ok boolean; v_t text;
   fails text := '';
 begin
   -- ---- fixtures ----------------------------------------------------------------------------------
@@ -37,8 +37,17 @@ begin
   insert into public.clients (tenant_id, name, segment, status) values (v_b, 'Aud Participant B', 'ndis', 'active') returning id into v_client_b;
   insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, status)
   values (v_a, v_client_a, current_date - 1, '09:00', '11:00', 'completed') returning id into v_shift_a;
+  insert into public.employees (tenant_id, full_name, is_active) values (v_a, 'Aud Worker A', true) returning id into v_emp_a;
   insert into public.audit_logs (tenant_id, user_id, action, entity_type) values (v_a, v_admin, 'aud_fixture_a', 'fixture');
   insert into public.audit_logs (tenant_id, user_id, action, entity_type) values (v_b, null, 'aud_fixture_b', 'fixture');
+
+  -- ---- T: the write block covers every public table (not a hand-picked list) and storage -------------
+  select string_agg(m.tablename, ', ') into v_t from public._tables_missing_auditor_write_trigger() m;
+  if v_t is not null then fails := fails || '[T1 tables an auditor can write through a definer RPC: ' || v_t || '] '; end if;
+  select count(*) into v_n from pg_policies p
+   where p.schemaname = 'storage' and p.tablename = 'objects' and p.permissive = 'RESTRICTIVE'
+     and p.policyname in ('auditor_no_insert', 'auditor_no_update', 'auditor_no_delete');
+  if v_n is distinct from 3 then fails := fails || '[T2 storage.objects auditor write block missing (' || v_n || ')] '; end if;
 
   -- ---- M: module gate on issuing access ----------------------------------------------------------
   insert into public.auditor_assignments (auditor_user_id, tenant_id, assigned_by, status, approved_by, approved_at)
@@ -91,6 +100,10 @@ begin
     perform public.auditor_open_participant(v_client_b);
     fails := fails || '[R7 auditor opened another tenant''s participant] ';
   exception when others then null; end;
+  select count(*) into v_n from public.list_tenant_employees_for_auditor(v_a) e where e.id = v_emp_a;
+  if v_n is distinct from 1 then fails := fails || '[R8 Employees tab cannot read own-tenant worker] '; end if;
+  select count(*) into v_n from public.list_tenant_employees_for_auditor(v_b);
+  if v_n is distinct from 0 then fails := fails || '[R9 Employees tab reads another tenant] '; end if;
 
   -- ---- C: consent bypass is logged ----------------------------------------------------------------
   v_j := public.auditor_open_participant(v_client_a);
@@ -128,6 +141,27 @@ begin
     fails := fails || '[W4 auditor deleted a roster shift] ';
   exception when others then null; end;
 
+  -- The audit trail stays the auditor's own: no entries attributed to someone else, no forged server events.
+  begin
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type) values (v_a, v_admin, 'forged_by_auditor', 'fixture');
+    fails := fails || '[W5 auditor wrote an audit entry attributed to another user] ';
+  exception when others then null; end;
+  begin
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type) values (v_a, v_aud, 'auditor_export', 'auditor_export');
+    fails := fails || '[W6 auditor forged a server-only export entry] ';
+  exception when others then null; end;
+  begin
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type) values (v_a, v_aud, 'viewed_report', 'report');
+  exception when others then fails := fails || '[W7 auditor own view logging blocked: ' || sqlerrm || '] '; end;
+  -- A tenant-only definer RPC outside the old table list (the AI learning ledger): auditor views never
+  -- become a training input (Tier 3 exclusion, "Tier 1 auditor views").
+  begin
+    perform public.record_ai_extraction_feedback('care_plan_extraction', 'rejected', null, 'auditor note', null);
+    fails := fails || '[W8 auditor fed the AI learning ledger through a definer RPC] ';
+  exception when others then
+    if sqlerrm not like 'auditor_read_only%' then fails := fails || '[W8 unexpected: ' || sqlerrm || '] '; end if;
+  end;
+
   -- ---- D: writes fail even when RLS is bypassed (how a SECURITY DEFINER RPC writes) ---------------
   perform set_config('role', 'postgres', true); reset role;   -- RLS bypassed; the JWT is still the auditor's
   begin
@@ -141,6 +175,31 @@ begin
     fails := fails || '[D2 definer-path invoice write by auditor succeeded] ';
   exception when others then
     if sqlerrm not like 'auditor_read_only%' then fails := fails || '[D2 unexpected: ' || sqlerrm || '] '; end if;
+  end;
+  begin
+    update public.tenants set name = 'Renamed by auditor' where id = v_a;
+    fails := fails || '[D4 definer-path tenant settings write by auditor succeeded] ';
+  exception when others then
+    if sqlerrm not like 'auditor_read_only%' then fails := fails || '[D4 unexpected: ' || sqlerrm || '] '; end if;
+  end;
+  begin
+    insert into public.user_roles (user_id, role) values (v_aud, 'company_admin');
+    fails := fails || '[D5 auditor escalated own role] ';
+  exception when others then
+    if sqlerrm not like 'auditor_read_only%' then fails := fails || '[D5 unexpected: ' || sqlerrm || '] '; end if;
+  end;
+  begin
+    update public.profiles set tenant_id = v_b where id = v_aud;
+    fails := fails || '[D6 auditor re-stamped own tenant] ';
+  exception when others then
+    if sqlerrm not like 'auditor_read_only%' then fails := fails || '[D6 unexpected: ' || sqlerrm || '] '; end if;
+  end;
+  begin
+    insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_c, 'auditor-portal', true)
+    on conflict (tenant_id, module_id) do update set is_enabled = true;
+    fails := fails || '[D7 auditor switched a module on] ';
+  exception when others then
+    if sqlerrm not like 'auditor_read_only%' then fails := fails || '[D7 unexpected: ' || sqlerrm || '] '; end if;
   end;
   select s.status = 'completed' into v_ok from public.client_shifts s where s.id = v_shift_a;
   if v_ok is distinct from true then fails := fails || '[D3 shift changed] '; end if;
@@ -157,8 +216,17 @@ begin
 
   -- ---- G: switching the module off ends tenant access ---------------------------------------------
   update public.tenant_modules set is_enabled = false where tenant_id = v_a and module_id = 'auditor-portal';
+  -- Immediately, without the auditor's co-operation (no auditor_begin_session call yet).
+  if public.get_user_tenant_id(v_aud) is not null then fails := fails || '[G0 tenant stamp kept after the module was switched off] '; end if;
+  if public.get_user_tenant_id(v_admin) is distinct from v_a then fails := fails || '[G0b admin lost their tenant] '; end if;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_aud, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.list_tenant_employees_for_auditor(v_a);
+  if v_n is distinct from 0 then fails := fails || '[G4 Employees tab readable with the module off] '; end if;
+  begin
+    perform public.auditor_upsert_note(null, 'shifts', 'observation', 'note while module off', null, null);
+    fails := fails || '[G5 auditor note written with the module off] ';
+  exception when others then null; end;
   select * into v_r from public.auditor_begin_session();
   if v_r.module_enabled is distinct from false then fails := fails || '[G1 module-off session not flagged] '; end if;
   select count(*) into v_n from public.clients where id = v_client_a;

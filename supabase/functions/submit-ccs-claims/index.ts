@@ -7,6 +7,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Vault, and queue lifecycle are real.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -75,6 +76,7 @@ serveWithSentry("submit-ccs-claims", async (req) => {
 
   const { data: tenantId } = await adminClient.rpc("get_user_tenant_id", { _user_id: userId });
   if (!tenantId) return jsonResponse({ error: "No tenant" }, 403);
+  if (await callerIsAuditor(adminClient, userId)) return jsonResponse(AUDITOR_READ_ONLY_ERROR, 403);
 
   // ── Find the active prod CCSS credential for this tenant.
   const { data: credData, error: credErr } = await adminClient
