@@ -37,6 +37,19 @@ async function hashPin(pin: string, employeeId: string): Promise<string> {
   return `pbkdf2$200000$${Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')}`
 }
 
+async function codeHash(token: string, code: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`pc-invite-code-v1:${token}:${code}`))
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// 0412 336 902 → +61412336902
+function toE164(phone: string): string {
+  const d = phone.replace(/\D/g, '')
+  if (phone.trim().startsWith('+') || d.startsWith('61')) return `+${d}`
+  if (d.startsWith('0')) return `+61${d.slice(1)}`
+  return `+61${d}`
+}
+
 serveWithSentry("worker-mobile-setup", async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
 
@@ -105,6 +118,61 @@ serveWithSentry("worker-mobile-setup", async (req) => {
       employee_id: row.employee_id,
       expires_at: row.expires_at,
     })
+  }
+
+  // POST /send-code  body: { token } — onboarding step 1: text a 6-digit code to the mobile on file.
+  if (req.method === 'POST' && path.startsWith('/send-code')) {
+    let body: { token?: string }
+    try { body = await req.json() } catch { return json({ error: 'Invalid JSON' }, 400) }
+    const token = body.token || ''
+    if (!token) return json({ error: 'token required' }, 400)
+    const SID = Deno.env.get('TWILIO_ACCOUNT_SID'), AUTH = Deno.env.get('TWILIO_AUTH_TOKEN'), FROM = Deno.env.get('TWILIO_FROM')
+    if (!SID || !AUTH || !FROM) return json({ ok: true, sent: false, reason: 'sms_unavailable' })
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0')
+    const { data: phone, error } = await admin.rpc('worker_mobile_invite_code_issue', { _token: token, _code_hash: await codeHash(token, code) })
+    if (error) {
+      const m = error.message || ''
+      if (m.includes('no_phone')) return json({ ok: true, sent: false, reason: 'no_phone' })
+      if (m.includes('code_recently_sent')) return json({ ok: true, sent: true, reason: 'recently_sent' })
+      return json({ error: m.includes('invalid_or_expired') ? 'invalid_or_expired' : 'send failed' }, 400)
+    }
+    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${SID}/Messages.json`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${btoa(`${SID}:${AUTH}`)}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ To: toE164(String(phone)), From: FROM, Body: `Your ProtectorCare code is ${code}. It expires in 10 minutes.` }),
+    })
+    if (!res.ok) { console.error('twilio send failed', res.status); return json({ ok: true, sent: false, reason: 'send_failed' }) }
+    return json({ ok: true, sent: true })
+  }
+
+  // POST /verify-code  body: { token, code }
+  if (req.method === 'POST' && path.startsWith('/verify-code')) {
+    let body: { token?: string; code?: string }
+    try { body = await req.json() } catch { return json({ error: 'Invalid JSON' }, 400) }
+    const token = body.token || '', code = (body.code || '').replace(/\D/g, '')
+    if (!token || code.length !== 6) return json({ error: 'Enter the 6-digit code.' }, 400)
+    const { data, error } = await admin.rpc('worker_mobile_invite_code_verify', { _token: token, _code_hash: await codeHash(token, code) })
+    if (error) {
+      const m = error.message || ''
+      return json({ error: m.includes('code_expired') ? 'That code has expired — send a new one.'
+        : m.includes('too_many_attempts') ? 'Too many wrong codes — send a new one.' : 'Couldn’t check the code.' }, 400)
+    }
+    return data ? json({ ok: true }) : json({ error: 'That code isn’t right — check the text and try again.' }, 400)
+  }
+
+  // POST /set-pin  body: { session_token, pin } — the PIN for this phone after an email + password sign-in.
+  if (req.method === 'POST' && path.startsWith('/set-pin')) {
+    let body: { session_token?: string; pin?: string }
+    try { body = await req.json() } catch { return json({ error: 'Invalid JSON' }, 400) }
+    const sessionToken = body.session_token || '', pin = body.pin || ''
+    if (!sessionToken) return json({ error: 'session_token required' }, 400)
+    if (!/^\d{4}$/.test(pin)) return json({ error: 'pin must be 4 digits' }, 400)
+    const { data: sData, error: sErr } = await admin.rpc('worker_mobile_validate_session', { _session_token: sessionToken })
+    const sess = Array.isArray(sData) ? sData[0] : sData
+    if (sErr || !sess?.employee_id) return json({ error: 'invalid_session' }, 401)
+    const { error } = await admin.rpc('worker_mobile_set_pin', { _session_token: sessionToken, _pin_hash: await hashPin(pin, sess.employee_id) })
+    if (error) { console.error('set_pin error', error); return json({ error: 'Couldn’t save your PIN.' }, 400) }
+    return json({ ok: true })
   }
 
   return json({ error: 'Not found' }, 404)

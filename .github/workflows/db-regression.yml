@@ -94,6 +94,7 @@ jobs:
             billing_runs_regression.sql \
             worker_capacity_regression.sql \
             worker_mobile_design_a1_regression.sql \
+            worker_mobile_design_a2_regression.sql \
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
