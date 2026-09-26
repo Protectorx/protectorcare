@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Loader2, Timer, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { ManualTimesheetReview } from "@/components/ManualTimesheetReview";
 
 type Row = { id: string; employee_id: string; week_start: string; total_hours: number; line_count: number; submitted_at: string | null; status: string };
 
@@ -89,6 +90,8 @@ export default function TimesheetApprovals() {
           ))}
         </CardContent>
       </Card>
+
+      {tenant?.id && <ManualTimesheetReview tenantId={tenant.id} />}
 
       <Dialog open={!!rejecting} onOpenChange={(o) => { if (!o) setRejecting(null); }}>
         <DialogContent className="max-w-md">

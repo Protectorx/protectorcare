@@ -7,26 +7,11 @@ import { Loader2 } from "lucide-react";
 import { useMobileAlerts, useRecentAccepts, useTodayShifts, useWorkerBrand, type TodayShift } from "@/hooks/use-worker-mobile";
 import { countdown, distanceLabel, metresBetween, range12, rangeBare, rangeKicker, t12 } from "@/lib/worker-shift";
 import { greeting } from "@/components/mobile/kit";
+import { usePassivePosition } from "@/hooks/use-passive-position";
 
 const kickerLabel: React.CSSProperties = { fontFamily: "var(--font-heading)", fontSize: 12, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)" };
 const sectionLabel: React.CSSProperties = { fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)", marginBottom: 10 };
 const dismissStyle: React.CSSProperties = { background: "none", border: 0, cursor: "pointer", color: "var(--color-neutral-600)", fontSize: 14, padding: "2px 4px", flex: "0 0 auto" };
-
-/** Where the worker is, only if they've already allowed location (no prompt on Today). */
-function usePassivePosition() {
-  const [pos, setPos] = useState<{ lat: number; lng: number } | null>(null);
-  useEffect(() => {
-    let dead = false;
-    const perms = (navigator as Navigator & { permissions?: Permissions }).permissions;
-    if (!perms?.query || !("geolocation" in navigator)) return;
-    perms.query({ name: "geolocation" as PermissionName }).then((st) => {
-      if (st.state !== "granted" || dead) return;
-      navigator.geolocation.getCurrentPosition((p) => { if (!dead) setPos({ lat: p.coords.latitude, lng: p.coords.longitude }); }, () => {}, { timeout: 8000 });
-    }).catch(() => {});
-    return () => { dead = true; };
-  }, []);
-  return pos;
-}
 
 /** 90 / 30 / 7-day document reminders: which one this is, and the ones still to come. */
 function reminderStage(days: number): { kicker: string; next: number[] } {

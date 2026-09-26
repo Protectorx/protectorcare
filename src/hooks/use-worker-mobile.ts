@@ -181,7 +181,6 @@ export interface PaySettings {
   super_fund_name: string | null; hire_date: string | null; employment_type: string | null; pending_changes: string[];
 }
 export interface MobileLeave { id: string; type: string; status: string; start_date: string; end_date: string; reason: string | null; created_at: string }
-export interface BoardItem { stage: "offered" | "accepted" | "in_progress" | "submitted" | "paid"; ref_id: string; shift_date: string; start_time: string | null; end_time: string | null; label: string }
 export interface MobileThread { id: string; title: string; last_message: string | null; last_at: string; unread: number }
 export interface MobileMessage { id: string; mine: boolean; sender_name: string; body: string | null; created_at: string }
 
@@ -225,11 +224,6 @@ export function useRequestLeave() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-leave"] }); toast.success("Leave requested — you’ll be told when it’s approved"); },
     onError: (e) => toast.error(workerMobileError(e)),
   });
-}
-
-export function useWorkBoard() {
-  const token = useToken();
-  return useQuery({ queryKey: ["wm-board", token], enabled: !!token, queryFn: async () => (await call<BoardItem[]>("worker_mobile_get_board", { _session_token: token })) ?? [] });
 }
 
 export function useThreads() {
