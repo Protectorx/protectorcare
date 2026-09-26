@@ -97,21 +97,81 @@ export function useCheckIn() {
   });
 }
 
+export interface CompleteResult {
+  hours: number; note_id: string; incident_id: string | null; ref: string; schads_level: number | null;
+  km: number | null; km_amount: number | null; supports_done: number; supports_total: number;
+  coordinator: string | null; coordinators_notified: number;
+}
+
+/** Completion from the wizard; the checkout screen shows what came back. */
 export function useCompleteShift() {
   const token = useToken();
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: async (v: { shiftId: string; payload: Record<string, unknown> }) => {
-      const pos = await getPosition();
-      return call<{ hours: number; incident_id: string | null }>("worker_mobile_complete_shift", {
+      const pos = await getPosition().catch(() => ({ lat: null, lng: null }));
+      return call<CompleteResult>("worker_mobile_complete_shift", {
         _session_token: token, _shift_id: v.shiftId, _lat: pos.lat, _lng: pos.lng, ...v.payload,
       });
     },
-    onSuccess: (r) => {
-      invalidate();
-      toast.success(`Shift complete — ${r.hours} h recorded${r.incident_id ? ". Your incident report was sent to your coordinator" : ""}`);
-    },
+    onSuccess: () => invalidate(),
     onError: (e) => toast.error(workerMobileError(e)),
+  });
+}
+
+export interface TodayShift {
+  id: string; shift_date: string; start_time: string | null; end_time: string | null; notes: string | null; status: string | null;
+  client_id: string | null; client_name: string | null; client_address: string | null; service: string | null; funding_tag: string | null;
+  client_lat: number | null; client_lng: number | null; radius_m: number | null;
+  checked_in_at: string | null; checked_out_at: string | null; worked_hours: number | null; mileage_km: number | null; ref: string;
+}
+
+export function useTodayShifts() {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["worker-mobile-shifts-today", token],
+    enabled: !!token,
+    queryFn: async () => (await call<TodayShift[]>("worker_mobile_get_today_shifts", { _session_token: token })) ?? [],
+  });
+}
+
+export interface ShiftDetail {
+  id: string; shift_date: string; start_time: string | null; end_time: string | null; status: string | null;
+  service: string | null; funding_tag: string | null; ref: string; checked_in_at: string | null; checked_out_at: string | null;
+  client: { name: string | null; first: string | null; address: string | null; address_short: string | null;
+    lat: number | null; lng: number | null; radius_m: number; about: string | null; about_detail: string | null };
+  tasks: string[]; medications: string[]; km_rate: number; schads_level: number | null; coordinator: string | null;
+}
+
+export function useShift(shiftId: string | undefined) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-shift", token, shiftId],
+    enabled: !!token && !!shiftId,
+    queryFn: () => call<ShiftDetail>("worker_mobile_get_shift", { _session_token: token, _shift_id: shiftId }),
+  });
+}
+
+export interface RecentAccept { shift_id: string; shift_date: string; start_time: string | null; end_time: string | null; client_name: string | null; service: string | null }
+
+export function useRecentAccepts() {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-recent-accepts", token],
+    enabled: !!token,
+    queryFn: async () => (await call<RecentAccept[]>("worker_mobile_get_recent_accepts", { _session_token: token })) ?? [],
+  });
+}
+
+export interface WorkerBrand { provider_name: string; logo_url: string | null; brand_color: string | null; first_name: string | null }
+
+export function useWorkerBrand() {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["wm-brand", token],
+    enabled: !!token,
+    staleTime: 10 * 60_000,
+    queryFn: () => call<WorkerBrand>("worker_mobile_get_brand", { _session_token: token }),
   });
 }
 

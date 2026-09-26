@@ -1,194 +1,192 @@
-// Worker design → Today: alerts (screening, expiring documents, cancellation pay), today's shifts,
-// geofenced check-in and the completion wizard.
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import { useWorkerSession } from "@/contexts/WorkerSessionContext";
-import { Button } from "@/components/ui/button";
-import { Loader2, Calendar, MapPin, CheckCircle2, AlertTriangle } from "lucide-react";
+// Worker design → Today (Worker.dc.html, "Today"): date + greeting, the document-watch reminder, the
+// day's first shift (next / cancelled / completed), then "Later today".
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
-import { CompletionWizard } from "@/components/mobile/CompletionWizard";
-import { useCheckIn, useMobileAlerts } from "@/hooks/use-worker-mobile";
-import { AccentCard, Kicker, Section, Tag, greeting } from "@/components/mobile/kit";
+import { Loader2 } from "lucide-react";
+import { useMobileAlerts, useRecentAccepts, useTodayShifts, useWorkerBrand, type TodayShift } from "@/hooks/use-worker-mobile";
+import { countdown, distanceLabel, metresBetween, range12, rangeBare, rangeKicker, t12 } from "@/lib/worker-shift";
+import { greeting } from "@/components/mobile/kit";
 
-interface ShiftRow {
-  id: string;
-  shift_date: string;
-  start_time: string | null;
-  end_time: string | null;
-  notes: string | null;
-  status: string | null;
-  client_id: string | null;
-  client_name: string | null;
-  client_address: string | null;
+const kickerLabel: React.CSSProperties = { fontFamily: "var(--font-heading)", fontSize: 12, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)" };
+const sectionLabel: React.CSSProperties = { fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)", marginBottom: 10 };
+const dismissStyle: React.CSSProperties = { background: "none", border: 0, cursor: "pointer", color: "var(--color-neutral-600)", fontSize: 14, padding: "2px 4px", flex: "0 0 auto" };
+
+/** Where the worker is, only if they've already allowed location (no prompt on Today). */
+function usePassivePosition() {
+  const [pos, setPos] = useState<{ lat: number; lng: number } | null>(null);
+  useEffect(() => {
+    let dead = false;
+    const perms = (navigator as Navigator & { permissions?: Permissions }).permissions;
+    if (!perms?.query || !("geolocation" in navigator)) return;
+    perms.query({ name: "geolocation" as PermissionName }).then((st) => {
+      if (st.state !== "granted" || dead) return;
+      navigator.geolocation.getCurrentPosition((p) => { if (!dead) setPos({ lat: p.coords.latitude, lng: p.coords.longitude }); }, () => {}, { timeout: 8000 });
+    }).catch(() => {});
+    return () => { dead = true; };
+  }, []);
+  return pos;
 }
 
-const money = (n: number | null) => (n == null ? null : n.toLocaleString("en-AU", { style: "currency", currency: "AUD" }));
+/** 90 / 30 / 7-day document reminders: which one this is, and the ones still to come. */
+function reminderStage(days: number): { kicker: string; next: number[] } {
+  if (days < 0) return { kicker: "expired", next: [] };
+  const stage = days <= 7 ? 7 : days <= 30 ? 30 : 90;
+  return { kicker: `${stage}-day reminder`, next: [30, 7].filter((n) => n < stage) };
+}
 
 export default function Today() {
-  const { session } = useWorkerSession();
-  const [completing, setCompleting] = useState<string | null>(null);
-  const checkIn = useCheckIn();
+  const navigate = useNavigate();
+  const { data: shifts = [], isLoading } = useTodayShifts();
   const alerts = useMobileAlerts();
-
-  const { data: shifts, isLoading } = useQuery({
-    queryKey: ["worker-mobile-shifts-today", session?.employee_id],
-    queryFn: async (): Promise<ShiftRow[]> => {
-      if (!session) return [];
-      const { data, error } = await supabase.rpc("worker_mobile_get_today_shifts", { _session_token: session.token });
-      if (error) throw error;
-      return (data ?? []) as ShiftRow[];
-    },
-    enabled: !!session,
-  });
-
-  const { data: firstName = null } = useQuery({
-    queryKey: ["worker-mobile-self", session?.employee_id, "first-name"],
-    enabled: !!session,
-    queryFn: async () => {
-      const { data } = await supabase.rpc("worker_mobile_get_self", { _session_token: session!.token });
-      const name = (Array.isArray(data) ? data[0]?.full_name : null) as string | null;
-      return name?.trim().split(/\s+/)[0] ?? null;
-    },
-  });
+  const { data: brand } = useWorkerBrand();
+  const { data: accepts = [] } = useRecentAccepts();
+  const pos = usePassivePosition();
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, []);
 
   const a = alerts.data;
-  const expiring = a?.documents ?? [];
-  const cancelPay = (a?.cancellations ?? []).filter((c) => c.status === "pending");
-  const list = shifts ?? [];
-  const next = list.find((s) => s.status !== "completed" && s.status !== "cancelled") ?? null;
-  const rest = list.filter((s) => s !== next);
+  const doc = useMemo(() => [...(a?.documents ?? [])].sort((x, y) => x.days - y.days)[0] ?? null, [a]);
+  const stage = doc ? reminderStage(doc.days) : null;
+  const dismissKey = doc && stage ? `pc_wm_docwatch_${doc.name}_${stage.kicker}` : null;
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const docShown = !!doc && !!dismissKey && dismissed !== dismissKey && (() => { try { return localStorage.getItem(dismissKey) !== "1"; } catch { return true; } })();
 
-  const actionFor = (shift: ShiftRow, primary: boolean) =>
-    shift.status === "completed" ? (
-      <div className="flex items-center gap-1.5 text-sm font-bold text-success"><CheckCircle2 className="h-4 w-4" /> Completed</div>
-    ) : shift.status === "in_progress" ? (
-      completing === shift.id ? (
-        <CompletionWizard shiftId={shift.id} clientName={shift.client_name ?? "the client"}
-          onDone={() => setCompleting(null)} onCancel={() => setCompleting(null)} />
-      ) : (
-        <Button className="w-full justify-start" onClick={() => setCompleting(shift.id)}>Finish shift</Button>
-      )
-    ) : (
-      <Button
-        className="w-full justify-start"
-        variant={primary ? "default" : "outline"}
-        disabled={checkIn.isPending || !!a?.compliance_gap}
-        onClick={() => checkIn.mutate(shift.id)}
-      >
-        {checkIn.isPending ? "Checking location…" : "Check in"}
-      </Button>
-    );
+  const first = shifts[0] ?? null;
+  const later = shifts.slice(1);
+  const done = (s: TodayShift) => s.status === "completed" || !!s.checked_out_at;
+  const cancelled = (s: TodayShift) => s.status === "cancelled";
+  // The shift that can be started now: the first one that isn't done or cancelled.
+  const actionable = shifts.find((s) => !done(s) && !cancelled(s)) ?? null;
+  const away = (s: TodayShift) => pos && s.client_lat != null && s.client_lng != null
+    ? ` · ${distanceLabel(metresBetween(pos, { lat: s.client_lat, lng: s.client_lng }))} away` : "";
+  const cxPay = (s: TodayShift) => (a?.cancellations ?? []).find((c) => c.shift_date === s.shift_date && (!c.client || c.client === s.client_name));
+  const go = (s: TodayShift) => navigate(`/m/shift/${s.id}/${s.status === "in_progress" || (s.checked_in_at && !s.checked_out_at) ? "on" : "checkin"}`);
+  const submittedMeta = (s: TodayShift) => [`Timesheet ${s.ref}`, "progress note filed", s.mileage_km ? `${Number(s.mileage_km).toFixed(1)} km logged` : null].filter(Boolean).join(" · ");
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 pb-4 pt-5">
-      <header className="mb-4">
-        <Kicker>{format(new Date(), "EEEE d MMMM")}</Kicker>
-        <h1 className="mt-1 text-3xl font-extrabold tracking-tight">{greeting()}{firstName ? `, ${firstName}` : ""}</h1>
-      </header>
-
-      <div className="space-y-3">
-        {a?.compliance_gap && (
-          <AccentCard tone="danger">
-            <Kicker accent className="flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5" /> You can’t start shifts</Kicker>
-            <p className="mt-2 text-sm">{a.compliance_gap.replace(/^the worker's /, "your ")}. Contact your coordinator.</p>
-          </AccentCard>
-        )}
-
-        {expiring.length > 0 && (
-          <AccentCard>
-            <Kicker accent>
-              Document watch · {expiring.some((d) => d.days < 0) ? "expired" : `${Math.max(0, Math.min(...expiring.map((d) => d.days)))}-day reminder`}
-            </Kicker>
-            <p className="mt-2 text-sm">
-              {expiring.slice(0, 3).map((d, i) => (
-                <span key={d.name}>{i > 0 && " · "}Your <strong>{d.name}</strong> {d.days < 0 ? "has expired" : `expires in ${d.days} day${d.days === 1 ? "" : "s"}`}</span>
-              ))}.
-            </p>
-            <Button asChild variant="outline" className="mt-3 w-full">
-              <Link to="/m/qualifications">Upload renewal</Link>
-            </Button>
-          </AccentCard>
-        )}
-
-        {cancelPay.length > 0 && (
-          <AccentCard>
-            <Kicker accent>Cancellation pay</Kicker>
-            {cancelPay.slice(0, 3).map((c) => (
-              <p key={`${c.shift_date}-${c.client}`} className="mt-2 text-sm">
-                {format(new Date(`${c.shift_date}T00:00:00`), "EEE d MMM")}{c.client ? ` · ${c.client}` : ""}: {c.hours ?? "—"} h
-                {c.amount_estimate != null ? ` (about ${money(c.amount_estimate)})` : ""} — you’ll be paid for this short-notice cancellation.
-              </p>
-            ))}
-          </AccentCard>
-        )}
-
-        {isLoading && (
-          <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
-        )}
-
-        {!isLoading && list.length === 0 && (
-          <div className="bg-card px-4 py-10 text-center">
-            <Calendar className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-            <p className="font-bold">No shifts today.</p>
-            <p className="text-sm text-muted-foreground">Check Work for your roster and new offers.</p>
-          </div>
-        )}
-
-        {next && (
-          <AccentCard>
-            <div className="flex items-start justify-between gap-3">
-              <Kicker accent>{nextLabel(next)}</Kicker>
-              {next.status === "in_progress" && <Tag tone="accent">On shift</Tag>}
-            </div>
-            <h2 className="mt-2 text-xl font-extrabold">{next.client_name ?? "Client"}</h2>
-            <p className="text-sm text-muted-foreground">{hm(next.start_time)} – {hm(next.end_time)}</p>
-            {next.client_address && (
-              <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground"><MapPin className="h-3.5 w-3.5" />{next.client_address}</p>
-            )}
-            {next.notes && <p className="mt-2 whitespace-pre-line border-t border-border pt-2 text-sm">{next.notes}</p>}
-            <div className="mt-4">{actionFor(next, true)}</div>
-          </AccentCard>
-        )}
+    <div data-screen-label="Today">
+      <div style={kickerLabel}>{format(new Date(), "EEEE d MMMM")}</div>
+      <div style={{ fontFamily: "var(--font-heading)", fontSize: 28, fontWeight: 700, marginTop: 4 }}>
+        {greeting()}{brand?.first_name ? `, ${brand.first_name}` : ""}
       </div>
 
-      {rest.length > 0 && (
-        <Section title="Later today">
-          <div className="space-y-2">
-            {rest.map((shift) => (
-              <div key={shift.id} className="bg-card p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <Kicker accent>{hm(shift.start_time)} – {hm(shift.end_time)}</Kicker>
-                  {shift.status === "completed" && <Tag tone="ok">Completed</Tag>}
-                </div>
-                <div className="mt-1 text-lg font-extrabold">{shift.client_name ?? "Client"}</div>
-                {shift.client_address && <p className="text-xs text-muted-foreground">{shift.client_address}</p>}
-                {shift.status !== "completed" && <div className="mt-3">{actionFor(shift, false)}</div>}
-              </div>
-            ))}
+      {a?.compliance_gap && (
+        <div className="card" style={{ marginTop: 16, padding: 14, borderLeft: "4px solid var(--color-accent)" }}>
+          <span className="card-kicker" style={{ color: "var(--color-accent-700)" }}>You can’t start shifts</span>
+          <div style={{ fontSize: 13, lineHeight: 1.5, marginTop: 6 }}>{a.compliance_gap.replace(/^the worker's /, "Your ")}. Contact your coordinator.</div>
+        </div>
+      )}
+
+      {docShown && doc && stage && (
+        <div className="card" style={{ marginTop: 16, padding: 14, borderLeft: "4px solid var(--color-accent)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+            <span className="card-kicker" style={{ color: "var(--color-accent-700)" }}>AI document watch · {stage.kicker}</span>
+            <button aria-label="Dismiss" onClick={() => { try { localStorage.setItem(dismissKey!, "1"); } catch { /* ignore */ } setDismissed(dismissKey); }} style={dismissStyle}>✕</button>
           </div>
-        </Section>
+          <div style={{ fontSize: 13, lineHeight: 1.5, marginTop: 6 }}>
+            {doc.days < 0 ? (
+              <>Your <strong>{doc.name}</strong> expired {format(new Date(`${doc.expiry_date}T00:00:00`), "d MMM yyyy")} — upload the renewal so you can keep working.</>
+            ) : (
+              <>Your <strong>{doc.name}</strong> expires {format(new Date(`${doc.expiry_date}T00:00:00`), "d MMM yyyy")} — in {doc.days} day{doc.days === 1 ? "" : "s"}.{stage.next.length ? ` Next reminders at ${stage.next.join(" and ")} days if not renewed.` : ""}</>
+            )}
+          </div>
+          <button className="btn btn-secondary" onClick={() => navigate("/m/qualifications")} style={{ marginTop: 10, minHeight: 44 }}>Upload renewal</button>
+        </div>
+      )}
+
+      {isLoading && <div style={{ display: "flex", justifyContent: "center", padding: "48px 0" }}><Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--color-neutral-600)" }} /></div>}
+
+      {!isLoading && !first && (
+        <div className="card" style={{ marginTop: 18, padding: 16 }}>
+          <span className="card-kicker">Today</span>
+          <div className="card-title" style={{ marginTop: 6 }}>No shifts today</div>
+          <div className="card-meta" style={{ marginTop: 4 }}>Check Work for your roster and new offers.</div>
+        </div>
+      )}
+
+      {first && cancelled(first) && (() => {
+        const pay = cxPay(first);
+        return (
+          <div className="card" style={{ marginTop: 18, padding: 16, borderLeft: "4px solid var(--color-accent-300)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+              <span className="card-kicker">{t12(first.start_time)} shift · cancelled by client</span>
+              <span className={`tag ${pay ? "tag-accent" : "tag-neutral"}`}>{pay ? "Paid" : "Not paid"}</span>
+            </div>
+            <div className="card-title" style={{ marginTop: 6 }}>{first.client_name ?? "Client"}</div>
+            <div className="card-body" style={{ marginTop: 2 }}>
+              {pay ? "Cancelled under 48 hours notice — you’re paid for the booked time." : "Cancelled with more than 48 hours notice — not paid."}
+            </div>
+            {pay && (
+              <div className="card-meta" style={{ marginTop: 4 }}>
+                Booked time ({rangeBare(first.start_time, first.end_time)}{pay.hours != null ? ` · ${pay.hours}h` : ""}) cancellation pay{pay.status === "paid" ? " · paid" : " · timesheet created"}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {first && !cancelled(first) && !done(first) && (
+        <div className="card elev-sm" style={{ marginTop: 18, borderLeft: "4px solid var(--color-accent)", padding: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+            <span className="card-kicker" style={{ color: "var(--color-accent-700)" }}>
+              {first.checked_in_at && !first.checked_out_at ? `On shift · checked in ${t12(format(new Date(first.checked_in_at), "HH:mm"))}` : `Next shift · ${countdown(first.shift_date, first.start_time)}`}
+            </span>
+            {first.funding_tag && <span className="tag tag-neutral">{first.funding_tag}</span>}
+          </div>
+          <div className="card-title" style={{ marginTop: 6 }}>{first.client_name ?? "Client"}</div>
+          <div className="card-body" style={{ marginTop: 2 }}>{[first.service, range12(first.start_time, first.end_time)].filter(Boolean).join(" · ")}</div>
+          {first.client_address && <div className="card-meta" style={{ marginTop: 4 }}>{first.client_address}{away(first)}</div>}
+          <button className="btn btn-primary btn-block" onClick={() => go(first)} disabled={!!a?.compliance_gap} style={{ marginTop: 14, minHeight: 48 }}>
+            {first.checked_in_at && !first.checked_out_at ? "Continue shift" : "Check in"}
+          </button>
+        </div>
+      )}
+
+      {first && done(first) && (
+        <div className="card" style={{ marginTop: 18, padding: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <span className="card-kicker">Completed · {first.checked_in_at && first.checked_out_at ? `${rangeBare(format(new Date(first.checked_in_at), "HH:mm"), format(new Date(first.checked_out_at), "HH:mm"))}` : rangeBare(first.start_time, first.end_time)}</span>
+            <span className="tag tag-accent">Submitted</span>
+          </div>
+          <div className="card-title" style={{ marginTop: 6 }}>{first.client_name ?? "Client"}</div>
+          <div className="card-meta" style={{ marginTop: 4 }}>{submittedMeta(first)}</div>
+        </div>
+      )}
+
+      {(later.length > 0 || accepts.length > 0) && (
+        <div style={{ borderTop: "2px solid var(--color-divider)", marginTop: 20, paddingTop: 12 }}>
+          <div style={sectionLabel}>Later today</div>
+          {later.map((s, i) => (
+            <div key={s.id} className="card" style={{ padding: 14, marginTop: i ? 10 : 0 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+                <span className="card-kicker">{rangeKicker(s.start_time, s.end_time)}</span>
+                {done(s) ? <span className="tag tag-accent">Submitted</span>
+                  : cancelled(s) ? <span className="tag tag-neutral">{cxPay(s) ? "Cancelled · paid" : "Cancelled"}</span>
+                  : s.funding_tag ? <span className="tag tag-neutral">{s.funding_tag}</span> : null}
+              </div>
+              <div className="card-title" style={{ marginTop: 6, fontSize: 17 }}>{s.client_name ?? "Client"}</div>
+              <div className="card-meta" style={{ marginTop: 2 }}>{[s.service, s.client_address].filter(Boolean).join(" · ")}</div>
+              {actionable?.id === s.id && (
+                <button className="btn btn-primary btn-block" onClick={() => go(s)} disabled={!!a?.compliance_gap} style={{ marginTop: 12, minHeight: 48 }}>
+                  {s.checked_in_at && !s.checked_out_at ? "Continue shift" : "Check in"}
+                </button>
+              )}
+              {done(s) && <div className="card-meta" style={{ marginTop: 4 }}>{submittedMeta(s)}</div>}
+            </div>
+          ))}
+          {accepts.map((o) => (
+            <div key={o.shift_id} className="card" style={{ padding: 14, marginTop: 10, borderLeft: "4px solid var(--color-accent-300)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <span className="card-kicker">{format(new Date(`${o.shift_date}T00:00:00`), "EEE d MMM")} · {rangeBare(o.start_time, o.end_time)}</span>
+                <span className="tag tag-accent">New</span>
+              </div>
+              <div className="card-title" style={{ marginTop: 6, fontSize: 17 }}>{o.client_name ?? "Client"}</div>
+              <div className="card-meta" style={{ marginTop: 2 }}>{[o.service, "accepted from offers"].filter(Boolean).join(" · ")}</div>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
-}
-
-/** "10:00" → "10:00 AM" */
-function hm(t: string | null): string {
-  if (!t) return "—";
-  const [h, m] = t.split(":").map(Number);
-  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
-}
-
-/** Kicker for the highlighted shift: on shift, starting in N min, or its start time. */
-function nextLabel(s: ShiftRow, now = new Date()): string {
-  if (s.status === "in_progress") return "On shift now";
-  if (!s.start_time) return "Next shift";
-  const start = new Date(`${s.shift_date}T${s.start_time}`);
-  const mins = Math.round((start.getTime() - now.getTime()) / 60000);
-  if (mins <= 0) return "Next shift · starting now";
-  if (mins < 60) return `Next shift · in ${mins} min`;
-  if (mins < 180) return `Next shift · in ${Math.floor(mins / 60)} h ${mins % 60} min`;
-  return `Next shift · ${hm(s.start_time)}`;
 }

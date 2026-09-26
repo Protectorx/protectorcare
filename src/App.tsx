@@ -40,6 +40,10 @@ const MobileMessages = lazy(() => import("./pages/mobile/Messages"));
 const MobileSetupDetails = lazy(() => import("./pages/mobile/SetupDetails"));
 const MobileProfile = lazy(() => import("./pages/mobile/Profile"));
 const MobileQualifications = lazy(() => import("./pages/mobile/MyQualifications"));
+const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
+const MobileOnShift = lazy(() => import("./pages/mobile/OnShift"));
+const MobileCompleteShift = lazy(() => import("./pages/mobile/CompleteShift"));
+const MobileShiftDone = lazy(() => import("./pages/mobile/ShiftDone"));
 const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
 
 // ── Core ──
@@ -397,6 +401,10 @@ const App = () => (
                     <Route path="setup-details" element={<LP><MobileSetupDetails /></LP>} />
                     <Route path="profile" element={<LP><MobileProfile /></LP>} />
                     <Route path="qualifications" element={<LP><MobileQualifications /></LP>} />
+                    <Route path="shift/:id/checkin" element={<LP><MobileCheckIn /></LP>} />
+                    <Route path="shift/:id/on" element={<LP><MobileOnShift /></LP>} />
+                    <Route path="shift/:id/complete" element={<LP><MobileCompleteShift /></LP>} />
+                    <Route path="shift/:id/done" element={<LP><MobileShiftDone /></LP>} />
                   </Route>
                   {/* ── Public ── */}
                   <Route path="/" element={<LP><NdisHome /></LP>} />
