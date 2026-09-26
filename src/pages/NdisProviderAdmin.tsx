@@ -13,6 +13,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Building2, Plus, UserPlus, Users, Loader2, X, ShieldCheck } from "lucide-react";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { Tag, WorkspaceCard } from "@/components/workspace/primitives";
+import { DesignTable, Loading, TabStrip, TableEmpty } from "@/components/admin/design";
+import SubcontractorReviewDialog from "@/components/entities/SubcontractorReviewDialog";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
+import { planLabel, rpcMessage } from "@/lib/admin-design";
 
 type Allocation = { allocation_id: string; participant_id: string; name: string };
 type Provider = {
@@ -34,7 +39,7 @@ async function admin<T = any>(payload: Record<string, unknown>): Promise<T> {
   return data as T;
 }
 
-export default function NdisProviderAdmin() {
+function UnregisteredProviders() {
   const qc = useQueryClient();
   const { user } = useAuth();
   const [createOpen, setCreateOpen] = useState(false);
@@ -86,12 +91,12 @@ export default function NdisProviderAdmin() {
 
   return (
     <>
-      <Helmet><title>NDIS Providers | ProtectorCare</title></Helmet>
-      <div className="p-4 md:p-6 space-y-6 max-w-4xl mx-auto">
+      <div className="space-y-6 max-w-4xl">
         <ModuleHeader
+          as="h2"
           icon={Building2}
-          title={<>NDIS Providers &amp; Allocations</>}
-          description="Subcontractor, marketplace and external providers, and the participants allocated to each."
+          title="Providers & allocations"
+          description="PRTCAS subcontractors, marketplace and external providers, and the participants allocated to each."
           actions={<>
           <Dialog open={createOpen} onOpenChange={setCreateOpen}>
             <DialogTrigger asChild>
@@ -268,5 +273,115 @@ function AllocateRow({ clients, allocated, onAllocate, onEnd, pending }:
         </Button>
       </div>
     </div>
+  );
+}
+
+// ── NDIS Providers (Desktop design → PRTCAS): Registered / Unregistered tabs ────────────────────
+type RegisteredRow = {
+  tenant_id: string; tenant_name: string; plan: string; is_platform: boolean; trial_ends_at: string | null;
+  modules_enabled: number; registration_number: string | null; programs: string | null; registration_status: string; verified: boolean;
+};
+type PendingEntity = { id: string; legal_name: string; trading_name: string | null; entity_type: string; onboarding_status: string | null; status: string | null; abn: string | null };
+
+export default function NdisProviderAdmin() {
+  const [tab, setTab] = useState<"reg" | "unreg">("reg");
+  const { tenant } = useAuth();
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const { data: registered = [], isLoading } = useQuery({
+    queryKey: ["prtcas_registered_providers"],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<RegisteredRow[]>("prtcas_registered_providers");
+      if (error) throw new Error(rpcMessage(error.message));
+      return data ?? [];
+    },
+  });
+  // Unregistered providers onboarding under the umbrella (business_entities of the PRTCAS tenant).
+  const { data: unregistered = [] } = useQuery({
+    queryKey: ["prtcas_unregistered_entities", tenant?.id],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("business_entities")
+        .select("id, legal_name, trading_name, entity_type, onboarding_status, status, abn")
+        .eq("tenant_id", tenant!.id).eq("entity_type", "provider").order("created_at", { ascending: false }).limit(200);
+      if (error) throw error;
+      return (data ?? []) as PendingEntity[];
+    },
+    enabled: !!tenant,
+  });
+
+  return (
+    <>
+      <Helmet><title>NDIS Providers | ProtectorCare</title></Helmet>
+      <div className="space-y-5">
+        <ModuleHeader
+          title="NDIS Providers"
+          description={tab === "reg"
+            ? "Registered providers claim their own tenancy on a paid plan — modules follow the plan they pay for."
+            : "Unregistered providers can only operate as PRTCAS subcontractors — PRTCAS onboards them, no exceptions."}
+        />
+        <TabStrip<"reg" | "unreg">
+          tabs={[{ key: "reg", label: `Registered providers (${registered.length})` }, { key: "unreg", label: `Unregistered providers (${unregistered.length})` }]}
+          value={tab}
+          onChange={setTab}
+        />
+        {tab === "reg" ? (
+          <div className="space-y-4">
+            {isLoading ? <Loading /> : (
+              <DesignTable cols={["Provider", "Registration", "Groups", "Tenancy & plan", "Status"]}
+                empty={registered.length === 0 ? <TableEmpty>No registered providers yet.</TableEmpty> : null}>
+                {registered.map((r) => {
+                  const trial = r.trial_ends_at && new Date(r.trial_ends_at).getTime() > Date.now();
+                  return (
+                    <tr key={r.tenant_id}>
+                      <td className="font-semibold">{r.tenant_name}{r.is_platform ? " (PRTCAS)" : ""}</td>
+                      <td>{r.registration_number ?? "—"}</td>
+                      <td>{r.programs ? r.programs.replace(/_/g, " ") : "—"}</td>
+                      <td>Own tenant · {planLabel(r.plan)}{trial ? " trial" : ""} ({r.modules_enabled} modules)</td>
+                      <td><Tag tone={r.verified ? "neutral" : "outline"}>{r.verified ? "Registered" : r.registration_status === "none" ? "No registration on file" : "Awaiting verification"}</Tag></td>
+                    </tr>
+                  );
+                })}
+              </DesignTable>
+            )}
+            <WorkspaceCard
+              className="border-2 border-border"
+              kicker="Registered-provider tenancy"
+              title="Registered providers become their own tenant"
+              meta="Signing up from the pricing page (registration number verified) provisions a branded tenant on the chosen plan, billed per active worker (min 5). Module access follows what they pay for, managed in their own Apps & modules; upgrades and downgrades go through the billing confirmation flow. Every tenant gets Apps & modules under Platform from day one. This includes providers registered for support coordination or plan management — an SC or PM signing up as a registered provider gets their own tenant scoped to that work; SCs and PMs employed by a provider are simply that tenant’s portal users."
+              tag="Plan-gated"
+            />
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <DesignTable cols={["Provider", "Registration", "ABN", "Tenancy", "Status", ""]}
+              empty={unregistered.length === 0 ? <TableEmpty>No unregistered providers have applied.</TableEmpty> : null}>
+              {unregistered.map((e) => {
+                const approved = e.onboarding_status === "approved";
+                const pending = e.onboarding_status === "submitted" || e.onboarding_status === "changes_requested";
+                return (
+                  <tr key={e.id}>
+                    <td className="font-semibold">{e.trading_name || e.legal_name}</td>
+                    <td>Unregistered</td>
+                    <td>{e.abn ?? "—"}</td>
+                    <td>PRTCAS umbrella — no own tenant</td>
+                    <td><Tag tone={approved ? "accent" : "outline"}>{approved ? "PRTCAS subcontractor" : pending ? "Onboarding submitted" : (e.onboarding_status ?? "invited").replace(/_/g, " ")}</Tag></td>
+                    <td className="text-right">{pending && <Button size="sm" onClick={() => setReviewId(e.id)}>Onboard as PRTCAS subcontractor</Button>}</td>
+                  </tr>
+                );
+              })}
+            </DesignTable>
+            <WorkspaceCard
+              className="border-2 border-border"
+              kicker="PRTCAS subcontracting policy"
+              title="Unregistered providers work under the PRTCAS umbrella only"
+              meta="Only PRTCAS can onboard subcontractors — no exceptions. Anyone can invite an unregistered provider; the inviter is notified of the outcome and nothing more. Once onboarded, the subcontractor claims through Subcontractor Claims under PRTCAS compliance (ABN, insurance, agreement, screening). Subcontractors get the Subcontractor portal free — no plan, no per-worker billing, no Apps & modules. They never invoice clients, plan managers or the NDIA directly: shifts, attendance and geofence records convert to invoices to PRTCAS; PRTCAS submits to the appropriate payer, retains 18% of each invoice and remits the balance to the subcontractor’s bank. Subcontractors pay their own worker wages and expenses. Each subcontractor services only the clients they brought onboard; a client who consents to a different subcontractor is matched through job-board offers by availability."
+              tag="Enforced"
+              tone="accent"
+            />
+            <UnregisteredProviders />
+          </div>
+        )}
+      </div>
+      {reviewId && <SubcontractorReviewDialog entityId={reviewId} open={!!reviewId} onOpenChange={(o) => { if (!o) setReviewId(null); }} />}
+    </>
   );
 }

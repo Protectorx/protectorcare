@@ -3,11 +3,13 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { Helmet } from "react-helmet-async";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Loader2, Timer, Check, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { Tag } from "@/components/workspace/primitives";
+import { DesignTable, Loading, TableEmpty } from "@/components/admin/design";
+import { fmtHours, schadsSummary, type RosterFlag } from "@/lib/admin-design";
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { ManualTimesheetReview } from "@/components/ManualTimesheetReview";
@@ -47,6 +49,22 @@ export default function TimesheetApprovals() {
     enabled: empIds.length > 0,
   });
 
+  // SCHADS checks: the roster rules (rest breaks, broken shifts, overtime, minimum engagement) for
+  // each submitted week, per worker — the same checks roster publishing runs.
+  const weeks = useMemo(() => Array.from(new Set(pending.map((p) => p.week_start))), [pending]);
+  const { data: flagsByWeek = {} } = useQuery({
+    queryKey: ["timesheet_schads_flags", weeks],
+    queryFn: async (): Promise<Record<string, RosterFlag[]>> => {
+      const out: Record<string, RosterFlag[]> = {};
+      await Promise.all(weeks.map(async (w) => {
+        const { data } = await dbRpc<RosterFlag[]>("roster_week_flags", { _week_start: w });
+        out[w] = data ?? [];
+      }));
+      return out;
+    },
+    enabled: weeks.length > 0,
+  });
+
   const review = useMutation({
     mutationFn: async ({ id, approve, reviewNote }: { id: string; approve: boolean; reviewNote?: string | null }) => {
       const { error } = await dbRpc("review_timesheet", { _timesheet_id: id, _approve: approve, _note: reviewNote || null });
@@ -54,7 +72,8 @@ export default function TimesheetApprovals() {
     },
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["timesheet_approvals"] });
-      toast.success(v.approve ? "Timesheet approved." : "Timesheet rejected.");
+      qc.invalidateQueries({ queryKey: ["admin_nav_badges"] });
+      toast.success(v.approve ? "Approved — ready for the next pay run." : "Timesheet rejected — returned to the worker.");
       setRejecting(null); setNote("");
     },
     onError: (e: Error) => toast.error(e.message),
@@ -64,32 +83,31 @@ export default function TimesheetApprovals() {
     <div className="space-y-4">
       <Helmet><title>Timesheet approvals — ProtectorCare</title></Helmet>
       <ModuleHeader
-        icon={Timer}
-        title="Timesheet approvals"
-        description="Weekly timesheets submitted by your workers, awaiting approval."
+        title="Timesheet Approvals"
+        description="Submitted timesheets pending sign-off — SCHADS checks already run. Approving locks the week for the next pay run; rejecting returns it to the worker with your note."
       />
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">Awaiting approval ({pending.length})</CardTitle>
-          <CardDescription>Approving locks the week; rejecting returns it to the worker with your note.</CardDescription>
-        </CardHeader>
-        <CardContent className="p-0 divide-y">
-          {isLoading ? <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-          : pending.length === 0 ? <div className="py-10 text-center text-sm text-muted-foreground">Nothing awaiting approval.</div>
-          : pending.map((r) => (
-            <div key={r.id} className="flex items-center justify-between gap-3 p-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium truncate">{empMap[r.employee_id] ?? "Worker"}</p>
-                <p className="text-[11px] text-muted-foreground">Week of {fmtDay(r.week_start)} · {Number(r.total_hours).toFixed(2)} h · {r.line_count} shift{r.line_count === 1 ? "" : "s"}</p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <Button size="sm" variant="outline" className="text-destructive" disabled={review.isPending} onClick={() => { setRejecting(r); setNote(""); }}><X className="h-4 w-4 mr-1" /> Reject</Button>
-                <Button size="sm" disabled={review.isPending} onClick={() => review.mutate({ id: r.id, approve: true })}><Check className="h-4 w-4 mr-1" /> Approve</Button>
-              </div>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
+      {isLoading ? <Loading /> : (
+        <DesignTable cols={["Worker", "Shift", "Hours", "SCHADS", ""]} empty={pending.length === 0 ? <TableEmpty>Nothing awaiting approval.</TableEmpty> : null}>
+          {pending.map((r) => {
+            const flags = flagsByWeek[r.week_start];
+            const check = flags ? schadsSummary(flags, r.employee_id) : null;
+            return (
+              <tr key={r.id}>
+                <td className="font-semibold">{empMap[r.employee_id] ?? "Worker"}</td>
+                <td>Week of {fmtDay(r.week_start)} · {r.line_count} shift{r.line_count === 1 ? "" : "s"}</td>
+                <td className="tabular-nums">{fmtHours(Number(r.total_hours))}</td>
+                <td>{check == null ? <span className="text-foreground/50">Checking…</span> : <Tag tone={check.pass ? "neutral" : "accent"}>{check.label}</Tag>}</td>
+                <td className="text-right">
+                  <div className="flex justify-end gap-1.5">
+                    <Button size="sm" variant="outline" disabled={review.isPending} onClick={() => { setRejecting(r); setNote(""); }}>Reject</Button>
+                    <Button size="sm" disabled={review.isPending} onClick={() => review.mutate({ id: r.id, approve: true })}>Approve</Button>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </DesignTable>
+      )}
 
       {tenant?.id && <ManualTimesheetReview tenantId={tenant.id} />}
 

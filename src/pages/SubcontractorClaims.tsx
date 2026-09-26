@@ -11,10 +11,12 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, HandCoins, Check, X } from "lucide-react";
+import { Loader2, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { buildFeeSchedule, resolveUmbrellaFee } from "@/lib/umbrella-fee";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { Tag } from "@/components/workspace/primitives";
+import { DesignTable, TableEmpty } from "@/components/admin/design";
 
 // Flat shape returned by the get_subcontractor_review_claims RPC (the PostgREST embed it
 // replaced 400'd — subcontractor_shift_claims has no FKs to clients/business_entities).
@@ -142,31 +144,49 @@ export default function SubcontractorClaims() {
 
   const entName = (c: Claim) => c.entity_trading_name || c.entity_legal_name || "Subcontractor";
 
+  // Checks column: the subcontractor's standing with PRTCAS (ABN on file, onboarding approved).
+  const entityIds = useMemo(() => Array.from(new Set(claims.map((c) => c.entity_id))), [claims]);
+  const { data: entityChecks = {} } = useQuery({
+    queryKey: ["subclaim_entity_checks", entityIds],
+    queryFn: async (): Promise<Record<string, { abn: string | null; onboarding_status: string | null; status: string | null }>> => {
+      const { data, error } = await dbUntyped.from("business_entities").select("id, abn, onboarding_status, status").in("id", entityIds);
+      if (error) throw error;
+      return Object.fromEntries((data ?? []).map((e: { id: string; abn: string | null; onboarding_status: string | null; status: string | null }) => [e.id, e]));
+    },
+    enabled: entityIds.length > 0,
+  });
+  const checksFor = (id: string) => {
+    const e = entityChecks[id];
+    if (!e) return { ok: false, label: "Checking…" };
+    const abn = !!e.abn;
+    const approved = e.onboarding_status === "approved" || e.status === "active";
+    return { ok: abn && approved, label: `ABN ${abn ? "✓" : "missing"} · onboarding ${approved ? "✓" : "not approved"}` };
+  };
+
   return (
     <div className="space-y-4">
       <Helmet><title>Subcontractor claims — ProtectorCare</title></Helmet>
       <ModuleHeader
-        icon={HandCoins}
-        title="Subcontractor delivery claims"
-        description="Review shifts delivered by subcontractors. Authorising creates their remittance (gross minus the tiered umbrella fee) and clears the delivery for NDIS claiming."
+        title="Subcontractor Claims"
+        description="Invoices from PRTCAS-onboarded subcontractors, generated from shifts, attendance and geofence records. On approval PRTCAS submits to the appropriate payer, retains the umbrella fee (18%) and remits the balance."
       />
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm">Pending review ({claims.length})</CardTitle>
-          <CardDescription>Staged automatically when a subcontractor completes a delivered shift.</CardDescription></CardHeader>
-        <CardContent className="p-0 divide-y">
-          {isLoading ? <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-          : claims.length === 0 ? <div className="py-10 text-center text-sm text-muted-foreground">No delivery claims awaiting review.</div>
-          : claims.map((c) => (
-            <div key={c.id} className="flex items-center justify-between gap-3 p-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium truncate">{c.participant_name || "Participant"} <span className="text-muted-foreground font-normal">· {entName(c)}</span></p>
-                <p className="text-[11px] text-muted-foreground">{c.shift_date || "—"}{c.hours ? ` · ${c.hours}h` : ""}{c.service_type ? ` · ${c.service_type}` : ""}</p>
-              </div>
-              <Button size="sm" variant="outline" onClick={() => { setReviewing(c); setGross(""); setNote(""); setTier((TIER_OPTIONS as readonly string[]).includes(c.service_type ?? "") ? (c.service_type as string) : "direct"); }}>Review</Button>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
+      {isLoading ? <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div> : (
+        <DesignTable cols={["Subcontractor", "Claim", "Checks", ""]} empty={claims.length === 0 ? <TableEmpty>No delivery claims awaiting review.</TableEmpty> : null}>
+          {claims.map((c) => {
+            const chk = checksFor(c.entity_id);
+            return (
+              <tr key={c.id}>
+                <td className="font-semibold">{entName(c)}</td>
+                <td>{c.participant_name || "Participant"} · {c.shift_date || "—"}{c.hours ? ` · ${c.hours} h` : ""}{c.service_type ? ` · ${c.service_type}` : ""}</td>
+                <td><Tag tone={chk.ok ? "neutral" : "accent"}>{chk.label}</Tag></td>
+                <td className="text-right">
+                  <Button size="sm" variant="outline" onClick={() => { setReviewing(c); setGross(""); setNote(""); setTier((TIER_OPTIONS as readonly string[]).includes(c.service_type ?? "") ? (c.service_type as string) : "direct"); }}>Review</Button>
+                </td>
+              </tr>
+            );
+          })}
+        </DesignTable>
+      )}
 
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-sm">Shift authorizations ({authQueue.length})</CardTitle>
