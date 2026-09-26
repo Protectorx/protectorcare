@@ -1,4 +1,5 @@
-// Plan Manager workspace sections — Desktop design → Plan Manager: Validation and Onboard client.
+// Plan Manager workspace sections — Desktop design → Plan Manager: Validation, Onboard client,
+// Risk review and Statements.
 import { useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { format } from "date-fns";
@@ -7,9 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tag, WorkspaceCard } from "@/components/workspace/primitives";
-import {
-  ONBOARDING_STATUS, RESULT, isProblem, onboardingProblems, sortValidation, validationSummary, type OnboardingDraft,
-} from "@/lib/pm-workspace";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ONBOARDING_STATUS, RESULT, onboardingProblems, sortValidation, type OnboardingDraft } from "@/lib/pm-workspace";
 import { openPlanFile, usePmOnboardingRequests, usePmValidation, useSubmitPmOnboarding, useWithdrawPmOnboarding } from "@/hooks/use-pm-workspace";
 
 const money = (n: number | null | undefined) =>
@@ -23,72 +23,44 @@ function Loading() {
 // ── Validation ────────────────────────────────────────────────────────────────────────────────────
 export function PmValidationSection({ entityId }: { entityId: string | null }) {
   const { data = [], isLoading, error } = usePmValidation(entityId);
-  const [problemsOnly, setProblemsOnly] = useState(false);
-  const rows = useMemo(() => sortValidation(data).filter((l) => !problemsOnly || isProblem(l.result)), [data, problemsOnly]);
-  const s = validationSummary(data);
+  const rows = useMemo(() => sortValidation(data), [data]);
 
   if (!entityId) return <p className="text-sm text-muted-foreground">Validation is available to your firm’s owners and admins.</p>;
   if (isLoading) return <Loading />;
   if (error) return <p className="text-sm text-destructive">Couldn’t run validation: {(error as Error).message}</p>;
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 border-2 border-border lg:grid-cols-4 [&>*]:border-border [&>*:nth-child(odd)]:border-r-2 lg:[&>*:not(:last-child)]:border-r-2 [&>*:nth-child(-n+2)]:border-b-2 lg:[&>*]:border-b-0">
-        {[
-          { k: "Lines under review", v: String(s.lines), sub: `${s.invoices} invoice${s.invoices === 1 ? "" : "s"}` },
-          { k: "Passed", v: String(s.passed), sub: "within the NDIS price limits" },
-          { k: "Invoices to fix", v: String(s.blockedInvoices), sub: "can’t be claimed as they are" },
-          { k: "Over the limits by", v: money(s.overBy), sub: "across pending invoices" },
-        ].map((c) => (
-          <div key={c.k} className="bg-card px-4 py-3">
-            <div className="text-[10px] uppercase tracking-[0.1em] text-primary">{c.k}</div>
-            <div className="mt-1 text-[24px] font-bold leading-none tabular-nums">{c.v}</div>
-            <div className="mt-1 text-[11px] text-foreground/50">{c.sub}</div>
-          </div>
-        ))}
-      </div>
-
-      <label className="flex items-center gap-2 text-[13px]">
-        <input type="checkbox" checked={problemsOnly} onChange={(e) => setProblemsOnly(e.target.checked)} /> Show problems only
-      </label>
-
+    <div className="space-y-2">
       {rows.length === 0 ? (
-        <p className="border-2 border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-          {data.length === 0 ? "No invoice lines are under review." : "No problems — every pending line is within the price limits."}
-        </p>
+        <p className="border-2 border-dashed border-border p-6 text-center text-sm text-muted-foreground">No invoice lines are under review.</p>
       ) : (
-        <div className="overflow-x-auto border-2 border-border">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b-2 border-border text-left text-[11px] uppercase tracking-[0.08em] text-foreground/50">
-                <th className="px-3 py-2">Invoice</th><th className="px-3 py-2">Support item</th><th className="px-3 py-2">Claimed</th>
-                <th className="px-3 py-2">Price limit</th><th className="px-3 py-2">Result</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((l) => (
-                <tr key={l.line_id} className="border-b border-border align-top last:border-0">
-                  <td className="px-3 py-2">
-                    <div className="font-bold">{l.invoice_number ?? "—"}</div>
-                    <div className="text-[11px] text-foreground/50">{[l.provider_name, l.participant_name].filter(Boolean).join(" · ")}{l.decision !== "pending" ? ` · ${l.decision}` : ""}</div>
-                  </td>
-                  <td className="px-3 py-2">
-                    <div className="font-mono text-[12px]">{l.support_item_number ?? "—"}</div>
-                    <div className="text-[11px] text-foreground/60">{l.description}{l.service_date ? ` · ${day(l.service_date)}` : ""}</div>
-                  </td>
-                  <td className="px-3 py-2 tabular-nums">{money(l.unit_price)}{l.quantity != null && Number(l.quantity) !== 1 ? ` × ${l.quantity}` : ""}</td>
-                  <td className="px-3 py-2 tabular-nums">{l.price_cap != null ? money(l.price_cap) : "—"}</td>
-                  <td className="px-3 py-2">
-                    <Tag tone={RESULT[l.result].tone}>{RESULT[l.result].label}</Tag>
-                    {RESULT[l.result].fix && <div className="mt-1 max-w-[260px] text-[11px] text-foreground/60">{RESULT[l.result].fix}</div>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table>
+          <TableHeader><TableRow>
+            <TableHead>Invoice</TableHead><TableHead>Support item</TableHead><TableHead>Claimed</TableHead><TableHead>Price cap</TableHead><TableHead>Result</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            {rows.map((l) => (
+              <TableRow key={l.line_id} className="align-top">
+                <TableCell className="text-[13px]">
+                  {l.invoice_number ?? "—"}
+                  <div className="text-[11px] text-muted-foreground">{[l.participant_name, l.provider_name].filter(Boolean).join(" · ")}{l.decision !== "pending" ? ` · ${l.decision}` : ""}</div>
+                </TableCell>
+                <TableCell className="text-[13px]">
+                  {l.support_item_number ?? "—"}{l.description ? ` · ${l.description}` : ""}
+                  {l.service_date && <div className="text-[11px] text-muted-foreground">{day(l.service_date)}</div>}
+                </TableCell>
+                <TableCell className="text-[13px] tabular-nums">{money(l.unit_price)}{l.quantity != null && Number(l.quantity) !== 1 ? ` × ${l.quantity}` : ""}</TableCell>
+                <TableCell className="text-[13px] tabular-nums">{l.price_cap != null ? money(l.price_cap) : "—"}</TableCell>
+                <TableCell>
+                  <Tag tone={RESULT[l.result].tone}>{RESULT[l.result].label}</Tag>
+                  {RESULT[l.result].fix && <div className="mt-1 max-w-[260px] text-[11px] text-muted-foreground">{RESULT[l.result].fix}</div>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
-      <p className="text-[11px] text-muted-foreground">Checked against the NDIS Pricing Arrangements in force on each service date (national limits). Over-limit lines are also refused when an NDIA claim is drafted.</p>
+      <p className="text-[11px] text-muted-foreground">Checked against the NDIS Pricing Arrangements in force on each service date (national limits). Over-cap lines are refused when an NDIA claim is drafted.</p>
     </div>
   );
 }
@@ -106,9 +78,9 @@ export function PmOnboardSection({ entityId }: { entityId: string | null }) {
     <div className="space-y-6">
       <WorkspaceCard
         kicker="New plan-managed client"
-        title="Send the NDIS plan to the provider"
-        meta="Participant records are held by the provider. They confirm the details, create the client, load the plan budgets and link your firm for invoice routing — you’re notified when it’s done."
-        tag={open ? "In progress" : "Start"}
+        title="Upload NDIS plan or enter details"
+        meta="On confirmation by the provider (who holds participant records): client record created, plan budgets loaded by support category, and your firm linked for invoice routing. You’re notified when it’s done."
+        tag={open ? "Plan staged — send when ready" : "Start"}
         tone={open ? "accent" : "neutral"}
         actions={!open ? <Button onClick={() => setOpen(true)}>+ Onboard client</Button> : null}
       />

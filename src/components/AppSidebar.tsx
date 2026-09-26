@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -22,6 +22,8 @@ import { GROUP_LABEL_CLASS, NAV_ACTIVE_CLASS, NAV_ITEM_CLASS } from "@/component
 import { entitySections, resolveEntitySection } from "@/lib/entity-sections";
 import { ProviderSidebarBody } from "@/components/provider/ProviderSidebarBody";
 import { PROVIDER_ROUTES } from "@/lib/provider-workspace";
+import { useEntitySectionBadges } from "@/hooks/use-entity-badges";
+import { Tag } from "@/components/workspace/primitives";
 
 type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "portals" | "platform";
 type SidebarGroupDef = { key: GroupKey; label: string; categories: ModuleCategory[] };
@@ -87,6 +89,8 @@ interface FixedLink {
   lead?: boolean;
   prtcasOnly?: boolean;
   show: (c: NavCtx) => boolean;
+  /** Key into admin_nav_badges() — the count shown as the design's accent badge. */
+  badge?: string;
 }
 
 // Umbrella-operator functions stay hidden from subcontractors (entity members) — these are
@@ -106,28 +110,39 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "sub-compliance", label: "Compliance documents", icon: FileCheck2, route: "/provider-portal/compliance", group: "care", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-invoices", label: "Invoices to PRTCAS", icon: ReceiptText, route: "/provider-portal/invoices", group: "finance", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-remittance", label: "Remittance", icon: Banknote, route: "/provider-portal/remittance", group: "finance", lead: true, show: (c) => c.isSubcontractor },
-  { id: "prtcas-approvals", label: "PRTCAS Approvals", icon: ShieldCheck, route: "/prtcas-approvals", group: "care", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
+  { id: "prtcas-approvals", label: "PRTCAS Approvals", icon: ShieldCheck, route: "/prtcas-approvals", group: "care", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin, badge: "prtcas_approvals" },
+  { id: "reportable-incidents", label: "Reportable incidents", icon: Siren, route: "/admin/reportable-incidents", group: "care", lead: true, show: umbrella },
   // /ops-inbox is ModuleRoute-gated on manager-dashboard — hidden when that module is disabled.
   { id: "ops-inbox", label: "Ops Inbox", icon: AlertTriangle, route: "/ops-inbox", group: "care", lead: true, show: (c) => umbrella(c) && c.showOpsInbox },
   { id: "job-board-approvals", label: "Job board approvals", icon: ClipboardCheck, route: "/job-board-approvals", group: "care", lead: true, show: umbrella },
   // The design's "Portals" destination: portal requests plus who can reach each portal.
-  { id: "portals", label: "Portals", icon: Inbox, route: "/portals", group: "portals", lead: true, show: umbrella },
+  { id: "portals", label: "Portals", icon: Inbox, route: "/portals", group: "care", show: umbrella, badge: "portal_requests" },
   { id: "billing-ops", label: "Billing Ops", icon: Banknote, route: "/admin/billing-ops", group: "finance", lead: true, show: umbrella },
-  { id: "subcontractor-claims", label: "Subcontractor Claims", icon: HandCoins, route: "/admin/subcontractor-claims", group: "finance", lead: true, show: umbrella },
+  { id: "subcontractor-claims", label: "Subcontractor Claims", icon: HandCoins, route: "/admin/subcontractor-claims", group: "finance", lead: true, show: umbrella, badge: "subcontractor_claims" },
+  // Tenant-visible: the tenant's own payment guardrail, not platform ops.
+  { id: "restricted-payments", label: "Restricted payments", icon: Ban, route: "/admin/restricted-payments", group: "finance", lead: true, show: umbrella, badge: "restricted_payments" },
   { id: "sub-workers", label: "My workers", icon: UserCog, route: "/provider-portal/workers", group: "hr", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-portals", label: "My portals", icon: DoorOpen, route: "/provider-portal/portals", group: "portals", lead: true, show: (c) => c.isSubcontractor },
   { id: "sub-api", label: "API / MCP connections", icon: Plug, route: "/settings/ai-connection", group: "platform", lead: true, show: (c) => c.isSubcontractor && c.isAdmin && c.showAiConnection },
-  { id: "timesheet-approvals", label: "Timesheet Approvals", icon: Timer, route: "/admin/timesheet-approvals", group: "hr", lead: true, show: (c) => c.isManagerPlus },
-  { id: "profile-change-approvals", label: "Profile Change Approvals", icon: ShieldCheck, route: "/admin/profile-change-approvals", group: "hr", lead: true, show: (c) => umbrella(c) && c.isAdmin },
+  { id: "timesheet-approvals", label: "Timesheet Approvals", icon: Timer, route: "/admin/timesheet-approvals", group: "hr", lead: true, show: (c) => c.isManagerPlus, badge: "timesheet_approvals" },
+  { id: "profile-change-approvals", label: "Profile Change Approvals", icon: ShieldCheck, route: "/admin/profile-change-approvals", group: "hr", lead: true, show: (c) => umbrella(c) && c.isAdmin, badge: "profile_change_approvals" },
   { id: "form-submissions", label: "Form Submissions", icon: ClipboardCheck, route: "/admin/submissions", group: "operations", lead: true, show: umbrella },
   // The SEO Knowledge Hub publishes to the ONE shared public website, so it belongs to the platform
   // operator (PRTCAS) alone — not to every tenant admin. Matches the route + edge-function gates.
   { id: "knowledge-admin", label: "Knowledge Hub (SEO)", icon: BookOpenText, route: "/knowledge-admin", group: "communications", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isPlatformAdmin },
+  // PRTCAS-only (design's restricted list): AI & automations training register.
+  { id: "ai-automations", label: "AI & automations", icon: Bot, route: "/admin/ai-automations", group: "ai", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin, badge: "ai_staged" },
+  // Platform, in the design's order: Apps & modules, Access & roles, Audit log, Audit Reports,
+  // Regulatory Notices, NDIS Providers, White-label, ROI & telemetry — then the registry modules.
   { id: "apps-modules", label: "Apps & modules", icon: Boxes, route: "/apps", group: "platform", lead: true, show: (c) => c.isAdmin },
+  { id: "access-roles", label: "Access & roles", icon: KeyRound, route: "/admin/access", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
+  { id: "audit-log", label: "Audit log", icon: ScrollText, route: "/admin/audit-log", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
+  { id: "audit-reports", label: "Audit Reports", icon: FileSearch, route: "/admin/audit-reports", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
+  { id: "regulatory-notices", label: "Regulatory Notices", icon: Landmark, route: "/admin/regulatory-notices", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin, badge: "regulatory_notices" },
+  { id: "ndis-providers", label: "NDIS Providers", icon: Building2, route: "/admin/ndis-providers", group: "platform", lead: true, prtcasOnly: true, show: (c) => c.isPlatformRole },
+  { id: "white-label", label: "White-label", icon: Palette, route: "/admin/white-label", group: "platform", lead: true, show: (c) => umbrella(c) && c.isAdmin },
+  { id: "roi", label: "ROI & telemetry", icon: TrendingUp, route: "/admin/roi", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
   { id: "api-integrations", label: "API & Integrations", icon: Webhook, route: "/api-integrations", group: "platform", show: (c) => umbrella(c) && c.isAdmin },
-  { id: "audit-reports", label: "Audit Reports", icon: FileSearch, route: "/audit-reports", group: "platform", prtcasOnly: true, show: umbrella },
-  { id: "regulatory-notifications", label: "Regulatory Notices", icon: Landmark, route: "/regulatory-notifications", group: "platform", prtcasOnly: true, show: umbrella },
-  { id: "ndis-providers", label: "NDIS Providers", icon: Building2, route: "/admin/ndis-providers", group: "platform", prtcasOnly: true, show: (c) => c.isPlatformRole },
 ];
 
 // Registry modules that are PRTCAS platform operations in the design's restricted list.
@@ -179,7 +194,8 @@ export function AppSidebar() {
   const { state, setOpen } = useSidebar();
   const collapsed = state === "collapsed";
   const { profile, tenant, roles, signOut, isReadOnly, user } = useAuth();
-  const { isModuleEnabled } = useTenantModules();
+  const { isModuleEnabled, enabledModuleIds } = useTenantModules();
+  const enabledCount = enabledModuleIds?.length ?? 0;
   // The compliance/legal-docs store is restricted to registered-provider tenant admins.
   const { eligible: canSeeComplianceDocs } = useComplianceDocsAccess();
 
@@ -190,6 +206,13 @@ export function AppSidebar() {
     enabled: !!user,
   });
   const isEntityMember = (myEntities?.length ?? 0) > 0;
+  // Sidebar counts (design badges). Staff-only server-side; PRTCAS counts only for PRTCAS operators.
+  const { data: navBadges } = useQuery({
+    queryKey: ["admin_nav_badges", user?.id],
+    queryFn: async () => { const { data, error } = await dbRpc<Record<string, number>>("admin_nav_badges"); if (error) throw error; return data ?? {}; },
+    enabled: !!user && (roles.includes("manager") || roles.includes("company_admin") || roles.includes("platform_admin")),
+    staleTime: 60_000,
+  });
   const engagedRoute = (myEntities ?? []).some((e) => e.entity_type === "provider") ? "/provider-portal" : "/entity";
   const devBypass = isDevBypass();
   const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
@@ -275,8 +298,10 @@ export function AppSidebar() {
   // PRTCAS operators may switch to the tenant-admin view; everyone else is always tenant-scoped.
   const isPrtcasOperator = isPlatformRole || isPlatformAdmin;
   const prtcasView = isPrtcasOperator && workspaceView === "prtcas";
+  // As in the design, switching lands on that view's home: PRTCAS Approvals, or Apps & modules.
   const chooseView = (view: WorkspaceView) => {
     setWorkspaceView(view);
+    navigate(href(view === "prtcas" ? "/prtcas-approvals" : "/apps"));
     try {
       localStorage.setItem(VIEW_STORAGE_KEY, view);
     } catch {
@@ -306,6 +331,7 @@ export function AppSidebar() {
   };
   const isPartnerWorkspace = !!tenant && partnerEntities.length > 0;
   const partnerSections = isPartnerWorkspace ? entitySections(partnerCaps) : [];
+  const partnerBadges = useEntitySectionBadges(isPartnerWorkspace && partnerCaps.hasSC);
   const activePartnerSection = location.pathname === "/entity"
     ? resolveEntitySection(new URLSearchParams(location.search).get("s"), partnerCaps).id
     : null;
@@ -354,7 +380,7 @@ export function AppSidebar() {
     return true;
   };
 
-  const renderLink = (key: string, label: string, Icon: LucideIcon, route: string) => (
+  const renderLink = (key: string, label: string, Icon: LucideIcon, route: string, badge?: number) => (
     <SidebarMenuItem key={key}>
       <SidebarMenuButton asChild tooltip={label}>
         <NavLink
@@ -365,7 +391,10 @@ export function AppSidebar() {
         >
           {/* Icons carry the collapsed rail; the expanded list is text-only, per the design. */}
           {collapsed && <Icon className="h-3.5 w-3.5 shrink-0" />}
-          {!collapsed && <span>{label}</span>}
+          {!collapsed && <span className="min-w-0 truncate">{label}</span>}
+          {!collapsed && !!badge && badge > 0 && (
+            <span className="ml-auto shrink-0 bg-primary/10 px-2 py-px text-[11px] tabular-nums text-sidebar-primary">{badge}</span>
+          )}
         </NavLink>
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -396,9 +425,10 @@ export function AppSidebar() {
         {!collapsed && <div className={GROUP_LABEL_CLASS}>{group.label}</div>}
         <SidebarGroupContent>
           <SidebarMenu className="gap-0">
-            {lead.map((l) => renderLink(l.id, l.label, l.icon, l.route))}
+            {lead.map((l) => renderLink(l.id, l.id === "apps-modules" ? `Apps & modules — ${tenantName}` : l.label, l.icon, l.route,
+              l.id === "apps-modules" ? enabledCount : l.badge ? navBadges?.[l.badge] : undefined))}
             {modules.map((m) => renderLink(m.id, m.name, m.icon, m.route))}
-            {trail.map((l) => renderLink(l.id, l.label, l.icon, l.route))}
+            {trail.map((l) => renderLink(l.id, l.label, l.icon, l.route, l.badge ? navBadges?.[l.badge] : undefined))}
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
@@ -449,7 +479,7 @@ export function AppSidebar() {
             })}
           </div>
         )}
-        {!collapsed && planName && isManagerPlus && !isEntityMember && !devBypass && (
+        {!collapsed && planName && isManagerPlus && !isAdmin && !isEntityMember && !devBypass && (
           <div className={GROUP_LABEL_CLASS}>{planName} plan — features follow billing</div>
         )}
         {partnerSections.length > 0 && (
@@ -466,6 +496,7 @@ export function AppSidebar() {
                         className={cn(NAV_ITEM_CLASS, activePartnerSection === sec.id && NAV_ACTIVE_CLASS)}
                       >
                         {collapsed ? <HeartHandshake className="h-3.5 w-3.5 shrink-0" /> : <span>{sec.label}</span>}
+                        {!collapsed && partnerBadges[sec.id] && <Tag tone="accent" className="ml-auto">{partnerBadges[sec.id]}</Tag>}
                       </Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -532,7 +563,11 @@ export function AppSidebar() {
                         {devBypass ? "Demo User" : (profile?.full_name || "User")}
                       </span>
                       <span className="mt-0.5 text-[11px] text-sidebar-muted truncate">
-                        {tenantName} · {isProviderOps ? "manager" : tenantPlan}
+                        {/* Design footer: the admin's org line; provider ops managers show their role; everyone else keeps tenant · plan. */}
+                        {isPrtcasOperator && prtcasView ? "PRTCAS · platform operations"
+                          : isAdmin && !isEntityMember && !devBypass ? `${tenantName} · tenant admin`
+                          : isProviderOps ? `${tenantName} · manager`
+                          : `${tenantName} · ${tenantPlan}`}
                       </span>
                     </div>
                     <ChevronDown

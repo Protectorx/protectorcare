@@ -12,8 +12,8 @@ describe("burnRows", () => {
     expect(r.usedPct).toBe(69);
     expect(r.elapsedPct).toBe(45);
     expect(r.paceMultiple).toBe(1.5);
-    expect(r.alert).toMatch(/^Burn rate 1\.5× plan pace — funds run out ~\d+ weeks before plan end/);
-    expect(r.hot).toBe(true);
+    expect(r.alert).toMatch(/^Burn rate 1\.5× plan pace — funds exhaust ~\d+ weeks before plan end\. Suggest plan review or frequency change\.$/);
+    expect(r.hot).toBe(false); // 69% used: the design keeps the bar dark and lets the alert line speak
   });
 
   it("leaves an on-pace category alone", () => {

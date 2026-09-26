@@ -3,16 +3,16 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { supabase } from "@/integrations/supabase/client";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Loader2, Plus, Sparkles, ExternalLink, BookOpenText } from "lucide-react";
+import { Loader2, Plus, Sparkles, ExternalLink } from "lucide-react";
+import { Tag } from "@/components/workspace/primitives";
+import { DesignTable, Loading, StatCard, StatGrid, TableEmpty } from "@/components/admin/design";
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
 
@@ -75,11 +75,10 @@ export default function KnowledgeHubAdmin() {
   });
 
   return (
-    <div className="container mx-auto p-4 md:p-6 space-y-4 max-w-5xl">
+    <div className="space-y-5">
       <ModuleHeader
-        icon={BookOpenText}
         title="Knowledge Hub (SEO)"
-        description="AI-enrich NDIS articles into schema-rich, sitemap-ready pages. Drafts stay unpublished until you review them — YMYL content."
+        description="Public articles that bring referrals — enrich NDIS articles into schema-rich, sitemap-ready pages. Drafts stay unpublished until you review them."
         actions={
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-1" /> Enrich article</Button></DialogTrigger>
@@ -138,24 +137,36 @@ export default function KnowledgeHubAdmin() {
         }
       />
 
-      {isLoading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
-      : rows.length === 0 ? <Card><CardContent className="py-10 text-center text-muted-foreground text-sm">No SEO articles yet. Enrich one to start building the hub.</CardContent></Card>
-      : <div className="grid gap-2">{rows.map((r) => (
-          <Card key={r.id}><CardContent className="p-3 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-medium text-sm truncate">{r.title}
-                <Badge variant="outline" className="ml-2 text-[10px]">{r.category}</Badge>
-                {r.seo_mode === "location_variant" && <Badge variant="secondary" className="ml-1 text-[10px]">variant</Badge>}
-              </p>
-              <p className="text-[11px] text-muted-foreground truncate">/{r.slug}{r.enriched_at ? ` · enriched ${new Date(r.enriched_at).toLocaleDateString()}` : ""}</p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Badge className={r.is_published ? "bg-success/15 text-success" : "bg-muted text-muted-foreground"}>{r.is_published ? "Published" : "Draft"}</Badge>
-              {r.slug && <Button size="sm" variant="ghost" className="h-7 text-xs" asChild><a href={`/knowledge/${r.slug}`} target="_blank" rel="noreferrer"><ExternalLink className="h-3.5 w-3.5" /></a></Button>}
-              <Button size="sm" variant={r.is_published ? "outline" : "default"} className="h-7 text-xs" onClick={() => togglePublish.mutate({ id: r.id, next: !r.is_published })}>{r.is_published ? "Unpublish" : "Publish"}</Button>
-            </div>
-          </CardContent></Card>
-        ))}</div>}
+      {isLoading ? <Loading /> : (
+        <>
+          <StatGrid>
+            <StatCard k="Published" v={rows.filter((r) => r.is_published).length} sub="articles live" />
+            <StatCard k="Drafts" v={rows.filter((r) => !r.is_published).length} sub="awaiting review — YMYL" />
+            <StatCard k="Location variants" v={rows.filter((r) => r.seo_mode === "location_variant").length} sub="state, city and remote pages" />
+            <StatCard k="Categories covered" v={new Set(rows.map((r) => r.category).filter(Boolean)).size} sub={`of ${CATEGORIES.length}`} />
+          </StatGrid>
+          <DesignTable cols={["Article", "Category", "Enriched", "Status", ""]}
+            empty={rows.length === 0 ? <TableEmpty>No SEO articles yet. Enrich one to start building the hub.</TableEmpty> : null}>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>
+                  <div className="font-semibold">{r.title}</div>
+                  <div className="text-[11px] text-foreground/50">/{r.slug}{r.seo_mode === "location_variant" ? " · location variant" : ""}</div>
+                </td>
+                <td>{r.category ?? "—"}</td>
+                <td className="whitespace-nowrap">{r.enriched_at ? new Date(r.enriched_at).toLocaleDateString("en-AU") : "—"}</td>
+                <td><Tag tone={r.is_published ? "neutral" : "outline"}>{r.is_published ? "Published" : "Draft"}</Tag></td>
+                <td className="text-right">
+                  <div className="flex justify-end gap-1.5">
+                    {r.slug && <Button size="sm" variant="ghost" asChild><a href={`/knowledge/${r.slug}`} target="_blank" rel="noreferrer">Open <ExternalLink className="ml-1 h-3.5 w-3.5" /></a></Button>}
+                    <Button size="sm" variant={r.is_published ? "outline" : "default"} onClick={() => togglePublish.mutate({ id: r.id, next: !r.is_published })}>{r.is_published ? "Unpublish" : "Publish"}</Button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </DesignTable>
+        </>
+      )}
     </div>
   );
 }
