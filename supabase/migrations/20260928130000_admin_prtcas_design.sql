@@ -754,12 +754,12 @@ declare v_uid uuid := public._require_prtcas(); v_tenant uuid;
 begin
   v_tenant := public.get_user_tenant_id(v_uid);
   return query
-  select i.id, i.entity_type, i.subject,
-         coalesce((select p.full_name from public.profiles p where p.id = i.created_by), 'Approval workflow'),
-         i.current_step + 1,
-         jsonb_array_length(coalesce(i.steps, w.steps)),
-         coalesce(i.steps, w.steps) -> i.current_step ->> 'label',
-         coalesce(i.steps, w.steps) -> i.current_step ->> 'approver_role',
+  select i.id, i.entity_type::text, i.subject::text,
+         coalesce((select p.full_name from public.profiles p where p.id = i.created_by), 'Approval workflow')::text,
+         (i.current_step + 1)::integer,
+         jsonb_array_length(coalesce(i.steps, w.steps))::integer,
+         (coalesce(i.steps, w.steps) -> i.current_step ->> 'label')::text,
+         (coalesce(i.steps, w.steps) -> i.current_step ->> 'approver_role')::text,
          (public.has_role(v_uid, 'platform_admin'::app_role)
           or exists (select 1 from public.user_roles ur where ur.user_id = v_uid
                       and ur.role::text = (coalesce(i.steps, w.steps) -> i.current_step ->> 'approver_role'))),
@@ -780,12 +780,12 @@ language plpgsql stable security definer set search_path to 'public', 'pg_catalo
 begin
   perform public._require_prtcas();
   return query
-  select e.full_name, q.qualification_type, q.qualification_number, q.expiry_date, q.verified_at is not null,
+  select e.full_name::text, q.qualification_type::text, q.qualification_number::text, q.expiry_date::date, q.verified_at is not null,
          case when q.id is null then 'no qualifications recorded'
               when q.expiry_date is null then 'no expiry'
               when q.expiry_date < current_date then 'expired'
               when q.expiry_date <= current_date + 60 then 'expiring within 60 days'
-              else 'current' end
+              else 'current' end::text
     from public.employees e
     left join public.employee_qualifications q on q.employee_id = e.id and q.deleted_at is null
    where e.tenant_id = _tenant and coalesce(e.is_active, true) and e.deleted_at is null
@@ -805,7 +805,7 @@ begin
   if r.id is null or r.tenant_id <> public.get_user_tenant_id(v_uid) then raise exception 'not_found'; end if;
   if r.payee_abn is null or r.status = 'cleared' then return; end if;
   return query
-  select i.id, i.invoice_number, i.invoice_date, c.name, i.total, i.status
+  select i.id, i.invoice_number::text, i.invoice_date::date, c.name::text, i.total::numeric, i.status::text
     from public.pm_invoice_intake i
     left join public.clients c on c.id = i.participant_id
    where i.tenant_id = r.tenant_id
