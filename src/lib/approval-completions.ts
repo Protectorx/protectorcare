@@ -1,8 +1,8 @@
 // Entity-specific side effects to run when a generic approval reaches a FINAL status. Keeps the
 // generic ApprovalInbox generic while each entity type runs its real cascade + automations.
 //   care_plan: approve/reject_pending_care_plan RPC (activation cascade) + AI learning loop.
-//              Step role MUST be company_admin (approve_pending_care_plan enforces it, and
-//              my_pending_approvals only surfaces a step to holders of its role).
+//              Step role MUST be manager or company_admin (approve_pending_care_plan enforces
+//              it, and my_pending_approvals only surfaces a step to holders of its role).
 //   expense:   set the expense status + fire the finance-posting automation on approval.
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { recordAiFeedback } from "@/lib/ai-learning";

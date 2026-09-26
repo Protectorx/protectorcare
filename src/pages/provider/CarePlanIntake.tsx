@@ -1,7 +1,7 @@
 // Care plan intake — Desktop design → Provider → "Care plan intake": upload once, the details are
 // read and checked, and everything downstream is staged for approval. Upload/extraction is the
 // existing CarePlanUpload flow (AI extraction, human-confirmed fields); the staged chain comes from
-// care_plan_intake_chain and approval from approve_pending_care_plan (tenant admins).
+// care_plan_intake_chain and approval from approve_pending_care_plan (managers and company admins).
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
@@ -26,7 +26,7 @@ export default function CarePlanIntake() {
   const { tenant, hasRole, isReadOnly } = useAuth();
   const { activeSegment } = useActiveSegment();
   const qc = useQueryClient();
-  const canApprove = !isReadOnly && (hasRole("company_admin") || hasRole("platform_admin"));
+  const canApprove = !isReadOnly && (hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager"));
   const [selected, setSelected] = useState<string | null>(null);
   const [approved, setApproved] = useState<string | null>(null);
 
@@ -171,7 +171,7 @@ export default function CarePlanIntake() {
                           Discard
                         </Button>
                       )}
-                      {!canApprove && !isApproved && <span className="text-xs text-foreground/60">A tenant admin approves care plans — they see this staged in their queue.</span>}
+                      {!canApprove && !isApproved && <span className="text-xs text-foreground/60">A manager or company admin approves care plans — they see this staged in their queue.</span>}
                     </div>
                   </div>
                 </div>
