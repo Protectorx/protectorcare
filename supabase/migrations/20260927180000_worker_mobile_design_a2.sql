@@ -161,8 +161,9 @@ begin
    where e.user_id = auth.uid() and coalesce(e.is_active, true)
    order by e.created_at limit 1;
   if v_emp is null then raise exception 'not_a_worker'; end if;
-  select * into s from public.worker_mobile_issue_session(v_emp, coalesce(_device_info, '{}'::jsonb) || jsonb_build_object('via', 'password')) limit 1;
-  return query select s.session_token, v_emp, s.expires_at,
+  select t.session_token as tok, t.expires_at as exp into s
+    from public.worker_mobile_issue_session(v_emp, coalesce(_device_info, '{}'::jsonb) || jsonb_build_object('via', 'password')) t limit 1;
+  return query select s.tok, v_emp, s.exp,
     exists (select 1 from public.worker_mobile_credentials c where c.employee_id = v_emp);
 end; $$;
 revoke all on function public.worker_mobile_session_from_login(jsonb) from public;
