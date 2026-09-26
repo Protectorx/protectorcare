@@ -121,19 +121,19 @@ end; $$;
 revoke all on function public.decide_sc_request(uuid, boolean, text) from public, anon;
 grant execute on function public.decide_sc_request(uuid, boolean, text) to authenticated;
 
--- Consent to share the participant's information that is actually on record: an active
--- 'share_information' consent (a referral attestation is the referrer's word, not the participant's).
--- For a referral to another provider it must not be limited to someone else (family, plan manager…).
-create or replace function public._sc_has_sharing_consent(_participant_id uuid, _to_provider boolean default false)
+-- Data-sharing consent actually on record: an active 'share_information' consent that is not limited
+-- to someone else (a family-access or plan-manager-only consent does not let the coordinator share
+-- with providers), and not a referral attestation (the referrer's word, not the participant's).
+create or replace function public._sc_has_sharing_consent(_participant_id uuid)
 returns boolean language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
   select exists (
     select 1 from public.client_consents cc
      where cc.client_id = _participant_id and cc.consent_type = 'share_information'
        and cc.revoked_at is null and (cc.expires_at is null or cc.expires_at > now())
        and coalesce(cc.source, '') <> 'referral_attestation'
-       and (not _to_provider or cc.share_with_kind is null or cc.share_with_kind in ('provider', 'other')));
+       and (cc.share_with_kind is null or cc.share_with_kind in ('provider', 'other')));
 $$;
-revoke all on function public._sc_has_sharing_consent(uuid, boolean) from public, anon, authenticated;
+revoke all on function public._sc_has_sharing_consent(uuid) from public, anon, authenticated;
 
 -- Consent as the design words it: "Family access (Karen)", "Data sharing", "Photos".
 create or replace function public._sc_consent_label(_type text, _kind text, _name text)
@@ -166,7 +166,7 @@ begin
   select r.id, r.entity_id, coalesce(b.trading_name, b.legal_name), r.participant_id, r.participant_name, r.source,
          r.reference, r.plan_start, r.plan_end, r.region, r.details, r.status, r.stage, r.decision_notes, r.decided_at,
          r.created_at, t.name,
-         r.participant_id is not null and public._sc_has_sharing_consent(r.participant_id, false),
+         r.participant_id is not null and public._sc_has_sharing_consent(r.participant_id),
          r.participant_id is not null and (
            exists (select 1 from public.service_agreements sa where sa.client_id = r.participant_id and sa.status = 'signed')
            or exists (select 1 from public.client_documents d where d.client_id = r.participant_id
@@ -443,7 +443,7 @@ begin
   if public.current_user_is_auditor() then raise exception 'read_only'; end if;
   if v_entity is null then raise exception 'not_authorised'; end if;
   if not exists (select 1 from ndis.providers p where p.id = _provider_id) then raise exception 'provider_not_found'; end if;
-  if not public._sc_has_sharing_consent(_participant_id, true) then raise exception 'consent_required'; end if;
+  if not public._sc_has_sharing_consent(_participant_id) then raise exception 'consent_required'; end if;
   -- One referral per participant and provider a day: the button shows "Referral sent ✓", this stops repeats.
   if exists (select 1 from public.sc_provider_referrals r where r.entity_id = v_entity and r.provider_id = _provider_id
               and r.participant_id = _participant_id and r.created_at > now() - interval '24 hours') then
@@ -574,7 +574,7 @@ begin
     union all
     select c.id, c.name, 'consent'::text, 'Consent — data sharing', 'Not yet given', null::timestamptz, null::timestamptz
       from mine join public.clients c on c.id = mine.pid
-     where not public._sc_has_sharing_consent(c.id, false)
+     where not public._sc_has_sharing_consent(c.id)
   )
   select ins.pid, ins.pname, ins.k, ins.instr, ins.st, ins.exp, ins.granted,
          (select max(r.created_at) from public.sc_instrument_requests r where r.participant_id = ins.pid and r.kind = ins.k
