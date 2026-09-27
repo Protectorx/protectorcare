@@ -3,6 +3,7 @@ import * as React from 'npm:react@18.3.1'
 import { renderAsync } from 'npm:@react-email/components@0.0.22'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { TEMPLATES } from '../_shared/transactional-email-templates/registry.ts'
+import { isTrustedServiceCaller } from '../_shared/service-auth.ts'
 
 // Configuration baked in at scaffold time — do NOT change these manually.
 // To update, re-run the email domain setup flow.
@@ -61,8 +62,10 @@ serveWithSentry("send-transactional-email", async (req) => {
   let idempotencyKey: string
   let messageId: string
   let templateData: Record<string, any> = {}
+  let demoRequestId = ''
   try {
     const body = await req.json()
+    demoRequestId = String(body.demoRequestId || body.demo_request_id || '')
     templateName = body.templateName || body.template_name
     recipientEmail = body.recipientEmail || body.recipient_email
     messageId = crypto.randomUUID()
@@ -141,19 +144,23 @@ serveWithSentry("send-transactional-email", async (req) => {
     )
   }
 
-  // Non-public templates also require a real authenticated staff caller. Service-
-  // role invocations (payments-webhook, worker invites) bypass this gate.
+  // Service-role client (bypasses RLS). Also used to authorise internal callers.
+  const supabase = createClient(supabaseUrl, supabaseServiceKey)
+
+  // Non-public templates also require a real authenticated staff caller. Internal service calls
+  // (payments-webhook, worker/entity invites, compliance codes) present the vault service_role JWT
+  // or the runtime key; this function runs verify_jwt=false, so that is an exact, constant-time
+  // comparison — decoded claims are never trusted here.
   const STAFF_ROLES = new Set(['platform_admin', 'company_admin', 'manager'])
-  if (!PUBLIC_TEMPLATES.has(templateName) && bearer !== supabaseServiceKey) {
-    const authAdmin = createClient(supabaseUrl, supabaseServiceKey)
-    const { data: { user: callerUser }, error: callerErr } = await authAdmin.auth.getUser(bearer)
+  if (!PUBLIC_TEMPLATES.has(templateName) && !(await isTrustedServiceCaller(req, supabase))) {
+    const { data: { user: callerUser }, error: callerErr } = await supabase.auth.getUser(bearer)
     if (callerErr || !callerUser) {
       return new Response(
         JSON.stringify({ error: 'Authentication required for this template' }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
     }
-    const { data: roleRows } = await authAdmin
+    const { data: roleRows } = await supabase
       .from('user_roles')
       .select('role')
       .eq('user_id', callerUser.id)
@@ -164,6 +171,53 @@ serveWithSentry("send-transactional-email", async (req) => {
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
     }
+  }
+
+  // The anonymous demo invitation is not a relay: it can only answer a demo request that was just
+  // recorded (demo_requests is itself rate-limited per email), it goes to THAT request's email, it
+  // carries no caller-supplied text, and it is throttled per client IP and per recipient.
+  if (templateName === 'demo-invitation') {
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    if (!UUID_RE.test(demoRequestId)) {
+      return new Response(JSON.stringify({ error: 'demoRequestId is required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+    const { data: demoReq, error: demoErr } = await supabase
+      .from('demo_requests')
+      .select('id, email, created_at')
+      .eq('id', demoRequestId)
+      .maybeSingle()
+    if (demoErr) {
+      console.error('demo request lookup failed', demoErr)
+      return new Response(JSON.stringify({ error: 'Could not verify the demo request' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+    const DEMO_REQUEST_MAX_AGE_MS = 30 * 60_000
+    if (!demoReq?.email || Date.now() - new Date(demoReq.created_at).getTime() > DEMO_REQUEST_MAX_AGE_MS) {
+      return new Response(JSON.stringify({ error: 'Unknown or expired demo request' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+    const clientIp = req.headers.get('cf-connecting-ip')
+      || (req.headers.get('x-forwarded-for') || '').split(',')[0].trim()
+      || 'unknown'
+    const recipientKey = String(demoReq.email).toLowerCase()
+    const [ipOk, rcptOk] = await Promise.all([
+      supabase.rpc('check_rate_limit_window', { p_identifier: clientIp, p_endpoint: 'demo-invitation:ip', p_max: 5, p_window_seconds: 3600 }),
+      supabase.rpc('check_rate_limit_window', { p_identifier: recipientKey, p_endpoint: 'demo-invitation:recipient', p_max: 3, p_window_seconds: 86400 }),
+    ])
+    if (ipOk.error || rcptOk.error) {
+      // Fail closed: an unthrottled anonymous sender is exactly the abuse this guards against.
+      console.error('demo-invitation rate limit unavailable', ipOk.error ?? rcptOk.error)
+      return new Response(JSON.stringify({ error: 'Rate limit check failed' }),
+        { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+    if (ipOk.data !== true || rcptOk.data !== true) {
+      return new Response(JSON.stringify({ error: 'rate_limited' }),
+        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Retry-After': '3600' } })
+    }
+    recipientEmail = String(demoReq.email)
+    templateData = {}
+    idempotencyKey = `demo-invite-${demoReq.id}`
   }
 
   // Resolve effective recipient: template-level `to` takes precedence over
@@ -182,9 +236,6 @@ serveWithSentry("send-transactional-email", async (req) => {
       }
     )
   }
-
-  // Create Supabase client with service role (bypasses RLS)
-  const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
   // 2. Check suppression list (fail-closed: if we can't verify, don't send)
   const { data: suppressed, error: suppressionError } = await supabase
@@ -207,31 +258,37 @@ serveWithSentry("send-transactional-email", async (req) => {
     )
   }
 
-  // Dedup check — if we've already sent (or attempted to send) for
-  // this idempotency key, return success without re-sending. Uses
-  // email_send_log which must have an idempotency_key column added
-  // by the 20260628000700 migration; if the column doesn't exist
-  // yet the query errors silently and we proceed (graceful rollout).
-  try {
-    const { data: priorSend } = await supabase
-      .from('email_send_log')
-      .select('id, status, message_id')
-      .eq('idempotency_key', idempotencyKey)
-      .in('status', ['sent', 'suppressed'])
-      .maybeSingle()
-    if (priorSend) {
-      return new Response(
-        JSON.stringify({
-          success: priorSend.status === 'sent',
-          replayed: true,
-          message_id: priorSend.message_id,
-          status: priorSend.status,
-        }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      )
-    }
-  } catch {
-    // Column missing or table not yet migrated. Continue.
+  // Dedup check — if this idempotency key has already been sent (or suppressed), return without
+  // re-sending. The key is written on the pending/sent/suppressed log rows (idempotency_key column,
+  // 20260929010000); a lookup error is a real failure, not a reason to send twice.
+  const { data: priorSend, error: priorErr } = await supabase
+    .from('email_send_log')
+    .select('id, status, message_id')
+    .eq('idempotency_key', idempotencyKey)
+    .in('status', ['sent', 'suppressed'])
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (priorErr) {
+    console.error('Idempotency lookup failed', { error: priorErr })
+    return new Response(
+      JSON.stringify({ error: 'Failed to check for a previous send' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+    )
+  }
+  if (priorSend) {
+    return new Response(
+      JSON.stringify({
+        success: priorSend.status === 'sent',
+        replayed: true,
+        queued: false,
+        already_sent: priorSend.status === 'sent',
+        reason: priorSend.status === 'suppressed' ? 'email_suppressed' : undefined,
+        message_id: priorSend.message_id,
+        status: priorSend.status,
+      }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+    )
   }
 
   if (suppressed) {
@@ -395,6 +452,7 @@ serveWithSentry("send-transactional-email", async (req) => {
     template_name: templateName,
     recipient_email: effectiveRecipient,
     status: 'pending',
+    idempotency_key: idempotencyKey,
   })
 
   const { error: enqueueError } = await supabase.rpc('enqueue_email', {
@@ -428,6 +486,7 @@ serveWithSentry("send-transactional-email", async (req) => {
       recipient_email: effectiveRecipient,
       status: 'failed',
       error_message: 'Failed to enqueue email',
+      idempotency_key: idempotencyKey,
     })
 
     return new Response(JSON.stringify({ error: 'Failed to enqueue email' }), {

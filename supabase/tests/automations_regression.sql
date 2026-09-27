@@ -159,6 +159,24 @@ begin
   select status into v_s from public.workflow_event_outbox where id = v_ob and completed_at is not null;
   if v_s is distinct from 'done' then fails := fails || '[S4 done ' || coalesce(v_s,'null') || '] '; end if;
 
+  -- permanent failure is reported to the workflow's author, not dropped
+  select count(*) into v_n from public.notifications where user_id = v_mgr and title = 'Workflow did not run' and link = '/workflows';
+  if v_n < 1 then fails := fails || '[S5 failure not reported ' || v_n || '] '; end if;
+
+  -- loop guard: a task made by a workflow raises task_created one level deeper; depth 3 stops
+  v_task := public.workflow_create_task(v_t, 'Chained task', 'by workflow', v_mgr, v_mgr, 0);
+  select count(*), max(depth) into v_n, v_s from public.workflow_event_outbox
+   where tenant_id = v_t and trigger_type = 'task_created' and record->>'id' = v_task::text;
+  if v_n <> 1 or v_s is distinct from '1' then fails := fails || '[L1 chained depth ' || v_n || '/' || coalesce(v_s,'null') || '] '; end if;
+  v_task := public.workflow_create_task(v_t, 'Deep task', 'by workflow', v_mgr, v_mgr, 2);
+  select count(*) into v_n from public.workflow_event_outbox where tenant_id = v_t and record->>'id' = v_task::text;
+  if v_n <> 0 then fails := fails || '[L2 depth limit not enforced ' || v_n || '] '; end if;
+  if coalesce(current_setting('app.workflow_depth', true), '') <> '' then fails := fails || '[L3 depth leaked into transaction] '; end if;
+  -- an assignee from another tenant is dropped
+  v_task := public.workflow_create_task(v_t, 'Cross tenant', null, v_orphan_user, v_orphan_user, 0);
+  select count(*) into v_n from public.tasks where id = v_task and assigned_to is null and created_by is null;
+  if v_n <> 1 then fails := fails || '[L4 cross-tenant assignee kept] '; end if;
+
   -- ================================================================ A: approvals
   insert into public.approval_requests (tenant_id, title, request_type, status, requested_by)
   values (v_t, 'Worker Portal Access Request', 'worker_access', 'pending', v_emp_user) returning id into v_req_w;
@@ -277,6 +295,8 @@ begin
   begin perform public.run_qualification_expiry_reminders(current_date); fails := fails || '[X2 reminders callable] ';
   exception when insufficient_privilege then null; end;
   begin perform public.prune_cron_run_details(1); fails := fails || '[X3 prune callable] ';
+  exception when insufficient_privilege then null; end;
+  begin perform public.workflow_create_task(v_t, 'x', null, null, null, 0); fails := fails || '[X4 workflow_create_task callable] ';
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 

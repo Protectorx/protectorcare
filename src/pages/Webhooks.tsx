@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { isDemo, DEMO_WEBHOOK_ENDPOINTS } from "@/lib/demo-data";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { webhookUrlError } from "@/lib/webhook-url";
 
 const AVAILABLE_EVENTS = [
   "deal_created", "deal_stage_changed", "invoice_created", "invoice_overdue",
@@ -48,10 +49,13 @@ export default function Webhooks() {
   const createMutation = useMutation({
     mutationFn: async () => {
       if (!tenant || !user) throw new Error("Not authenticated");
+      const urlErr = webhookUrlError(url);
+      if (urlErr) throw new Error(urlErr);
+      if (selectedEvents.length === 0) throw new Error("Subscribe to at least one event");
       const secret = "whsec_" + crypto.randomUUID().replace(/-/g, "");
       await insertMutation("webhook_endpoints", {
         tenant_id: tenant.id,
-        url,
+        url: url.trim(),
         events: selectedEvents,
         secret,
         created_by: user.id,

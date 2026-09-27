@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
+import { normalizeAuPhone } from "../_shared/twilio.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -28,6 +29,15 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+// The sms_logs id rides in the callback URL (Twilio signs the full URL, query included), so a status
+// callback that arrives before this function has stored the provider SID still finds its row.
+function statusCallbackUrl(logId: string): string {
+  const u = new URL(Deno.env.get("TWILIO_STATUS_CALLBACK_URL") ||
+    `${Deno.env.get("SUPABASE_URL")}/functions/v1/twilio-sms-webhook`);
+  u.searchParams.set("log_id", logId);
+  return u.toString();
 }
 
 serveWithSentry("send-sms", async (req) => {
@@ -64,16 +74,19 @@ serveWithSentry("send-sms", async (req) => {
     let body: Record<string, unknown>;
     try { body = await req.json(); } catch { return json(400, { error: "invalid_json" }); }
 
-    const to = typeof body.to === "string" ? body.to.trim() : "";
+    const rawTo = typeof body.to === "string" ? body.to.trim() : "";
+    // E.164 so the Twilio send, the opt-out list and STOP replies all key on the same number.
+    const to = normalizeAuPhone(rawTo);
     const message = typeof body.message === "string" ? body.message : "";
-    const from_number = typeof body.from_number === "string" ? body.from_number : undefined;
+    // body.from_number is deliberately ignored: the Twilio account is shared, so letting a caller
+    // pick the sender let any tenant user send as any number on it.
     const triggered_by = typeof body.triggered_by === "string" ? body.triggered_by : "manual";
     const callerIdempotencyKey = typeof body.idempotency_key === "string" ? body.idempotency_key : undefined;
 
     // Body caps. SMS spec: 1600 chars across multiple segments. We cap
     // tighter to keep costs predictable.
     if (!to || !message) return json(400, { error: "missing_fields" });
-    if (to.length > 32) return json(400, { error: "invalid_to" });
+    if (to.length > 32 || !/^\+?\d{6,16}$/.test(to)) return json(400, { error: "invalid_to" });
     if (message.length > 1600) return json(400, { error: "message_too_long", limit: 1600 });
 
     // Tenant resolution — derived from the caller, NEVER from the body.
@@ -97,22 +110,21 @@ serveWithSentry("send-sms", async (req) => {
       return json(429, { error: "rate_limited", retry_after_seconds: 60 });
     }
 
-    // ── Suppression check ────────────────────────────────────────────
-    // Honour an opt-out table if the tenant has one. Defensive — table
-    // may not exist in all installs; query failure is treated as "no
-    // suppression list" and continues.
-    try {
-      const { data: suppressed } = await supabase
-        .from("sms_suppression")
-        .select("phone_number")
-        .eq("tenant_id", tenantId)
-        .eq("phone_number", to)
-        .maybeSingle();
-      if (suppressed) {
-        return json(200, { skipped: true, reason: "suppressed" });
-      }
-    } catch {
-      // table not configured — proceed
+    // ── Suppression check (opt-out list, fed by STOP replies via twilio-sms-webhook) ──
+    // Fail closed: if the opt-out list cannot be read, do not send.
+    const { data: suppressed, error: suppressionErr } = await supabase
+      .from("sms_suppression")
+      .select("phone_number")
+      .eq("tenant_id", tenantId)
+      .in("phone_number", Array.from(new Set([to, rawTo])))
+      .limit(1)
+      .maybeSingle();
+    if (suppressionErr) {
+      console.error("send-sms: opt-out check failed — refusing to send", suppressionErr.message);
+      return json(500, { error: "suppression_check_failed" });
+    }
+    if (suppressed) {
+      return json(200, { success: false, skipped: true, reason: "suppressed" });
     }
 
     // ── Idempotency ─────────────────────────────────────────────────
@@ -167,9 +179,9 @@ serveWithSentry("send-sms", async (req) => {
       return json(500, { error: "internal_error" });
     }
 
-    const fromNumber = from_number || Deno.env.get("TWILIO_FROM");
+    const fromNumber = Deno.env.get("TWILIO_FROM");
     if (!fromNumber) {
-      console.error("send-sms: no from number (set TWILIO_FROM or pass from_number)");
+      console.error("send-sms: no from number (set TWILIO_FROM)");
       await supabase.from("sms_logs").update({ status: "failed", error_message: "no_from_number" }).eq("id", smsLog.id);
       return json(500, { error: "not_configured" });
     }
@@ -184,6 +196,9 @@ serveWithSentry("send-sms", async (req) => {
         To: to,
         From: fromNumber,
         Body: message,
+        // Delivery receipts: twilio-sms-webhook verifies X-Twilio-Signature and moves the log row on
+        // (sent → delivered / undelivered / failed).
+        StatusCallback: statusCallbackUrl(smsLog.id),
       }),
     });
 
@@ -205,12 +220,18 @@ serveWithSentry("send-sms", async (req) => {
       return json(502, { success: false, error: "send_failed", code: (twilioData as { code?: string }).code });
     }
 
-    await supabase.from("sms_logs").update({
-      status: "delivered",
+    // Twilio accepting the message is not delivery: record what Twilio reported (queued / accepted /
+    // sent). The status callback records the real outcome later.
+    // Only replaces our 'sending' placeholder: if a status callback already moved the row on (and
+    // stored the SID), this must not drag it back to 'queued'.
+    const acceptedStatus = String((twilioData as { status?: string }).status || "queued").toLowerCase();
+    const { error: updErr } = await supabase.from("sms_logs").update({
+      status: acceptedStatus,
       provider_sid: (twilioData as { sid?: string }).sid,
-    }).eq("id", smsLog.id);
+    }).eq("id", smsLog.id).eq("status", "sending");
+    if (updErr) console.error("send-sms: could not record provider sid", updErr.message);
 
-    return json(200, { success: true, sid: (twilioData as { sid?: string }).sid });
+    return json(200, { success: true, status: acceptedStatus, sid: (twilioData as { sid?: string }).sid });
   } catch (error: unknown) {
     console.error("SMS send error:", error);
     return json(500, { success: false, error: "internal_error" });

@@ -109,6 +109,7 @@ jobs:
             ndis_lookup_regression.sql \
             employee_link_regression.sql \
             api_webhooks_regression.sql \
+            integrations_audit_regression.sql \
             nfr_gates_regression.sql \
             auditor_portal_regression.sql \
             mobile_portals_regression.sql \

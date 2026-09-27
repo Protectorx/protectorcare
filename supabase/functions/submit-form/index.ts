@@ -8,6 +8,7 @@
 // reimbursement/invoice land as intake requests for a support coordinator to approve.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { invokeInternalFunction } from "../_shared/service-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -260,14 +261,16 @@ Deno.serve(async (req) => {
           sha256: await sha256Hex(uploadBytes), declared_type: uploadExt,
           size_bytes: uploadBytes.length, scan_status: "pending",
         });
-        // Fire the internal AV scan worker (best-effort). Quarantine holds regardless of the outcome.
-        try {
-          fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/scan-upload`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ bucket: UPLOAD_BUCKET, path }),
-          }).catch(() => {});
-        } catch { /* best-effort; a pending row will be rescanned on demand */ }
+        // Kick the internal AV scan worker now (vault service token — the runtime key 401'd at
+        // scan-upload's verify_jwt gateway). Quarantine holds regardless of the outcome and the
+        // scheduled sweep rescans any row still 'pending'; a failed kick is logged, not hidden.
+        const scanKick = invokeInternalFunction(supabase, "scan-upload", { bucket: UPLOAD_BUCKET, path }, 30_000)
+          .then((scan) => {
+            if (!scan.ok) console.error("[submit-form] scan-upload kick failed (row stays pending for the sweep)", scan.error);
+          });
+        // Don't hold the public form response on the scan: let the runtime finish it in the background.
+        const runtime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+        if (runtime?.waitUntil) runtime.waitUntil(scanKick); else await scanKick;
       }
     }
 

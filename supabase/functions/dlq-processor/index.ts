@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
-import { isServiceRoleAuth } from "../_shared/service-auth.ts";
+import { isServiceRoleAuth, fetchInternalFunction } from "../_shared/service-auth.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -86,16 +86,13 @@ serveWithSentry("dlq-processor", async (req) => {
       const traceId = item.event_payload?._execution_trace_id || crypto.randomUUID();
 
       try {
-        const response = await fetch(`${supabaseUrl}/functions/v1/agent-trigger`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${serviceKey}` },
-          body: JSON.stringify({
-            event_name: item.event_name,
-            payload: { ...item.event_payload, _execution_trace_id: traceId },
-            tenant_id: item.tenant_id,
-            event_id: item.id,
-          }),
-        });
+        // Vault service token: the runtime key 401s at agent-trigger's verify_jwt gateway.
+        const response = await fetchInternalFunction(supabase, "agent-trigger", {
+          event_name: item.event_name,
+          payload: { ...item.event_payload, _execution_trace_id: traceId },
+          tenant_id: item.tenant_id,
+          event_id: item.id,
+        }, { signal: AbortSignal.timeout(55_000) });
 
         if (response.ok) {
           await supabase.from("dead_letter_events").update({

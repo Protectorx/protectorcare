@@ -6,12 +6,9 @@ import type { TemplateEntry } from './registry.ts'
 
 const SITE_NAME = "Protector Care"
 
-interface DemoInvitationProps {
-  name?: string
-  company?: string
-}
-
-const DemoInvitationEmail = ({ name, company }: DemoInvitationProps) => (
+// Sent to an anonymous demo requester, so it carries NO caller-supplied text: interpolating the
+// submitted name/company let anyone put arbitrary words (and links) into branded mail.
+const DemoInvitationEmail = () => (
   <Html lang="en" dir="ltr">
     <Head />
     <Preview>Your ProtectorCare demo is ready — log in and explore</Preview>
@@ -22,11 +19,11 @@ const DemoInvitationEmail = ({ name, company }: DemoInvitationProps) => (
         </Section>
 
         <Heading style={h2}>
-          {name ? `Welcome, ${name}!` : 'Welcome!'}
+          Welcome!
         </Heading>
 
         <Text style={text}>
-          Thanks for requesting a demo{company ? ` for ${company}` : ''}. Your demo account is ready — explore how {SITE_NAME} automates NDIS billing, compliance, and daily operations.
+          Thanks for requesting a demo. Your demo account is ready — explore how {SITE_NAME} automates NDIS billing, compliance, and daily operations.
         </Text>
 
         <Section style={buttonSection}>
@@ -56,7 +53,7 @@ export const template = {
   component: DemoInvitationEmail,
   subject: 'Your ProtectorCare demo is ready',
   displayName: 'Demo invitation',
-  previewData: { name: 'Sarah', company: 'Sunrise Care' },
+  previewData: {},
 } satisfies TemplateEntry
 
 const main = { backgroundColor: '#ffffff', fontFamily: "'Archivo', Arial, sans-serif" }

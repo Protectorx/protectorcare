@@ -19,6 +19,7 @@ import { KeyRound, Webhook, ScrollText, Copy, Plus, RotateCcw } from "lucide-rea
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { webhookUrlError } from "@/lib/webhook-url";
 
 const ALL_SCOPES = ["roster:read", "claims:read", "participants:read", "bookings:write", "provider:read"];
 const ALL_EVENTS = ["shift.completed", "timesheet.approved", "claim.rejected", "booking.confirmed", "screening.expiring", "incident.reported"];
@@ -122,7 +123,8 @@ export default function ApiIntegrations() {
 
   const createEndpoint = useMutation({
     mutationFn: async () => {
-      if (!/^https:\/\//.test(epForm.url)) throw new Error("Webhook URLs must be https://");
+      const urlErr = webhookUrlError(epForm.url);
+      if (urlErr) throw new Error(urlErr);
       if (epForm.events.length === 0) throw new Error("Subscribe to at least one event");
       const { error } = await dbUntyped.from("webhook_endpoints").insert({
         tenant_id: tenant!.id, url: epForm.url.trim(), events: epForm.events,

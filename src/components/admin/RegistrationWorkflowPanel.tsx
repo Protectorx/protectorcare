@@ -101,6 +101,7 @@ export function RegistrationWorkflowPanel() {
       if (ok.length) toast.success(`Ingested ${ok.reduce((n: number, r: any) => n + (r.rows ?? 0), 0)} rows from ${ok.length} source(s)`);
       if (bad.length) toast.error(`${bad.length} source(s) failed: ${bad.map((r: any) => r.error).join("; ").slice(0, 180)}`);
       if (!results.length) toast.info("No active sources to refresh — configure a URL and activate it first.");
+      if (data?.revalidate_error) toast.error(`Register loaded, but re-validation failed: ${String(data.revalidate_error).slice(0, 180)}`);
       invalidate();
     },
     onError: (e: Error) => toast.error(e.message),

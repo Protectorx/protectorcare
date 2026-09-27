@@ -13,7 +13,14 @@
 --    active workflow for it), and a pg_cron job posts each event to execute-workflow with the
 --    vault service_role key — the same auth every other cron → edge-function call uses.
 --    Delivery is tracked per event (pending → dispatched → done | failed, with retries), using
---    pg_net's recorded response for the request.
+--    pg_net's recorded response for the request. An event that permanently fails is reported to
+--    the workflow authors rather than dropped silently.
+--
+-- 3. Loop protection: the engine creates tasks through workflow_create_task(), which marks the
+--    transaction with its chain depth (app.workflow_depth). An event raised by a workflow-made
+--    record inherits depth + 1 and events deeper than 3 are not queued, so a "Task Created →
+--    Create Task" workflow can no longer re-trigger itself forever. (The old _depth guard only
+--    covered browser calls, and the browser no longer calls the engine.)
 
 -- ---------------------------------------------------------------------------
 -- 1. Atomic save
@@ -119,6 +126,7 @@ create table if not exists public.workflow_event_outbox (
   record          jsonb not null default '{}'::jsonb,
   actor_user_id   uuid,
   dedupe_key      text unique,
+  depth           int not null default 0,
   status          text not null default 'pending'
                   check (status in ('pending','dispatched','done','failed','skipped')),
   attempts        int not null default 0,
@@ -154,14 +162,24 @@ create or replace function public._enqueue_workflow_event(_tenant uuid, _trigger
 returns boolean
 language plpgsql volatile security definer set search_path to 'public', 'pg_catalog'
 as $$
+declare v_depth int := 0;
 begin
   if _tenant is null then return false; end if;
+  -- Set (transaction-local) by workflow_create_task: this write was made by a workflow.
+  begin
+    v_depth := coalesce(nullif(current_setting('app.workflow_depth', true), '')::int, 0);
+  exception when others then v_depth := 0;
+  end;
+  if v_depth >= 3 then
+    raise warning 'workflow chain depth % reached; % event for tenant % not queued', v_depth, _trigger, _tenant;
+    return false;
+  end if;
   if not exists (select 1 from public.workflows w
                   where w.tenant_id = _tenant and w.is_active and w.trigger_type::text = _trigger) then
     return false;
   end if;
-  insert into public.workflow_event_outbox (tenant_id, trigger_type, record, actor_user_id, dedupe_key)
-  values (_tenant, _trigger::public.workflow_trigger, coalesce(_record, '{}'::jsonb), auth.uid(), _dedupe)
+  insert into public.workflow_event_outbox (tenant_id, trigger_type, record, actor_user_id, dedupe_key, depth)
+  values (_tenant, _trigger::public.workflow_trigger, coalesce(_record, '{}'::jsonb), auth.uid(), _dedupe, v_depth)
   on conflict (dedupe_key) do nothing;
   return found;
 end $$;
@@ -244,6 +262,33 @@ drop trigger if exists trg_workflow_event on public.employees;
 create trigger trg_workflow_event after insert on public.employees
   for each row execute function public.tg_workflow_event();
 
+-- The engine's create_task action. Service role only (execute-workflow). Marks the transaction with
+-- the chain depth so the task_created event this insert raises carries depth + 1 (see
+-- _enqueue_workflow_event); the assignee must belong to the tenant.
+create or replace function public.workflow_create_task(
+  p_tenant uuid, p_title text, p_description text, p_assigned_to uuid, p_created_by uuid, p_depth int default 0
+) returns uuid
+language plpgsql volatile security definer set search_path to 'public', 'pg_catalog'
+as $$
+declare v_id uuid; v_assignee uuid := p_assigned_to;
+begin
+  if p_tenant is null then raise exception 'tenant required' using errcode = '22023'; end if;
+  if v_assignee is not null and not exists (select 1 from public.profiles where id = v_assignee and tenant_id = p_tenant) then
+    v_assignee := null;
+  end if;
+  perform set_config('app.workflow_depth', (greatest(coalesce(p_depth, 0), 0) + 1)::text, true);
+  insert into public.tasks (tenant_id, title, description, status, priority, assigned_to, created_by)
+  values (p_tenant, left(coalesce(nullif(btrim(p_title), ''), 'Workflow follow-up'), 500), p_description,
+          'todo', 'medium', v_assignee,
+          case when p_created_by is not null and exists (select 1 from public.profiles where id = p_created_by and tenant_id = p_tenant)
+               then p_created_by end)
+  returning id into v_id;
+  perform set_config('app.workflow_depth', '', true);
+  return v_id;
+end $$;
+revoke all on function public.workflow_create_task(uuid, text, text, uuid, uuid, int) from public, anon, authenticated;
+grant execute on function public.workflow_create_task(uuid, text, text, uuid, uuid, int) to service_role;
+
 -- ---------------------------------------------------------------------------
 -- 3. Dispatcher (pg_cron)
 -- ---------------------------------------------------------------------------
@@ -252,6 +297,7 @@ create trigger trg_workflow_event after insert on public.employees
 -- invoice_overdue for unpaid invoices past due (nothing flips invoices to 'overdue' on a schedule).
 create or replace function public._workflow_outbox_settle(_id uuid, _ok boolean, _error text)
 returns void language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_row public.workflow_event_outbox;
 begin
   if _ok then
     update public.workflow_event_outbox
@@ -264,7 +310,19 @@ begin
            next_attempt_at = now() + make_interval(mins => 5 * greatest(attempts, 1)),
            request_id = null,
            last_error = left(_error, 1000)
-     where id = _id;
+     where id = _id
+    returning * into v_row;
+    -- Gave up: tell the people who built the workflows for this trigger (never silent).
+    if v_row.status = 'failed' then
+      insert into public.notifications (tenant_id, user_id, title, message, type, link)
+      select distinct v_row.tenant_id, w.created_by, 'Workflow did not run',
+             'A "' || replace(v_row.trigger_type::text, '_', ' ') || '" event could not be delivered to your workflows after '
+               || v_row.attempts || ' attempts: ' || left(coalesce(_error, 'unknown error'), 300),
+             'warning', '/workflows'
+        from public.workflows w
+        join public.profiles p on p.id = w.created_by and p.tenant_id = v_row.tenant_id
+       where w.tenant_id = v_row.tenant_id and w.trigger_type = v_row.trigger_type and w.created_by is not null;
+    end if;
   end if;
 end $$;
 revoke all on function public._workflow_outbox_settle(uuid, boolean, text) from public, anon, authenticated;
@@ -368,7 +426,8 @@ begin
       v_req := net.http_post(
         url := v_url || '/functions/v1/execute-workflow',
         body := jsonb_build_object('trigger_type', r.trigger_type, 'tenant_id', r.tenant_id,
-                                   'record', r.record, 'user_id', r.actor_user_id, 'outbox_id', r.id),
+                                   'record', r.record, 'user_id', r.actor_user_id, 'outbox_id', r.id,
+                                   '_depth', r.depth),
         headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_key),
         timeout_milliseconds := 30000);
       update public.workflow_event_outbox
