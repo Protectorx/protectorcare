@@ -17,6 +17,7 @@ import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { addDays, flagCounts, flagsByShift, mondayOf, publishError, type RosterFlag } from "@/lib/roster";
 import { shiftTag, time12 as t12 } from "@/lib/provider-workspace";
+import { fetchEffectiveHolidays } from "@/lib/holidays";
 
 interface WeekShift {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; status: string; title: string | null;
@@ -56,8 +57,10 @@ export default function RosterBuilder() {
   const holidays = useQuery({
     queryKey: ["public_holidays_week", week],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("public_holidays").select("holiday_date").gte("holiday_date", week).lte("holiday_date", end);
-      return new Set(((data ?? []) as Array<{ holiday_date: string }>).map((h) => String(h.holiday_date).slice(0, 10)));
+      // The organisation's effective calendar in its own state (shared + its overrides) — not every
+      // state's holidays, which tagged a WA-only day as a public holiday on an NSW roster.
+      const rows = await fetchEffectiveHolidays(null, week, end);
+      return new Set(rows.map((h) => h.holiday_date));
     },
   });
   const publication = useQuery({
@@ -111,6 +114,9 @@ export default function RosterBuilder() {
         <span className="ml-auto text-xs text-foreground/60">{counts.block} blocking · {counts.warn} warning{counts.warn === 1 ? "" : "s"} · <Link to="/client-management?tab=rostering" className="underline">Add or edit shifts</Link></span>
       </div>
 
+      {holidays.error && (
+        <p role="alert" className="text-xs text-destructive">{(holidays.error as Error).message} Public-holiday tags below may be missing.</p>
+      )}
       <SectionState loading={shifts.isLoading || flags.isLoading} error={shifts.error || flags.error} empty={days.length === 0 ? "Nothing rostered this week." : null}>
         <div>
           {days.map(([day, list]) => (

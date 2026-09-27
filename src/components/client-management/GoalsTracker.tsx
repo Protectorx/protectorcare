@@ -80,7 +80,11 @@ export default function GoalsTracker({ carePlanId }: { carePlanId: string }) {
         updated_at: new Date().toISOString(),
       };
       if (editId) {
-        await updateMutation("care_plan_goals", editId, payload);
+        // RLS refuses an edit by matching zero rows — don't report that as "Goal updated".
+        const updated = await migrateMutation<Array<{ id: string }>>("care_plan_goals", "update", payload, { id: editId, select: "id" });
+        if (!updated || updated.length === 0) {
+          throw new Error("Goal not updated — you don't have permission to change this care plan.");
+        }
       } else {
         await insertMutation("care_plan_goals", payload);
       }
@@ -97,11 +101,15 @@ export default function GoalsTracker({ carePlanId }: { carePlanId: string }) {
 
   const markStatus = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("care_plan_goals")
         .update({ status, updated_at: new Date().toISOString() })
-        .eq("id", id);
+        .eq("id", id)
+        .select("id");
       if (error) throw error;
+      // RLS refuses an update by returning zero rows, not an error (plan writes are limited to
+      // managers, company admins and the client's support coordinator) — don't report success.
+      if (!data || data.length === 0) throw new Error("Goal not updated — you don't have permission to change this care plan.");
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["care_plan_goals", carePlanId] });

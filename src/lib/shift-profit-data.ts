@@ -25,7 +25,9 @@ export async function fetchShiftProfit(tenantId: string, from: string, to: strin
     dbUntyped.from("schads_pay_rates")
       .select("classification_level, pay_point, stream, employment_type, base_hourly_rate, saturday_multiplier, sunday_multiplier, public_holiday_multiplier, evening_loading, night_loading, overtime_first_2h_multiplier, overtime_after_2h_multiplier, sleepover_allowance, broken_shift_allowance, is_active, source, verified_at")
       .eq("tenant_id", tenantId),
-    dbUntyped.from("public_holidays").select("holiday_date").gte("holiday_date", from).lte("holiday_date", to),
+    // The organisation's effective calendar in ITS state (shared + its own overrides). Reading the
+    // raw table here counted every state's holidays (a WA-only day penalised an NSW shift).
+    dbUntyped.rpc("effective_public_holidays", { _jurisdiction: null, _from: from, _to: to }),
     dbUntyped.from("employees").select("id, full_name, schads_level, schads_pay_point, schads_employment_type").eq("tenant_id", tenantId),
     dbUntyped.from("clients").select("id, name").eq("tenant_id", tenantId),
     dbUntyped.from("schads_worker_mapping")
@@ -42,6 +44,7 @@ export async function fetchShiftProfit(tenantId: string, from: string, to: strin
       .eq("tenant_id", tenantId),
   ]);
   if (shiftsRes.error) throw new Error(shiftsRes.error.message);
+  if (holidaysRes.error) throw new Error(`Couldn't load public holidays: ${holidaysRes.error.message}`);
 
   const holidays = (holidaysRes.data ?? []).map((h: any) => String(h.holiday_date).slice(0, 10));
   const rates = (ratesRes.data ?? []) as any[];

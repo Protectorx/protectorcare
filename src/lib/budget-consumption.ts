@@ -62,8 +62,9 @@ export async function initFundingBucketsFromSupports(
   supports: SupportRow[],
   totalBudget: number,
 ): Promise<{ created: number; unresolvedAmount: number }> {
-  const { data: existing } = await dbUntyped
+  const { data: existing, error: existingError } = await dbUntyped
     .from("funding_buckets").select("id").eq("care_plan_id", carePlanId).limit(1);
+  if (existingError) throw new Error(`Couldn't check the plan's funding buckets: ${existingError.message}`);
   if (existing?.length) return { created: 0, unresolvedAmount: 0 };
 
   if (segment === "ndis" && supports.length) {
@@ -81,7 +82,12 @@ export async function initFundingBucketsFromSupports(
         category_name: CATEGORY_NAMES[c], category_code: c,
         allocated_amount: Math.round(sums[c] * 100) / 100,
       }));
-    if (rows.length) await dbUntyped.from("funding_buckets").insert(rows);
+    if (rows.length) {
+      // Funding buckets are staff-write-only (managers / company admins). A refused insert used to be
+      // ignored, leaving the plan with no budget gate and nobody told.
+      const { error } = await dbUntyped.from("funding_buckets").insert(rows);
+      if (error) throw new Error(`Funding buckets were not created: ${error.message}`);
+    }
     logAuditAction(tenantId, userId, "funding_initialized", "care_plans", carePlanId, null, {
       segment, buckets: rows.length, unresolved_amount: unresolvedAmount,
     });
@@ -89,10 +95,11 @@ export async function initFundingBucketsFromSupports(
   }
 
   if (totalBudget > 0) {
-    await dbUntyped.from("funding_buckets").insert({
+    const { error } = await dbUntyped.from("funding_buckets").insert({
       tenant_id: tenantId, client_id: clientId, care_plan_id: carePlanId, segment,
       category_name: "Care Services", category_code: "care", allocated_amount: totalBudget,
     });
+    if (error) throw new Error(`Funding buckets were not created: ${error.message}`);
     logAuditAction(tenantId, userId, "funding_initialized", "care_plans", carePlanId, null, { segment, buckets: 1 });
     return { created: 1, unresolvedAmount: 0 };
   }
