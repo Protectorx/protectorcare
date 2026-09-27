@@ -90,7 +90,7 @@ export default function ClientReviewQueue() {
   const { data: pending = [], isLoading } = useQuery({
     queryKey: ["care_plans_pending_review", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("care_plans")
         .select(`
           id, client_id, segment, plan_type, plan_start_date, plan_end_date,
@@ -102,6 +102,7 @@ export default function ClientReviewQueue() {
         .eq("review_status", "pending_review")
         .order("created_at", { ascending: false })
         .limit(100);
+      if (error) throw error;
       return (data ?? []) as unknown as PendingPlan[];
     },
     enabled: !!tenant,

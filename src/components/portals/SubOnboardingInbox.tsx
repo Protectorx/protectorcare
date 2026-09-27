@@ -27,7 +27,8 @@ export function SubOnboardingInbox() {
     queryKey: ["sub-onboarding-entities", data.map((r) => r.entity_id).join(",")],
     enabled: data.length > 0,
     queryFn: async () => {
-      const { data: rows } = await dbUntyped.from("business_entities").select("id, legal_name, trading_name").in("id", [...new Set(data.map((r) => r.entity_id))]);
+      const { data: rows, error } = await dbUntyped.from("business_entities").select("id, legal_name, trading_name").in("id", [...new Set(data.map((r) => r.entity_id))]);
+      if (error) throw error;
       return (rows ?? []) as Array<{ id: string; legal_name: string; trading_name: string | null }>;
     },
   });
@@ -148,8 +149,9 @@ function ActivateDialog({ request, onClose }: { request: SubOnboardingRequest; o
     enabled: !!tenant,
     queryFn: async () => {
       const first = request.client_name.trim().split(/\s+/)[0].replace(/[%_]/g, "");
-      const { data } = await dbUntyped.from("clients").select("id, name, date_of_birth").eq("tenant_id", tenant!.id)
+      const { data, error } = await dbUntyped.from("clients").select("id, name, date_of_birth").eq("tenant_id", tenant!.id)
         .is("deleted_at", null).is("source_participant_id", null).ilike("name", `%${first}%`).limit(10);
+      if (error) throw error;
       return (data ?? []) as Array<{ id: string; name: string; date_of_birth: string | null }>;
     },
   });

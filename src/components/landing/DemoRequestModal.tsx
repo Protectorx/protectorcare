@@ -55,14 +55,17 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
         body: { templateName: "demo-invitation", demoRequestId: requestId },
       });
       const res = sendErr ? null : (sent as { queued?: boolean; already_sent?: boolean; delivery_configured?: boolean } | null);
-      // Queued mail only leaves once outbound delivery is configured — don't promise an email that can't go.
-      const willArrive = (res?.queued === true && res.delivery_configured !== false) || res?.already_sent === true;
-
-      if (willArrive) {
-        toast.success("Demo request submitted! Check your email for access details.");
+      // Say exactly what happened. "Queued" is not "delivered"; queued mail only leaves once outbound
+      // email is configured, so never promise an email that cannot go.
+      if (res?.already_sent) {
+        toast.success("Demo request submitted. We already emailed your access details — check your inbox and spam folder.");
+      } else if (res?.queued === true && res.delivery_configured !== false) {
+        toast.success("Demo request submitted. Your access email is queued and should arrive within a few minutes.");
+      } else if (res?.queued === true) {
+        toast.warning("We've saved your demo request, but our email delivery isn't set up yet, so no access email will arrive. Please reach us through the Contact page.");
       } else {
         // The request itself is stored; only the automatic email failed. Say so.
-        toast.warning("We've saved your demo request, but couldn't send the access email right now.");
+        toast.warning("We've saved your demo request, but the access email could not be sent. Please reach us through the Contact page.");
       }
       reset();
       onOpenChange(false);
@@ -78,7 +81,7 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Book a Demo</DialogTitle>
-          <DialogDescription>Fill in your details and we'll send you instant access to explore ProtectorCare.</DialogDescription>
+          <DialogDescription>Fill in your details and we'll email you access to explore ProtectorCare.</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 mt-2">
           <div className="space-y-1.5">

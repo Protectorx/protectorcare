@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CalendarClock, ClipboardList, FileCheck2 } from "lucide-react";
 import { toast } from "sonner";
+import { QueryError } from "@/components/QueryError";
 import { format } from "date-fns";
 
 const localNow = () =>
@@ -35,41 +36,48 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
   const { data: clients = [] } = useQuery({
     queryKey: ["rp_clients", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name");
+      const { data, error } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name");
+      if (error) throw error;
       return (data ?? []) as { id: string; name: string }[];
     },
     enabled: !!tenant,
   });
   const clientName = (id: string | null) => clients.find((c) => c.id === id)?.name ?? "—";
 
-  const { data: uses = [] } = useQuery({
+  const { data: uses = [], error: usesError, refetch: refetch_uses, isFetching: usesFetching } = useQuery({
     queryKey: ["rp_uses", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data } = await dbUntyped.from("restrictive_practice_uses")
+      const { data, error } = await dbUntyped.from("restrictive_practice_uses")
         .select("id, client_id, practice_type, used_at, duration_minutes")
         .eq("tenant_id", tenant!.id).order("used_at", { ascending: false }).limit(20);
+      if (error) throw error;
       return (data ?? []) as Array<{ id: string; client_id: string | null; practice_type: string; used_at: string; duration_minutes: number | null }>;
     },
     enabled: !!tenant,
   });
 
-  const { data: reports = [] } = useQuery({
+  const { data: reports = [], error: reportsError, refetch: refetch_reports, isFetching: reportsFetching } = useQuery({
     queryKey: ["rp_monthly_reports", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data } = await dbUntyped.from("rp_monthly_reports")
+      const { data, error } = await dbUntyped.from("rp_monthly_reports")
         .select("id, period_month, due_at, status, use_count, nil_use, reference_number")
         .eq("tenant_id", tenant!.id).order("period_month", { ascending: false }).limit(12);
+      if (error) throw error;
       return (data ?? []) as Array<{ id: string; period_month: string; due_at: string; status: string; use_count: number; nil_use: boolean; reference_number: string | null }>;
     },
     enabled: !!tenant,
   });
 
-  const { data: bsps = [] } = useQuery({
+  const { data: bsps = [], error: bspsError, refetch: refetch_bsps, isFetching: bspsFetching } = useQuery({
     queryKey: ["bsps", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data } = await dbUntyped.from("behaviour_support_plans")
+      const { data, error } = await dbUntyped.from("behaviour_support_plans")
         .select("id, client_id, practitioner_name, engaged_on, interim_due, comprehensive_due, interim_lodged_at, comprehensive_lodged_at")
         .eq("tenant_id", tenant!.id).order("engaged_on", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as Array<{ id: string; client_id: string; practitioner_name: string | null; engaged_on: string; interim_due: string | null; comprehensive_due: string | null; interim_lodged_at: string | null; comprehensive_lodged_at: string | null }>;
     },
     enabled: !!tenant,
@@ -78,7 +86,7 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
   const logUse = useMutation({
     mutationFn: async () => {
       if (!useForm.details.trim()) throw new Error("Describe what happened");
-      await dbUntyped.from("restrictive_practice_uses").insert({
+      const { error } = await dbUntyped.from("restrictive_practice_uses").insert({
         tenant_id: tenant!.id,
         client_id: useForm.client_id || null,
         practice_type: useForm.practice_type,
@@ -87,6 +95,7 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
         details: useForm.details.trim(),
         logged_by: user?.id ?? null,
       });
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["rp_uses"] });
@@ -100,11 +109,12 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
   const createBsp = useMutation({
     mutationFn: async () => {
       if (!bspForm.client_id) throw new Error("Choose the participant");
-      await dbUntyped.from("behaviour_support_plans").insert({
+      const { error } = await dbUntyped.from("behaviour_support_plans").insert({
         tenant_id: tenant!.id, client_id: bspForm.client_id,
         practitioner_name: bspForm.practitioner_name || null,
         engaged_on: bspForm.engaged_on, created_by: user?.id ?? null,
       });
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["bsps"] });
@@ -116,9 +126,10 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
 
   const lodge = useMutation({
     mutationFn: async ({ id, which }: { id: string; which: "interim" | "comprehensive" }) => {
-      await dbUntyped.from("behaviour_support_plans")
+      const { error } = await dbUntyped.from("behaviour_support_plans")
         .update(which === "interim" ? { interim_lodged_at: new Date().toISOString() } : { comprehensive_lodged_at: new Date().toISOString() })
         .eq("id", id);
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["bsps"] }); toast.success("Recorded"); },
     onError: (e: Error) => toast.error(e.message),
@@ -128,9 +139,10 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
     mutationFn: async () => {
       if (!submitReport) return;
       if (!reportRef.trim()) throw new Error("Reference number is required");
-      await dbUntyped.from("rp_monthly_reports")
+      const { error } = await dbUntyped.from("rp_monthly_reports")
         .update({ status: "submitted", submitted_at: new Date().toISOString(), submitted_by: user?.id ?? null, reference_number: reportRef.trim() })
         .eq("id", submitReport.id);
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["rp_monthly_reports"] });
@@ -157,7 +169,8 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-1 text-sm">
-          {uses.length === 0 && <p className="text-muted-foreground text-xs">No uses logged. Every use must be logged when it happens — it drives the monthly report.</p>}
+          {usesError && <QueryError compact what="restrictive practice uses" error={usesError} onRetry={() => void refetch_uses()} retrying={usesFetching} />}
+          {!usesError && uses.length === 0 && <p className="text-muted-foreground text-xs">No uses logged. Every use must be logged when it happens — it drives the monthly report.</p>}
           {uses.map((u) => (
             <div key={u.id} className="flex items-center justify-between border-b last:border-0 py-1">
               <span>{clientName(u.client_id)} · {u.practice_type}{u.duration_minutes ? ` · ${u.duration_minutes}m` : ""}</span>
@@ -172,7 +185,8 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
           <CardTitle className="text-base flex items-center gap-2"><FileCheck2 className="h-4 w-4" /> Monthly reports to the Commissioner</CardTitle>
         </CardHeader>
         <CardContent className="space-y-1 text-sm">
-          {reports.length === 0 && <p className="text-muted-foreground text-xs">Report rows appear automatically each month (nil-use months included).</p>}
+          {reportsError && <QueryError compact what="monthly reports" error={reportsError} onRetry={() => void refetch_reports()} retrying={reportsFetching} />}
+          {!reportsError && reports.length === 0 && <p className="text-muted-foreground text-xs">Report rows appear automatically each month (nil-use months included).</p>}
           {reports.map((r) => (
             <div key={r.id} className="flex items-center justify-between border-b last:border-0 py-1 gap-2">
               <span>{format(new Date(r.period_month), "MMMM yyyy")} · {r.nil_use ? "nil use" : `${r.use_count} use${r.use_count === 1 ? "" : "s"}`}</span>
@@ -197,7 +211,8 @@ export default function RpComplianceSection({ practiceTypes }: { practiceTypes: 
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-1 text-sm">
-          {bsps.length === 0 && <p className="text-muted-foreground text-xs">Interim BSP is due 1 month after the practitioner is engaged; comprehensive within 6 months.</p>}
+          {bspsError && <QueryError compact what="behaviour support plans" error={bspsError} onRetry={() => void refetch_bsps()} retrying={bspsFetching} />}
+          {!bspsError && bsps.length === 0 && <p className="text-muted-foreground text-xs">Interim BSP is due 1 month after the practitioner is engaged; comprehensive within 6 months.</p>}
           {bsps.map((b) => (
             <div key={b.id} className="flex flex-wrap items-center justify-between border-b last:border-0 py-1 gap-2">
               <span>{clientName(b.client_id)}{b.practitioner_name ? ` · ${b.practitioner_name}` : ""} · engaged {format(new Date(b.engaged_on), "dd MMM yyyy")}</span>

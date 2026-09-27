@@ -37,13 +37,14 @@ export default function CatalogItemsManager({
   const { data: items = [], isLoading } = useQuery({
     queryKey: ["catalog_items", tenant?.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("catalog_items")
         .select("*")
         .eq("tenant_id", tenant!.id)
         .eq("is_active", true)
         .order("name")
         .limit(500);
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenant && open,

@@ -74,7 +74,8 @@ export default function BusinessEntitiesAdmin() {
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["business_entities", tenant?.id],
     queryFn: async (): Promise<Entity[]> => {
-      const { data } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, abn, contact_email, ndis_registration_id, status").eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
+      const { data, error } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, abn, contact_email, ndis_registration_id, status").eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as Entity[];
     },
     enabled: !!tenant,

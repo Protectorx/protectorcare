@@ -65,13 +65,14 @@ function CatalogDescriptionInput({
   const { data: items = [] } = useQuery({
     queryKey: ["catalog_items", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("catalog_items")
         .select("*")
         .eq("tenant_id", tenantId)
         .eq("is_active", true)
         .order("name")
         .limit(200);
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenantId,
@@ -143,13 +144,14 @@ function ReferencePicker({
   const { data: refs = [] } = useQuery({
     queryKey: ["invoice_references", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("invoice_references")
         .select("*")
         .eq("tenant_id", tenantId)
         .eq("is_active", true)
         .order("label")
         .limit(100);
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenantId,

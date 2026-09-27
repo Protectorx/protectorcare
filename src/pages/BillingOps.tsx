@@ -45,6 +45,7 @@ export default function BillingOps() {
 
   const coord = useQuery({
     queryKey: ["coord-billing-drafts"],
+    meta: { errorInline: true },
     queryFn: async (): Promise<CoordEntry[]> => {
       const { data, error } = await dbUntyped
         .from("coordinator_billing_entries")
@@ -59,6 +60,7 @@ export default function BillingOps() {
 
   const remit = useQuery({
     queryKey: ["provider-remittances"],
+    meta: { errorInline: true },
     queryFn: async (): Promise<Remittance[]> => {
       const { data, error } = await dbUntyped
         .from("provider_remittances")

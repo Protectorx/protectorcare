@@ -47,6 +47,7 @@ export default function AttendanceTab() {
     queryFn: async () => {
       if (!navigator.onLine) return offlineDb.clients.toArray();
       const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -57,6 +58,7 @@ export default function AttendanceTab() {
     queryFn: async () => {
       if (!navigator.onLine) return offlineDb.employees.where("is_active").equals(1).toArray();
       const { data, error } = await supabase.from("employees").select("id, full_name, user_id").eq("is_active", true);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -75,6 +77,7 @@ export default function AttendanceTab() {
         .order("check_in", { ascending: false }).limit(50);
       if (clientId && clientId !== "all") q = q.eq("client_id", clientId);
       const { data, error } = await q;
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,

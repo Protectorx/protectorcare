@@ -61,21 +61,24 @@ export default function Inventory() {
 
   const { data: products = [], isLoading } = useQuery({
     queryKey: ["products"],
-    queryFn: async () => { const { data, error } = await supabase.from("products").select("*").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name").limit(50); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("products").select("*").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name").limit(50);
+    if (error) throw error; return data; },
     enabled: !!tenant,
     staleTime: 30_000,
   });
 
   const { data: warehouses = [] } = useQuery({
     queryKey: ["warehouses"],
-    queryFn: async () => { const { data, error } = await supabase.from("warehouses").select("*").eq("tenant_id", tenant!.id).order("name"); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("warehouses").select("*").eq("tenant_id", tenant!.id).order("name");
+    if (error) throw error; return data; },
     enabled: !!tenant,
     staleTime: 30_000,
   });
 
   const { data: movements = [] } = useQuery({
     queryKey: ["stock_movements"],
-    queryFn: async () => { const { data, error } = await supabase.from("stock_movements").select("*, products(name), warehouses(name)").eq("tenant_id", tenant!.id).order("created_at", { ascending: false }).limit(50); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("stock_movements").select("*, products(name), warehouses(name)").eq("tenant_id", tenant!.id).order("created_at", { ascending: false }).limit(50);
+    if (error) throw error; return data; },
     enabled: !!tenant,
     staleTime: 30_000,
   });

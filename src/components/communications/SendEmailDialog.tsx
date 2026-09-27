@@ -9,9 +9,11 @@ import { sendCommunication } from "@/lib/communication-service";
 import { toast } from "@/hooks/use-toast";
 import { Loader2, Send } from "lucide-react";
 
+// "none" sends the typed message as a plain staff email (server template `staff-message`). The
+// invoice notification needs invoice details this dialog does not collect, so it is sent by the
+// invoice automation, not from here.
 const TEMPLATES = [
-  { value: "none", label: "No Template (Plain Text)" },
-  { value: "invoice-notification", label: "Invoice Notification" },
+  { value: "none", label: "Plain message" },
 ];
 
 interface Props {
@@ -32,13 +34,13 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
   const [sending, setSending] = useState(false);
 
   const handleSend = async () => {
-    if (!to || !subject) {
-      toast({ title: "Missing fields", description: "Email and subject are required", variant: "destructive" });
+    if (!to || !subject || (template === "none" && !body.trim())) {
+      toast({ title: "Missing fields", description: "Email, subject and message are required", variant: "destructive" });
       return;
     }
     setSending(true);
     try {
-      await sendCommunication({
+      const result = await sendCommunication({
         toAddress: to,
         subject,
         bodyPreview: body,
@@ -47,12 +49,23 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
         entityId,
         triggeredBy: "manual",
       });
-      toast({ title: "Email sent", description: `Message sent to ${to}` });
+      // Say what actually happened — "queued" is not "sent", and a message that cannot leave the
+      // queue (email not configured) or was refused is reported as such.
+      if (result.outcome === "failed") {
+        toast({ title: "Email not sent", description: result.message, variant: "destructive" });
+        onSent?.(); // the attempt is logged as "not sent" on the timeline
+        return;
+      }
+      toast({
+        title: result.outcome === "not_configured" ? "Queued — not delivered" : result.outcome === "already_sent" ? "Already sent" : "Email queued",
+        description: `${result.message} Recipient: ${to}.`,
+        variant: result.outcome === "not_configured" ? "destructive" : undefined,
+      });
       onOpenChange(false);
       setTo(defaultTo || ""); setSubject(""); setBody(""); setTemplate("none");
       onSent?.();
     } catch (err) {
-      toast({ title: "Send failed", description: String(err), variant: "destructive" });
+      toast({ title: "Email not sent", description: err instanceof Error ? err.message : String(err), variant: "destructive" });
     } finally {
       setSending(false);
     }
@@ -101,7 +114,7 @@ export function SendEmailDialog({ open, onOpenChange, entityType, entityId, defa
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button onClick={handleSend} disabled={sending}>
             {sending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Send className="h-4 w-4 mr-2" />}
-            Send
+            Queue email
           </Button>
         </DialogFooter>
       </DialogContent>

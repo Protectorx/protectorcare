@@ -27,6 +27,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
 import { EmptyState } from "@/components/EmptyState";
+import { QueryError } from "@/components/QueryError";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -87,8 +88,9 @@ export default function Finance() {
   const demo = isDemo();
   const { data: invoiceSettings } = useInvoiceSettings();
 
-  const { data: dbInvoices = [], isLoading } = useQuery({
+  const { data: dbInvoices = [], isLoading, error: invoicesError, refetch: refetchInvoices, isFetching: fetchingInvoices } = useQuery({
     queryKey: ["invoices"],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await supabase
         .from("invoices")
@@ -152,8 +154,9 @@ export default function Finance() {
     staleTime: 30_000,
   });
 
-  const { data: dbPayments = [] } = useQuery({
+  const { data: dbPayments = [], error: paymentsError, refetch: refetchPayments, isFetching: fetchingPayments } = useQuery({
     queryKey: ["payments"],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await supabase.from("payments").select("*, invoices(invoice_number)").order("paid_at", { ascending: false }).limit(50);
       if (error) throw error;
@@ -303,7 +306,14 @@ export default function Finance() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {invoices.length === 0 && payments.length === 0 ? (
+      {!demo && (invoicesError || paymentsError) ? (
+        <QueryError
+          what={invoicesError ? "invoices" : "payments"}
+          error={invoicesError ?? paymentsError}
+          retrying={fetchingInvoices || fetchingPayments}
+          onRetry={() => { void refetchInvoices(); void refetchPayments(); }}
+        />
+      ) : invoices.length === 0 && payments.length === 0 ? (
         <EmptyState icon={Receipt} title="No invoices yet" description="Create invoices, track payments, and manage your finances." actionLabel="Create First Invoice" onAction={() => setIsOpen(true)} />
       ) : (
         <>

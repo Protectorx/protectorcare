@@ -28,6 +28,7 @@ export function FileUpload({ entityType, entityId, maxSizeMB = 10 }: FileUploadP
         .eq("entity_type", entityType)
         .eq("entity_id", entityId)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data;
     },
     enabled: !!tenant && !!entityId,

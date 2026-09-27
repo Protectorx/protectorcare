@@ -19,9 +19,14 @@ import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { isValidAbn } from "@/lib/form-feedback";
 import { toast } from "sonner";
+import { toStorageRef } from "@/lib/storage-refs";
+import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
+import { planDisplay } from "@/lib/plan-display";
+import { QueryError } from "@/components/QueryError";
+import { StoredImage } from "@/components/StoredImage";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import type { Database } from "@/integrations/supabase/types";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -65,7 +70,8 @@ export default function SettingsPage() {
     queryKey: ["tenant-employer", tenant?.id],
     enabled: !!tenant?.id,
     queryFn: async () => {
-      const { data } = await dbUntyped.from("tenants").select("legal_name, abn").eq("id", tenant!.id).maybeSingle();
+      const { data, error } = await dbUntyped.from("tenants").select("legal_name, abn").eq("id", tenant!.id).maybeSingle();
+      if (error) throw error;
       return (data ?? null) as { legal_name: string | null; abn: string | null } | null;
     },
   });
@@ -132,8 +138,9 @@ export default function SettingsPage() {
     const path = `${user.id}/avatar.${ext}`;
     const { error: uploadError } = await supabase.storage.from("avatars").upload(path, file, { upsert: true });
     if (uploadError) { toast.error("Upload failed"); setUploading(false); return; }
-    const { data: { publicUrl } } = supabase.storage.from("avatars").getPublicUrl(path);
-    const url = `${publicUrl}?t=${Date.now()}`;
+    // The avatars bucket is private: store the object reference and sign it when rendering
+    // (a getPublicUrl() link answers 400 on a private bucket).
+    const url = toStorageRef("avatars", path);
     try {
       await updateMutation("profiles", user.id, { avatar_url: url });
     } catch (err: any) {
@@ -142,6 +149,7 @@ export default function SettingsPage() {
       return;
     }
     setAvatarUrl(url);
+    queryClient.invalidateQueries({ queryKey: ["storage-url", url] });
     setUploading(false);
     toast.success("Avatar updated");
   };
@@ -208,11 +216,12 @@ export default function SettingsPage() {
             <CardContent className="space-y-4">
               <div className="flex items-center gap-4 mb-4">
                 <div className="relative group">
-                  {avatarUrl ? (
-                    <img src={avatarUrl} alt="Avatar" className="h-16 w-16 rounded-full object-cover" />
-                  ) : (
-                    <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center text-xl font-bold text-primary">{initials}</div>
-                  )}
+                  <StoredImage
+                    value={avatarUrl}
+                    alt="Avatar"
+                    className="h-16 w-16 rounded-full object-cover"
+                    fallback={<div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center text-xl font-bold text-primary">{initials}</div>}
+                  />
                   <button onClick={() => fileRef.current?.click()} className="absolute inset-0 rounded-full bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                     {uploading ? <Loader2 className="h-5 w-5 text-white animate-spin" /> : <Camera className="h-5 w-5 text-white" />}
                   </button>
@@ -518,13 +527,15 @@ export default function SettingsPage() {
                   {members.map((m) => (
                     <div key={m.id} className="flex items-center justify-between py-3">
                       <div className="flex items-center gap-3">
-                        {m.avatar_url ? (
-                          <img src={m.avatar_url} alt="" className="h-8 w-8 rounded-full object-cover" />
-                        ) : (
-                          <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center text-xs font-bold text-primary">
-                            {(m.full_name || "?").charAt(0).toUpperCase()}
-                          </div>
-                        )}
+                        <StoredImage
+                          value={m.avatar_url}
+                          className="h-8 w-8 rounded-full object-cover"
+                          fallback={
+                            <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center text-xs font-bold text-primary">
+                              {(m.full_name || "?").charAt(0).toUpperCase()}
+                            </div>
+                          }
+                        />
                         <div>
                           <p className="text-sm font-medium">{m.full_name || "Unnamed"}</p>
                           <p className="text-xs text-muted-foreground">Joined {new Date(m.created_at).toLocaleDateString()}</p>
@@ -590,7 +601,10 @@ export default function SettingsPage() {
 
 // ─── Subscription & Billing Tab ───
 function SubscriptionBillingTab() {
-  const { tenant, tenantId } = useAuth();
+  const { tenant, tenantId, roles } = useAuth();
+  // AI usage is manager/admin data (my_ai_billing_status refuses anyone else): don't ask for it on
+  // an employee's behalf and then show them a red "couldn't load" for a permission that is by design.
+  const canSeeAiUsage = roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
   const navigate = useNavigate();
   const { isModuleEnabled, tenantPlan } = useTenantModules();
   // AI/agents ship with Enterprise (and any tenant where the ai module is on).
@@ -613,15 +627,19 @@ function SubscriptionBillingTab() {
     enabled: !!tenantId,
   });
 
-  const { data: usageSummary } = useQuery({
+  // AI usage for this billing cycle via the caller-scoped wrapper (check_billing_limit itself is
+  // service-role only, so calling it from the browser always failed and the card silently vanished).
+  const { data: usageSummary, error: usageError, refetch: refetchUsage } = useQuery({
     queryKey: ["billing-usage", tenantId],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data, error } = await supabase.rpc("check_billing_limit", { _tenant_id: tenantId! });
+      const { data, error } = await dbRpc<{ current_usage: number; monthly_limit: number; usage_percent: number; status: string }>("my_ai_billing_status", {});
       if (error) throw error;
-      return data as any;
+      return data;
     },
-    enabled: !!tenantId,
+    enabled: !!tenantId && canSeeAiUsage,
   });
+  const { data: plans, error: plansError, refetch: refetchPlans } = useSubscriptionPlans();
 
   const { data: recentInvoices = [] } = useQuery({
     queryKey: ["billing-invoices", tenantId],
@@ -640,13 +658,10 @@ function SubscriptionBillingTab() {
   });
 
   const plan = tenant?.plan || "free";
-  const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
-
-  const planFeatures: Record<string, string[]> = {
-    free: ["Up to 5 participants", "Basic compliance", "Email support"],
-    professional: ["Up to 100 participants", "Full compliance suite", "AI automation", "Priority support"],
-    enterprise: ["Unlimited participants", "Custom workflows", "Dedicated account manager", "SLA guarantee"],
-  };
+  // Name and features from the live plan table (the same source as the pricing page), so a
+  // Business tenant sees Business — not the free tier's list.
+  const display = planDisplay(plan, plans);
+  const planLabel = display.name;
 
   return (
     <div className="space-y-4">
@@ -667,22 +682,28 @@ function SubscriptionBillingTab() {
                   {plan === "free" ? "Free Tier" : "Active"}
                 </Badge>
               </div>
+              {plansError && plan !== "free" && (
+                <div className="mb-2"><QueryError compact what="your plan's features" error={plansError} onRetry={() => void refetchPlans()} /></div>
+              )}
               <ul className="text-sm text-muted-foreground space-y-1">
-                {(planFeatures[plan] || planFeatures.free).map((f) => (
+                {display.features.map((f) => (
                   <li key={f} className="flex items-center gap-1.5">
                     <span className="text-primary">✓</span> {f}
                   </li>
                 ))}
               </ul>
             </div>
-            <Button variant="outline" size="sm" onClick={() => window.location.href = "/app-store"}>
-              <TrendingUp className="h-3.5 w-3.5 mr-1.5" /> Upgrade Plan
+            <Button variant="outline" size="sm" onClick={() => navigate("/settings/subscription")}>
+              <TrendingUp className="h-3.5 w-3.5 mr-1.5" /> {plan === "enterprise" ? "Manage plan" : "Upgrade Plan"}
             </Button>
           </div>
         </CardContent>
       </Card>
 
       {/* Usage & Limits */}
+      {usageError && (
+        <QueryError compact what="AI usage and limits" error={usageError} onRetry={() => void refetchUsage()} />
+      )}
       {usageSummary && (
         <Card>
           <CardHeader>
@@ -714,39 +735,18 @@ function SubscriptionBillingTab() {
         </Card>
       )}
 
-      {/* Usage-Based Add-Ons */}
+      {/* AI & agents availability — comes from the tenant's real entitlements (no invented prices). */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
-            <TrendingUp className="h-4 w-4" /> Usage-Based Add-Ons
+            <TrendingUp className="h-4 w-4" /> AI &amp; agents
           </CardTitle>
-          <CardDescription>Pay only for what you use — no hidden surprise costs</CardDescription>
+          <CardDescription>AI agents and automation are included with Enterprise; fair usage applies.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="border rounded-lg p-4 flex items-center justify-between">
-            <div>
-              <p className="font-medium text-sm">Per Participant / Month</p>
-              <p className="text-xs text-muted-foreground">Billed based on active participants in the system</p>
-            </div>
-            <div className="text-right">
-              <p className="text-lg font-bold">$13.99</p>
-              <p className="text-xs text-muted-foreground">/participant/month</p>
-            </div>
-          </div>
-          <div className="border rounded-lg p-4 flex items-center justify-between">
-            <div>
-              <p className="font-medium text-sm">AI Automation</p>
-              <p className="text-xs text-muted-foreground">Agents, smart notes, alerts & compliance checks</p>
-            </div>
-            <div className="text-right">
-              <p className="text-lg font-bold">$59</p>
-              <p className="text-xs text-muted-foreground">/month</p>
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground italic">Fair usage included on all plans — no hidden surprise costs.</p>
           {aiIncluded ? (
             <Button size="sm" variant="secondary" disabled className="gap-1.5">
-              <Check className="h-4 w-4" /> AI &amp; agents included in your {tenantPlan} plan
+              <Check className="h-4 w-4" /> AI &amp; agents included in your {display.name} plan
             </Button>
           ) : (
             <Button size="sm" onClick={() => navigate("/settings/subscription")}>

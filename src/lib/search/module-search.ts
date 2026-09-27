@@ -37,7 +37,7 @@ const MANAGER_ONLY_CATEGORIES = new Set<ERPModule["category"]>(["finance", "hr",
 /** Core modules in a manager-only category that every signed-in user nevertheless has. */
 const EVERYONE_CORE_IDS = new Set(["dashboard", "settings"]);
 /** Routes that demand company_admin/platform_admin (tile ↔ route-gate parity). */
-const ADMIN_ONLY_IDS = new Set(["install", "monitoring", "enterprise", "data-migration", "admin", "api-keys", "webhooks"]);
+const ADMIN_ONLY_IDS = new Set(["install", "monitoring", "enterprise", "data-migration", "admin", "webhooks"]);
 /** Never a search destination: the family portal is a separate login, not a staff module. */
 const HIDDEN_IDS = new Set(["family-portal"]);
 /** A worker-only account (employee role, nothing higher) gets exactly these. */

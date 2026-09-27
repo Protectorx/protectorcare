@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
@@ -44,31 +45,37 @@ export default function PrtcasApprovalInbox() {
   const qc = useQueryClient();
   const [reviewId, setReviewId] = useState<string | null>(null);
 
-  const { data: entities = [], isLoading: le } = useQuery({
+  const { data: entities = [], isLoading: le, error: entitiesError, refetch: refetch_entities, isFetching: entitiesFetching } = useQuery({
     queryKey: ["prtcas_entities", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, contact_email, onboarding_status, submitted_at")
+      const { data, error } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, contact_email, onboarding_status, submitted_at")
         .eq("tenant_id", tenant!.id).in("onboarding_status", ["submitted", "changes_requested"]).order("submitted_at", { ascending: true, nullsFirst: false });
+      if (error) throw error;
       return (data ?? []) as { id: string; entity_type: string; legal_name: string; trading_name: string | null; contact_email: string | null; onboarding_status: string }[];
     },
     enabled: !!tenant,
   });
 
-  const { data: workers = [], isLoading: lw } = useQuery({
+  const { data: workers = [], isLoading: lw, error: workersError, refetch: refetch_workers, isFetching: workersFetching } = useQuery({
     queryKey: ["prtcas_workers", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data } = await dbUntyped.from("employees").select("id, full_name, email, onboarding_submitted_at")
+      const { data, error } = await dbUntyped.from("employees").select("id, full_name, email, onboarding_submitted_at")
         .eq("tenant_id", tenant!.id).eq("onboarding_status", "submitted").order("onboarding_submitted_at", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as { id: string; full_name: string | null; email: string | null; onboarding_submitted_at: string | null }[];
     },
     enabled: !!tenant,
   });
 
-  const { data: plans = [], isLoading: lp } = useQuery({
+  const { data: plans = [], isLoading: lp, error: plansError, refetch: refetch_plans, isFetching: plansFetching } = useQuery({
     queryKey: ["prtcas_plans", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data } = await dbUntyped.from("care_plans").select("id, client:clients!care_plans_client_id_fkey(name), created_at")
+      const { data, error } = await dbUntyped.from("care_plans").select("id, client:clients!care_plans_client_id_fkey(name), created_at")
         .eq("tenant_id", tenant!.id).eq("review_status", "pending_review").order("created_at", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as { id: string; client?: { name: string | null } | null; created_at: string }[];
     },
     enabled: !!tenant,
@@ -76,8 +83,9 @@ export default function PrtcasApprovalInbox() {
 
   // Every pending multi-level approval in the umbrella tenant — the caller's steps and those still
   // with another approver role (prtcas_approval_queue refuses non-PRTCAS callers).
-  const { data: approvals = [], isLoading: la } = useQuery({
+  const { data: approvals = [], isLoading: la, error: approvalsError, refetch: refetch_approvals, isFetching: approvalsFetching } = useQuery({
     queryKey: ["prtcas_multilevel", user?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbRpc<QueueRow[]>("prtcas_approval_queue");
       if (error) throw new Error(error.message);
@@ -149,6 +157,11 @@ export default function PrtcasApprovalInbox() {
     })),
   ];
   const loading = le || lw || lp || la;
+  // One failed source means the inbox is incomplete — never show "Nothing awaiting approval" then.
+  const loadError = entitiesError || workersError || plansError || approvalsError;
+  const loadErrorWhat = entitiesError ? "subcontractor onboarding" : workersError ? "worker onboarding" : plansError ? "care plans awaiting review" : "multi-level approvals";
+  const retrying = entitiesFetching || workersFetching || plansFetching || approvalsFetching;
+  const retryAll = () => { void refetch_entities(); void refetch_workers(); void refetch_plans(); void refetch_approvals(); };
 
   return (
     <div className="space-y-5">
@@ -157,7 +170,8 @@ export default function PrtcasApprovalInbox() {
         title="PRTCAS Approvals"
         description="Multi-level approvals — purchases, leave, incidents and roster variations — plus every onboarding awaiting the platform owner."
       />
-      {loading ? <Loading /> : (
+      {loadError ? <QueryError what={loadErrorWhat} error={loadError} onRetry={retryAll} retrying={retrying} />
+      : loading ? <Loading /> : (
         <DesignTable cols={["Request", "Raised by", "Level", "Status", ""]} empty={rows.length === 0 ? <TableEmpty>Nothing awaiting approval.</TableEmpty> : null}>
           {rows.map((r) => (
             <tr key={r.key}>

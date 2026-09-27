@@ -69,8 +69,9 @@ export default function ClinicalBookingsTab({ segment }: { segment?: string } = 
   const { data: clients = [] } = useQuery({
     queryKey: ["cb-clients", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("clients").select("id, name, segment")
+      const { data, error } = await dbUntyped.from("clients").select("id, name, segment")
         .eq("tenant_id", tenant!.id).is("deleted_at", null).order("name");
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenant,

@@ -102,8 +102,9 @@ export default function IncidentsTab() {
   const { data: categories = [] } = useQuery({
     queryKey: ["incident-categories"],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("incident_categories")
+      const { data, error } = await dbUntyped.from("incident_categories")
         .select("program, code, label, priority").eq("is_active", true).order("program").order("label");
+      if (error) throw error;
       return (data || []) as { program: string; code: string; label: string; priority: number | null }[];
     },
   });
@@ -221,9 +222,10 @@ export default function IncidentsTab() {
     queryKey: ["approval_workflows_count", "incident", tenantId],
     enabled: !!tenantId && approvalsEnabled,
     queryFn: async () => {
-      const { count } = await dbUntyped.from("approval_workflows")
+      const { count, error } = await dbUntyped.from("approval_workflows")
         .select("id", { count: "exact", head: true })
         .eq("tenant_id", tenantId!).eq("entity_type", "incident").eq("active", true);
+      if (error) throw error;
       return count ?? 0;
     },
   });

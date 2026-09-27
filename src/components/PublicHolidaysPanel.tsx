@@ -51,10 +51,11 @@ export default function PublicHolidaysPanel() {
   const { data: leaves = [] } = useQuery({
     queryKey: ["upcoming_leave", tenant?.id],
     queryFn: async (): Promise<LeaveEvt[]> => {
-      const { data } = await dbUntyped.from("leave_requests")
+      const { data, error } = await dbUntyped.from("leave_requests")
         .select("start_date, end_date, type, employees(full_name)")
         .eq("tenant_id", tenant!.id).eq("status", "approved").gte("end_date", todayISO)
         .order("start_date").limit(50);
+      if (error) throw error;
       return (data ?? []) as LeaveEvt[];
     },
     enabled: !!tenant,

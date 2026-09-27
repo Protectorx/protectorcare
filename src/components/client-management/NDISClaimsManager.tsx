@@ -13,6 +13,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/EmptyState";
+import { QueryError } from "@/components/QueryError";
+import { edgeFunctionBody, edgeFunctionMessage } from "@/lib/edge-function-error";
 import { toast } from "sonner";
 import { Plus, Send, Receipt, FileText, DollarSign, Upload, FileDown, CheckCircle2, AlertTriangle } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -44,6 +46,13 @@ const statusColors: Record<string, string> = {
   paid: "default",
   rejected: "destructive",
 };
+
+class ProdaSubmitError extends Error {
+  constructor(message: string, public code: string | null) {
+    super(message);
+    this.name = "ProdaSubmitError";
+  }
+}
 
 export default function NDISClaimsManager() {
   // Registration gate: an unregistered provider can't claim NDIS directly (claims go via its umbrella).
@@ -95,8 +104,9 @@ export default function NDISClaimsManager() {
   const { data: silResidentIds = [] } = useQuery({
     queryKey: ["sil-resident-ids", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_residencies")
+      const { data, error } = await dbUntyped.from("sil_residencies")
         .select("client_id").eq("tenant_id", tenant!.id).is("move_out_date", null);
+      if (error) throw error;
       return [...new Set((data ?? []).map((r: { client_id: string }) => r.client_id))] as string[];
     },
     enabled: !!tenant,
@@ -107,8 +117,9 @@ export default function NDISClaimsManager() {
       ? "This participant is a current SIL resident. Daily-living support normally claims through the house reconciliation on the 0138 series (SIL Homes page) — a hand-picked core item here is only right for genuinely separate supports."
       : null;
 
-  const { data: claims = [] } = useQuery({
+  const { data: claims = [], isLoading: claimsLoading, error: claimsError, refetch: refetchClaims, isFetching: claimsFetching } = useQuery({
     queryKey: ["ndis-claims"],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("ndis_claims")
         .select("*, clients(name)")
@@ -208,10 +219,14 @@ export default function NDISClaimsManager() {
       const { data, error } = await supabase.functions.invoke("submit-proda-claims", {
         method: "POST",
       });
-      if (error) throw error;
-      if (data && data.ok === false) {
-        const first = data.errors?.[0]?.message || "PRODA submission reported errors";
-        throw new Error(first);
+      // submit-proda-claims answers every refusal as non-2xx with { ok:false, error:<code>, message }.
+      // supabase-js hides that body behind "non-2xx status code", so read it and throw the server's
+      // own sentence (e.g. the 412 vendor-registration notice saying the claims are queued).
+      if (error || (data && data.ok === false)) {
+        const body = await edgeFunctionBody<{ error?: string; message?: string; errors?: Array<{ message?: string }> }>(error, data);
+        const message = body?.message || body?.errors?.[0]?.message
+          || await edgeFunctionMessage(error, data, "PRODA submission failed");
+        throw new ProdaSubmitError(message, body?.error ?? null);
       }
       return data as { claim_count: number; submitted_count: number; request_id: string | null };
     },
@@ -223,12 +238,19 @@ export default function NDISClaimsManager() {
         toast.success(`PRODA: ${result.submitted_count}/${result.claim_count} claim(s) submitted`);
       }
     },
-    onError: (e: any) => {
-      const msg = e?.message || "PRODA submission failed";
-      const isCredError = /credential|device|activate|key|not configured|not found|unauthori[sz]ed/i.test(msg);
-      if (isCredError) {
-        toast.error("PRODA not configured for this tenant", {
-          description: "Activate your PRODA device in Admin → PRODA before submitting claims.",
+    onError: (e: unknown) => {
+      const err = e as ProdaSubmitError;
+      const msg = err?.message || "PRODA submission failed";
+      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
+      if (err?.code === "vendor_registration_required") {
+        toast.warning("Claims queued — not sent to PRODA", {
+          description: msg,
+          duration: 15_000,
+          action: { label: "Integration status", onClick: () => { window.location.href = "/settings/integrations"; } },
+        });
+      } else if (err?.code === "no_proda_credential" || (err?.code ?? "").startsWith("credential_")) {
+        toast.error("PRODA not ready for this tenant", {
+          description: msg,
           action: { label: "Open PRODA setup", onClick: () => { window.location.href = "/admin?tab=proda"; } },
         });
       } else {
@@ -662,7 +684,11 @@ export default function NDISClaimsManager() {
         </DialogContent>
       </Dialog>
 
-      {claims.length === 0 ? (
+      {claimsError ? (
+        <QueryError what="NDIS claims" error={claimsError} onRetry={() => void refetchClaims()} retrying={claimsFetching} />
+      ) : claimsLoading ? (
+        <p className="py-10 text-center text-sm text-muted-foreground">Loading claims…</p>
+      ) : claims.length === 0 ? (
         <EmptyState icon={FileText} title="No claims yet" description="Create NDIS claims from completed shifts or manually." />
       ) : (
         <Card className="overflow-x-auto">

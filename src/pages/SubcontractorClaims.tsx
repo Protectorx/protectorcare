@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -53,8 +54,9 @@ export default function SubcontractorClaims() {
   });
   const schedule = useMemo(() => buildFeeSchedule(feeRaw?.umbrella_fee_schedule, feeRaw?.umbrella_fee_percent ?? null), [feeRaw]);
 
-  const { data: claims = [], isLoading } = useQuery({
+  const { data: claims = [], isLoading, error: claimsError, refetch: refetchClaims, isFetching: claimsFetching } = useQuery({
     queryKey: ["subcontractor_claims", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async (): Promise<Claim[]> => {
       const { data, error } = await dbRpc<Claim[]>("get_subcontractor_review_claims");
       if (error) throw error;
@@ -94,8 +96,9 @@ export default function SubcontractorClaims() {
   });
 
   type Remit = { id: string; participant_name: string | null; subcontractor_name: string | null; gross_amount: number; platform_fee_amount: number; remittance_amount: number; fee_tier: string | null };
-  const { data: remittances = [] } = useQuery({
+  const { data: remittances = [], error: remitError, refetch: refetchRemit, isFetching: remitFetching } = useQuery({
     queryKey: ["pending_remittances", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async (): Promise<Remit[]> => { const { data, error } = await dbRpc<Remit[]>("get_pending_remittances"); if (error) throw error; return data ?? []; },
     enabled: !!tenant,
   });
@@ -108,8 +111,9 @@ export default function SubcontractorClaims() {
     employee_name: string | null; provider_name: string | null; authorization_status: string;
     subcontractor_liability: boolean; coordinator_done: boolean; provider_done: boolean;
   };
-  const { data: authQueue = [] } = useQuery({
+  const { data: authQueue = [], error: authError, refetch: refetchAuth, isFetching: authFetching } = useQuery({
     queryKey: ["shifts_awaiting_authorization", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async (): Promise<AuthShift[]> => { const { data, error } = await dbRpc<AuthShift[]>("get_shifts_awaiting_authorization"); if (error) throw error; return data ?? []; },
     enabled: !!tenant,
   });
@@ -198,7 +202,8 @@ export default function SubcontractorClaims() {
         title="Subcontractor Claims"
         description="Invoices from PRTCAS-onboarded subcontractors, generated from shifts, attendance and geofence records. On approval PRTCAS submits to the appropriate payer, retains the umbrella fee (18%) and remits the balance."
       />
-      {isLoading ? <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div> : (
+      {claimsError ? <QueryError what="subcontractor claims" error={claimsError} onRetry={() => void refetchClaims()} retrying={claimsFetching} />
+      : isLoading ? <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div> : (
         <DesignTable cols={["Subcontractor", "Claim", "Checks", ""]} empty={claims.length === 0 ? <TableEmpty>No delivery claims awaiting review.</TableEmpty> : null}>
           {claims.map((c) => {
             const chk = checksFor(c.entity_id);
@@ -220,7 +225,8 @@ export default function SubcontractorClaims() {
         <CardHeader className="pb-2"><CardTitle className="text-sm">Shift authorizations ({authQueue.length})</CardTitle>
           <CardDescription>Subcontractor-delivered shifts needing the two authorization legs: support coordinator (any manager) and PRTCAS (platform admin). Once both are recorded, a completed shift is billed automatically.</CardDescription></CardHeader>
         <CardContent className="p-0 divide-y">
-          {authQueue.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">No shifts awaiting authorization.</div>
+          {authError ? <div className="p-3"><QueryError compact what="shifts awaiting authorization" error={authError} onRetry={() => void refetchAuth()} retrying={authFetching} /></div>
+          : authQueue.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">No shifts awaiting authorization.</div>
           : authQueue.map((s) => (
             <div key={s.shift_id} className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">
@@ -263,7 +269,8 @@ export default function SubcontractorClaims() {
         <CardHeader className="pb-2"><CardTitle className="text-sm">Awaiting payment ({remittances.length})</CardTitle>
           <CardDescription>Authorised remittances not yet paid. Mark paid once you've transferred the subcontractor's share.</CardDescription></CardHeader>
         <CardContent className="p-0 divide-y">
-          {remittances.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">Nothing awaiting payment.</div>
+          {remitError ? <div className="p-3"><QueryError compact what="remittances awaiting payment" error={remitError} onRetry={() => void refetchRemit()} retrying={remitFetching} /></div>
+          : remittances.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">Nothing awaiting payment.</div>
           : remittances.map((r) => (
             <div key={r.id} className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">

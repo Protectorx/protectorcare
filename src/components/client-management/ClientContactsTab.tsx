@@ -55,6 +55,7 @@ export default function ClientContactsTab() {
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("name");
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -68,6 +69,7 @@ export default function ClientContactsTab() {
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("name");
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId,

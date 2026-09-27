@@ -20,6 +20,8 @@ import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { webhookUrlError } from "@/lib/webhook-url";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { QueryError } from "@/components/QueryError";
 
 const ALL_SCOPES = ["roster:read", "claims:read", "participants:read", "bookings:write", "provider:read"];
 const ALL_EVENTS = ["shift.completed", "timesheet.approved", "claim.rejected", "booking.confirmed", "screening.expiring", "incident.reported"];
@@ -33,23 +35,28 @@ export default function ApiIntegrations() {
   const [epOpen, setEpOpen] = useState(false);
   const [epForm, setEpForm] = useState({ url: "", events: ["claim.rejected"] as string[] });
 
-  const { data: clients = [] } = useQuery({
+  const [revoking, setRevoking] = useState<{ id: string; name: string } | null>(null);
+  const { data: clients = [], error: clientsError, refetch: refetchClients } = useQuery({
     queryKey: ["api-clients", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data } = await dbUntyped.from("api_clients")
+      const { data, error } = await dbUntyped.from("api_clients")
         .select("id, name, client_id, scopes, is_sandbox, revoked_at, last_used_at, created_at")
         .eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenant,
   });
 
-  const { data: endpoints = [] } = useQuery({
+  const { data: endpoints = [], error: endpointsError, refetch: refetchEndpoints } = useQuery({
     queryKey: ["webhook-endpoints", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data } = await dbUntyped.from("webhook_endpoints")
+      const { data, error } = await dbUntyped.from("webhook_endpoints")
         .select("id, url, secret, events, is_active, consecutive_failures, disabled_reason, created_at")
         .eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenant,
@@ -58,9 +65,10 @@ export default function ApiIntegrations() {
   const { data: deliveries = [] } = useQuery({
     queryKey: ["webhook-deliveries", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("webhook_deliveries")
+      const { data, error } = await dbUntyped.from("webhook_deliveries")
         .select("id, endpoint_id, event_type, status, attempts, last_status_code, last_error, created_at, delivered_at")
         .eq("tenant_id", tenant!.id).order("created_at", { ascending: false }).limit(30);
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenant,
@@ -87,7 +95,8 @@ export default function ApiIntegrations() {
   const { data: paragraph = "" } = useQuery({
     queryKey: ["adm-paragraph", tenant?.id, admRows],
     queryFn: async () => {
-      const { data } = await dbRpc<string>("adm_privacy_paragraph", { _tenant: tenant!.id });
+      const { data, error } = await dbRpc<string>("adm_privacy_paragraph", { _tenant: tenant!.id });
+      if (error) throw error;
       return data ?? "";
     },
     enabled: !!tenant,
@@ -199,7 +208,8 @@ export default function ApiIntegrations() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-1.5">
-          {clients.length === 0 && <p className="text-xs text-muted-foreground">No API clients yet.</p>}
+          {clientsError && <QueryError compact what="API clients" error={clientsError} onRetry={() => void refetchClients()} />}
+          {!clientsError && clients.length === 0 && <p className="text-xs text-muted-foreground">No API clients yet.</p>}
           {clients.map((c: any) => (
             <div key={c.id} className="flex flex-wrap items-center gap-2 border rounded px-2.5 py-1.5 text-sm">
               <span className="font-medium">{c.name}</span>
@@ -211,12 +221,22 @@ export default function ApiIntegrations() {
                 {c.last_used_at ? `used ${formatDistanceToNow(new Date(c.last_used_at), { addSuffix: true })}` : "never used"}
               </span>
               {!c.revoked_at && (
-                <Button size="sm" variant="ghost" className="h-6 text-xs text-destructive" onClick={() => revokeClient.mutate(c.id)}>Revoke</Button>
+                <Button size="sm" variant="ghost" className="h-6 text-xs text-destructive" onClick={() => setRevoking({ id: c.id, name: c.name })}>Revoke</Button>
               )}
             </div>
           ))}
         </CardContent>
       </Card>
+
+      <ConfirmActionDialog
+        open={!!revoking}
+        onOpenChange={(o) => { if (!o) setRevoking(null); }}
+        title={`Revoke ${revoking?.name ?? "this API client"}?`}
+        description={<p>Every integration using this client stops working immediately: new tokens are refused and existing tokens are rejected. This cannot be undone — create a new client to reconnect.</p>}
+        confirmLabel="Revoke client"
+        destructive
+        onConfirm={() => { if (revoking) revokeClient.mutate(revoking.id); setRevoking(null); }}
+      />
 
       {/* ── Webhooks ────────────────────────────────────────────────────── */}
       <Card>
@@ -227,7 +247,8 @@ export default function ApiIntegrations() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
-          {endpoints.length === 0 && <p className="text-xs text-muted-foreground">No endpoints. Events: {ALL_EVENTS.join(", ")}.</p>}
+          {endpointsError && <QueryError compact what="webhook endpoints" error={endpointsError} onRetry={() => void refetchEndpoints()} />}
+          {!endpointsError && endpoints.length === 0 && <p className="text-xs text-muted-foreground">No endpoints. Events: {ALL_EVENTS.join(", ")}.</p>}
           {endpoints.map((e: any) => (
             <div key={e.id} className="border rounded px-2.5 py-1.5 text-sm space-y-1">
               <div className="flex flex-wrap items-center gap-2">

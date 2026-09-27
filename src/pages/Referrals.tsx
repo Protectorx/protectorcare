@@ -50,19 +50,22 @@ export default function Referrals() {
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],
-    queryFn: async () => { const { data } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).order("full_name"); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).order("full_name");
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: positions = [] } = useQuery({
     queryKey: ["job_positions"],
-    queryFn: async () => { const { data } = await supabase.from("job_positions").select("id, title").order("title"); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("job_positions").select("id, title").order("title");
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: referrals = [], isLoading } = useQuery({
     queryKey: ["referrals"],
-    queryFn: async () => { const { data } = await supabase.from("referrals").select("*, employees(full_name), job_positions(title)").order("created_at", { ascending: false }); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("referrals").select("*, employees(full_name), job_positions(title)").order("created_at", { ascending: false });
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
@@ -74,6 +77,7 @@ export default function Referrals() {
         .from("worker_referrals")
         .select("*")
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,

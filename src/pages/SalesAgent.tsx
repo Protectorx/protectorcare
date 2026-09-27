@@ -35,13 +35,14 @@ export default function SalesAgent() {
   const { data: leads = [] } = useQuery({
     queryKey: ["sales-agent-leads", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("crm_contacts")
         .select("id, name, email, company, phone, lead_status, lead_score, lead_source, created_at")
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("lead_score", { ascending: false })
         .limit(100);
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenantId,
@@ -51,13 +52,14 @@ export default function SalesAgent() {
   const { data: deals = [] } = useQuery({
     queryKey: ["sales-agent-deals", tenantId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("crm_deals")
         .select("id, title, value, stage, created_at, partner_id")
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenantId,

@@ -30,10 +30,11 @@ export function NotificationPreferences() {
     queryKey: ["notification_preferences", user?.id],
     queryFn: async () => {
       if (!user) return [];
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("notification_preferences")
         .select("*")
         .eq("user_id", user.id);
+      if (error) throw error;
       return (data || []) as Pref[];
     },
     enabled: !!user,

@@ -54,6 +54,7 @@ export default function NotesTab() {
     queryFn: async () => {
       if (!navigator.onLine) return offlineDb.clients.toArray();
       const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -65,6 +66,7 @@ export default function NotesTab() {
       let q = supabase.from("client_notes").select("*").order("created_at", { ascending: false }).limit(50);
       if (clientId) q = q.eq("client_id", clientId);
       const { data, error } = await q;
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId && navigator.onLine,

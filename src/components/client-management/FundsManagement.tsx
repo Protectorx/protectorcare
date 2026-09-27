@@ -62,6 +62,7 @@ export default function FundsManagement({ carePlanId }: { carePlanId: string }) 
         .eq("care_plan_id", carePlanId)
         .eq("tenant_id", tenantId!)
         .order("category_name");
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId && !!carePlanId,

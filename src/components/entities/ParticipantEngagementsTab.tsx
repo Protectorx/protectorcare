@@ -29,17 +29,20 @@ export default function ParticipantEngagementsTab() {
 
   const { data: clients = [], isLoading: lc } = useQuery({
     queryKey: ["pe_clients", tenant?.id],
-    queryFn: async (): Promise<Client[]> => { const { data } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name").limit(200); return (data ?? []) as Client[]; },
+    queryFn: async (): Promise<Client[]> => { const { data, error } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name").limit(200);
+    if (error) throw error; return (data ?? []) as Client[]; },
     enabled: !!tenant,
   });
   const { data: entities = [] } = useQuery({
     queryKey: ["pe_entities", tenant?.id],
-    queryFn: async (): Promise<Entity[]> => { const { data } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name").eq("tenant_id", tenant!.id).eq("status", "active").order("legal_name"); return (data ?? []) as Entity[]; },
+    queryFn: async (): Promise<Entity[]> => { const { data, error } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name").eq("tenant_id", tenant!.id).eq("status", "active").order("legal_name");
+    if (error) throw error; return (data ?? []) as Entity[]; },
     enabled: !!tenant,
   });
   const { data: engagements = [], isLoading: le } = useQuery({
     queryKey: ["pe_engagements", tenant?.id],
-    queryFn: async (): Promise<Engagement[]> => { const { data } = await dbUntyped.from("participant_engagements").select("participant_id, entity_id, service_kind").eq("tenant_id", tenant!.id).eq("status", "active"); return (data ?? []) as Engagement[]; },
+    queryFn: async (): Promise<Engagement[]> => { const { data, error } = await dbUntyped.from("participant_engagements").select("participant_id, entity_id, service_kind").eq("tenant_id", tenant!.id).eq("status", "active");
+    if (error) throw error; return (data ?? []) as Engagement[]; },
     enabled: !!tenant,
   });
 

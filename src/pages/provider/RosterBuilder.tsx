@@ -56,7 +56,8 @@ export default function RosterBuilder() {
   const holidays = useQuery({
     queryKey: ["public_holidays_week", week],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("public_holidays").select("holiday_date").gte("holiday_date", week).lte("holiday_date", end);
+      const { data, error } = await dbUntyped.from("public_holidays").select("holiday_date").gte("holiday_date", week).lte("holiday_date", end);
+      if (error) throw error;
       return new Set(((data ?? []) as Array<{ holiday_date: string }>).map((h) => String(h.holiday_date).slice(0, 10)));
     },
   });
@@ -64,7 +65,8 @@ export default function RosterBuilder() {
     queryKey: ["roster_publication", tenantId, week],
     enabled: !!tenantId,
     queryFn: async () => {
-      const { data } = await dbUntyped.from("roster_publications").select("published_at").eq("week_start", week).maybeSingle();
+      const { data, error } = await dbUntyped.from("roster_publications").select("published_at").eq("week_start", week).maybeSingle();
+      if (error) throw error;
       return data as { published_at: string } | null;
     },
   });

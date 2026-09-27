@@ -69,3 +69,20 @@ export async function edgeFunctionMessage(
 export function edgeFunctionFailed(error: unknown, data: unknown): boolean {
   return !!error || !!pick(data as EdgeFailureBody);
 }
+
+/**
+ * The parsed JSON body of an edge function reply, whether it came back 2xx (`data`) or non-2xx
+ * (on `error.context`). Lets a caller branch on the machine code (e.g. PRODA's
+ * `vendor_registration_required`) instead of the generic supabase-js error.
+ */
+export async function edgeFunctionBody<T = Record<string, unknown>>(error: unknown, data: unknown): Promise<T | null> {
+  const ctx = (error as { context?: Response } | null | undefined)?.context;
+  if (ctx && typeof ctx.json === "function") {
+    try {
+      return (await ctx.clone().json()) as T;
+    } catch {
+      /* not JSON */
+    }
+  }
+  return data && typeof data === "object" ? (data as T) : null;
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { fetchCommunications } from "@/lib/communication-service";
+import { commStatusLabel, fetchCommunications } from "@/lib/communication-service";
+import { QueryError } from "@/components/QueryError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,6 +41,7 @@ const TRIGGER_LABELS: Record<string, { label: string; icon: React.ReactNode }> =
 export function CommunicationTimeline({ entityType, entityId, entityEmail, title }: Props) {
   const [comms, setComms] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [sendOpen, setSendOpen] = useState(false);
 
   const load = async () => {
@@ -47,6 +49,9 @@ export function CommunicationTimeline({ entityType, entityId, entityEmail, title
     try {
       const { data } = await fetchCommunications({ entityType, entityId });
       setComms(data);
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e);
     } finally {
       setLoading(false);
     }
@@ -63,7 +68,9 @@ export function CommunicationTimeline({ entityType, entityId, entityEmail, title
         </Button>
       </CardHeader>
       <CardContent>
-        {loading ? (
+        {loadError ? (
+          <QueryError compact what="communications" error={loadError} onRetry={() => void load()} retrying={loading} />
+        ) : loading ? (
           <p className="text-sm text-muted-foreground animate-pulse">Loading...</p>
         ) : comms.length === 0 ? (
           <p className="text-sm text-muted-foreground py-4 text-center">No communications yet</p>
@@ -92,9 +99,12 @@ export function CommunicationTimeline({ entityType, entityId, entityEmail, title
                     )}
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0">
-                    <Badge variant="outline" className={STATUS_COLORS[comm.status] || ""}>
-                      {comm.status}
+                    <Badge variant="outline" className={STATUS_COLORS[comm.status] || ""} title={commStatusLabel(comm).detail ?? undefined}>
+                      {commStatusLabel(comm).label}
                     </Badge>
+                    {comm.status === "failed" && commStatusLabel(comm).detail && (
+                      <span className="max-w-[16rem] text-right text-[10px] text-destructive">{commStatusLabel(comm).detail}</span>
+                    )}
                     <span className="text-[10px] text-muted-foreground">
                       {format(new Date(comm.created_at), "MMM d, h:mm a")}
                     </span>

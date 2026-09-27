@@ -23,7 +23,8 @@ export default function ParticipantCareLog({ participantId, canWrite = true }: {
   const { data, isLoading } = useQuery({
     queryKey: ["participant_care_log", participantId],
     queryFn: async (): Promise<{ notes: Note[] }> => {
-      const { data } = await dbRpc<{ notes: Note[] }>("get_participant_care_log", { _participant_id: participantId });
+      const { data, error } = await dbRpc<{ notes: Note[] }>("get_participant_care_log", { _participant_id: participantId });
+      if (error) throw error;
       return data ?? { notes: [] };
     },
     enabled: !!participantId,

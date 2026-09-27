@@ -40,13 +40,16 @@ export default function GroupReporting() {
     queryKey: ["tenant-groups", tenant?.id],
     enabled: !!tenant?.id,
     queryFn: async () => {
-      const { data: groups } = await dbUntyped.from("tenant_groups").select("id, name, owner_tenant_id");
-      const { data: memberships } = await dbUntyped.from("tenant_group_members")
+      const { data: groups, error } = await dbUntyped.from("tenant_groups").select("id, name, owner_tenant_id");
+      if (error) throw error;
+      const { data: memberships, error: error2 } = await dbUntyped.from("tenant_group_members")
         .select("group_id, tenant_id, status").eq("tenant_id", tenant!.id);
+      if (error2) throw error2;
       const first = (groups ?? [])[0];
       let rollup: Rollup | null = null;
       if (first) {
-        const { data: r } = await dbRpc<Rollup>("group_rollup", { _group_id: first.id, _from: null, _to: null });
+        const { data: r, error: error3 } = await dbRpc<Rollup>("group_rollup", { _group_id: first.id, _from: null, _to: null });
+        if (error3) throw error3;
         rollup = (r ?? null) as Rollup | null;
       }
       return { groups: groups ?? [], memberships: memberships ?? [], rollup, activeGroup: first ?? null };

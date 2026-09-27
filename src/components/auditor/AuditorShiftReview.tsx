@@ -97,11 +97,12 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
   const { data: linkedInvoices } = useQuery({
     queryKey: ["auditor-shift-invoices", shiftId, tenantId],
     queryFn: async () => {
-      const { data } = await (dbUntyped
+      const { data, error } = await (dbUntyped
         .from("invoices"))
         .select("id, invoice_number, total, status")
         .eq("tenant_id", tenantId)
         .eq("source_id", shiftId);
+      if (error) throw error;
       return data || [];
     },
   });

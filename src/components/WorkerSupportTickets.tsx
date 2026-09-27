@@ -34,6 +34,7 @@ export default function WorkerSupportTickets({ tenantId, userId, employeeId }: P
         .eq("submitted_by", userId!)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!userId,

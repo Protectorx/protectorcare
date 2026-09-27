@@ -76,7 +76,8 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
   const { data: assignment, isLoading: assignmentLoading } = useQuery({
     queryKey: ["auditor-assignment", user?.id],
     queryFn: async () => {
-      const { data: sess } = await supabase.rpc("auditor_begin_session" as any);
+      const { data: sess, error } = await supabase.rpc("auditor_begin_session" as any);
+      if (error) throw error;
       const s: any = Array.isArray(sess) ? sess[0] : sess;
       // A finished audit (completed/revoked) returns expired=true with a null assignment_id — show the
       // "access ended" screen. Check expired BEFORE the null-id guard so it isn't misread as "no assignment".
@@ -85,8 +86,9 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
       // The tenant switched the Auditor Portal module (or Compliance Docs) off: the server has not
       // stamped the tenant, so nothing is readable until it is switched back on.
       if (s.module_enabled === false) return { __moduleDisabled: true } as any;
-      const { data } = await supabase
+      const { data, error: error2 } = await supabase
         .from("auditor_assignments").select("*").eq("id", s.assignment_id).maybeSingle();
+      if (error2) throw error2;
       if (!data) return { __expired: true } as any;
       return { ...data, effective_expires_at: s.effective_expires_at };
     },

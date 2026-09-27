@@ -66,6 +66,7 @@ export default function Workflows() {
     queryKey: ["workflows"],
     queryFn: async () => {
       const { data, error } = await supabase.from("workflows").select("*, workflow_actions(*)").order("created_at", { ascending: false });
+      if (error) throw error;
       return data;
     },
     enabled: !!tenant && !demo,

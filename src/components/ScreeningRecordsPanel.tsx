@@ -62,9 +62,10 @@ export default function ScreeningRecordsPanel({ segment }: { segment?: string } 
   const { data: employees = [] } = useQuery({
     queryKey: ["screening_employees", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("employees")
+      const { data, error } = await dbUntyped.from("employees")
         .select("id, full_name").eq("tenant_id", tenant!.id).eq("is_active", true)
         .is("deleted_at", null).order("full_name");
+      if (error) throw error;
       return (data ?? []) as { id: string; full_name: string }[];
     },
     enabled: !!tenant,
@@ -73,9 +74,10 @@ export default function ScreeningRecordsPanel({ segment }: { segment?: string } 
   const { data: records = [] } = useQuery({
     queryKey: ["screening_records", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("screening_records")
+      const { data, error } = await dbUntyped.from("screening_records")
         .select("employee_id, state, check_number, expiry_date, verified_at, source")
         .eq("tenant_id", tenant!.id);
+      if (error) throw error;
       return (data ?? []) as Rec[];
     },
     enabled: !!tenant,

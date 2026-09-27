@@ -12,6 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
+import { toStorageRef } from "@/lib/storage-refs";
+import { StoredImage } from "@/components/StoredImage";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 
 const TEMPLATES = [
@@ -53,11 +55,12 @@ export function useInvoiceSettings() {
     queryKey: ["invoice_settings", tenant?.id],
     queryFn: async () => {
       if (!tenant) return null;
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("invoice_settings")
         .select("*")
         .eq("tenant_id", tenant.id)
         .maybeSingle();
+      if (error) throw error;
       return data as any;
     },
     enabled: !!tenant,
@@ -139,12 +142,11 @@ export default function InvoiceSettingsDialog({ open, onOpenChange }: { open: bo
     const ext = file.name.split(".").pop();
     const path = `${tenant.id}/branding/logo-${Date.now()}.${ext}`;
     const { error } = await supabase.storage.from("files").upload(path, file);
-    if (error) { toast.error("Upload failed"); return; }
-    // Private bucket: a long-lived signed URL for this one object (a public URL would 400).
-    const { data: urlData, error: signErr } = await supabase.storage.from("files").createSignedUrl(path, 10 * 365 * 24 * 60 * 60);
-    if (signErr || !urlData?.signedUrl) { toast.error("Upload failed"); return; }
-    setForm((f) => ({ ...f, logo_url: urlData.signedUrl }));
-    toast.success("Logo uploaded");
+    if (error) { toast.error(`Upload failed: ${error.message}`); return; }
+    // Private bucket: store the object reference and sign it whenever it is shown or printed
+    // (a public URL would 400; a baked-in signed URL would outlive a revoked tenant).
+    setForm((f) => ({ ...f, logo_url: toStorageRef("files", path) }));
+    toast.success("Logo uploaded — save the settings to use it on invoices");
   };
 
   const set = (key: string, val: string) => setForm((f) => ({ ...f, [key]: val }));
@@ -158,7 +160,7 @@ export default function InvoiceSettingsDialog({ open, onOpenChange }: { open: bo
           <div className="space-y-2">
             <Label>Company Logo</Label>
             <div className="flex items-center gap-3">
-              {form.logo_url && <img src={form.logo_url} alt="Logo" className="h-12 w-auto rounded border" />}
+              <StoredImage value={form.logo_url} alt="Logo" className="h-12 w-auto rounded border" />
               <label className="cursor-pointer">
                 <Button variant="outline" size="sm" asChild><span><Upload className="h-4 w-4 mr-1" /> Upload Logo</span></Button>
                 <input type="file" accept="image/*" className="hidden" onChange={handleLogoUpload} />

@@ -33,7 +33,8 @@ export function ManualTimesheetReview({ tenantId }: { tenantId: string }) {
     queryKey: ["manual_timesheet_names", empIds],
     enabled: empIds.length > 0,
     queryFn: async (): Promise<Record<string, string>> => {
-      const { data } = await dbUntyped.from("employees").select("id, full_name").in("id", empIds);
+      const { data, error } = await dbUntyped.from("employees").select("id, full_name").in("id", empIds);
+      if (error) throw error;
       return Object.fromEntries((data ?? []).map((e: { id: string; full_name: string }) => [e.id, e.full_name]));
     },
   });
@@ -41,7 +42,8 @@ export function ManualTimesheetReview({ tenantId }: { tenantId: string }) {
     queryKey: ["manual_timesheet_clients", tenantId],
     enabled: entries.some((e) => !e.client_id),
     queryFn: async (): Promise<Array<{ id: string; name: string }>> => {
-      const { data } = await dbUntyped.from("clients").select("id, name").eq("status", "active").order("name").limit(500);
+      const { data, error } = await dbUntyped.from("clients").select("id, name").eq("status", "active").order("name").limit(500);
+      if (error) throw error;
       return (data ?? []) as Array<{ id: string; name: string }>;
     },
   });

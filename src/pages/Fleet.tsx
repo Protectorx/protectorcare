@@ -41,19 +41,22 @@ export default function Fleet() {
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],
-    queryFn: async () => { const { data } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).order("full_name"); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).order("full_name");
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: vehicles = [], isLoading } = useQuery({
     queryKey: ["vehicles"],
-    queryFn: async () => { const { data } = await supabase.from("vehicles").select("*, employees(full_name)").order("name"); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("vehicles").select("*, employees(full_name)").order("name");
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: costs = [] } = useQuery({
     queryKey: ["vehicle_costs"],
-    queryFn: async () => { const { data } = await supabase.from("vehicle_costs").select("*, vehicles(name)").order("date", { ascending: false }).limit(200); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("vehicle_costs").select("*, vehicles(name)").order("date", { ascending: false }).limit(200);
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 

@@ -27,6 +27,7 @@ import SuperBatchManager from "@/components/finance/SuperBatchManager";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { QueryError } from "@/components/QueryError";
 
 const statusColors: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -55,8 +56,9 @@ export default function Payroll() {
   const [payslipBusy, setPayslipBusy] = useState<string | null>(null);
 
   // Fetch shift_pay records
-  const { data: shiftPayRecords = [] } = useQuery({
+  const { data: shiftPayRecords = [], error: shiftPayRecordsError, refetch: refetch_shiftPayRecords } = useQuery({
     queryKey: ["shift_pay_records", tenantId],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("shift_pay")
         .select("*, employees(full_name, schads_level)")
@@ -70,8 +72,9 @@ export default function Payroll() {
   });
 
   // Fetch payroll runs
-  const { data: payrollRuns = [] } = useQuery({
+  const { data: payrollRuns = [], error: payrollRunsError, refetch: refetch_payrollRuns } = useQuery({
     queryKey: ["payroll_runs", tenantId],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("payroll_runs")
         .select("*")
@@ -98,8 +101,9 @@ export default function Payroll() {
   });
 
   // Payslips (manual + generated)
-  const { data: payslips = [] } = useQuery({
+  const { data: payslips = [], error: payslipsError, refetch: refetch_payslips } = useQuery({
     queryKey: ["payslips", tenantId],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("payslips")
         .select("*, employees(full_name)")
@@ -113,8 +117,9 @@ export default function Payroll() {
   });
 
   // Super records
-  const { data: superRecords = [] } = useQuery({
+  const { data: superRecords = [], error: superRecordsError, refetch: refetch_superRecords } = useQuery({
     queryKey: ["super_records", tenantId],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("super_records")
         .select("*, employees(full_name)")
@@ -391,7 +396,9 @@ export default function Payroll() {
             <Card className="lg:col-span-1">
               <CardHeader className="pb-2"><CardTitle className="text-base">Payroll Runs</CardTitle></CardHeader>
               <CardContent className="p-0">
-                {payrollRuns.length === 0 ? (
+                {payrollRunsError ? (
+                  <div className="p-3"><QueryError compact what="payroll runs" error={payrollRunsError} onRetry={() => void refetch_payrollRuns()} /></div>
+                ) : payrollRuns.length === 0 ? (
                   <p className="text-sm text-muted-foreground text-center py-8">No payroll runs yet</p>
                 ) : (
                   <div className="divide-y">
@@ -552,7 +559,9 @@ export default function Payroll() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {shiftPayRecords.length === 0 ? (
+                  {shiftPayRecordsError ? (
+                    <TableRow><TableCell colSpan={10}><QueryError compact what="shift pay records" error={shiftPayRecordsError} onRetry={() => void refetch_shiftPayRecords()} /></TableCell></TableRow>
+                  ) : shiftPayRecords.length === 0 ? (
                     <TableRow><TableCell colSpan={10} className="text-center py-8 text-muted-foreground">No shift pay records yet</TableCell></TableRow>
                   ) : shiftPayRecords.map((r: any) => {
                     const margin = Number(r.billable_amount || 0) - Number(r.pay_amount || 0);
@@ -614,7 +623,9 @@ export default function Payroll() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {superRecords.length === 0 ? (
+                  {superRecordsError ? (
+                    <TableRow><TableCell colSpan={7}><QueryError compact what="super records" error={superRecordsError} onRetry={() => void refetch_superRecords()} /></TableCell></TableRow>
+                  ) : superRecords.length === 0 ? (
                     <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No super records yet. Generate a payroll run to create super entries.</TableCell></TableRow>
                   ) : superRecords.map((s: any) => {
                     const isOverdue = s.status !== "paid" && s.due_date && new Date(s.due_date) < new Date();
@@ -658,7 +669,9 @@ export default function Payroll() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {payslips.length === 0 ? (
+                {payslipsError ? (
+                  <TableRow><TableCell colSpan={7}><QueryError compact what="payslips" error={payslipsError} onRetry={() => void refetch_payslips()} /></TableCell></TableRow>
+                ) : payslips.length === 0 ? (
                   <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No payslips yet. Create one manually, or generate a payroll run and mark it paid.</TableCell></TableRow>
                 ) : payslips.map((p: any) => (
                   <TableRow key={p.id}>
