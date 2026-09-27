@@ -5,9 +5,12 @@
 //   * Message status callbacks (send-sms sets StatusCallback to this URL): MessageSid + MessageStatus
 //     → sms_apply_status_callback moves sms_logs forward (sent → delivered / undelivered / failed).
 //   * Inbound messages (configure this URL as the Twilio number's "A message comes in" webhook):
-//     STOP / UNSUBSCRIBE / … → sms_record_opt_keyword adds the sender to sms_suppression for every
-//     tenant that has messaged them; START / UNSTOP lifts it. Other inbound text is acknowledged and
-//     not stored (there is no inbound SMS inbox).
+//     STOP / UNSUBSCRIBE / … and START / UNSTOP / YES → sms_record_opt_keyword_v2. Opt-out is PER
+//     TENANT: the number is shared, so a STOP is attributed to the tenant that most recently messaged
+//     that phone from this number (flagged ambiguous, and logged, when other tenants also messaged it
+//     in the last 30 days); START re-subscribes only the tenant whose keyword opt-out is the latest.
+//     Every keyword is recorded in sms_opt_events, once per MessageSid. Other inbound text is
+//     acknowledged and not stored (there is no inbound SMS inbox).
 // Database errors answer 500 so Twilio retries the callback.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
@@ -51,16 +54,23 @@ serveWithSentry("twilio-sms-webhook", async (req) => {
   if (inboundBody !== null && messageStatus.toLowerCase() === "received") {
     const kind = classifyOptKeyword(inboundBody);
     if (kind) {
-      const keyword = inboundBody.trim().toUpperCase().replace(/[^A-Z]/g, "");
-      const { data, error } = await db.rpc("sms_record_opt_keyword", {
+      const { data, error } = await db.rpc("sms_record_opt_keyword_v2", {
         p_from: normalizeAuPhone(form.get("From") ?? ""),
-        p_keyword: keyword,
+        p_keyword: inboundBody,
+        p_to: normalizeAuPhone(form.get("To") ?? ""),
+        p_message_sid: sid || null,
       });
       if (error) {
         console.error("twilio-sms-webhook: opt keyword not recorded", error.message);
         return new Response("error", { status: 500 });
       }
-      console.log("twilio-sms-webhook: opt keyword", { kind, tenants: data });
+      const r = (data ?? {}) as { applied?: boolean; tenant_id?: string | null; rule?: string; ambiguous?: boolean; candidates?: string[]; replayed?: boolean };
+      if (r.ambiguous) {
+        // Several tenants messaged this phone recently: applied to the most recent sender only.
+        console.warn("twilio-sms-webhook: ambiguous opt keyword attribution", { kind, rule: r.rule, tenant: r.tenant_id, candidates: r.candidates });
+      } else {
+        console.log("twilio-sms-webhook: opt keyword", { kind, applied: r.applied, rule: r.rule, tenant: r.tenant_id, replayed: r.replayed });
+      }
     }
     return new Response(EMPTY_TWIML, { status: 200, headers: { "Content-Type": "text/xml" } });
   }

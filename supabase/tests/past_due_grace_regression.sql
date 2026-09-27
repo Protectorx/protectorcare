@@ -10,9 +10,11 @@ declare
 begin
   insert into public.tenants (name, slug, plan) values ('Grace fresh', 'gf-' || substr(md5(random()::text),1,8), 'business') returning id into v_fresh;
   insert into public.tenants (name, slug, plan) values ('Grace lapsed', 'gl-' || substr(md5(random()::text),1,8), 'business') returning id into v_lapsed;
-  insert into public.subscriptions (tenant_id, plan_code, status, stripe_subscription_id, past_due_since)
-  values (v_fresh, 'business', 'past_due', 'sub_gf_' || substr(md5(random()::text),1,10), now() - interval '2 days'),
-         (v_lapsed, 'business', 'past_due', 'sub_gl_' || substr(md5(random()::text),1,10), now() - interval '11 days');
+  -- Renewals of subscriptions that have paid before (first_paid_at): only those get the grace period
+  -- (20260929070000; a failed FIRST charge is covered in resend_sms_trial_regression.sql).
+  insert into public.subscriptions (tenant_id, plan_code, status, stripe_subscription_id, past_due_since, first_paid_at)
+  values (v_fresh, 'business', 'past_due', 'sub_gf_' || substr(md5(random()::text),1,10), now() - interval '2 days', now() - interval '40 days'),
+         (v_lapsed, 'business', 'past_due', 'sub_gl_' || substr(md5(random()::text),1,10), now() - interval '11 days', now() - interval '40 days');
 
   -- G1: inside the grace period the tenant stays paid, and is told when the grace ends
   v_j := public.tenant_trial_status(v_fresh);

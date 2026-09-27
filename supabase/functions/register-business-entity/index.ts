@@ -4,6 +4,7 @@
 // signup), rate-limited by the shared check_public_rate_limit, attached to the platform tenant.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { clientIp, verifyTurnstile } from "../_shared/turnstile.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // public form; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -68,12 +69,26 @@ serveWithSentry("register-business-entity", async (req) => {
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
-    // Best-effort IP rate limit (mirrors other public forms).
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    try {
-      const { data: allowed } = await admin.rpc("check_public_rate_limit", { _key: `register-entity:${ip}`, _max: 5, _window_seconds: 3600 });
-      if (allowed === false) return json(429, { error: "too_many_requests" });
-    } catch { /* rate-limit helper optional */ }
+    // Cloudflare Turnstile, verified server-side; fails closed when TURNSTILE_SECRET_KEY is unset.
+    const ip = clientIp(req);
+    const verdict = await verifyTurnstile({
+      secret: Deno.env.get("TURNSTILE_SECRET_KEY"),
+      token: body.turnstile_token,
+      remoteIp: ip,
+      expectedAction: "business_registration",
+    });
+    if (!verdict.ok) return json(verdict.status, { error: verdict.error, detail: verdict.message });
+
+    // Per-IP limit. The old call passed argument names check_public_rate_limit does not have, so it
+    // errored on every request and the error was ignored — there was no limit at all.
+    const { data: allowed, error: rlErr } = await admin.rpc("check_rate_limit_window", {
+      p_identifier: ip, p_endpoint: "register-entity:ip", p_max: 5, p_window_seconds: 3600,
+    });
+    if (rlErr) {
+      console.error("register-business-entity: rate limit unavailable", rlErr.message);
+      return json(503, { error: "rate_limit_unavailable", detail: "Please try again in a minute." });
+    }
+    if (allowed !== true) return json(429, { error: "too_many_requests", detail: "Too many registrations from your network. Please try again later." });
 
     // Attach to the platform/umbrella tenant (the owner/operator that approves onboardings).
     const { data: t } = await admin.from("tenants").select("id").eq("is_platform", true).order("created_at", { ascending: true }).limit(1).maybeSingle();

@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
-import { checkRateLimit } from "@/lib/rate-limit";
 import { passwordSchema } from "@/lib/password-schema";
 import { getSignupRedirectUrl } from "@/lib/auth-config";
 import { planCodeSchema } from "@/lib/plan-schemas";
@@ -15,6 +14,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Loader2, Boxes, CheckCircle } from "lucide-react";
+import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
+import { turnstileSiteKey } from "@/lib/turnstile";
 
 const TERMS_VERSION = "v1";
 const PRIVACY_VERSION = "v1";
@@ -35,6 +36,9 @@ export default function Signup() {
   const [searchParams] = useSearchParams();
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captcha = useRef<TurnstileHandle>(null);
+  const captchaConfigured = !!turnstileSiteKey();
 
   // Capture ?plan=<code> from URL or fall back to sessionStorage (set by /pricing).
   useEffect(() => {
@@ -60,54 +64,57 @@ export default function Signup() {
   });
 
   const onSubmit = async (data: SignupFormData) => {
+    if (!captchaToken) { setError("Please complete the verification check."); return; }
     setIsLoading(true);
     setError(null);
-
-    const allowed = await checkRateLimit("signup", data.email);
-    if (!allowed) {
-      setError("Too many signup attempts. Please wait a minute and try again.");
-      setIsLoading(false);
-      return;
-    }
 
     try {
       // Only sign up the user — store company name + full name in metadata.
       // Tenant, profile link, roles, and modules are created AFTER email
       // verification inside the OnboardingWizard to prevent orphaned data.
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email: data.email,
-        password: data.password,
-        options: {
-          emailRedirectTo: getSignupRedirectUrl(),
-          data: {
-            full_name: data.fullName,
-            company_name: data.companyName,
-            terms_accepted_at: new Date().toISOString(),
-            terms_version: TERMS_VERSION,
-            privacy_version: PRIVACY_VERSION,
-            ...(selectedPlan ? { selected_plan_code: selectedPlan } : {}),
-          },
+      // public-signup verifies the Turnstile token server-side and rate-limits per IP before it
+      // calls Supabase Auth's signUp (same confirmation email as before).
+      const { data: res, error: fnError } = await supabase.functions.invoke("public-signup", {
+        body: {
+          email: data.email,
+          password: data.password,
+          full_name: data.fullName,
+          company_name: data.companyName,
+          terms_accepted: true,
+          terms_version: TERMS_VERSION,
+          privacy_version: PRIVACY_VERSION,
+          redirect_to: getSignupRedirectUrl(),
+          turnstile_token: captchaToken,
+          ...(selectedPlan ? { selected_plan_code: selectedPlan } : {}),
         },
       });
 
-      if (authError) {
-        // Surface the real reason (e.g. "User already registered", weak password)
-        setError(authError.message);
+      if (fnError || !(res as { ok?: boolean } | null)?.ok) {
+        // Surface the real reason (e.g. "User already registered", weak password, failed check).
+        let message = "";
+        try {
+          const ctx = (fnError as { context?: Response } | null)?.context;
+          const body = ctx ? await ctx.clone().json() : res;
+          message = String((body as { message?: string } | null)?.message ?? "");
+        } catch { /* no body */ }
+        setError(message || fnError?.message || "Signup failed. Please try again.");
         return;
       }
 
       // Supabase returns identities=[] when the email is already in use but
       // confirmation is pending — treat that as an error so users aren't told
       // to "check their email" when nothing was sent.
-      if (authData?.user && Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+      if ((res as { already_registered?: boolean }).already_registered) {
         setError("An account with this email already exists. Try signing in or resetting your password.");
         return;
       }
 
       setIsSuccess(true);
-    } catch (err: any) {
-      setError(err.message ?? "Signup failed. Please try again.");
+    } catch (err: unknown) {
+      setError((err as Error)?.message ?? "Signup failed. Please try again.");
     } finally {
+      // Turnstile tokens are single-use.
+      captcha.current?.reset();
       setIsLoading(false);
     }
   };
@@ -143,7 +150,7 @@ export default function Signup() {
             <Boxes className="h-6 w-6" />
           </div>
           <CardTitle className="text-2xl">Create your account</CardTitle>
-          <CardDescription>Free during beta — sign up your organisation</CardDescription>
+          <CardDescription>Start your 30-day free trial — no card needed to begin</CardDescription>
         </CardHeader>
         <form onSubmit={handleSubmit(onSubmit)}>
           <CardContent className="space-y-4">
@@ -204,9 +211,10 @@ export default function Signup() {
             <p className="text-xs text-muted-foreground">
               By creating an account, you confirm you've read and agree to both documents.
             </p>
+            <TurnstileWidget ref={captcha} action="signup" onToken={setCaptchaToken} />
           </CardContent>
           <CardFooter className="flex flex-col gap-4">
-            <Button type="submit" className="w-full" disabled={isLoading || !agreedToTerms}>
+            <Button type="submit" className="w-full" disabled={isLoading || !agreedToTerms || !captchaConfigured || !captchaToken}>
               {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Create account
             </Button>

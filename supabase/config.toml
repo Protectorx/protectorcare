@@ -77,6 +77,12 @@ project_id = "vdvjthiuabourrnhmgjr"
   # SES bounce/complaint feedback over SNS: SNS message signature + topic ARN verified in-function.
   [functions.ses-sns-events]
     verify_jwt = false
+  # Public forms behind Cloudflare Turnstile (verified in-function with TURNSTILE_SECRET_KEY, fail
+  # closed) + per-IP rate limit: anonymous by design. (feat/resend-sms-trial)
+  [functions.submit-demo-request]
+    verify_jwt = false
+  [functions.public-signup]
+    verify_jwt = false
   # ── pinned true: these trust gateway-verified service_role claims (isServiceRoleAuth) for internal
   #    callers, which is only safe while the gateway verifies the JWT. Do not flip these off.
   [functions.usign-seal]

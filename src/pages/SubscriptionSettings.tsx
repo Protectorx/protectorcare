@@ -16,6 +16,7 @@ import { formatAud, billableQuantity, estimateBillCents, type PlanCode } from "@
 import { dbUntyped } from "@/integrations/supabase/db";
 import { startStripeCheckout } from "@/lib/stripe";
 import { switchDirection } from "@/lib/plan-change";
+import { ActivateSubscriptionButton } from "@/components/billing/ActivateSubscriptionButton";
 
 // Billing tiers (subscriptions.plan_code) map onto the module tiers via the server-side
 // plan_code → tenants.plan mapping in payments-webhook (paid) and trial-set-plan (trial).
@@ -185,9 +186,30 @@ export default function SubscriptionSettings() {
       {expired && (
         <Alert variant="destructive" data-testid="trial-expired-alert">
           <Lock className="h-4 w-4" />
-          <AlertTitle>Your 30-day trial ended{trialEnds ? ` on ${trialEnds.toLocaleDateString("en-AU")}` : ""}</AlertTitle>
+          <AlertTitle>Activate your subscription</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              {trial?.firstPaymentFailed
+                ? "Your free trial has ended and the first payment didn't go through. Pay the invoice to unlock your workspace."
+                : `Your 30-day free trial ended${trialEnds ? ` on ${trialEnds.toLocaleDateString("en-AU")}` : ""}. Activate to continue, or choose a different plan below.`}
+              {" "}Nothing has been deleted — your workspace picks up exactly where it left off.
+            </span>
+            <ActivateSubscriptionButton size="sm" activation={trial?.activation ?? "checkout"}
+              label={trial?.activation === "pay_invoice" ? "Activate — pay now" : "Activate your subscription"} />
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {trial?.state === "paid" && trial.stripeTrialing && (
+        <Alert data-testid="stripe-trial-alert">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>
+            Free trial — {trial.daysLeft} day{trial.daysLeft === 1 ? "" : "s"} left
+          </AlertTitle>
           <AlertDescription>
-            Choose a plan and add payment details to continue. Nothing has been deleted — your workspace picks up exactly where it left off.
+            Your payment details are on file. Your subscription starts
+            {trial.firstChargeAt ? ` on ${trial.firstChargeAt.toLocaleDateString("en-AU")}` : " when the trial ends"}, when
+            the first billing period is charged; it renews on the same date each period.
           </AlertDescription>
         </Alert>
       )}
@@ -276,7 +298,9 @@ export default function SubscriptionSettings() {
                   <dt className="text-muted-foreground">{hasStripe ? "Next invoice" : "Trial ends"}</dt>
                   <dd className="font-medium">
                     {hasStripe
-                      ? (sub.next_invoice_date ? new Date(sub.next_invoice_date as string).toLocaleDateString("en-AU") : "—")
+                      ? ((sub.next_invoice_date || sub.current_period_end)
+                        ? new Date((sub.next_invoice_date || sub.current_period_end) as string).toLocaleDateString("en-AU")
+                        : "—")
                       : (trialEnds ? trialEnds.toLocaleDateString("en-AU") : "—")}
                   </dd>
                 </div>

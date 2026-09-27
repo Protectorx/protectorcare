@@ -1,6 +1,11 @@
 // Create a Stripe Billing Customer Portal session so an admin can update or
 // cancel their subscription in Stripe (proration/cancel handled by Stripe; the
 // resulting customer.subscription.* webhooks sync tenants.plan back).
+//
+// {flow:"pay_invoice"} — the "Activate your subscription" path for a subscription whose charge failed
+// (past_due / unpaid / incomplete): returns the open invoice's Stripe-hosted payment page, where the
+// admin pays with a new or updated card. invoice.paid then re-syncs the tenant and lifts the lock.
+// With no open invoice it falls back to the billing portal.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
@@ -34,20 +39,34 @@ serveWithSentry("stripe-portal", async (req) => {
   const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
   if (!tenantId) return json({ error: "No tenant" }, 403);
 
-  const { data: sub } = await admin
+  let body: { flow?: string } = {};
+  try { body = await req.json(); } catch { /* no body = portal */ }
+
+  const { data: sub, error: subErr } = await admin
     .from("subscriptions")
-    .select("stripe_customer_id")
+    .select("stripe_customer_id, stripe_subscription_id, status")
     .eq("tenant_id", tenantId)
+    .eq("is_platform_billing", true)
     .not("stripe_customer_id", "is", null)
     .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (subErr) return json({ error: "subscription_unavailable" }, 500);
   if (!sub?.stripe_customer_id) return json({ error: "no_stripe_customer" }, 400);
+
+  if (body.flow === "pay_invoice" && sub.stripe_subscription_id) {
+    const stripe = getStripe();
+    const live = await stripe.subscriptions.retrieve(sub.stripe_subscription_id as string, { expand: ["latest_invoice"] });
+    const inv = live.latest_invoice as { status?: string; hosted_invoice_url?: string | null } | null;
+    if (inv && typeof inv === "object" && inv.status === "open" && inv.hosted_invoice_url) {
+      return json({ url: inv.hosted_invoice_url, flow: "pay_invoice" });
+    }
+  }
 
   const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") || req.headers.get("origin") || "https://prtcas.com.au";
   const session = await getStripe().billingPortal.sessions.create({
     customer: sub.stripe_customer_id as string,
     return_url: `${origin}/settings/subscription`,
   });
-  return json({ url: session.url });
+  return json({ url: session.url, flow: "portal" });
 });

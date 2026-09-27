@@ -8,8 +8,18 @@
 //   customer.subscription.created|updated|deleted   → re-read the LIVE subscription from Stripe and
 //                                                     sync subscriptions + tenants.plan
 //   (plan switches on a live subscription: stripe-change-plan — never a second checkout)
+//   customer.subscription.trial_will_end            → (3 days before the trial ends) email the billing
+//                                                     contact: first charge date, or "add a card"
+//   invoice.paid                                    → record first_paid_at (first money collected),
+//                                                     then re-sync the live subscription
+//   invoice.payment_failed                          → record last_payment_failed_at, re-sync. A failed
+//                                                     FIRST charge (trial just ended) gets no grace.
 //   invoice.upcoming                                → recount billable workers, set quantity
 //                                                     (pricing v4 per-worker; no proration)
+// Ordering: subscription snapshots key on the subscription id (a late snapshot is skipped as stale).
+// Invoice events and trial_will_end are deduped by event id only — each is a distinct fact (a
+// payment, a reminder) that a newer subscription event must not cause to be skipped, and every
+// handler re-reads the LIVE subscription, so applying one late is safe.
 // Setting tenants.plan fires trg_tenant_plan_sync_modules, which reallocates the
 // tenant's modules to the new tier automatically.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -18,9 +28,11 @@ import { verifyStripeWebhook } from "../_shared/stripe.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { syncStripeSeatQuantity } from "../_shared/billing-seats.ts";
 import { handleSubscriptionEvent as syncSubscription } from "../_shared/billing-sync.ts";
+import { firstPaidAtFromStripe } from "../_shared/billing-grace.ts";
 import { invokeInternalFunction } from "../_shared/service-auth.ts";
 
-const handleSubscriptionEvent = (sub: Stripe.Subscription) => syncSubscription(sb, sub);
+const handleSubscriptionEvent = (sub: Stripe.Subscription, extra?: { firstPaidAt?: string | null }) =>
+  syncSubscription(sb, sub, extra);
 
 let _sb: ReturnType<typeof createClient> | null = null;
 function sb() {
@@ -111,6 +123,7 @@ async function handleDocPayment(session: Stripe.Checkout.Session) {
 // the subscription id, so a late snapshot of the same subscription is recognised as stale.
 function orderingObjectId(event: Stripe.Event): string | null {
   const obj = event.data.object as { id?: string; object?: string; subscription?: unknown; mode?: string };
+  if (event.type === "customer.subscription.trial_will_end") return null; // a reminder, not a snapshot
   if (event.type.startsWith("customer.subscription.")) return obj.id ?? null;
   if (event.type.startsWith("checkout.session.")) {
     if (obj.mode === "subscription" && typeof obj.subscription === "string") return obj.subscription;
@@ -122,7 +135,10 @@ function orderingObjectId(event: Stripe.Event): string | null {
 // Always sync from the LIVE subscription: Stripe delivers out of order and retries, so the event's
 // embedded snapshot can be older than what was already applied (a late `created` with status
 // 'incomplete' used to downgrade a paying tenant to free).
-async function syncLiveSubscription(subId: string, fallback: Stripe.Subscription | null, metadataFallback?: Record<string, string>) {
+async function syncLiveSubscription(
+  subId: string, fallback: Stripe.Subscription | null, metadataFallback?: Record<string, string>,
+  extra?: { firstPaidAt?: string | null },
+): Promise<Stripe.Subscription> {
   const { getStripe } = await import("../_shared/stripe.ts");
   let sub: Stripe.Subscription;
   try {
@@ -139,7 +155,107 @@ async function syncLiveSubscription(subId: string, fallback: Stripe.Subscription
   if (!sub.metadata?.tenant_id && metadataFallback?.tenant_id) {
     (sub.metadata as Record<string, string>) = { ...sub.metadata, ...metadataFallback };
   }
-  await handleSubscriptionEvent(sub);
+  // first_paid_at decides whether a past_due subscription gets the grace period. invoice.paid
+  // normally supplies it; if that event was missed (or the endpoint is not subscribed to it yet), ask
+  // Stripe — once, while our row has none — so a paying customer's first failed renewal is not
+  // treated as a never-paid trial.
+  let effectiveExtra = extra;
+  if (!extra?.firstPaidAt && ["active", "past_due", "unpaid"].includes(sub.status)) {
+    const { data: row, error: rowErr } = await sb().from("subscriptions")
+      .select("first_paid_at").eq("stripe_subscription_id", sub.id).eq("is_platform_billing", true).maybeSingle();
+    if (rowErr) throw new Error(`first_paid_at read failed: ${rowErr.message}`);
+    if (!row?.first_paid_at) {
+      effectiveExtra = { ...extra, firstPaidAt: await firstPaidAtFromStripe(getStripe(), sub.id) };
+    }
+  }
+  await handleSubscriptionEvent(sub, effectiveExtra);
+  return sub;
+}
+
+// Re-sync for an invoice event; a subscription Stripe no longer has at all (deleted test data) is
+// acknowledged rather than retried forever.
+async function syncForInvoice(subId: string, extra?: { firstPaidAt?: string | null }): Promise<boolean> {
+  try {
+    await syncLiveSubscription(subId, null, undefined, extra);
+    return true;
+  } catch (e) {
+    if ((e as { code?: string }).code === "resource_missing") {
+      console.warn("invoice event for a subscription Stripe no longer has", subId);
+      return false;
+    }
+    throw e;
+  }
+}
+
+// Webhook payloads are rendered in the ENDPOINT's API version, not the SDK's: from 2025-03-31
+// (basil) Stripe moved invoice.subscription to invoice.parent.subscription_details.subscription.
+// Read both, so an endpoint on a newer version does not silently drop every invoice event.
+function invoiceSubscriptionId(inv: Stripe.Invoice): string | null {
+  const idOf = (v: unknown): string | null =>
+    typeof v === "string" ? v : (v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string") ? (v as { id: string }).id : null;
+  const legacy = idOf((inv as { subscription?: unknown }).subscription);
+  if (legacy) return legacy;
+  const parent = (inv as { parent?: { subscription_details?: { subscription?: unknown } | null } | null }).parent;
+  return idOf(parent?.subscription_details?.subscription);
+}
+
+// Money collected. The first invoice with amount_paid > 0 stamps first_paid_at (a $0 trial-start or
+// anchor invoice does not count), then the live subscription is re-synced (past_due → active lifts
+// the lock). An invoice with no subscription (one-off) is not ours to handle here.
+async function handleInvoicePaid(inv: Stripe.Invoice) {
+  const subId = invoiceSubscriptionId(inv);
+  if (!subId) return;
+  const paidAt = inv.status_transitions?.paid_at ?? inv.created;
+  const firstPaidAt = (inv.amount_paid ?? 0) > 0 ? new Date(paidAt * 1000).toISOString() : null;
+  await syncForInvoice(subId, { firstPaidAt });
+}
+
+async function handleInvoicePaymentFailed(inv: Stripe.Invoice) {
+  const subId = invoiceSubscriptionId(inv);
+  if (!subId) return;
+  if (!(await syncForInvoice(subId))) return;
+  const { error } = await sb().from("subscriptions")
+    .update({ last_payment_failed_at: new Date(inv.created * 1000).toISOString() })
+    .eq("stripe_subscription_id", subId)
+    .eq("is_platform_billing", true);
+  if (error) throw new Error(`last_payment_failed_at write failed: ${error.message}`);
+}
+
+// Stripe fires this 3 days before trial end. Email the billing contact (the Stripe customer's email)
+// what will happen: the first charge date if a payment method is on file, otherwise that the
+// workspace locks at trial end until a card is added. Idempotent per subscription + trial end.
+async function handleTrialWillEnd(subEvent: Stripe.Subscription) {
+  const sub = await syncLiveSubscription(subEvent.id, subEvent);
+  if (sub.status !== "trialing" || !sub.trial_end) return; // trial already over or cancelled
+  const { getStripe } = await import("../_shared/stripe.ts");
+  const stripe = getStripe();
+  const customerId = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
+  if (!customerId) throw new Error(`trial_will_end ${sub.id}: no customer`);
+  const customer = await stripe.customers.retrieve(customerId);
+  if ((customer as { deleted?: boolean }).deleted) return;
+  const email = (customer as Stripe.Customer).email;
+  if (!email) {
+    console.warn("trial_will_end: customer has no email; no reminder sent", { sub: sub.id });
+    return;
+  }
+  const hasPaymentMethod = !!(sub.default_payment_method ||
+    (customer as Stripe.Customer).invoice_settings?.default_payment_method ||
+    (customer as Stripe.Customer).default_source);
+  const origin = Deno.env.get("PUBLIC_SITE_ORIGIN") || "https://prtcas.com.au";
+  const r = await invokeInternalFunction<{ queued?: boolean; replayed?: boolean; reason?: string }>(
+    sb(), "send-transactional-email", {
+      templateName: "trial-ending",
+      recipientEmail: email,
+      idempotencyKey: `trial-will-end-${sub.id}-${sub.trial_end}`,
+      templateData: {
+        trialEndsAt: new Date(sub.trial_end * 1000).toISOString(),
+        hasPaymentMethod,
+        billingUrl: `${origin}/settings/subscription`,
+      },
+    },
+  );
+  const settled = r.ok && (r.data?.queued === true || r.data?.replayed === true || r.data?.reason === "email_suppressed");
+  if (!settled) throw new Error(`trial reminder not queued: ${r.error ?? JSON.stringify(r.data)}`);
 }
 
 async function handleEvent(event: Stripe.Event) {
@@ -154,6 +270,15 @@ async function handleEvent(event: Stripe.Event) {
       }
       break;
     }
+    case "customer.subscription.trial_will_end":
+      await handleTrialWillEnd(event.data.object as Stripe.Subscription);
+      break;
+    case "invoice.paid":
+      await handleInvoicePaid(event.data.object as Stripe.Invoice);
+      break;
+    case "invoice.payment_failed":
+      await handleInvoicePaymentFailed(event.data.object as Stripe.Invoice);
+      break;
     case "customer.subscription.created":
     case "customer.subscription.updated":
     case "customer.subscription.deleted": {

@@ -148,6 +148,25 @@ async function unsubscribeTokenFor(
   return (stored?.token as string) ?? null
 }
 
+// A dropped duplicate is recorded, so the message's status reads 'duplicate' instead of staying
+// 'pending' forever (the Resend UI shows the latest row per message_id).
+async function logDuplicate(
+  supabase: ReturnType<typeof createClient>,
+  queue: string,
+  payload: Record<string, unknown>,
+  reason: string,
+): Promise<void> {
+  if (!payload.message_id) return
+  const { error } = await supabase.from('email_send_log').insert({
+    message_id: payload.message_id,
+    template_name: (payload.label || queue) as string,
+    recipient_email: payload.to,
+    status: 'duplicate',
+    error_message: reason,
+  })
+  if (error) console.error('Could not log duplicate', { queue, error })
+}
+
 // Move a message to the dead letter queue and log the reason.
 async function moveToDlq(
   supabase: ReturnType<typeof createClient>,
@@ -385,6 +404,7 @@ Deno.serve(async (req) => {
           continue
         }
         if (keySent) {
+          await logDuplicate(supabase, queue, payload, 'an email with this idempotency key was already sent')
           console.warn('Skipping duplicate send (idempotency key already sent)', { queue, msg_id: msg.msg_id })
           const { error: dupDelError } = await supabase.rpc('delete_email', { queue_name: queue, message_id: msg.msg_id })
           if (dupDelError) console.error('Failed to delete duplicate message from queue', { queue, msg_id: msg.msg_id, error: dupDelError })
