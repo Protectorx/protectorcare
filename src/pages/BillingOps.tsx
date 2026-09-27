@@ -24,6 +24,8 @@ interface CoordEntry {
 interface Remittance {
   id: string; provider_id: string; gross_amount: number; platform_fee_amount: number;
   remittance_amount: number; platform_fee_pct: number; status: string; created_at: string;
+  /** original | reversal (negative: recover or net off) | rebill — see migration 20260929090200. */
+  entry_kind?: string | null; adjustment_reason?: string | null;
   clients?: { name: string } | null;
 }
 
@@ -64,7 +66,7 @@ export default function BillingOps() {
     queryFn: async (): Promise<Remittance[]> => {
       const { data, error } = await dbUntyped
         .from("provider_remittances")
-        .select("id, provider_id, gross_amount, platform_fee_amount, remittance_amount, platform_fee_pct, status, created_at, clients(name)")
+        .select("id, provider_id, gross_amount, platform_fee_amount, remittance_amount, platform_fee_pct, status, created_at, entry_kind, adjustment_reason, clients(name)")
         .order("created_at", { ascending: false })
         .limit(200);
       if (error) throw error;
@@ -169,12 +171,20 @@ export default function BillingOps() {
                   <span className="font-medium">Provider {shortId(r.provider_id)}</span>
                   <span className="text-sm text-muted-foreground">{r.clients?.name ?? ""}</span>
                   <span className="text-xs text-muted-foreground">gross {money(r.gross_amount)} · fee {r.platform_fee_pct}% {money(r.platform_fee_amount)}</span>
-                  <span className="rounded bg-success/15 px-2 py-0.5 text-xs font-medium text-success">remit {money(r.remittance_amount)}</span>
+                  {r.entry_kind === "reversal" ? (
+                    <span className="rounded bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning-emphasis" title={r.adjustment_reason ?? undefined}>
+                      reversal {money(r.remittance_amount)}: recover from, or net off against, this provider{r.adjustment_reason ? ` (${r.adjustment_reason})` : ""}
+                    </span>
+                  ) : (
+                    <span className="rounded bg-success/15 px-2 py-0.5 text-xs font-medium text-success">
+                      remit {money(r.remittance_amount)}{r.entry_kind === "rebill" ? ` · re-posted${r.adjustment_reason ? ` (${r.adjustment_reason})` : ""}` : ""}
+                    </span>
+                  )}
                   {r.status === "held" && <span className="rounded bg-destructive/15 px-2 py-0.5 text-xs font-medium text-destructive">on hold</span>}
                   {r.status === "held" ? (
                     <Button className="ml-auto" size="sm" variant="outline" disabled={release.isPending} onClick={() => setConfirm({ kind: "release", remit: r })}>Release holds</Button>
                   ) : (
-                    <Button className="ml-auto" size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setConfirm({ kind: "paid", remit: r })}>Mark paid</Button>
+                    <Button className="ml-auto" size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setConfirm({ kind: "paid", remit: r })}>{r.entry_kind === "reversal" ? "Mark recovered" : "Mark paid"}</Button>
                   )}
                 </li>
               ))}
@@ -192,7 +202,11 @@ export default function BillingOps() {
           ) : confirm?.kind === "release" ? (
             <p>Provider {shortId(confirm.remit.provider_id)}: all open compliance faults are marked resolved and every held remittance returns to pending, where it can be paid. Only do this once the faults have genuinely been dealt with.</p>
           ) : confirm?.kind === "paid" ? (
-            <p>Record that <strong>{money(confirm.remit.remittance_amount)}</strong> has been transferred to provider {shortId(confirm.remit.provider_id)} (gross {money(confirm.remit.gross_amount)}, fee {money(confirm.remit.platform_fee_amount)}). Only confirm after the transfer has been made.</p>
+            confirm.remit.entry_kind === "reversal" ? (
+              <p>Record that <strong>{money(Math.abs(Number(confirm.remit.remittance_amount)))}</strong> has been recovered from provider {shortId(confirm.remit.provider_id)}, or netted off against a payment to them. Only confirm once it has actually been recovered.</p>
+            ) : (
+              <p>Record that <strong>{money(confirm.remit.remittance_amount)}</strong> has been transferred to provider {shortId(confirm.remit.provider_id)} (gross {money(confirm.remit.gross_amount)}, fee {money(confirm.remit.platform_fee_amount)}). Only confirm after the transfer has been made.</p>
+            )
           ) : null
         }
         confirmLabel={confirm?.kind === "bill" ? "Yes, bill it" : confirm?.kind === "release" ? "Yes, release holds" : "Yes, mark paid"}

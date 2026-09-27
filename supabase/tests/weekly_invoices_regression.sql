@@ -14,6 +14,7 @@
 --   W10 billing runs never pick up an open weekly draft
 --   W11 late shift for an issued week -> supplementary draft, issued next run
 --   W12 soft-deleting an issued invoice frees its shifts; re-billing never double-debits the budget
+--       (the delete reverses the debit and the re-bill re-posts it; the net stays the billed amount)
 --   W13 consumers resolve the participant of a weekly invoice
 --   W14 the cron job is scheduled; new functions are VOLATILE SECURITY DEFINER with a search_path
 --   W15 a plain update can't take an issued weekly invoice back to draft (only reopen_weekly_invoice on a
@@ -272,8 +273,10 @@ begin
   perform public.bill_unbilled_completed_shifts(500);
   if public.shift_invoice_id(s1) is null or public.shift_invoice_id(s1) = inv_a then fails := fails || '[W12d the freed shift was not re-billed] '; end if;
   perform public.finalize_weekly_invoices(5000);   -- issue the re-billed week too
-  select count(*) into n from public.budget_ledger where shift_id = s1 and entry_type = 'debit';
-  if n <> 1 then fails := fails || '[W12e re-billing debited the budget again (' || n || ')] '; end if;
+  -- Deleting the invoice reversed the debit and re-billing re-posted it (20260929090200): three
+  -- append-only rows whose net is the shift's billed amount, never a double debit.
+  select count(*), sum(amount) into n, v from public.budget_ledger where shift_id = s1 and entry_type = 'debit';
+  if n <> 3 or v <> 200 then fails := fails || '[W12e re-billing: ' || n || ' debit rows, net ' || coalesce(v, 0) || ' (want 3 rows netting 200)] '; end if;
   select count(*) into n from public.ndis_claims where shift_id = s1;
   if n <> 1 then fails := fails || '[W12f re-billing drafted a second claim (' || n || ')] '; end if;
 
