@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { emitEvent } from "@/lib/event-bus";
@@ -24,7 +24,6 @@ const DEFAULT_SUPER_RATE = 0.12;
 interface PayrollConfig {
   periodsPerYear?: number; // 26 fortnightly, 52 weekly, 12 monthly
   superRate?: number;
-  defaultHourlyRate?: number;
   // Escape hatch: allow a pay run while the tenant is still on provisional (legacy/invented) SCHADS
   // rates. Off by default — the guard blocks these runs so real pay is never priced on invented rates.
   allowLegacyRates?: boolean;
@@ -45,6 +44,8 @@ interface EmployeePayBreakdown {
   netPay: number;
   leaveHours: number;
   breakdownJson: Record<string, unknown>;
+  /** Worked hours with no resolvable SCHADS rate — unpaid until fixed; block approval. */
+  payNeedsReview: Array<{ date: string; hours: number; reason: string; shift_id: string | null }>;
 }
 
 /**
@@ -57,10 +58,13 @@ export async function generateSchadsPayrollRun(
   periodStart: string,
   periodEnd: string,
   config: PayrollConfig = {}
-): Promise<{ runId: string; runNumber: string; entries: EmployeePayBreakdown[] }> {
+): Promise<{
+  runId: string; runNumber: string; entries: EmployeePayBreakdown[];
+  adjustments?: { applied: number; reclaimed: number; negativeEntries: number } | null;
+  adjustmentsError?: string | null;
+}> {
   const periodsPerYear = config.periodsPerYear ?? 26; // fortnightly default
   const superRate = config.superRate ?? DEFAULT_SUPER_RATE;
-  const defaultRate = config.defaultHourlyRate ?? 30;
 
   // GUARD: never price a real pay run on the provisional (invented) legacy rates. A tenant must be
   // cut over to the real SCHADS award set (its legacy rows retired, award rows active) before payroll
@@ -396,6 +400,10 @@ export async function generateSchadsPayrollRun(
     let totalOT = 0;
     let shiftCount = 0;
     const shiftBreakdowns: Record<string, unknown>[] = [];
+    // Worked hours that could not be priced because no SCHADS rate resolved for the worker. They are
+    // NEVER paid at an invented flat rate: they are listed here, the entry carries them as
+    // breakdown_json.pay_needs_review, and the database refuses to approve the run until they are fixed.
+    const payNeedsReview: Array<{ date: string; hours: number; reason: string; shift_id: string | null }> = [];
 
     // Broken shifts are a DAY property: one allowance per worker-day, tiered
     // by unpaid >60-min breaks between engagements (two flagged rows must
@@ -489,17 +497,13 @@ export async function generateSchadsPayrollRun(
         }
       }
 
-      // Fallback: flat rate
-      const pay = hours * defaultRate;
-      totalGross += pay;
-      totalNormal += Math.min(hours, 7.6);
-      totalOT += Math.max(0, hours - 7.6);
-      shiftBreakdowns.push({
+      // No rate: flag for a manager instead of inventing one.
+      payNeedsReview.push({
         date: checkInDate,
         hours,
-        rate: defaultRate,
-        total: pay,
-        method: "flat_rate",
+        reason: emp.schadsLevel > 0 ? "no_award_rate" : "no_schads_level",
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        shift_id: ((att as any).shift_id as string | null) ?? null,
       });
     }
 
@@ -617,7 +621,9 @@ export async function generateSchadsPayrollRun(
         // without this the payslip template falls back to a flat "20%".
         taxRate: pay.taxable > 0 ? Math.round((tax / pay.taxable) * 10000) / 10000 : 0,
         shifts: shiftBreakdowns,
+        ...(payNeedsReview.length ? { pay_needs_review: payNeedsReview } : {}),
       },
+      payNeedsReview,
     });
   }
 
@@ -763,6 +769,22 @@ export async function generateSchadsPayrollRun(
 
   await insertMutation("super_records", superRows);
 
+  // 6b. Corrections to PAID runs are never edited into history; they wait as pending adjustments and
+  //     are folded into the next draft run here (server-side, audited). A failure is reported to the
+  //     caller — the run exists, but the adjustments are not in it yet.
+  let adjustments: { applied: number; reclaimed: number; negativeEntries: number } | null = null;
+  let adjustmentsError: string | null = null;
+  {
+    const { data: adj, error: adjErr } = await dbRpc<{ applied: number; reclaimed: number; negative_entries: unknown[] }>(
+      "apply_payroll_adjustments", { _run_id: run.id });
+    if (adjErr) adjustmentsError = adjErr.message;
+    else adjustments = {
+      applied: Number(adj?.applied ?? 0),
+      reclaimed: Number(adj?.reclaimed ?? 0),
+      negativeEntries: Array.isArray(adj?.negative_entries) ? adj.negative_entries.length : 0,
+    };
+  }
+
   // 7. Audit log
   logAuditAction(tenantId, userId, "created", "payroll_run", run.id, null, {
     source: "schads_payroll_engine",
@@ -772,7 +794,7 @@ export async function generateSchadsPayrollRun(
     total_super: totals.super,
   });
 
-  return { runId: run.id, runNumber, entries };
+  return { runId: run.id, runNumber, entries, adjustments, adjustmentsError };
 }
 
 /**

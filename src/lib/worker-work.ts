@@ -49,7 +49,9 @@ export function statusTag(st: Status): [string, string] {
 interface ShiftLine { dayType?: string; hours?: number; total?: number; amount?: number; overtime?: number; kind?: string; breakdown?: string; annual_leave_hours?: number }
 export interface PayslipDetail {
   gross: number; tax: number; super: number; net: number; hours: number | null;
-  breakdown: { schadsLevel?: number | string; payPoint?: number | string; superRate?: number; salarySacrificePct?: number; salarySacrificeSuper?: number; shifts?: ShiftLine[]; reimbursements?: { km_travel?: number } };
+  breakdown: { schadsLevel?: number | string; payPoint?: number | string; superRate?: number; salarySacrificePct?: number; salarySacrificeSuper?: number; shifts?: ShiftLine[]; reimbursements?: { km_travel?: number };
+    corrections?: Array<{ reason?: string; before?: { gross_pay?: number }; after?: { gross_pay?: number } }>;
+    adjustments?: Array<{ source_run_number?: string; reason?: string; delta_gross?: number }> };
 }
 const DAY_LABEL: Record<string, string> = { weekday: "Ordinary hours", saturday: "Saturday", sunday: "Sunday", public_holiday: "Public holiday" };
 
@@ -72,6 +74,19 @@ export function payRows(d: PayslipDetail, fund: string | null): Array<{ k: strin
     if (v && v.amt) rows.push({ k: `${lbl} (${Math.round(v.h * 100) / 100} h)${k === "weekday" ? level : ""}`, v: money(v.amt) });
   }
   if (other > 0.004) rows.push({ k: "Allowances, leave & other", v: money(other) });
+  // Corrections by a manager/admin: in place before payment, or carried from an earlier PAID run.
+  // Without these rows the lines would not add up to the gross after a correction.
+  const signedMoney = (n: number) => (n < 0 ? `−${money(-n)}` : `+${money(n)}`);
+  let corrected = 0;
+  for (const c of Array.isArray(b.corrections) ? b.corrections : []) {
+    const before = Number(c?.before?.gross_pay), after = Number(c?.after?.gross_pay);
+    if (Number.isFinite(before) && Number.isFinite(after)) corrected += after - before;
+  }
+  if (Math.abs(corrected) > 0.004) rows.push({ k: "Pay correction before payment", v: signedMoney(Math.round(corrected * 100) / 100) });
+  for (const a of Array.isArray(b.adjustments) ? b.adjustments : []) {
+    const g = Number(a?.delta_gross ?? 0);
+    if (Math.abs(g) > 0.004) rows.push({ k: `Correction to pay run ${a?.source_run_number ?? "(earlier run)"}`, v: signedMoney(g) });
+  }
   const km = Number(b.reimbursements?.km_travel ?? 0);
   if (km > 0) rows.push({ k: "Travel allowance (km)", v: money(km) });
   rows.push({ k: "Tax withheld", v: `−${money(d.tax)}` });

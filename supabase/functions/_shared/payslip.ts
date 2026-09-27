@@ -76,6 +76,12 @@ export function payslipLines(rows: any[]): PayslipLine[] {
       out.push({ date: "", description: "Cancelled-shift pay (short-notice cancellation)", hours: num(s.hours), rate: null, amount: num(s.amount) ?? 0 });
     } else if (s.adjustment === "weekly_38h_ot_topup") {
       out.push({ date: "", description: "Overtime — weekly hours over 38", hours: num(s.missing_ot_hours), rate: null, amount: num(s.topup_amount) ?? 0 });
+    } else if (s.payroll_correction) {
+      // A manager/admin corrected this entry after approval, before payment (correct_payroll_entry).
+      out.push({ date: String(s.date ?? "").slice(0, 10), description: `Pay correction before payment${s.reason ? ` — ${s.reason}` : ""}`, hours: num(s.delta_hours), rate: null, amount: num(s.delta_gross) ?? 0 });
+    } else if (s.payroll_adjustment) {
+      // A correction to an already-PAID run, carried into this pay (apply_payroll_adjustments).
+      out.push({ date: String(s.date ?? "").slice(0, 10), description: `Correction to pay run ${s.source_run_number ?? "(earlier run)"}${s.reason ? ` — ${s.reason}` : ""}`, hours: null, rate: null, amount: num(s.delta_gross) ?? 0 });
     } else if (s.brokenShiftTier) {
       out.push({ date: String(s.date ?? ""), description: `Broken-shift allowance (${s.brokenShiftTier} break${s.brokenShiftTier > 1 ? "s" : ""})`, hours: null, rate: null, amount: num(s.total) ?? 0 });
     } else {
@@ -208,6 +214,28 @@ export function buildPayslipHtml(d: PayslipData): string {
   ].join("\n");
 }
 
+/**
+ * The breakdown rows plus one row per payroll correction, so the printed lines still add up to the
+ * gross pay after a manager's correction (breakdown_json.corrections, in place before payment) or a
+ * correction to an earlier paid run carried into this pay (breakdown_json.adjustments).
+ */
+// deno-lint-ignore no-explicit-any
+export function payslipRows(b: any): any[] {
+  const rows = Array.isArray(b?.shifts) ? [...b.shifts] : [];
+  for (const c of Array.isArray(b?.corrections) ? b.corrections : []) {
+    const before = num(c?.before?.gross_pay), after = num(c?.after?.gross_pay);
+    const hb = num(c?.before?.total_hours), ha = num(c?.after?.total_hours);
+    rows.push({ payroll_correction: true, date: c?.at ?? "", reason: c?.reason ?? null,
+      delta_gross: before != null && after != null ? Math.round((after - before) * 100) / 100 : 0,
+      delta_hours: hb != null && ha != null && ha !== hb ? Math.round((ha - hb) * 100) / 100 : null });
+  }
+  for (const a of Array.isArray(b?.adjustments) ? b.adjustments : []) {
+    rows.push({ payroll_adjustment: true, date: a?.corrected_at ?? "", reason: a?.reason ?? null,
+      source_run_number: a?.source_run_number ?? null, delta_gross: num(a?.delta_gross) ?? 0 });
+  }
+  return rows;
+}
+
 /** Build PayslipData from a payroll entry and its context (shared by both functions). */
 export function payslipDataFromEntry(input: {
   // deno-lint-ignore no-explicit-any
@@ -238,7 +266,7 @@ export function payslipDataFromEntry(input: {
     netPay: Number(entry?.net_pay) || 0,
     taxRate: Number(b.taxRate) || 0,
     superRate: Number(b.superRate) || 0.12,
-    shifts: Array.isArray(b.shifts) ? b.shifts : [],
+    shifts: payslipRows(b),
     salarySacrificeSuper: Number(b.salarySacrificeSuper) || 0,
     salarySacrificePct: Number(b.salarySacrificePct) || 0,
     reimbursements: b.reimbursements && typeof b.reimbursements === "object" ? b.reimbursements : {},

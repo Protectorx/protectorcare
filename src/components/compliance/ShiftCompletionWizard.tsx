@@ -20,7 +20,6 @@ import {
   Sparkles, Loader2, MapPin, Pen, ClipboardList, LogOut, Eye,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
-import { calculateShiftSchadsPayForEmployee, getDayType } from "@/lib/schads-engine";
 import { recordKmReimbursement, getKmRateForDate } from "@/lib/km-reimbursement";
 import { enqueueWrite, hasShiftPendingCompletion } from "@/lib/offline/sync-queue";
 import { onClientShiftCompleted } from "@/lib/automations/clientmgmt-finance";
@@ -1020,7 +1019,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
       return { actualWorkedHours };
     },
-    onSuccess: (result) => {
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
       qc.invalidateQueries({ queryKey: ["compliance"] });
 
@@ -1062,60 +1061,29 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         }).catch((e) => console.warn("SLA tracking update failed:", e));
       }
 
-      // SCHADS pay
+      // Worker pay (shift_pay) is calculated on the SERVER when the shift becomes 'completed'
+      // (trg_client_shift_compute_pay → _compute_shift_pay, from the SCHADS award data in the
+      // database). The browser no longer prices or writes pay. Here we only read back the outcome so
+      // the person completing the shift knows when a manager has to review the pay.
       if (navigator.onLine && shift && tenantId) {
-        let workedHours: number;
-        if (result?.actualWorkedHours && result.actualWorkedHours > 0) { workedHours = result.actualWorkedHours; }
-        else {
-          const startParts = (shift.start_time || "09:00").split(":").map(Number);
-          const endParts = (shift.end_time || "17:00").split(":").map(Number);
-          workedHours = Math.max(0.5, (endParts[0] + (endParts[1] || 0) / 60) - (startParts[0] + (startParts[1] || 0) / 60));
-        }
-
-        // No fabricated fallback: an unpriced shift bills 0 (surfaced as
-        // "needs pricing"), never a $50 placeholder that would produce
-        // incorrect NDIS/aged-care claims.
-        const billableRate = Number(shift.unit_price) || 0;
-        const shiftDate = shift.shift_date || new Date().toISOString().split("T")[0];
-        const startTime = shift.start_time || "09:00";
-        const endTime = shift.end_time || "17:00";
-
-        // Resolve the worker's real award coordinates (mapping → employee record)
-        // plus public holidays and the shift's sleepover/broken flags — the same
-        // inputs the payroll run prices from. shift_pay and payroll_entries must
-        // be computed from identical inputs or verify_payroll_schads compares
-        // two different interpretations of the same shift.
-        calculateShiftSchadsPayForEmployee({
-          tenantId,
-          employeeId: shift.employee_id ?? null,
-          workedHours, shiftDate, startTime, endTime,
-          isSleepover: !!shift.is_sleepover,
-          isBrokenShift: !!shift.is_broken_shift,
-          fallbackLevel: shift.schads_level ?? null,
-          // Sleepovers price the device-logged active periods, not the span.
-          shiftId,
-        }).then(schadsResult => {
-          let payAmount: number, hourlyRate: number;
-          if (schadsResult) { payAmount = schadsResult.totalPay; hourlyRate = schadsResult.effectiveRate; }
-          else { hourlyRate = Number(shift.unit_price) || 30; payAmount = workedHours * hourlyRate; }
-          const billAmt = workedHours * billableRate;
-
-          return insertMutation("shift_pay", {
-            tenant_id: tenantId, shift_id: shiftId, employee_id: shift.employee_id,
-            hours_worked: workedHours, hourly_rate: hourlyRate, billable_rate: billableRate,
-            pay_amount: payAmount, billable_amount: billAmt, cost_amount: payAmount,
-            margin_amount: billAmt - payAmount,
-            pay_type: schadsResult ? schadsResult.penaltyType : "normal",
-            schads_level: schadsResult?.schadsLevel || null,
-            base_rate: schadsResult?.baseRate || hourlyRate,
-            penalty_multiplier: schadsResult?.penaltyMultiplier || 1.0,
-            penalty_type: schadsResult?.penaltyType || "weekday",
-            loading_amount: schadsResult?.loadingAmount || 0,
-            allowance_amount: schadsResult?.allowanceAmount || 0,
-            overtime_hours: schadsResult?.overtimeHours || 0,
-            overtime_amount: schadsResult?.overtimeAmount || 0,
-          }, { tenantId: tenantId!, userId: user?.id });
-        }).then(() => {}).catch(e => console.warn("SCHADS pay calc failed:", e));
+        const shiftDate = shift.shift_date || todayIso();
+        dbUntyped.from("shift_pay").select("pay_status, review_reason").eq("shift_id", shiftId).maybeSingle()
+          .then(({ data: sp, error: spErr }: { data: { pay_status: string; review_reason: string | null } | null; error: { message: string } | null }) => {
+            if (spErr) {
+              toast.error(`Couldn't confirm the pay calculation for this shift: ${spErr.message}`);
+            } else if (!sp) {
+              if (shift.employee_id) {
+                toast.warning("Pay for this shift hasn't been calculated yet.", {
+                  description: "A manager can calculate it from Payroll → Shift Pay.",
+                });
+              }
+            } else if (sp.pay_status === "needs_review") {
+              toast.warning("Pay for this shift needs a manager's review.", {
+                description: `No award rate could be determined (${(sp.review_reason ?? "unknown").replace(/_/g, " ")}). Your manager has been notified — no rate was guessed.`,
+                duration: 10000,
+              });
+            }
+          });
 
         // Capture worker travel reimbursement (ATO cents/km) when the shift
         // recorded mileage. Idempotent per shift; folded into the next pay run's

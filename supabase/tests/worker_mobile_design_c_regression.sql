@@ -42,9 +42,10 @@ begin
 
   -- S1: payment summaries — three financial years, this one YTD
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, approved_at)
-  values (v_t, 'PR-C', current_date - 20, current_date - 7, 'approved', now()) returning id into v_run;
+  values (v_t, 'PR-C', current_date - 20, current_date - 7, 'draft', now()) returning id into v_run;
   insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, gross_pay, tax_amount, super_amount, net_pay)
   values (v_t, v_run, v_emp, 1000, 150, 120, 850);
+  update public.payroll_runs set status = 'approved' where id = v_run;  -- runs are created draft, then approved (payroll lock)
   select count(*), max(gross) filter (where current_year) into v_n, v_s from public.worker_mobile_get_payment_summaries(v_tok);
   if v_n <> 3 or v_s::numeric is distinct from 1000 then fails := fails || '[S1 ' || v_n || ' ' || coalesce(v_s, 'null') || '] '; end if;
 

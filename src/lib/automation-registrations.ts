@@ -115,11 +115,11 @@ registerAutomation({
   description: "Generate payroll run from attendance records",
   handler: async (tenantId, userId, payload) => {
     const { generatePayrollRun } = await import("@/lib/automations/attendance-payroll");
+    // Priced by the SCHADS engine; there is no flat hourly rate (payload.hourly_rate is ignored).
     await generatePayrollRun(
       tenantId, userId,
       payload.period_start as string,
       payload.period_end as string,
-      Number(payload.hourly_rate || 30),
     );
   },
 });
