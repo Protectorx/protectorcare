@@ -32,7 +32,8 @@ begin
 
   -- P1: employee file
   insert into public.employee_qualifications (tenant_id, employee_id, qualification_type, expiry_date, document_url)
-  values (v_t, v_emp, 'first_aid', current_date + 20, 'x/y.pdf') returning id into v_q;
+  -- expiry 20 days after the TENANT's today (the profile counts days in tenant time, not UTC)
+  values (v_t, v_emp, 'first_aid', (now() at time zone public.tenant_tz(v_t))::date + 20, 'x/y.pdf') returning id into v_q;
   v_j := public.worker_mobile_get_profile(v_tok);
   if v_j->>'full_name' is distinct from 'Alice Johnson' or (v_j->'emergency'->>'relationship') is distinct from 'Sister'
      or (v_j->>'voluntary_super_pct')::int is distinct from 5 or jsonb_array_length(v_j->'qualifications') <> 1
