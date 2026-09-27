@@ -37,8 +37,9 @@ export default function WorkerShiftOffersTab({ employeeId }: { employeeId?: stri
   const { data: unavail = [] } = useQuery({
     queryKey: ["my_unavailability_for_offers", employeeId],
     queryFn: async (): Promise<Unavail[]> => {
-      const { data } = await dbUntyped.from("worker_unavailability")
+      const { data, error } = await dbUntyped.from("worker_unavailability")
         .select("is_recurring, day_of_week, start_date, end_date, start_time, end_time").eq("employee_id", employeeId!);
+      if (error) throw error;
       return (data ?? []) as Unavail[];
     },
     enabled: !!employeeId,

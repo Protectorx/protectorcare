@@ -57,10 +57,8 @@ export function useTenantCapabilities(): TenantCapabilities {
         .from("tenant_capabilities")
         .select("capability, enabled")
         .eq("tenant_id", tenant.id);
-      if (error) {
-        console.error("[useTenantCapabilities] fetch error", error);
-        return [];
-      }
+      // A failed read is not "no care segments": throw so it is reported, never shown as empty.
+      if (error) throw error;
       return (data ?? []) as unknown as { capability: string; enabled: boolean }[];
     },
     enabled: !!tenant?.id,

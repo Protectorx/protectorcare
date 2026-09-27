@@ -61,9 +61,9 @@ function ModuleComingSoon({ moduleId }: { moduleId: string }) {
 }
 
 export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedRouteProps) {
-  const { user, isLoading, roles, tenant, isReadOnly, mfaRequired } = useAuth();
+  const { user, isLoading, roles, tenant, isReadOnly, mfaRequired, loadError, retryUserData, signOut } = useAuth();
   const location = useLocation();
-  const { isModuleEnabled, isLoading: modulesLoading } = useTenantModules();
+  const { isModuleEnabled, isLoading: modulesLoading, error: modulesError, refetch: refetchModules } = useTenantModules();
 
   // Dev bypass mode
   if (isDevBypass()) {
@@ -80,6 +80,21 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
 
   if (!user) {
     return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  // The account's profile / organisation / roles could not be loaded. That is an error — not
+  // "this user has no workspace" — so never fall through to the onboarding wizard or role gates.
+  if (loadError) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-4 bg-background p-6 text-center">
+        <h1 className="text-xl font-semibold">We couldn't load your account</h1>
+        <p className="max-w-md text-sm text-muted-foreground">{loadError}</p>
+        <div className="flex gap-2">
+          <Button onClick={retryUserData}>Try again</Button>
+          <Button variant="outline" onClick={() => void signOut()}>Sign out</Button>
+        </div>
+      </div>
+    );
   }
 
   // MFA enforcement (A.8.5): privileged roles must reach AAL2 before using any protected route.
@@ -168,6 +183,17 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
     if (mod?.status === "coming_soon") {
       return <ModuleComingSoon moduleId={moduleId} />;
     }
+  }
+
+  // Module gating — a failed module read is an error, not "this module is switched off".
+  if (moduleId && modulesError) {
+    return (
+      <div className="flex h-[60vh] flex-col items-center justify-center gap-3 p-8 text-center">
+        <h2 className="text-xl font-bold">Couldn't check which modules are switched on</h2>
+        <p className="max-w-md text-sm text-muted-foreground">{(modulesError as Error).message}</p>
+        <Button onClick={() => void refetchModules()}>Try again</Button>
+      </div>
+    );
   }
 
   // Module gating — wait for modules to load, then check

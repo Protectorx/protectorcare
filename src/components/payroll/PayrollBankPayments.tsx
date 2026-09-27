@@ -59,6 +59,7 @@ export default function PayrollBankPayments() {
         .eq("tenant_id", tenantId!)
         .eq("is_active", true)
         .order("last_used_at", { ascending: false, nullsFirst: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId,

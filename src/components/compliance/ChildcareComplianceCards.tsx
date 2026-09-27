@@ -21,12 +21,13 @@ export default function ChildcareComplianceCards() {
     queryKey: ["cc_compliance_snapshot", tenantId],
     queryFn: async () => {
       // Try snapshot first
-      const { data: snap } = await supabase
+      const { data: snap, error } = await supabase
         .from("system_events")
         .select("payload,created_at")
         .eq("event_name", "childcare_compliance_snapshot")
         .order("created_at", { ascending: false })
         .limit(1);
+      if (error) throw error;
       if (snap && snap.length > 0) return snap[0].payload as any;
       // Live fallback
       const today = new Date().toISOString().slice(0, 10);

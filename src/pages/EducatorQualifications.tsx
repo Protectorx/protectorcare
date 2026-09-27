@@ -32,7 +32,8 @@ export default function EducatorQualifications() {
   const employeesQ = useQuery({
     queryKey: ["employees_min", tenantId],
     queryFn: async () => {
-      const { data } = await supabase.from("employees").select("id,full_name,email").is("deleted_at", null).order("full_name");
+      const { data, error } = await supabase.from("employees").select("id,full_name,email").is("deleted_at", null).order("full_name");
+      if (error) throw error;
       return (data ?? []) as any[];
     },
     enabled: !!tenantId && childcare,

@@ -106,6 +106,17 @@ export default function SahBudgets() {
     enabled: !!clientId,
   });
 
+  // Provisioning needs a national budget for the chosen classification that is in effect for the
+  // quarter. Say exactly what is missing instead of letting the server refuse with a generic error.
+  const loadedClasses = useMemo(() => new Set(budgets.filter((b) => b.effective_from <= qStart).map((b) => b.classification)), [budgets, qStart]);
+  const missingClasses = [1, 2, 3, 4, 5, 6, 7, 8].filter((n) => !loadedClasses.has(n));
+  const selectedMissing = !budgetsError && !loadedClasses.has(Number(classification));
+  const provisionBlockedReason = budgetsError
+    ? "Classification budgets could not be loaded, so provisioning cannot be checked."
+    : selectedMissing
+      ? `No Support at Home budget is loaded for classification ${classification} effective by ${qStart}. ${isAdmin ? "Load it above from the Department of Health \"Support at Home classifications and budgets\" publication." : "The platform administrator must load it (national figures from health.gov.au) — contact support."}`
+      : null;
+
   const provision = useMutation({
     mutationFn: async () => {
       const { error } = await sb.rpc("provision_sah_quarter_budget", { _client_id: clientId, _classification: Number(classification), _quarter_start: qStart });
@@ -196,9 +207,15 @@ export default function SahBudgets() {
                 <SelectContent>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            <Button onClick={() => provision.mutate()} disabled={!clientId || provision.isPending}>{provision.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Provision this quarter ({qStart})</Button>
+            <Button onClick={() => provision.mutate()} disabled={!clientId || provision.isPending || !!provisionBlockedReason} title={provisionBlockedReason ?? undefined}>{provision.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}Provision this quarter ({qStart})</Button>
           </div>
 
+          {provisionBlockedReason && (
+            <p className="rounded-md border border-warning/30 bg-warning/10 p-2 text-xs text-warning-emphasis">
+              {provisionBlockedReason}
+              {!budgetsError && missingClasses.length > 0 && missingClasses.length < 8 && <> Classifications without a budget: {missingClasses.join(", ")}.</>}
+            </p>
+          )}
           {clientId && buckets.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

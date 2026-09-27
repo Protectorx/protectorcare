@@ -39,13 +39,14 @@ export function EnhancedActivityFeed({ entityType, entityId, maxHeight = "400px"
   const { data: activities = [], isLoading: loadingActivities } = useQuery({
     queryKey: ["enhanced_feed_activities", entityType, entityId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("activities")
         .select("*")
         .eq("entity_type", entityType)
         .eq("entity_id", entityId)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return (data || []).map((a: any) => ({ ...a, feed_type: "activity" }));
     },
     enabled: !!tenant,
@@ -55,13 +56,14 @@ export function EnhancedActivityFeed({ entityType, entityId, maxHeight = "400px"
   const { data: messages = [], isLoading: loadingMessages } = useQuery({
     queryKey: ["enhanced_feed_messages", entityType, entityId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("record_messages")
         .select("*")
         .eq("entity_type", entityType)
         .eq("entity_id", entityId)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return (data || []).map((m: any) => ({
         ...m,
         feed_type: "message",
@@ -76,13 +78,14 @@ export function EnhancedActivityFeed({ entityType, entityId, maxHeight = "400px"
   const { data: audits = [], isLoading: loadingAudits } = useQuery({
     queryKey: ["enhanced_feed_audits", entityType, entityId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("audit_logs")
         .select("*")
         .eq("entity_type", entityType)
         .eq("entity_id", entityId)
         .order("created_at", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return (data || []).map((a: any) => ({
         ...a,
         feed_type: "audit",

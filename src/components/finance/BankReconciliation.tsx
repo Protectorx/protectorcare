@@ -30,6 +30,7 @@ export default function BankReconciliation() {
     queryKey: ["bank_accounts"],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("bank_accounts").select("*").eq("tenant_id", tenant!.id).eq("is_active", true);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,
@@ -42,6 +43,7 @@ export default function BankReconciliation() {
       if (accountId) q = q.eq("bank_account_id", accountId);
       if (filter !== "all") q = q.eq("status", filter);
       const { data, error } = await q;
+      if (error) throw error;
       return (data as any[]) || [];
     },
     enabled: !!tenant,

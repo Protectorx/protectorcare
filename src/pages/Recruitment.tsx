@@ -41,13 +41,15 @@ export default function Recruitment() {
 
   const { data: positions = [], isLoading: posLoading } = useQuery({
     queryKey: ["job_positions"],
-    queryFn: async () => { const { data } = await supabase.from("job_positions").select("*").order("created_at", { ascending: false }); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("job_positions").select("*").order("created_at", { ascending: false });
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: applicants = [], isLoading: appLoading } = useQuery({
     queryKey: ["applicants"],
-    queryFn: async () => { const { data } = await supabase.from("applicants").select("*, job_positions(title)").order("created_at", { ascending: false }); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("applicants").select("*, job_positions(title)").order("created_at", { ascending: false });
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 

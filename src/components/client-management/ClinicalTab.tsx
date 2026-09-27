@@ -56,8 +56,9 @@ export default function ClinicalTab() {
     queryKey: ["clients-for-clinical", tenantId],
     enabled: !!tenantId,
     queryFn: async () => {
-      const { data } = await supabase.from("clients")
+      const { data, error } = await supabase.from("clients")
         .select("id, name").eq("tenant_id", tenantId!).is("deleted_at", null).order("name");
+      if (error) throw error;
       return (data ?? []) as { id: string; name: string }[];
     },
   });

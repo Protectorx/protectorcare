@@ -53,9 +53,10 @@ export default function BillingOps({ hideHeading = false }: { hideHeading?: bool
   const { data: runs = [] } = useQuery({
     queryKey: ["billing_runs", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("billing_runs")
+      const { data, error } = await dbUntyped.from("billing_runs")
         .select("id, run_type, period_from, period_to, status, item_count, client_count, value, notes, created_at")
         .order("created_at", { ascending: false }).limit(50);
+      if (error) throw error;
       return (data ?? []) as Run[];
     },
     enabled: !!tenantId,

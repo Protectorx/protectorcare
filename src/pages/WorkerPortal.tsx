@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { useAuth } from "@/contexts/AuthContext";
+import { QueryError } from "@/components/QueryError";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +20,7 @@ import {
   CalendarDays, Clock, MapPin, LogIn, LogOut, Shield, CheckCircle2,
   User, AlertTriangle, FileText, Heart, Award, ChevronRight, Wallet, Download,
   Lock, Send, Timer, Users, MessageSquare, Ticket, CalendarOff, Plane, Receipt, Megaphone, LifeBuoy,
+  Loader2,
 } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { enqueueWrite } from "@/lib/offline/sync-queue";
@@ -79,10 +81,12 @@ function WorkerSelfLinkFlow({ userId, tenantId }: { userId?: string; tenantId?: 
   const [requestSent, setRequestSent] = useState(false);
   const qc = useQueryClient();
 
-  const { data: matchedEmployee, isLoading: matchLoading } = useQuery({
+  const { data: matchedEmployee, isLoading: matchLoading, error: matchError, refetch: refetchMatch, isFetching: matchFetching } = useQuery({
     queryKey: ["worker_email_match", userId],
+    meta: { errorInline: true },
     queryFn: async () => {
-      const { data: authUser } = await supabase.auth.getUser();
+      const { data: authUser, error: error2 } = await supabase.auth.getUser();
+      if (error2) throw error2;
       const email = authUser?.user?.email;
       if (!email) return null;
       const { data, error } = await supabase
@@ -140,7 +144,11 @@ function WorkerSelfLinkFlow({ userId, tenantId }: { userId?: string; tenantId?: 
     <div className="flex flex-col items-center justify-center h-[60vh] gap-4">
       <User className="h-16 w-16 text-muted-foreground" />
       <h2 className="text-xl font-semibold">Worker Portal</h2>
-      {matchLoading ? (
+      {matchError ? (
+        <div className="max-w-md w-full">
+          <QueryError what="your employee record" error={matchError} onRetry={() => void refetchMatch()} retrying={matchFetching} />
+        </div>
+      ) : matchLoading ? (
         <p className="text-muted-foreground">Checking for matching employee record…</p>
       ) : matchedEmployee ? (
         <Card className="max-w-md w-full">
@@ -731,14 +739,19 @@ export default function WorkerPortal() {
   const [preShiftDialog, setPreShiftDialog] = useState<{ open: boolean; shift: any } | null>(null);
 
   // Find current employee record
-  const { data: currentEmployee, refetch: refetchEmployee } = useQuery({
+  const {
+    data: currentEmployee, refetch: refetchEmployee,
+    isPending: employeePending, error: employeeError, isFetching: employeeFetching,
+  } = useQuery({
     queryKey: ["my_employee_record", user?.id],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await (dbUntyped
         .from("employees"))
         .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason")
         .eq("user_id", user!.id)
         .maybeSingle();
+      if (error) throw error;
       return data as any;
     },
     enabled: !!user?.id && !!tenantId,
@@ -945,6 +958,25 @@ export default function WorkerPortal() {
       return dateStr;
     }
   };
+
+  // Loading and failure are NOT "no employee record": only a successful lookup that found nothing
+  // shows the self-link flow (which offers to file an access request).
+  const employeeQueryEnabled = !!user?.id && !!tenantId;
+  // A failed background refetch keeps the record already on screen (don't blank a working portal).
+  if (employeeQueryEnabled && employeeError && currentEmployee === undefined) {
+    return (
+      <div className="mx-auto mt-16 max-w-md px-4">
+        <QueryError what="your employee record" error={employeeError} onRetry={() => void refetchEmployee()} retrying={employeeFetching} />
+      </div>
+    );
+  }
+  if (employeeQueryEnabled && employeePending) {
+    return (
+      <div className="flex h-[60vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
 
   // Access Control: No employee record
   if (!currentEmployee) {

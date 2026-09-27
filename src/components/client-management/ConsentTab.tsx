@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
+import { QueryError } from "@/components/QueryError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -58,18 +59,21 @@ export default function ConsentTab() {
     queryKey: ["clients-for-consent", tenantId],
     enabled: !!tenantId,
     queryFn: async () => {
-      const { data } = await supabase.from("clients")
+      const { data, error } = await supabase.from("clients")
         .select("id, name").eq("tenant_id", tenantId!).is("deleted_at", null).order("name");
+      if (error) throw error;
       return (data ?? []) as { id: string; name: string }[];
     },
   });
 
-  const { data: consents = [], isLoading } = useQuery({
+  const { data: consents = [], isLoading, error: consentsError, refetch: refetchConsents, isFetching: consentsFetching } = useQuery({
     queryKey: ["client_consents", tenantId],
+    meta: { errorInline: true },
     enabled: !!tenantId,
     queryFn: async () => {
-      const { data } = await supabase.from("client_consents")
+      const { data, error } = await supabase.from("client_consents")
         .select("*").eq("tenant_id", tenantId!).order("granted_at", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as unknown as ConsentRow[];
     },
   });
@@ -163,7 +167,9 @@ export default function ConsentTab() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
+          {consentsError ? (
+            <QueryError what="consents" error={consentsError} onRetry={() => void refetchConsents()} retrying={consentsFetching} />
+          ) : isLoading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading…
             </div>

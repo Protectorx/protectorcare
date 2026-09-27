@@ -185,10 +185,11 @@ function NewThreadDialog({
   const { data: profiles = [] } = useQuery({
     queryKey: ["messaging_profiles", tenant?.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("profiles")
         .select("id, full_name")
         .eq("tenant_id", tenant!.id);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant && open,

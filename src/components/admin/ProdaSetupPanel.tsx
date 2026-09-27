@@ -290,11 +290,12 @@ export function ProdaSetupPanel() {
     queryKey: ["proda-credentials", tenantId],
     queryFn: async () => {
       if (!tenantId) return [] as CredRow[];
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("tenant_proda_credentials" as never)
         .select("*")
         .eq("tenant_id", tenantId)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as CredRow[];
     },
     enabled: !!tenantId && isAdmin,
@@ -304,12 +305,13 @@ export function ProdaSetupPanel() {
     queryKey: ["proda-audit-log", tenantId],
     queryFn: async () => {
       if (!tenantId) return [] as AuditRow[];
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("proda_audit_log" as never)
         .select("*")
         .eq("tenant_id", tenantId)
         .order("created_at", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return (data ?? []) as AuditRow[];
     },
     enabled: !!tenantId && isAdmin,

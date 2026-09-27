@@ -44,7 +44,7 @@ const SIDEBAR_GROUPS: SidebarGroupDef[] = [
 ];
 
 // These IDs go into the tenant header menu instead of the sidebar body
-const TENANT_MENU_IDS = ["admin", "settings", "app-store", "api-keys", "webhooks"];
+const TENANT_MENU_IDS = ["admin", "settings", "app-store", "webhooks"];
 
 const TENANT_QUICK_LINKS = [
   { id: "settings", label: "Settings & Admin", icon: Settings, route: "/settings" },

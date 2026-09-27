@@ -77,9 +77,10 @@ export default function OpsInbox() {
     queryKey: ["ops-stp-week", tenant?.id],
     queryFn: async () => {
       const since = new Date(Date.now() - 7 * 86400000).toISOString();
-      const { count } = await dbUntyped.from("timesheet_automation_log")
+      const { count, error } = await dbUntyped.from("timesheet_automation_log")
         .select("id", { count: "exact", head: true })
         .eq("tenant_id", tenant!.id).eq("kind", "auto_approved").gte("created_at", since);
+      if (error) throw error;
       return count ?? 0;
     },
     enabled: !!tenant,
@@ -88,8 +89,9 @@ export default function OpsInbox() {
   const { data: rule } = useQuery({
     queryKey: ["ops-rule-ts01", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("ops_policy_rules")
+      const { data, error } = await dbUntyped.from("ops_policy_rules")
         .select("enabled, params, version").eq("tenant_id", tenant!.id).eq("rule_id", "TS-01").maybeSingle();
+      if (error) throw error;
       return data ?? { enabled: false, params: { tolerance_minutes: 15 }, version: 1 };
     },
     enabled: !!tenant,

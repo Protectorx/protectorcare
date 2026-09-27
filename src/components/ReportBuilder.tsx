@@ -217,6 +217,7 @@ export function ReportBuilder({ initialConfig }: { initialConfig?: ReportConfig 
       }
 
       const { data, error } = await query;
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId && executed,

@@ -55,9 +55,10 @@ export default function SchadsCutoverTab() {
   const { data: rateMap = {} } = useQuery({
     queryKey: ["schads_award_rates_lookup", tenant?.id],
     queryFn: async (): Promise<Record<string, number>> => {
-      const { data } = await dbUntyped.from("schads_pay_rates")
+      const { data, error } = await dbUntyped.from("schads_pay_rates")
         .select("stream, employment_type, classification_level, pay_point, base_hourly_rate")
         .eq("source", "award_default");
+      if (error) throw error;
       const m: Record<string, number> = {};
       for (const r of (data ?? []) as any[]) m[rateKey(r.stream, r.employment_type, r.classification_level, r.pay_point)] = Number(r.base_hourly_rate);
       return m;

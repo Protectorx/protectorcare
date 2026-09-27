@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/EmptyState";
+import { QueryError } from "@/components/QueryError";
 import { toast } from "sonner";
 import { Plus, Send, Receipt, FileText, DollarSign, Upload, FileDown, CheckCircle2, AlertTriangle } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -95,8 +96,9 @@ export default function NDISClaimsManager() {
   const { data: silResidentIds = [] } = useQuery({
     queryKey: ["sil-resident-ids", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_residencies")
+      const { data, error } = await dbUntyped.from("sil_residencies")
         .select("client_id").eq("tenant_id", tenant!.id).is("move_out_date", null);
+      if (error) throw error;
       return [...new Set((data ?? []).map((r: { client_id: string }) => r.client_id))] as string[];
     },
     enabled: !!tenant,
@@ -107,8 +109,9 @@ export default function NDISClaimsManager() {
       ? "This participant is a current SIL resident. Daily-living support normally claims through the house reconciliation on the 0138 series (SIL Homes page) — a hand-picked core item here is only right for genuinely separate supports."
       : null;
 
-  const { data: claims = [] } = useQuery({
+  const { data: claims = [], isLoading: claimsLoading, error: claimsError, refetch: refetchClaims, isFetching: claimsFetching } = useQuery({
     queryKey: ["ndis-claims"],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("ndis_claims")
         .select("*, clients(name)")
@@ -631,7 +634,11 @@ export default function NDISClaimsManager() {
         </DialogContent>
       </Dialog>
 
-      {claims.length === 0 ? (
+      {claimsError ? (
+        <QueryError what="NDIS claims" error={claimsError} onRetry={() => void refetchClaims()} retrying={claimsFetching} />
+      ) : claimsLoading ? (
+        <p className="py-10 text-center text-sm text-muted-foreground">Loading claims…</p>
+      ) : claims.length === 0 ? (
         <EmptyState icon={FileText} title="No claims yet" description="Create NDIS claims from completed shifts or manually." />
       ) : (
         <Card className="overflow-x-auto">

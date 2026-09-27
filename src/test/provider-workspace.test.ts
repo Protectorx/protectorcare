@@ -24,7 +24,7 @@ describe("provider sidebar config", () => {
     expect(PROVIDER_MODULE_GROUPS.map((g) => g.label)).toEqual([
       "Care modules", "Finance insights", "Human Resources", "Sales & CRM", "Operations", "Communications", "AI & Automation", "Platform",
     ]);
-    expect(ADMIN_ONLY_MODULE_IDS.has("api-keys")).toBe(true);
+    expect(ADMIN_ONLY_MODULE_IDS.has("webhooks")).toBe(true);
   });
   it("shows a badge only for a positive count", () => {
     expect(badgeText({ roster: 2 }, "roster")).toBe("2");

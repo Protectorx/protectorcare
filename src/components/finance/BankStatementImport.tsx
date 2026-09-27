@@ -47,6 +47,7 @@ export default function BankStatementImport() {
     queryKey: ["bank_accounts"],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("bank_accounts").select("*").eq("tenant_id", tenant!.id).eq("is_active", true);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,

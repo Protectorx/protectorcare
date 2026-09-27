@@ -34,6 +34,7 @@ export function usePaginatedQuery<T = any>(
       }
 
       const { data, error, count } = await query;
+      if (error) throw error;
       return { rows: (data || []) as T[], totalCount: count || 0 };
     },
     enabled: !!tenant,

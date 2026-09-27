@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { insertMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
+import { QueryError } from "@/components/QueryError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -79,6 +80,7 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("name");
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -86,14 +88,16 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
 
   const [selectedClientId, setSelectedClientId] = useState<string>("");
 
-  const { data: plans = [], isLoading } = useQuery({
+  const { data: plans = [], isLoading, error: plansError, refetch: refetchPlans, isFetching: plansFetching } = useQuery({
     queryKey: ["care_plans", tenantId],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await supabase
         .from("care_plans")
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId,
@@ -346,7 +350,9 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading ? (
+              {plansError ? (
+                <TableRow><TableCell colSpan={7}><QueryError what="care plans" error={plansError} onRetry={() => void refetchPlans()} retrying={plansFetching} /></TableCell></TableRow>
+              ) : isLoading ? (
                 <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No care plans yet.</TableCell></TableRow>

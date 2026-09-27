@@ -45,9 +45,10 @@ export default function ShiftOffersTab() {
   const { data: offers = [], isLoading: loadingOffers } = useQuery({
     queryKey: ["shift-offers-monitor", tenant?.id],
     queryFn: async (): Promise<Offer[]> => {
-      const { data } = await dbUntyped.from("shift_offers")
+      const { data, error } = await dbUntyped.from("shift_offers")
         .select("id, status, offered_at, responded_at, shift_id, client_shifts(shift_date, start_time, end_time, clients(name)), employees(full_name)")
         .order("offered_at", { ascending: false }).limit(60);
+      if (error) throw error;
       return (data ?? []) as Offer[];
     },
     enabled: !!tenant,
@@ -126,7 +127,8 @@ function BroadcastDialog({ shift, tenantId, onClose, onDone }: { shift: OpenShif
   const { data: allWorkers = [] } = useQuery({
     queryKey: ["broadcast-all-workers", tenantId, showAll],
     queryFn: async (): Promise<{ id: string; full_name: string }[]> => {
-      const { data } = await dbUntyped.from("employees").select("id, full_name").eq("tenant_id", tenantId).eq("is_active", true).is("deleted_at", null).order("full_name");
+      const { data, error } = await dbUntyped.from("employees").select("id, full_name").eq("tenant_id", tenantId).eq("is_active", true).is("deleted_at", null).order("full_name");
+      if (error) throw error;
       return (data ?? []) as { id: string; full_name: string }[];
     },
     enabled: showAll && !!tenantId,

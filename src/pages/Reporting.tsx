@@ -65,7 +65,8 @@ export default function Reporting() {
     queryKey: ["report-deals-raw", tenantId],
     queryFn: async () => {
       if (!tenantId) return [];
-      const { data } = await supabase.from("crm_deals").select("stage, value, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      const { data, error } = await supabase.from("crm_deals").select("stage, value, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -75,7 +76,8 @@ export default function Reporting() {
     queryKey: ["report-invoices-raw", tenantId],
     queryFn: async () => {
       if (!tenantId) return [];
-      const { data } = await supabase.from("invoices").select("status, total, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      const { data, error } = await supabase.from("invoices").select("status, total, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -85,7 +87,8 @@ export default function Reporting() {
     queryKey: ["report-products-raw", tenantId],
     queryFn: async () => {
       if (!tenantId) return [];
-      const { data } = await supabase.from("products").select("name, price, stock_qty, category, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      const { data, error } = await supabase.from("products").select("name, price, stock_qty, category, created_at").eq("tenant_id", tenantId).is("deleted_at", null);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -95,7 +98,8 @@ export default function Reporting() {
     queryKey: ["report-tasks-raw", tenantId],
     queryFn: async () => {
       if (!tenantId) return [];
-      const { data } = await supabase.from("tasks").select("status, created_at").eq("tenant_id", tenantId);
+      const { data, error } = await supabase.from("tasks").select("status, created_at").eq("tenant_id", tenantId);
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenantId,
@@ -361,6 +365,7 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
     queryFn: async () => {
       if (!tenantId) return [];
       const { data, error } = await supabase.from("report_definitions").select("*").eq("tenant_id", tenantId).order("created_at", { ascending: false });
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -370,7 +375,8 @@ function SavedReportsTab({ tenantId, onRun }: { tenantId?: string; onRun: (cfg: 
     queryKey: ["report_schedules", tenantId],
     queryFn: async (): Promise<{ id: string; report_definition_id: string; frequency: string; recipients: string[] }[]> => {
       if (!tenantId) return [];
-      const { data } = await dbUntyped.from("report_schedules").select("id, report_definition_id, frequency, recipients").eq("tenant_id", tenantId).eq("active", true);
+      const { data, error } = await dbUntyped.from("report_schedules").select("id, report_definition_id, frequency, recipients").eq("tenant_id", tenantId).eq("active", true);
+      if (error) throw error;
       return (data ?? []) as any[];
     },
     enabled: !!tenantId,

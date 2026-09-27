@@ -14,6 +14,9 @@ import {
   Info,
 } from "lucide-react";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { QueryError } from "@/components/QueryError";
+import { edgeFunctionMessage } from "@/lib/edge-function-error";
+import { liveOverride, type IntegrationHealth } from "@/lib/integration-health";
 
 type IntegrationState = "live" | "beta" | "manual" | "planned" | "disabled";
 
@@ -65,8 +68,9 @@ const STATE_META: Record<
 };
 
 export default function IntegrationStatus() {
-  const { data: rows, isLoading } = useQuery({
+  const { data: rows, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["integration_status"],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await supabase
         .from("integration_status")
@@ -75,6 +79,20 @@ export default function IntegrationStatus() {
       if (error) throw error;
       return (data ?? []) as unknown as IntegrationRow[];
     },
+  });
+
+  // Live credential checks (booleans only) — overrides the hand-written text when something is down.
+  const health = useQuery({
+    queryKey: ["integration_health"],
+    meta: { errorInline: true },
+    queryFn: async (): Promise<IntegrationHealth> => {
+      const { data, error: fnErr } = await supabase.functions.invoke("integration-health", { method: "POST", body: {} });
+      if (fnErr || (data as { error?: string } | null)?.error) {
+        throw new Error(await edgeFunctionMessage(fnErr, data, "Live integration checks are unavailable"));
+      }
+      return data as IntegrationHealth;
+    },
+    staleTime: 60_000,
   });
 
   return (
@@ -98,11 +116,16 @@ export default function IntegrationStatus() {
         </AlertDescription>
       </Alert>
 
+      {health.error && (
+        <QueryError compact what="live integration checks" error={health.error} onRetry={() => void health.refetch()} retrying={health.isFetching} />
+      )}
+      {error && <QueryError what="integration status" error={error} onRetry={() => void refetch()} retrying={isFetching} />}
       {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
 
       <div className="grid gap-4">
         {rows?.map((r) => {
-          const meta = STATE_META[r.state];
+          const live = liveOverride(r.integration_key, health.data);
+          const meta = live?.down ? { ...STATE_META.disabled, label: live.label, description: "Down — not working right now" } : STATE_META[r.state];
           const Icon = meta.icon;
           return (
             <Card key={r.integration_key}>
@@ -117,6 +140,11 @@ export default function IntegrationStatus() {
                 </Badge>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
+                {live && (
+                  <p className={live.down ? "font-medium text-destructive" : "text-success"}>
+                    Live check: {live.detail}
+                  </p>
+                )}
                 <p>{r.status_message}</p>
                 {r.user_action && (
                   <div className="rounded-md border bg-muted/40 px-3 py-2">

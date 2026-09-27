@@ -25,6 +25,7 @@ export function PermissionsMatrix({ tenantId }: { tenantId?: string }) {
     queryKey: ["permissions"],
     queryFn: async () => {
       const { data, error } = await supabase.from("permissions").select("*").order("module").order("action");
+      if (error) throw error;
       return data as Permission[];
     },
   });
@@ -34,6 +35,7 @@ export function PermissionsMatrix({ tenantId }: { tenantId?: string }) {
     queryFn: async () => {
       if (!tenantId) return [];
       const { data, error } = await supabase.from("role_permissions").select("*").eq("tenant_id", tenantId);
+      if (error) throw error;
       return data as RolePermission[];
     },
     enabled: !!tenantId,

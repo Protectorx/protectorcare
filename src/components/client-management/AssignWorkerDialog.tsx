@@ -25,6 +25,7 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
     queryKey: ["employees_active", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("employees").select("id, full_name").eq("is_active", true);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -38,6 +39,7 @@ export default function AssignWorkerDialog({ open, onOpenChange, clientId }: Pro
         .select("*, employees(full_name)")
         .eq("client_id", clientId)
         .eq("is_active", true);
+      if (error) throw error;
       return data;
     },
     enabled: !!clientId,

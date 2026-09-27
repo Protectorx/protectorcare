@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
+import { edgeFunctionMessage } from "@/lib/edge-function-error";
 
 /**
  * Trigger a bank feed sync via the basiq-sync edge function.
@@ -15,12 +16,13 @@ export async function triggerBasiqSync(
     body: { tenantId, connectionId, syncType },
   });
 
-  if (error) {
+  if (error || (data as { error?: string } | null)?.error) {
+    const message = await edgeFunctionMessage(error, data, "Bank sync failed");
     logAuditAction(tenantId, userId, "basiq_sync_failed", "basiq_connection", connectionId, null, {
-      error: error.message,
+      error: message,
       sync_type: syncType,
     });
-    throw error;
+    throw new Error(message);
   }
 
   logAuditAction(tenantId, userId, "basiq_sync_completed", "basiq_connection", connectionId, null, {
@@ -42,7 +44,13 @@ export async function connectBankViaBasiq(
   const { data, error } = await supabase.functions.invoke("basiq-connect", {
     body: { tenantId, userId },
   });
-  return data;
+  if (error || (data as { error?: string } | null)?.error) {
+    const message = await edgeFunctionMessage(error, data, "Could not start the bank connection");
+    throw new Error(/BASIQ_API_KEY not configured/i.test(message) ? "Bank feeds are not configured on this platform." : message);
+  }
+  const res = data as { consentUrl?: string; basiqUserId?: string } | null;
+  if (!res?.consentUrl) throw new Error("The bank connection service did not return a consent link.");
+  return { consentUrl: res.consentUrl, basiqUserId: res.basiqUserId ?? "" };
 }
 
 /**
@@ -53,10 +61,11 @@ export async function disconnectBasiq(
   userId: string,
   connectionId: string
 ): Promise<void> {
-  await supabase
+  const { error } = await supabase
     .from("basiq_connections")
     .update({ status: "disconnected", updated_at: new Date().toISOString() } as any)
     .eq("id", connectionId);
+  if (error) throw new Error(error.message);
 
   logAuditAction(tenantId, userId, "basiq_disconnected", "basiq_connection", connectionId);
 }

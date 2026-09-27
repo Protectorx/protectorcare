@@ -2,7 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { emitEvent } from "@/lib/event-bus";
 import { logSession } from "@/lib/session-logger";
 import { getUserContext } from "@/lib/user-context";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 
 // ── Types ──
 
@@ -166,6 +166,7 @@ const AGENT_BEHAVIOURS: Record<AgentType, {
 
 export async function getAgents(): Promise<Agent[]> {
   const { data, error } = await supabase.from("agents").select("*").order("created_at", { ascending: true });
+  if (error) throw error;
   return (data || []) as unknown as Agent[];
 }
 
@@ -206,11 +207,13 @@ export async function recordAgentAction(
 
 export async function getAgentActions(agentId: string, limit = 50): Promise<AgentAction[]> {
   const { data, error } = await supabase.from("agent_actions").select("*").eq("agent_id", agentId).order("created_at", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as AgentAction[];
 }
 
 export async function getAllAgentActions(limit = 100): Promise<AgentAction[]> {
   const { data, error } = await supabase.from("agent_actions").select("*").order("created_at", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as AgentAction[];
 }
 
@@ -226,11 +229,13 @@ export async function createPlan(tenantId: string, agentId: string, goal: string
 
 export async function getAgentPlans(agentId: string): Promise<AgentPlan[]> {
   const { data, error } = await supabase.from("agent_plans").select("*").eq("agent_id", agentId).order("created_at", { ascending: false }).limit(20);
+  if (error) throw error;
   return (data || []) as unknown as AgentPlan[];
 }
 
 export async function getAllPlans(): Promise<AgentPlan[]> {
   const { data, error } = await supabase.from("agent_plans").select("*").order("created_at", { ascending: false }).limit(50);
+  if (error) throw error;
   return (data || []) as unknown as AgentPlan[];
 }
 
@@ -269,11 +274,13 @@ export async function sendAgentMessage(
 
 export async function getAgentMessages(agentId: string): Promise<AgentMessage[]> {
   const { data, error } = await supabase.from("agent_messages").select("*").or(`from_agent_id.eq.${agentId},to_agent_id.eq.${agentId}`).order("created_at", { ascending: false }).limit(50);
+  if (error) throw error;
   return (data || []) as unknown as AgentMessage[];
 }
 
 export async function getAllMessages(): Promise<AgentMessage[]> {
   const { data, error } = await supabase.from("agent_messages").select("*").order("created_at", { ascending: false }).limit(100);
+  if (error) throw error;
   return (data || []) as unknown as AgentMessage[];
 }
 
@@ -286,6 +293,7 @@ export async function storeMemory(tenantId: string, agentId: string, memoryType:
 
 export async function getAgentMemory(agentId: string): Promise<AgentMemoryEntry[]> {
   const { data, error } = await supabase.from("agent_memory").select("*").eq("agent_id", agentId).order("confidence", { ascending: false }).limit(50);
+  if (error) throw error;
   return (data || []) as unknown as AgentMemoryEntry[];
 }
 
@@ -342,11 +350,13 @@ export async function reviewApproval(approvalId: string, status: "approved" | "r
 
 export async function getPendingApprovals(): Promise<AgentApproval[]> {
   const { data, error } = await supabase.from("agent_approvals").select("*").eq("status", "pending").order("created_at", { ascending: false });
+  if (error) throw error;
   return (data || []) as unknown as AgentApproval[];
 }
 
 export async function getAllApprovals(): Promise<AgentApproval[]> {
   const { data, error } = await supabase.from("agent_approvals").select("*").order("created_at", { ascending: false }).limit(50);
+  if (error) throw error;
   return (data || []) as unknown as AgentApproval[];
 }
 
@@ -358,11 +368,13 @@ export async function recordScore(tenantId: string, agentId: string, metric: str
 
 export async function getAgentScores(agentId: string, limit = 100): Promise<AgentScore[]> {
   const { data, error } = await supabase.from("agent_scores").select("*").eq("agent_id", agentId).order("created_at", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as AgentScore[];
 }
 
 export async function getAllScores(limit = 200): Promise<AgentScore[]> {
   const { data, error } = await supabase.from("agent_scores").select("*").order("created_at", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as AgentScore[];
 }
 
@@ -370,23 +382,24 @@ export async function getAllScores(limit = 200): Promise<AgentScore[]> {
 
 export async function getAgentUsage(agentId: string, limit = 100): Promise<AgentUsageLog[]> {
   const { data, error } = await supabase.from("agent_usage_logs").select("*").eq("agent_id", agentId).order("created_at", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as AgentUsageLog[];
 }
 
 export async function getAllUsage(limit = 200): Promise<AgentUsageLog[]> {
   const { data, error } = await supabase.from("agent_usage_logs").select("*").order("created_at", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as AgentUsageLog[];
 }
 
 export async function getUsageSummary(): Promise<{ agent_id: string; total_cost: number; action_count: number }[]> {
   const ctx = await getUserContext();
-  if (!ctx) return [];
+  if (!ctx) throw new Error("Not signed in");
 
-  const { data, error } = await supabase.rpc("get_usage_summary", { _tenant_id: ctx.tenantId });
-  if (error) {
-    console.error("[AgentEngine] get_usage_summary RPC error:", error);
-    return [];
-  }
+  // Caller-scoped wrapper: the tenant comes from the session, not the browser (get_usage_summary
+  // itself is service-role only — calling it directly always failed and showed $0 usage).
+  const { data, error } = await dbRpc<Array<{ agent_id: string; total_cost: number; action_count: number }>>("my_ai_usage_summary", {});
+  if (error) throw new Error(error.message);
   return (data || []).map((row: any) => ({
     agent_id: row.agent_id,
     total_cost: Number(row.total_cost) || 0,
@@ -503,6 +516,7 @@ export interface DeadLetterEvent {
 
 export async function getDeadLetterEvents(limit = 50): Promise<DeadLetterEvent[]> {
   const { data, error } = await supabase.from("dead_letter_events").select("*").order("created_at", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as DeadLetterEvent[];
 }
 
@@ -521,9 +535,9 @@ export interface BillingStatus {
 
 export async function getBillingStatus(): Promise<BillingStatus | null> {
   const ctx = await getUserContext();
-  if (!ctx) return null;
-  const { data, error } = await supabase.rpc("check_billing_limit", { _tenant_id: ctx.tenantId });
-  if (error) { console.error("[Billing] check error:", error); return null; }
+  if (!ctx) throw new Error("Not signed in");
+  const { data, error } = await dbRpc("my_ai_billing_status", {});
+  if (error) throw new Error(error.message);
   return data as unknown as BillingStatus;
 }
 
@@ -532,9 +546,9 @@ export async function calculateBilling(): Promise<{
   breakdown: { agent_id: string; action_type: string; total_cost: number; action_count: number }[];
 } | null> {
   const ctx = await getUserContext();
-  if (!ctx) return null;
-  const { data, error } = await supabase.rpc("calculate_tenant_billing", { _tenant_id: ctx.tenantId });
-  if (error) { console.error("[Billing] calculate error:", error); return null; }
+  if (!ctx) throw new Error("Not signed in");
+  const { data, error } = await dbRpc("my_ai_billing_breakdown", {});
+  if (error) throw new Error(error.message);
   return data as any;
 }
 
@@ -553,17 +567,20 @@ export interface BillingSnapshot {
 
 export async function getBillingSnapshots(limit = 20): Promise<BillingSnapshot[]> {
   const { data, error } = await supabase.from("billing_snapshots").select("*").order("period_start", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as BillingSnapshot[];
 }
 
 export async function generateBillingSnapshot(periodStart: string, periodEnd: string): Promise<any> {
   const ctx = await getUserContext();
   if (!ctx) throw new Error("Not authenticated");
-  const { data, error } = await supabase.rpc("generate_billing_snapshot", {
-    _tenant_id: ctx.tenantId,
+  const { data, error } = await dbRpc<{ id?: string; error?: string; total_amount?: number; locked?: boolean }>("generate_my_billing_snapshot", {
     _period_start: periodStart,
     _period_end: periodEnd,
   });
+  if (error) throw new Error(error.message);
+  if (data?.error === "snapshot_already_locked") throw new Error("A locked snapshot already exists for this period.");
+  if (data?.error) throw new Error(data.error);
   return data;
 }
 
@@ -583,6 +600,7 @@ export interface SystemAlert {
 
 export async function getSystemAlerts(limit = 50): Promise<SystemAlert[]> {
   const { data, error } = await supabase.from("system_alerts").select("*").order("created_at", { ascending: false }).limit(limit);
+  if (error) throw error;
   return (data || []) as unknown as SystemAlert[];
 }
 
@@ -592,9 +610,9 @@ export async function resolveAlert(alertId: string): Promise<void> {
 
 export async function evaluateHealth(): Promise<any> {
   const ctx = await getUserContext();
-  if (!ctx) return null;
-  const { data, error } = await supabase.rpc("evaluate_system_health", { _tenant_id: ctx.tenantId });
-  if (error) { console.error("[Health] evaluate error:", error); return null; }
+  if (!ctx) throw new Error("Not signed in");
+  const { data, error } = await dbRpc("evaluate_my_system_health", {});
+  if (error) throw new Error(error.message);
   return data;
 }
 

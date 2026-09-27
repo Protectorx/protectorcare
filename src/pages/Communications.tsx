@@ -8,7 +8,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SendEmailDialog } from "@/components/communications/SendEmailDialog";
-import { fetchCommunications } from "@/lib/communication-service";
+import { commStatusLabel, fetchCommunications } from "@/lib/communication-service";
+import { QueryError } from "@/components/QueryError";
 import { Mail, Send, ArrowUpRight, ArrowDownLeft, Search, Inbox, SendHorizonal, RefreshCw, Bot, Bell, Filter } from "lucide-react";
 import { format } from "date-fns";
 import { ModuleHeader } from "@/components/ModuleHeader";
@@ -35,6 +36,7 @@ export default function Communications() {
   const [comms, setComms] = useState<any[]>([]);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [sendOpen, setSendOpen] = useState(false);
@@ -54,6 +56,9 @@ export default function Communications() {
       });
       setComms(data);
       setCount(total);
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e);
     } finally {
       setLoading(false);
     }
@@ -149,7 +154,9 @@ export default function Communications() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {loading ? (
+                  {loadError ? (
+                    <TableRow><TableCell colSpan={7}><QueryError what="communications" error={loadError} onRetry={() => void load()} retrying={loading} /></TableCell></TableRow>
+                  ) : loading ? (
                     <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
                   ) : comms.length === 0 ? (
                     <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No communications found</TableCell></TableRow>
@@ -187,8 +194,8 @@ export default function Communications() {
                         </span>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={STATUS_COLORS[comm.status] || ""}>
-                          {comm.status}
+                        <Badge variant="outline" className={STATUS_COLORS[comm.status] || ""} title={commStatusLabel(comm).detail ?? undefined}>
+                          {commStatusLabel(comm).label}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground whitespace-nowrap">

@@ -57,6 +57,7 @@ export function useTenantSettings() {
         .select("settings")
         .eq("tenant_id", tenant.id)
         .maybeSingle();
+      if (error) throw error;
       if (!data) return DEFAULT_SETTINGS;
       return { ...DEFAULT_SETTINGS, ...(data as any).settings } as TenantSettings;
     },

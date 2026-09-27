@@ -15,6 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Helmet } from "react-helmet-async";
+import { entryPriceLabel } from "@/lib/plan-display";
+import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
 
 // Segment positioning — honest scale ranges for the actual buyer.
 const segmentCards = [
@@ -39,6 +41,9 @@ const ENTERPRISE_MAILTO =
 // TODO: Add a founder bio paragraph here once approved.
 
 export default function Landing() {
+  // Prices come from the live plan table — the same source as /pricing — never a hard-coded figure.
+  const { data: plans, isError: plansFailed } = useSubscriptionPlans();
+  const fromPrice = entryPriceLabel(plans);
   const [demoOpen, setDemoOpen] = useState(false);
 
   const scrollToSection = (id: string) => {
@@ -351,7 +356,11 @@ export default function Landing() {
           <Badge variant="outline" className="mb-4">Transparent Pricing</Badge>
           <h2 className="text-3xl font-bold text-foreground">Simple, transparent pricing</h2>
           <p className="mt-4 text-lg text-muted-foreground">
-            Plans starting at $149/month, scaling with the size of your operation.
+            {fromPrice
+              ? <>Per-worker plans {fromPrice.charAt(0).toLowerCase() + fromPrice.slice(1)}, scaling with the size of your team.</>
+              : plansFailed
+                ? <>Per-worker plans that scale with the size of your team — see full pricing for current prices.</>
+                : <>Per-worker plans that scale with the size of your team.</>}{" "}
             No per-claim fees. No surprise bills.
           </p>
           <div className="mt-8">
@@ -381,7 +390,7 @@ export default function Landing() {
               </thead>
               <tbody>
                 {[
-                  { label: "Monthly cost", protectorcare: "From $149/mo", admin: "$4,000–$6,000+", tools: "$500–$1,500+" },
+                  { label: "Monthly cost", protectorcare: fromPrice ?? "See pricing", admin: "$4,000–$6,000+", tools: "$500–$1,500+" },
                   { label: "Setup time", protectorcare: "Days", admin: "Weeks–months", tools: "Weeks" },
                   { label: "NDIS billing automation", protectorcare: true, admin: false, tools: false },
                   { label: "Compliance tracking", protectorcare: true, admin: false, tools: false },

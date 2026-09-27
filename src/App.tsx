@@ -2,7 +2,9 @@ import { lazy, Suspense } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast as sonnerToast } from "sonner";
+import { queryErrorToast, shouldToastQueryError } from "@/lib/query-errors";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useEffect } from "react";
 import { HelmetProvider } from "react-helmet-async";
@@ -84,8 +86,6 @@ const AppStore = lazy(() => import("./pages/AppStore"));
 const Admin = lazy(() => import("./pages/Admin"));
 const Monitoring = lazy(() => import("./pages/Monitoring"));
 const Enterprise = lazy(() => import("./pages/Enterprise"));
-const ApiKeys = lazy(() => import("./pages/ApiKeys"));
-const Webhooks = lazy(() => import("./pages/Webhooks"));
 const Reporting = lazy(() => import("./pages/Reporting"));
 const Requests = lazy(() => import("./pages/Requests"));
 const Workflows = lazy(() => import("./pages/Workflows"));
@@ -220,6 +220,15 @@ const AI = lazy(() => import("./pages/AI"));
 const AgentsApp = lazy(() => import("./pages/AgentsApp"));
 
 const queryClient = new QueryClient({
+  // App-wide safety net: a failed fetch is always announced, even on screens that do not yet render
+  // their own <QueryError>. Screens that do mark the query `meta: { errorInline: true }`.
+  queryCache: new QueryCache({
+    onError: (err, query) => {
+      if (!shouldToastQueryError(query)) return;
+      const t = queryErrorToast(err, query);
+      sonnerToast.error(t.title, { id: t.id, description: t.description });
+    },
+  }),
   defaultOptions: {
     queries: {
       staleTime: 30_000,
@@ -690,8 +699,11 @@ const App = () => (
 
                   {/* ── Platform / Admin ── */}
                   <Route path="/admin" element={<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><Admin /></ModuleRoute>} />
-                  <Route path="/api-keys" element={<ModuleRoute moduleId="api-keys" roles={["platform_admin", "company_admin"]}><ApiKeys /></ModuleRoute>} />
-                  <Route path="/webhooks" element={<ModuleRoute moduleId="webhooks" roles={["platform_admin", "company_admin"]}><Webhooks /></ModuleRoute>} />
+                  {/* Retired 2026-09: /api-keys issued keys nothing accepted (public-api authenticates OAuth
+                      api_clients only) and /webhooks subscribed to events nothing emits. The working
+                      console for both is /api-integrations. Old links land there. */}
+                  <Route path="/api-keys" element={<Navigate to="/api-integrations" replace />} />
+                  <Route path="/webhooks" element={<Navigate to="/api-integrations" replace />} />
                   <Route path="/monitoring" element={<ModuleRoute moduleId="monitoring" roles={["platform_admin", "company_admin"]}><PrtcasOnly><Monitoring /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/enterprise" element={<ModuleRoute moduleId="enterprise" roles={["platform_admin", "company_admin"]}><Enterprise /></ModuleRoute>} />
                   <Route path="/data-migration" element={<ModuleRoute moduleId="data-migration" roles={["platform_admin", "company_admin"]}><DataMigration /></ModuleRoute>} />

@@ -7,6 +7,7 @@ import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
 import { rolesRequireMfa } from "@/lib/mfa";
+import { AuthBootstrapError, isNoProfileRow, startsNewSession, withRetry } from "@/lib/auth-bootstrap";
 
 // Routes where a "session_expired" redirect would loop or be wrong.
 const PUBLIC_AUTH_PATHS = new Set([
@@ -48,6 +49,9 @@ interface AuthContextType {
   tenantId: string | null;
   roles: AppRole[];
   isLoading: boolean;
+  /** Set when the profile / tenant / roles could not be loaded (never read as "no tenant"). */
+  loadError: string | null;
+  retryUserData: () => void;
   isReadOnly: boolean;
   // Session Authenticator Assurance Level + whether the current user must step up to AAL2 (MFA).
   aal: { current: string | null; next: string | null } | null;
@@ -66,6 +70,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [roles, setRoles] = useState<AppRole[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // The user whose profile/tenant/roles are loaded, and a sequence number so an older fetch that
+  // finishes late can neither overwrite newer data nor clear the loader early.
+  const loadedUserIdRef = useRef<string | null>(null);
+  const fetchSeqRef = useRef(0);
   // Mirrors the enforced read-only mode (auditor role OR active assignment) so UI and
   // the mutation chokepoint read the same source.
   const [isReadOnly, setIsReadOnly] = useState(false);
@@ -88,6 +97,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // previously had a session.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (event, session) => {
+        // A new sign-in keeps the app in its loading state until roles are known, so Login's
+        // redirect (and ProtectedRoute's tenant check) never run against roles = [].
+        if (startsNewSession(event, session?.user?.id ?? null, loadedUserIdRef.current)) {
+          setIsLoading(true);
+        }
         setSession(session);
         setUser(session?.user ?? null);
 
@@ -123,6 +137,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           const wasAuthenticated = hadSessionRef.current;
           hadSessionRef.current = false;
+          loadedUserIdRef.current = null;
+          fetchSeqRef.current++;
+          setLoadError(null);
 
           setProfile(null);
           setTenant(null);
@@ -165,43 +182,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const fetchUserData = async (userId: string) => {
+    const seq = ++fetchSeqRef.current;
+    const stale = () => seq !== fetchSeqRef.current;
     try {
       // Fetch profile. A brand-new, tenant-less user may be unable to read
       // their own row yet (the tenant-scoped RLS SELECT policy can't match a
       // null tenant_id), which surfaces as PGRST116 / HTTP 406. That is an
       // expected case: log a warning and leave profile = null so that
       // ProtectedRoute can route the user into onboarding.
-      const { data: profileData, error: profileError } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", userId)
-        .single();
-
-      if (profileError) {
-        if (profileError.code === "PGRST116" || profileError.code === "406") {
+      // A missing profile row is the only "no workspace yet" answer; any other failure is retried
+      // and then surfaced as loadError — never treated as "no tenant" (that opened the onboarding
+      // wizard for established staff on a network blip).
+      const profileData = await withRetry(async () => {
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", userId)
+          .single();
+        if (error && !isNoProfileRow(error)) throw new AuthBootstrapError("profile", error);
+        if (error) {
           console.warn(
             "[auth] No readable profile row (likely tenant-less user pending onboarding)",
-            { userId, code: profileError.code, message: profileError.message },
+            { userId, code: error.code, message: error.message },
           );
-        } else {
-          console.error("[auth] Failed to fetch profile", profileError);
         }
-      }
+        return data;
+      });
+      if (stale()) return;
 
       if (profileData) {
         setProfile(profileData as Profile);
 
         // Fetch tenant if profile has tenant_id
         if (profileData.tenant_id) {
-          const { data: tenantData } = await supabase
-            .from("tenants")
-            .select("*")
-            .eq("id", profileData.tenant_id)
-            .single();
-
-          if (tenantData) {
-            setTenant(tenantData as Tenant);
-          }
+          const tenantData = await withRetry(async () => {
+            const { data, error } = await supabase
+              .from("tenants")
+              .select("*")
+              .eq("id", profileData.tenant_id)
+              .maybeSingle();
+            if (error) throw new AuthBootstrapError("tenant", error);
+            // The profile names a tenant the user cannot read: that is an error, not "no tenant".
+            if (!data) throw new AuthBootstrapError("tenant", new Error("your organisation's record could not be read"));
+            return data;
+          });
+          if (stale()) return;
+          setTenant(tenantData as Tenant);
 
           // Link this login to its staff record (employees.user_id) by email, once. Staff created
           // in HR or by CSV invite are never linked otherwise, which blocked check-in, the worker
@@ -213,16 +239,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // Fetch user roles
-      const { data: rolesData } = await supabase
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", userId);
+      // Fetch user roles (a failure here must not leave roles = [] as if the user had none).
+      const rolesData = await withRetry(async () => {
+        const { data, error } = await supabase
+          .from("user_roles")
+          .select("role")
+          .eq("user_id", userId);
+        if (error) throw new AuthBootstrapError("roles", error);
+        return data ?? [];
+      });
+      if (stale()) return;
 
-      const userRoles = rolesData ? rolesData.map((r) => r.role as AppRole) : [];
-      if (rolesData) {
-        setRoles(userRoles);
-      }
+      const userRoles = rolesData.map((r) => r.role as AppRole);
+      setRoles(userRoles);
 
       // Authenticator Assurance Level — drives MFA enforcement for privileged roles (A.8.5).
       try {
@@ -267,11 +296,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           role: userRoles[0],
         });
       }
+      loadedUserIdRef.current = userId;
+      setLoadError(null);
     } catch (error) {
+      if (stale()) return;
       console.error("Error fetching user data:", error);
+      // A background re-fetch (token refresh, USER_UPDATED) for a user whose account is ALREADY
+      // loaded keeps the data it has: replacing a working screen with an error page mid-task because
+      // one refresh hit a network blip would lose unsaved work. Only a first load sets loadError.
+      if (loadedUserIdRef.current === userId) return;
+      const msg = error instanceof Error ? error.message : String(error);
+      setLoadError(/Failed to fetch|NetworkError|Load failed/i.test(msg)
+        ? "The server could not be reached. Check your connection and try again."
+        : `Your account details could not be loaded (${msg}).`);
     } finally {
-      setIsLoading(false);
+      if (!stale()) setIsLoading(false);
     }
+  };
+
+  const retryUserData = () => {
+    const uid = session?.user?.id ?? user?.id;
+    if (!uid) return;
+    setLoadError(null);
+    setIsLoading(true);
+    void fetchUserData(uid);
   };
 
   const refreshMfa = async () => {
@@ -308,6 +356,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         tenantId: tenant?.id ?? profile?.tenant_id ?? null,
         roles,
         isLoading,
+        loadError,
+        retryUserData,
         isReadOnly,
         aal,
         mfaRequired,

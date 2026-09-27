@@ -3,7 +3,7 @@ import {
   UserCircle, FolderKanban, Megaphone, Headphones, Store,
   CalendarDays, FileText, CheckSquare,
   Truck, Sparkles, Shield, Workflow, BarChart3, Settings,
-  Key, Webhook, Activity, Building2, Receipt, CreditCard, BookOpen,
+  Webhook, Activity, Building2, Receipt, CreditCard, BookOpen,
   Clock, Briefcase, UserPlus, Car, ClipboardCheck, MessageCircle,
   Mail, Calendar, Star, Target, Landmark,
   Boxes, Search, Lightbulb, MapPin, Award,
@@ -137,8 +137,10 @@ export const MODULE_REGISTRY: ERPModule[] = [
 
   // ── Platform ──
   { id: "reporting", name: "Reporting", description: "NDIS analytics dashboards, compliance reports, and custom report builder", icon: BarChart3, route: "/reporting", category: "platform", status: "installed", version: "1.0.0", permissions: ["view_reports"] },
-  { id: "api-keys", name: "API Keys", description: "Manage API key access for external integrations and PRODA", icon: Key, route: "/api-keys", category: "platform", status: "installed", version: "1.0.0", permissions: ["manage_api_keys"] },
-  { id: "webhooks", name: "Webhooks", description: "External event notification endpoints for third-party integrations", icon: Webhook, route: "/webhooks", category: "platform", status: "installed", version: "1.0.0", permissions: ["manage_webhooks"] },
+  // One console for the public API: OAuth clients (the only credential public-api accepts) and
+  // signed webhooks for the events the platform actually emits. Replaces the retired API Keys and
+  // legacy Webhooks pages.
+  { id: "webhooks", name: "API & Webhooks", description: "OAuth API clients and signed webhook endpoints for shift, timesheet, claim, booking, screening and incident events", icon: Webhook, route: "/api-integrations", category: "platform", status: "installed", version: "1.0.0", permissions: ["manage_webhooks"] },
   { id: "monitoring", name: "Monitoring", description: "System health, agent metrics, event bus status, and performance monitoring", icon: Activity, route: "/monitoring", category: "platform", status: "installed", version: "1.0.0", permissions: ["view_monitoring"] },
   { id: "enterprise", name: "Enterprise", description: "SSO, IP allowlists, compliance mapping, and data archival", icon: Building2, route: "/enterprise", category: "platform", status: "installed", version: "1.0.0", permissions: ["view_enterprise"], isPaid: true },
   { id: "data-migration", name: "Data Migration", description: "Bulk-import clients, employees, and invoices from CSV files. Templates included.", icon: ArrowUpDown, route: "/data-migration", category: "platform", status: "installed", version: "1.0.0", permissions: ["manage_data_exchange"], isPaid: true },

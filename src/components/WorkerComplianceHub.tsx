@@ -20,6 +20,7 @@ import BulkInviteWorkers from "@/components/BulkInviteWorkers";
 import RoleComplianceTemplates from "@/components/RoleComplianceTemplates";
 import ScreeningRecordsPanel from "@/components/ScreeningRecordsPanel";
 import { segmentOf } from "@/lib/segment-config";
+import { QueryError } from "@/components/QueryError";
 
 interface EmployeeRow {
   id: string;
@@ -68,35 +69,41 @@ export default function WorkerComplianceHub({ segment }: { segment?: string } = 
   const [filter, setFilter] = useState<"all" | "blocked" | "at_risk" | "ok">("all");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  const { data: employees = [], isLoading: loadingEmp } = useQuery({
+  const { data: employees = [], isLoading: loadingEmp, error: empError, refetch: refetchEmp, isFetching: empFetching } = useQuery({
     queryKey: ["compliance_employees", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async (): Promise<EmployeeRow[]> => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("employees")
         .select("id, full_name, position, provider_id, is_active")
         .eq("tenant_id", tenant!.id)
         .is("deleted_at", null);
+      if (error) throw error;
       return ((data ?? []) as EmployeeRow[]).filter((e) => e.is_active !== false);
     },
     enabled: !!tenant,
   });
 
-  const { data: roleOverrides = null } = useQuery({
+  const { data: roleOverrides = null, error: overridesError, refetch: refetchOverrides, isFetching: overridesFetching } = useQuery({
     queryKey: ["role_compliance_templates", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async (): Promise<RoleRequiredOverrides | null> => {
-      const { data } = await dbUntyped.from("tenants").select("role_compliance_templates").eq("id", tenant!.id).single();
+      const { data, error } = await dbUntyped.from("tenants").select("role_compliance_templates").eq("id", tenant!.id).maybeSingle();
+      if (error) throw error;
       return (data as { role_compliance_templates?: RoleRequiredOverrides } | null)?.role_compliance_templates ?? null;
     },
     enabled: !!tenant,
   });
 
-  const { data: docs = [], isLoading: loadingDocs } = useQuery({
+  const { data: docs = [], isLoading: loadingDocs, error: docsError, refetch: refetchDocs, isFetching: docsFetching } = useQuery({
     queryKey: ["compliance_docs_all", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async (): Promise<DocRow[]> => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("document_compliance")
         .select("employee_id, document_type, expiry_date, status, blocks_shifts")
         .eq("tenant_id", tenant!.id);
+      if (error) throw error;
       return (data ?? []) as DocRow[];
     },
     enabled: !!tenant,
@@ -147,6 +154,20 @@ export default function WorkerComplianceHub({ segment }: { segment?: string } = 
   // Zero workers is NOT 100% compliant — it is nothing to measure. safePercent returns null for
   // 0/0 so the header renders "—" instead of a green all-clear over an empty roster.
   const rate = safePercent(stats.ok, stats.total);
+
+  // With docs = [] every worker would read "blocked"; with no employees it reads "nothing to measure".
+  // Either would be a false compliance picture, so a failed source replaces the hub with the error.
+  const hubError = empError || docsError || overridesError;
+  if (hubError) {
+    return (
+      <QueryError
+        what={empError ? "workers" : docsError ? "compliance documents" : "role compliance templates"}
+        error={hubError}
+        retrying={empFetching || docsFetching || overridesFetching}
+        onRetry={() => { void refetchEmp(); void refetchDocs(); void refetchOverrides(); }}
+      />
+    );
+  }
 
   if (loadingEmp || loadingDocs) {
     return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;

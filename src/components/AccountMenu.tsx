@@ -1,6 +1,7 @@
 import { ClipboardCheck, CreditCard, Download, LogOut, Settings } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import { StoredImage } from "@/components/StoredImage";
 import { isDevBypass } from "@/components/ProtectedRoute";
 import { Badge } from "@/components/ui/badge";
 import { PresenceIndicator } from "@/components/PresenceIndicator";
@@ -73,13 +74,15 @@ export function AccountMenu() {
           title="Account"
           className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full ring-offset-background transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
-          {profile?.avatar_url ? (
-            <img src={profile.avatar_url} className="h-7 w-7 rounded-full object-cover" alt="" />
-          ) : (
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
-              {initialsFor(name, email)}
-            </span>
-          )}
+          <StoredImage
+            value={profile?.avatar_url}
+            className="h-7 w-7 rounded-full object-cover"
+            fallback={
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+                {initialsFor(name, email)}
+              </span>
+            }
+          />
           <PresenceIndicator status="online" size="sm" className="absolute bottom-0 right-0" />
         </button>
       </DropdownMenuTrigger>

@@ -19,13 +19,14 @@ export default function AutomationVisibility({ entityType, entityId }: Automatio
   const { data: events = [] } = useQuery({
     queryKey: ["entity_events", entityType, entityId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("system_events")
         .select("*")
         .eq("tenant_id", tenantId!)
         .or(`payload->>entity_id.eq.${entityId},payload->>entity_type.eq.${entityType}`)
         .order("created_at", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenantId && !!entityId,
@@ -36,12 +37,13 @@ export default function AutomationVisibility({ entityType, entityId }: Automatio
   const { data: automationLogs = [] } = useQuery({
     queryKey: ["entity_automations", entityType, entityId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("automation_logs")
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return (data || []).filter((log: any) => {
         const triggerData = log.trigger_data as any;
         return triggerData?.entity_id === entityId || triggerData?.entity_type === entityType;
@@ -55,7 +57,7 @@ export default function AutomationVisibility({ entityType, entityId }: Automatio
   const { data: agentActions = [] } = useQuery({
     queryKey: ["entity_agent_actions", entityType, entityId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("agent_actions")
         .select("*, agents(name)")
         .eq("tenant_id", tenantId!)
@@ -63,6 +65,7 @@ export default function AutomationVisibility({ entityType, entityId }: Automatio
         .eq("entity_id", entityId)
         .order("created_at", { ascending: false })
         .limit(10);
+      if (error) throw error;
       return (data || []) as any[];
     },
     enabled: !!tenantId && !!entityId,

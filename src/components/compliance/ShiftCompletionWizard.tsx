@@ -423,7 +423,8 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         .from("client_shifts")
         .select("*, employees(full_name), clients(name)")
         .eq("id", shiftId)
-        .single();
+        .maybeSingle();
+      if (error) throw error;
       return data as any;
     },
     enabled: !!shiftId && open,
@@ -551,7 +552,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
       if (!shift?.client_id || !shift?.shift_date) return false;
       const shiftDate = shift.shift_date;
       const nextDay = new Date(new Date(shiftDate).getTime() + 86400000).toISOString().split("T")[0];
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("client_shifts")
         .select("id")
         .eq("client_id", shift.client_id)
@@ -559,6 +560,7 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
         .in("shift_date", [shiftDate, nextDay])
         .in("status", ["scheduled", "confirmed", "in_progress"])
         .limit(1);
+      if (error) throw error;
       return (data && data.length > 0) || false;
     },
     enabled: !!shift?.client_id && !!shift?.shift_date && open && navigator.onLine,

@@ -67,7 +67,8 @@ export default function RosterBuilder() {
     queryKey: ["roster_publication", tenantId, week],
     enabled: !!tenantId,
     queryFn: async () => {
-      const { data } = await dbUntyped.from("roster_publications").select("published_at").eq("week_start", week).maybeSingle();
+      const { data, error } = await dbUntyped.from("roster_publications").select("published_at").eq("week_start", week).maybeSingle();
+      if (error) throw error;
       return data as { published_at: string } | null;
     },
   });

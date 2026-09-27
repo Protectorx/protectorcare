@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { StoredImage } from "@/components/StoredImage";
 import { Textarea } from "@/components/ui/textarea";
 import { PresenceIndicator } from "@/components/PresenceIndicator";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -26,10 +27,11 @@ export function MentionInput({ value, onChange, placeholder, className, onSubmit
     queryKey: ["mention_members", tenant?.id],
     queryFn: async () => {
       if (!tenant) return [];
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("profiles")
         .select("id, full_name, avatar_url")
         .eq("tenant_id", tenant.id);
+      if (error) throw error;
       return (data || []).filter((p: any) => p.id !== user?.id);
     },
     enabled: !!tenant,
@@ -39,7 +41,8 @@ export function MentionInput({ value, onChange, placeholder, className, onSubmit
   const { data: presenceMap = {} } = useQuery({
     queryKey: ["mention_presence", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("user_presence").select("user_id, status");
+      const { data, error } = await dbUntyped.from("user_presence").select("user_id, status");
+      if (error) throw error;
       const map: Record<string, string> = {};
       (data || []).forEach((p: any) => { map[p.user_id] = p.status; });
       return map;
@@ -116,13 +119,15 @@ export function MentionInput({ value, onChange, placeholder, className, onSubmit
               className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted/50 transition-colors text-left"
             >
               <div className="relative">
-                {m.avatar_url ? (
-                  <img src={m.avatar_url} className="h-6 w-6 rounded-full object-cover" alt="" />
-                ) : (
-                  <div className="h-6 w-6 rounded-full bg-primary/10 flex items-center justify-center text-[10px] font-bold text-primary">
-                    {m.full_name?.charAt(0) || "?"}
-                  </div>
-                )}
+                <StoredImage
+                  value={m.avatar_url}
+                  className="h-6 w-6 rounded-full object-cover"
+                  fallback={
+                    <div className="h-6 w-6 rounded-full bg-primary/10 flex items-center justify-center text-[10px] font-bold text-primary">
+                      {m.full_name?.charAt(0) || "?"}
+                    </div>
+                  }
+                />
                 <PresenceIndicator
                   status={(presenceMap as any)[m.id] || "offline"}
                   size="sm"

@@ -62,6 +62,7 @@ export default function GoalsTracker({ carePlanId }: { carePlanId: string }) {
         .eq("care_plan_id", carePlanId)
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId && !!carePlanId,

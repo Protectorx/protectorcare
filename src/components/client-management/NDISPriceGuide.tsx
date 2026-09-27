@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/EmptyState";
 import { toast } from "sonner";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { Plus, Search, BookOpen, Trash2, RefreshCw, Upload } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -70,6 +71,7 @@ export default function NDISPriceGuide() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  const [pendingConfirm, setPendingConfirm] = useState<{ title: string; description: string; label: string; run: () => void } | null>(null);
   const deleteMut = useMutation({
     mutationFn: async (id: string) => {
       await migrateMutation("ndis_price_guide", "delete", {}, { id });
@@ -132,6 +134,15 @@ export default function NDISPriceGuide() {
 
   return (
     <div className="space-y-4">
+      <ConfirmActionDialog
+        open={!!pendingConfirm}
+        onOpenChange={(o) => { if (!o) setPendingConfirm(null); }}
+        title={pendingConfirm?.title ?? ""}
+        description={<p>{pendingConfirm?.description}</p>}
+        confirmLabel={pendingConfirm?.label ?? "Confirm"}
+        destructive
+        onConfirm={() => { pendingConfirm?.run(); setPendingConfirm(null); }}
+      />
       <div className="flex flex-col sm:flex-row gap-3 justify-between">
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -213,7 +224,12 @@ export default function NDISPriceGuide() {
                     {item.effective_from ? `${item.effective_from} → ${item.effective_to || "ongoing"}` : "—"}
                   </TableCell>
                   <TableCell>
-                    <Button variant="ghost" size="icon" onClick={() => deleteMut.mutate(item.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                    <Button variant="ghost" size="icon" aria-label="Delete price guide item" onClick={() => setPendingConfirm({
+                      title: `Delete ${item.support_item_number}?`,
+                      description: `This permanently removes "${item.support_item_name}" from your price guide. Claim validation and shift pricing that use this item will no longer find it.`,
+                      label: "Delete item",
+                      run: () => deleteMut.mutate(item.id),
+                    })}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                   </TableCell>
                 </TableRow>
               ))}

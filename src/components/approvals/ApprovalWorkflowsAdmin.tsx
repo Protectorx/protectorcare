@@ -39,7 +39,8 @@ export default function ApprovalWorkflowsAdmin() {
   const { data: workflows = [], isLoading } = useQuery({
     queryKey: ["approval_workflows", tenant?.id],
     queryFn: async (): Promise<Workflow[]> => {
-      const { data } = await dbUntyped.from("approval_workflows").select("id, entity_type, name, steps, active").eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
+      const { data, error } = await dbUntyped.from("approval_workflows").select("id, entity_type, name, steps, active").eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as Workflow[];
     },
     enabled: !!tenant,

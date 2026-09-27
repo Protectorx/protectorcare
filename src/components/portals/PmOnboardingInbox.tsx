@@ -64,8 +64,9 @@ function ConfirmDialog({ request, onClose }: { request: PmOnboardingRequest; onC
     enabled: !!tenant,
     queryFn: async () => {
       const first = request.participant_name.trim().split(/\s+/)[0].replace(/[%_]/g, "");
-      const { data } = await dbUntyped.from("clients").select("id, name, date_of_birth").eq("tenant_id", tenant!.id)
+      const { data, error } = await dbUntyped.from("clients").select("id, name, date_of_birth").eq("tenant_id", tenant!.id)
         .is("deleted_at", null).ilike("name", `%${first}%`).limit(10);
+      if (error) throw error;
       return (data ?? []) as Array<{ id: string; name: string; date_of_birth: string | null }>;
     },
   });

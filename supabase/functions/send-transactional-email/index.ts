@@ -152,6 +152,7 @@ serveWithSentry("send-transactional-email", async (req) => {
   // or the runtime key; this function runs verify_jwt=false, so that is an exact, constant-time
   // comparison — decoded claims are never trusted here.
   const STAFF_ROLES = new Set(['platform_admin', 'company_admin', 'manager'])
+  let staffCallerId: string | null = null
   if (!PUBLIC_TEMPLATES.has(templateName) && !(await isTrustedServiceCaller(req, supabase))) {
     const { data: { user: callerUser }, error: callerErr } = await supabase.auth.getUser(bearer)
     if (callerErr || !callerUser) {
@@ -170,6 +171,46 @@ serveWithSentry("send-transactional-email", async (req) => {
         JSON.stringify({ error: 'Not authorised to send this template' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
+    }
+    staffCallerId = callerUser.id
+  }
+
+  // Free-text staff message: only a signed-in staff member may send it, and the organisation shown
+  // in the email is the caller's own tenant (looked up here), never a name from the request.
+  if (templateName === 'staff-message') {
+    if (!staffCallerId) {
+      return new Response(JSON.stringify({ error: 'Only signed-in staff can send a message' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+    const { data: prof } = await supabase.from('profiles').select('tenant_id').eq('id', staffCallerId).maybeSingle()
+    const { data: ten } = prof?.tenant_id
+      ? await supabase.from('tenants').select('name').eq('id', prof.tenant_id).maybeSingle()
+      : { data: null }
+    const body = String(templateData?.body ?? '').trim()
+    if (!body) {
+      return new Response(JSON.stringify({ error: 'The message is empty' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+    // Free text to any address: anyone can self-sign-up as the admin of a trial tenant, so without a
+    // throttle this is an open relay on the platform's sending domain. Per sender and per tenant;
+    // fail closed if the limiter is unavailable.
+    const [userOk, tenantOk] = await Promise.all([
+      supabase.rpc('check_rate_limit_window', { p_identifier: staffCallerId, p_endpoint: 'staff-message:user', p_max: 30, p_window_seconds: 3600 }),
+      supabase.rpc('check_rate_limit_window', { p_identifier: String(prof?.tenant_id ?? staffCallerId), p_endpoint: 'staff-message:tenant', p_max: 200, p_window_seconds: 86400 }),
+    ])
+    if (userOk.error || tenantOk.error) {
+      console.error('staff-message rate limit unavailable', userOk.error ?? tenantOk.error)
+      return new Response(JSON.stringify({ error: 'Could not check the sending limit — the message was not sent. Try again shortly.' }),
+        { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+    if (userOk.data !== true || tenantOk.data !== true) {
+      return new Response(JSON.stringify({ error: 'Sending limit reached (30 messages an hour per person, 200 a day per organisation). The message was not sent.' }),
+        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Retry-After': '3600' } })
+    }
+    templateData = {
+      subject: String(templateData?.subject ?? ''),
+      body,
+      organisation: (ten as { name?: string } | null)?.name || SITE_NAME,
     }
   }
 

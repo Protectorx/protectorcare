@@ -12,8 +12,8 @@ import { ExpiringQualificationsCard } from "@/components/dashboard/ExpiringQuali
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { DEMO_SHOWCASE, DEMO_AUTOMATION_LOG, DEMO_AGENTS } from "@/lib/demo-data";
+import { Link, useNavigate } from "react-router-dom";
+import { DEMO_SHOWCASE, DEMO_AUTOMATION_LOG, DEMO_AGENTS, isDemo as isDemoMode } from "@/lib/demo-data";
 import { formatSegment } from "@/lib/display-format";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell,
@@ -189,8 +189,8 @@ function BudgetComplianceWidgets({ tenantId, isDemo }: { tenantId?: string; isDe
 export default function Dashboard() {
   const { tenant } = useAuth();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const isDemo = searchParams.get("dev_bypass") === "true" || searchParams.get("demo") === "true";
+  // Local dev_bypass preview only — never in a production build, and ?demo=true is ignored.
+  const isDemo = isDemoMode();
   const tenantId = tenant?.id;
 
   // Shifts today

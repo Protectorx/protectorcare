@@ -1,9 +1,17 @@
-// Demo seed data for dev_bypass mode — gives visitors a populated dashboard experience
+// Fixture data for the LOCAL dev_bypass preview only (no signed-in tenant, no backend).
+//
+// Audit 2026-09: `?demo=true` used to swap a signed-in production tenant's real invoices, payments
+// and employees for these fixtures with no banner. Fixtures are now impossible in a production
+// build and `?demo=true` is ignored everywhere — a real tenant always sees its real data.
+
+export function isDemoParams(search: string, isProd: boolean): boolean {
+  if (isProd) return false; // NEVER show fixtures in a production build
+  return new URLSearchParams(search).get("dev_bypass") === "true";
+}
 
 export function isDemo(): boolean {
   if (typeof window === "undefined") return false;
-  const params = new URLSearchParams(window.location.search);
-  return params.get("dev_bypass") === "true" || params.get("demo") === "true";
+  return isDemoParams(window.location.search, import.meta.env.PROD);
 }
 
 // ── NDIS Demo Participants ──
@@ -243,11 +251,6 @@ export const DEMO_WORKFLOWS = [
     is_active: false, created_at: "2026-02-20T10:00:00Z",
     workflow_actions: [{ id: "wa3", action_type: "update_field", action_config: {}, action_order: 0 }],
   },
-];
-
-export const DEMO_WEBHOOK_ENDPOINTS = [
-  { id: "wh1", url: "https://hooks.example.com/crm-events", events: ["deal_created", "deal_stage_changed"], is_active: true, created_at: "2026-02-01T10:00:00Z" },
-  { id: "wh2", url: "https://api.slack.com/webhooks/abc123", events: ["invoice_created", "invoice_overdue", "task_completed"], is_active: true, created_at: "2026-01-20T10:00:00Z" },
 ];
 
 export const DEMO_MONITORING = {

@@ -103,7 +103,8 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
     features: [
       "Client management & care plans",
       "Worker portal & shift check-in",
-      "Team chat & documents",
+      // Team Chat (discuss) is a coming-soon placeholder, so it is not advertised as included.
+      "Documents",
       "4 active modules",
       "1 GB document storage",
       "Community support",
@@ -168,9 +169,11 @@ export const TIER_CONFIGS: Record<PlanTier, TierConfig> = {
       "Everything in Growth",
       "Unlimited active clients",
       "CRM, contacts & sales",
-      "Projects & helpdesk",
+      // Helpdesk and Knowledge Base are coming-soon placeholders — not advertised until they ship.
+      // Keep in sync with subscription_plans.features (migration 20260929080000_honest_ui).
+      "Projects",
       "Appointments & scheduling",
-      "Knowledge base & e-learning",
+      "Worker training (e-learning)",
       "Live chat",
       "Workflow automation",
       "Multi-site & group reporting",

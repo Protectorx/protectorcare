@@ -42,7 +42,7 @@ export const PROVIDER_MODULE_GROUPS: Array<{ key: string; label: string; moduleI
   { key: "ops", label: "Operations", moduleIds: ["documents", "approvals", "projects", "fleet", "inventory", "purchase", "locations", "franchise", "usign"] },
   { key: "comms", label: "Communications", moduleIds: ["communications", "discuss", "knowledge", "live-chat"] },
   { key: "ai", label: "AI & Automation", moduleIds: ["ai", "agents", "workflows", "ai-forms"] },
-  { key: "platform", label: "Platform", moduleIds: ["reporting", "api-keys", "webhooks", "mcp"] },
+  { key: "platform", label: "Platform", moduleIds: ["reporting", "webhooks", "mcp"] },
 ];
 
 /** Non-module destinations the design's provider still needs, placed in its groups. Shift
@@ -53,7 +53,7 @@ export const PROVIDER_EXTRA_LINKS: Record<string, ProviderNavEntry[]> = {
 };
 
 /** Modules whose routes are gated to tenant admins — a manager's sidebar must not advertise them. */
-export const ADMIN_ONLY_MODULE_IDS = new Set(["auditor-portal", "franchise", "api-keys", "webhooks", "mcp", "enterprise", "data-migration", "monitoring", "install"]);
+export const ADMIN_ONLY_MODULE_IDS = new Set(["auditor-portal", "franchise", "webhooks", "mcp", "enterprise", "data-migration", "monitoring", "install"]);
 
 /** Every provider-only destination, for the sidebar's longest-match highlighting. */
 export const PROVIDER_ROUTES: string[] = [

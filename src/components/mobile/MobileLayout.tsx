@@ -77,7 +77,8 @@ export function MobileLayout() {
     queryKey: ["wm-self-email", session?.token],
     enabled: !!session && locked,
     queryFn: async () => {
-      const { data } = await supabase.rpc("worker_mobile_get_self", { _session_token: session!.token });
+      const { data, error } = await supabase.rpc("worker_mobile_get_self", { _session_token: session!.token });
+      if (error) throw error;
       return (Array.isArray(data) ? data[0]?.email : null) ?? null;
     },
   });
