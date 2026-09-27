@@ -71,22 +71,29 @@ describe("30-day trial → Stripe Checkout terms", () => {
   });
 });
 
-describe("keepsPaidPlan — past_due grace only for a subscription that has paid before", () => {
+describe("keepsPaidPlan — 10-day grace for every failed payment (owner decision 2026-09-27)", () => {
   const now = NOW.getTime();
   it("active and trialing keep the plan", () => {
     expect(keepsPaidPlan("active", null, null, now)).toBe(true);
     expect(keepsPaidPlan("trialing", null, null, now)).toBe(true);
   });
-  it("past_due after a previous payment: grace for 10 days", () => {
+  it("a failed renewal: grace for 10 days from the first failure", () => {
     expect(keepsPaidPlan("past_due", at(-3 * DAY), at(-40 * DAY), now)).toBe(true);
     expect(keepsPaidPlan("past_due", at(-11 * DAY), at(-40 * DAY), now)).toBe(false);
   });
-  it("past_due on the FIRST charge (trial ended, card declined): locked at once", () => {
-    expect(keepsPaidPlan("past_due", at(-1 * DAY), null, now)).toBe(false);
+  it("a failed FIRST charge after the trial gets the same 10-day grace", () => {
+    expect(keepsPaidPlan("past_due", at(-1 * DAY), null, now)).toBe(true);
+    expect(keepsPaidPlan("past_due", at(-9.9 * DAY), null, now)).toBe(true);
+    expect(keepsPaidPlan("past_due", at(-10 * DAY - 1), null, now)).toBe(false);
   });
-  it("unpaid / canceled / incomplete never keep it", () => {
-    for (const s of ["unpaid", "canceled", "incomplete", "incomplete_expired", "paused"]) {
-      expect(keepsPaidPlan(s, null, at(-40 * DAY), now)).toBe(false);
+  it("unpaid continues the same episode (grace from the first failure)", () => {
+    expect(keepsPaidPlan("unpaid", at(-4 * DAY), null, now)).toBe(true);
+    expect(keepsPaidPlan("unpaid", at(-12 * DAY), null, now)).toBe(false);
+    expect(keepsPaidPlan("unpaid", null, null, now)).toBe(false);
+  });
+  it("canceled / incomplete / paused never keep it", () => {
+    for (const s of ["canceled", "incomplete", "incomplete_expired", "paused"]) {
+      expect(keepsPaidPlan(s, at(-1 * DAY), at(-40 * DAY), now)).toBe(false);
     }
   });
 });

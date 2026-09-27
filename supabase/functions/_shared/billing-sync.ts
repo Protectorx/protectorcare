@@ -73,8 +73,11 @@ async function syncTenantSubscription(sb: () => SupabaseClient, fields: {
     status: fields.status,
     updated_at: new Date().toISOString(),
   };
-  // Failed payment: remember when it started (first failure), clear once paid again.
-  const pastDueSince = fields.status === "past_due"
+  // Failed payment: remember when it started (first failure), clear once paid again. 'unpaid' (Stripe
+  // still holding the open invoice) continues the same episode, so the 10-day grace is measured from the
+  // first failure either way.
+  const failing = fields.status === "past_due" || fields.status === "unpaid";
+  const pastDueSince = failing
     ? ((existing?.past_due_since as string | null) ?? new Date().toISOString())
     : null;
   payload.past_due_since = pastDueSince;
@@ -105,16 +108,16 @@ async function syncTenantSubscription(sb: () => SupabaseClient, fields: {
 
   // Set tenants.plan → triggers module reallocation. Only write when it changes
   // (the trigger keys off a DISTINCT plan).
-  // past_due keeps the paid plan while Stripe retries (day 3, day 7), up to GRACE_MS from the first
-  // failure — but only for a subscription that has been paid before (keepsPaidPlan). unpaid /
-  // canceled / a failed FIRST charge → free, and the app shows "Activate your subscription".
+  // past_due / unpaid keep the paid plan for GRACE_MS (10 days) from the first failure, the first
+  // charge after the trial included (keepsPaidPlan). After that, or once Stripe cancels, → free, and the
+  // app shows "Activate your subscription" until a payment succeeds.
   const paid = keepsPaidPlan(fields.status, pastDueSince, firstPaidAt);
   const nextPlan = paid ? tenantPlanForCode(fields.plan_code) : "free";
   const { error: planErr } = await sb().from("tenants").update({ plan: nextPlan }).eq("id", fields.tenant_id).neq("plan", nextPlan);
   if (planErr) throw new Error(`tenants.plan write failed: ${planErr.message}`);
 
-  // A subscription that counts as paid lifts the trial paywall: clear the stamp expire_trials() set.
-  // (A never-paid past_due subscription does NOT: that tenant still has to activate.)
+  // A subscription that counts as paid (including one inside the failed-payment grace) lifts the trial
+  // paywall: clear the stamp expire_trials() set.
   if (fields.stripe_subscription_id && paid) {
     const { error: clearErr } = await sb().from("tenants").update({ trial_expired_at: null })
       .eq("id", fields.tenant_id).not("trial_expired_at", "is", null);

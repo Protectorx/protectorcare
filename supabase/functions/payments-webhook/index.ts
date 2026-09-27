@@ -12,8 +12,10 @@
 //                                                     contact: first charge date, or "add a card"
 //   invoice.paid                                    → record first_paid_at (first money collected),
 //                                                     then re-sync the live subscription
-//   invoice.payment_failed                          → record last_payment_failed_at, re-sync. A failed
-//                                                     FIRST charge (trial just ended) gets no grace.
+//   invoice.payment_failed                          → record last_payment_failed_at, re-sync. Every
+//                                                     failed payment (the first charge after the trial
+//                                                     included) gets the 10-day grace; notices go out
+//                                                     from run_billing_grace_notices (pg_cron).
 //   invoice.upcoming                                → recount billable workers, set quantity
 //                                                     (pricing v4 per-worker; no proration)
 // Ordering: subscription snapshots key on the subscription id (a late snapshot is skipped as stale).
@@ -155,10 +157,9 @@ async function syncLiveSubscription(
   if (!sub.metadata?.tenant_id && metadataFallback?.tenant_id) {
     (sub.metadata as Record<string, string>) = { ...sub.metadata, ...metadataFallback };
   }
-  // first_paid_at decides whether a past_due subscription gets the grace period. invoice.paid
-  // normally supplies it; if that event was missed (or the endpoint is not subscribed to it yet), ask
-  // Stripe — once, while our row has none — so a paying customer's first failed renewal is not
-  // treated as a never-paid trial.
+  // first_paid_at tells a failed FIRST charge apart from a failed renewal (both get the 10-day grace;
+  // the notices and the app wording differ). invoice.paid normally supplies it; if that event was
+  // missed (or the endpoint is not subscribed to it yet), ask Stripe — once, while our row has none.
   let effectiveExtra = extra;
   if (!extra?.firstPaidAt && ["active", "past_due", "unpaid"].includes(sub.status)) {
     const { data: row, error: rowErr } = await sb().from("subscriptions")
@@ -207,7 +208,17 @@ async function handleInvoicePaid(inv: Stripe.Invoice) {
   if (!subId) return;
   const paidAt = inv.status_transitions?.paid_at ?? inv.created;
   const firstPaidAt = (inv.amount_paid ?? 0) > 0 ? new Date(paidAt * 1000).toISOString() : null;
-  await syncForInvoice(subId, { firstPaidAt });
+  if (!(await syncForInvoice(subId, { firstPaidAt }))) return;
+  // Money collected: the failure episode is over. last_payment_failed_at marks an UNCURED failure (a
+  // subscription Stripe then cancels stays locked on it), so it is cleared once a charge succeeds.
+  if (firstPaidAt) {
+    const { error } = await sb().from("subscriptions")
+      .update({ last_payment_failed_at: null })
+      .eq("stripe_subscription_id", subId)
+      .eq("is_platform_billing", true)
+      .not("last_payment_failed_at", "is", null);
+    if (error) throw new Error(`last_payment_failed_at clear failed: ${error.message}`);
+  }
 }
 
 async function handleInvoicePaymentFailed(inv: Stripe.Invoice) {

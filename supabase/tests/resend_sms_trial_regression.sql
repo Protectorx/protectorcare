@@ -9,8 +9,8 @@
 --     MessageSid applies once; START lifts only the latest keyword opt-out's tenant; a manual
 --     suppression is never lifted by START; the #37 two-argument wrapper follows the same rule.
 --   * demo_requests has no anonymous write path.
---   * A past_due subscription that has never paid gets no grace (billing_row_is_paid false,
---     expire_past_due drops it, tenant_trial_status says expired + first_payment_failed + pay_invoice);
+--   * A past_due subscription that has never paid gets the same 10-day grace as a renewal
+--     (20260929090400; tenant_trial_status says paid + in_grace + first_payment_failed + pay_invoice);
 --     one that paid before keeps the 10-day grace; a Stripe trial reports days left + first charge date.
 --   * New functions: SECURITY DEFINER pins search_path; writers VOLATILE; service-role-only RPCs.
 
@@ -188,10 +188,14 @@ begin
   insert into public.subscriptions (tenant_id, plan_code, status, stripe_subscription_id, stripe_customer_id, trial_ends_at)
   values (v_strial, 'starter', 'trialing', 'sub_rst_st_' || substr(md5(random()::text),1,8), 'cus_st', now() + interval '12 days');
 
+  -- A failed FIRST charge now gets the same 10-day grace as a renewal (owner decision G,
+  -- 20260929090400; the full grace/notice/lock cycle is in billing_grace_regression.sql).
   v_j := public.tenant_trial_status(v_never);
-  if v_j->>'state' <> 'expired' then fails := fails || format('[P1 never-paid past_due should be locked (expired), got %s] ', v_j->>'state'); end if;
+  if v_j->>'state' <> 'paid' or (v_j->>'in_grace')::boolean is not true or v_j->>'grace_ends_at' is null then
+    fails := fails || format('[P1 never-paid past_due should be in the grace period, got %s] ', v_j);
+  end if;
   if (v_j->>'first_payment_failed')::boolean is not true or v_j->>'activation' <> 'pay_invoice' then
-    fails := fails || format('[P2 lock should say first payment failed + pay_invoice, got %s] ', v_j);
+    fails := fails || format('[P2 grace should say first payment failed + pay_invoice, got %s] ', v_j);
   end if;
   v_j := public.tenant_trial_status(v_paid);
   if v_j->>'state' <> 'paid' or v_j->>'grace_ends_at' is null then
@@ -199,12 +203,12 @@ begin
   end if;
   perform public.expire_past_due();
   select plan::text into v_s from public.tenants where id = v_never;
-  if v_s <> 'free' then fails := fails || format('[P4 never-paid past_due kept plan %s] ', v_s); end if;
+  if v_s <> 'business' then fails := fails || format('[P4 never-paid past_due inside the grace lost its plan (%s)] ', v_s); end if;
   select plan::text into v_s from public.tenants where id = v_paid;
   if v_s <> 'business' then fails := fails || format('[P5 in-grace renewal downgraded to %s] ', v_s); end if;
   perform public.expire_trials();
-  if (select trial_expired_at from public.tenants where id = v_never) is null then
-    fails := fails || '[P6 never-paid tenant not stamped trial_expired] ';
+  if (select trial_expired_at from public.tenants where id = v_never) is not null then
+    fails := fails || '[P6 an in-grace tenant was stamped trial_expired] ';
   end if;
   v_j := public.tenant_trial_status(v_strial);
   if v_j->>'state' <> 'paid' or (v_j->>'stripe_trialing')::boolean is not true

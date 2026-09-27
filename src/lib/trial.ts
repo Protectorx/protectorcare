@@ -20,12 +20,20 @@ export interface TrialStatus {
   state: TrialState;
   endsAt: Date | null;
   daysLeft: number;
-  /** A renewal payment failed: access continues until graceEndsAt while Stripe retries. */
+  /** A payment failed (the first charge after the trial or a renewal): access continues until
+   *  graceEndsAt (10 days from the first failure) while Stripe retries. */
   graceEndsAt?: Date | null;
+  /** Inside that 10-day grace right now (state is still 'paid'). */
+  inGrace?: boolean;
+  graceDaysLeft?: number | null;
+  /** Locked because a payment failed and the grace ran out (or Stripe cancelled after the failure). */
+  paymentLocked?: boolean;
+  /** Why the account is locked: the trial ended without activation, or a payment failed. */
+  lockReason?: "trial_ended" | "payment_failed" | null;
   /** Stripe trial with a payment method on file (state 'paid'): first charge on firstChargeAt. */
   stripeTrialing?: boolean;
   firstChargeAt?: Date | null;
-  /** The first charge after the trial failed: locked (no grace) until it is paid. */
+  /** The failing charge is the first one after the trial (it gets the same 10-day grace). */
   firstPaymentFailed?: boolean;
   /** How an admin activates when locked: pay the open invoice, or start Stripe Checkout. */
   activation?: "checkout" | "pay_invoice";
@@ -52,6 +60,7 @@ export function isTrialPathAllowed(pathname: string): boolean {
 export interface ServerTrialStatus {
   state?: string; trial_ends_at?: string | null; days_left?: number; grace_ends_at?: string | null;
   stripe_trialing?: boolean; first_charge_at?: string | null; first_payment_failed?: boolean; activation?: string | null;
+  in_grace?: boolean; grace_days_left?: number | null; payment_locked?: boolean; lock_reason?: string | null;
 }
 
 export function fromServerStatus(s: ServerTrialStatus | null | undefined): TrialStatus | null {
@@ -62,6 +71,10 @@ export function fromServerStatus(s: ServerTrialStatus | null | undefined): Trial
     endsAt: s.trial_ends_at ? new Date(s.trial_ends_at) : null,
     daysLeft: Number(s.days_left ?? 0),
     graceEndsAt: s.grace_ends_at ? new Date(s.grace_ends_at) : null,
+    inGrace: s.in_grace === true,
+    graceDaysLeft: s.grace_days_left ?? null,
+    paymentLocked: s.payment_locked === true,
+    lockReason: s.lock_reason === "payment_failed" ? "payment_failed" : s.lock_reason === "trial_ended" ? "trial_ended" : null,
     stripeTrialing: s.stripe_trialing === true,
     firstChargeAt: s.first_charge_at ? new Date(s.first_charge_at) : null,
     firstPaymentFailed: s.first_payment_failed === true,
@@ -82,4 +95,24 @@ export function trialBannerText(s: TrialStatus | null | undefined): string | nul
     return `Free trial: ${days(s.daysLeft)} left. Your subscription starts${on ? ` on ${date(on)}` : " when the trial ends"} — the card on file is charged then.`;
   }
   return null;
+}
+
+/** The line shown while a failed payment is inside its 10-day grace, or null. */
+export function graceBannerText(s: TrialStatus | null | undefined): string | null {
+  if (!s || s.state !== "paid" || !s.inGrace || !s.graceEndsAt) return null;
+  const until = s.graceEndsAt.toLocaleDateString("en-AU");
+  const left = s.graceDaysLeft != null ? ` (${s.graceDaysLeft} day${s.graceDaysLeft === 1 ? "" : "s"} left)` : "";
+  return s.firstPaymentFailed
+    ? `The first payment after your free trial didn't go through. Everything keeps working until ${until}${left} while we retry; after that the account locks until it is paid.`
+    : `Your last payment didn't go through. Everything keeps working until ${until}${left} while we retry; after that the account locks until it is paid.`;
+}
+
+/** Why the "Activate your subscription" wall is showing. */
+export function lockedWallText(s: TrialStatus): string {
+  if (s.lockReason === "payment_failed" || s.paymentLocked) {
+    return s.firstPaymentFailed
+      ? "The first payment after your free trial didn't go through, and the 10-day grace period has ended. "
+      : "Your subscription payment didn't go through, and the 10-day grace period has ended. ";
+  }
+  return `Your 30-day free trial ended${s.endsAt ? ` on ${s.endsAt.toLocaleDateString("en-AU")}` : ""}. `;
 }

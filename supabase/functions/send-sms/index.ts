@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { callerIsAuditor, AUDITOR_READ_ONLY_ERROR } from "../_shared/auditor-guard.ts";
 import { normalizeAuPhone } from "../_shared/twilio.ts";
+import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -52,14 +53,23 @@ serveWithSentry("send-sms", async (req) => {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader?.startsWith("Bearer ")) return json(401, { error: "unauthorized" });
 
-    const anonClient = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_ANON_KEY")!,
-      { global: { headers: { Authorization: authHeader } } },
-    );
-
-    const { data: { user } } = await anonClient.auth.getUser();
-    if (!user) return json(401, { error: "unauthorized" });
+    // Two kinds of caller:
+    //   * a signed-in user: the tenant is theirs (profiles), never taken from the body;
+    //   * an internal server job (service_role JWT, verified by the gateway — this function keeps
+    //     verify_jwt=true), e.g. billing-grace-sms: it names the tenant in body.tenant_id. The same
+    //     opt-out list, rate limit, idempotency and sms_logs record apply.
+    const serviceCaller = isServiceRoleAuth(req);
+    let userId: string | null = null;
+    if (!serviceCaller) {
+      const anonClient = createClient(
+        Deno.env.get("SUPABASE_URL")!,
+        Deno.env.get("SUPABASE_ANON_KEY")!,
+        { global: { headers: { Authorization: authHeader } } },
+      );
+      const { data: { user } } = await anonClient.auth.getUser();
+      if (!user) return json(401, { error: "unauthorized" });
+      userId = user.id;
+    }
 
     const TWILIO_ACCOUNT_SID = Deno.env.get("TWILIO_ACCOUNT_SID");
     const TWILIO_AUTH_TOKEN = Deno.env.get("TWILIO_AUTH_TOKEN");
@@ -91,15 +101,25 @@ serveWithSentry("send-sms", async (req) => {
     if (to.length > 32 || !/^\+?\d{6,16}$/.test(to)) return json(400, { error: "invalid_to" });
     if (message.length > 1600) return json(400, { error: "message_too_long", limit: 1600 });
 
-    // Tenant resolution — derived from the caller, NEVER from the body.
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("tenant_id")
-      .eq("id", user.id)
-      .maybeSingle();
-    const tenantId = profile?.tenant_id as string | undefined;
-    if (!tenantId) return json(403, { error: "no_tenant" });
-    if (await callerIsAuditor(supabase, user.id)) return json(403, AUDITOR_READ_ONLY_ERROR);
+    // Tenant resolution — for a user, derived from the caller, NEVER from the body.
+    let tenantId: string | undefined;
+    if (userId) {
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("tenant_id")
+        .eq("id", userId)
+        .maybeSingle();
+      tenantId = profile?.tenant_id as string | undefined;
+      if (!tenantId) return json(403, { error: "no_tenant" });
+      if (await callerIsAuditor(supabase, userId)) return json(403, AUDITOR_READ_ONLY_ERROR);
+    } else {
+      const bodyTenant = typeof body.tenant_id === "string" ? body.tenant_id : "";
+      if (!/^[0-9a-f-]{36}$/i.test(bodyTenant)) return json(400, { error: "tenant_id_required" });
+      const { data: t, error: tErr } = await supabase.from("tenants").select("id").eq("id", bodyTenant).maybeSingle();
+      if (tErr) return json(500, { error: "tenant_lookup_failed" });
+      if (!t) return json(404, { error: "tenant_not_found" });
+      tenantId = bodyTenant;
+    }
 
     // ── Rate limit (per tenant per minute) ───────────────────────────
     const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
@@ -170,7 +190,7 @@ serveWithSentry("send-sms", async (req) => {
       direction: "outbound",
       status: "sending",
       triggered_by,
-      created_by: user.id,
+      created_by: userId,
       idempotency_key: idempotencyKey,
       // Which number sent it: an inbound STOP/START to that number is attributed to the tenant that
       // most recently messaged the phone from it (sms_record_opt_keyword_v2).

@@ -17,6 +17,7 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { startStripeCheckout } from "@/lib/stripe";
 import { switchDirection } from "@/lib/plan-change";
 import { ActivateSubscriptionButton } from "@/components/billing/ActivateSubscriptionButton";
+import { graceBannerText, lockedWallText } from "@/lib/trial";
 
 // Billing tiers (subscriptions.plan_code) map onto the module tiers via the server-side
 // plan_code → tenants.plan mapping in payments-webhook (paid) and trial-set-plan (trial).
@@ -189,13 +190,24 @@ export default function SubscriptionSettings() {
           <AlertTitle>Activate your subscription</AlertTitle>
           <AlertDescription className="flex flex-wrap items-center gap-3">
             <span>
-              {trial?.firstPaymentFailed
-                ? "Your free trial has ended and the first payment didn't go through. Pay the invoice to unlock your workspace."
+              {trial && (trial.paymentLocked || trial.lockReason === "payment_failed")
+                ? `${lockedWallText(trial)}${trial.activation === "pay_invoice" ? "Pay the invoice to unlock your workspace." : "Activate to continue, or choose a plan below."}`
                 : `Your 30-day free trial ended${trialEnds ? ` on ${trialEnds.toLocaleDateString("en-AU")}` : ""}. Activate to continue, or choose a different plan below.`}
               {" "}Nothing has been deleted — your workspace picks up exactly where it left off.
             </span>
             <ActivateSubscriptionButton size="sm" activation={trial?.activation ?? "checkout"}
               label={trial?.activation === "pay_invoice" ? "Activate — pay now" : "Activate your subscription"} />
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {graceBannerText(trial) && (
+        <Alert variant="destructive" data-testid="payment-grace-alert">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Payment didn't go through</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>{graceBannerText(trial)}</span>
+            <ActivateSubscriptionButton size="sm" activation={trial?.activation ?? "pay_invoice"} label="Pay now" />
           </AlertDescription>
         </Alert>
       )}

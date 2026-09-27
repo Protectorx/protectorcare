@@ -5,17 +5,17 @@
 export const GRACE_MS = 10 * 86400_000;
 
 /**
- * Does this billing state keep the paid plan? active / trialing yes. past_due only inside the grace
- * period AND only for a subscription that has collected money before: a first charge that failed
- * (trial ended, card declined) was never paid, so there is nothing to be graceful about — the
- * tenant is locked into "Activate your subscription" until it is paid. Mirrors
- * public.billing_row_is_paid().
+ * Does this billing state keep the paid plan? active / trialing yes. past_due (or unpaid, while Stripe
+ * still retries) for GRACE_MS from the first failure — the first charge after the trial and a renewal
+ * alike (owner decision 2026-09-27: 10-day grace for every failed payment, then a lock until paid).
+ * Mirrors public.billing_row_is_paid() (20260929090400). `firstPaidAt` no longer changes the answer;
+ * it is kept in the signature for callers that report it.
  */
 export function keepsPaidPlan(
-  status: string, pastDueSince: string | null | undefined, firstPaidAt: string | null | undefined, now: number = Date.now(),
+  status: string, pastDueSince: string | null | undefined, _firstPaidAt?: string | null | undefined, now: number = Date.now(),
 ): boolean {
   if (status === "active" || status === "trialing") return true;
-  if (status !== "past_due" || !firstPaidAt || !pastDueSince) return false;
+  if ((status !== "past_due" && status !== "unpaid") || !pastDueSince) return false;
   return now - new Date(pastDueSince).getTime() < GRACE_MS;
 }
 

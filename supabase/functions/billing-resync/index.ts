@@ -52,8 +52,8 @@ serveWithSentry("billing-resync", async (req) => {
         // Stripe's subscription metadata carries tenant_id; fall back to our row if an old
         // subscription predates that.
         if (!sub.metadata?.tenant_id) sub.metadata = { ...sub.metadata, tenant_id: String(r.tenant_id) };
-        // Has it ever collected money? (first_paid_at decides whether a past_due gets the grace
-        // period.) Recovers a missed invoice.paid webhook.
+        // Has it ever collected money? first_paid_at is reported to the tenant (a failed FIRST charge
+        // vs a failed renewal; both get the same 10-day grace). Recovers a missed invoice.paid webhook.
         const firstPaidAt = await firstPaidAtFromStripe(stripe, sub.id);
         await handleSubscriptionEvent(() => admin, sub, { firstPaidAt });
       }
