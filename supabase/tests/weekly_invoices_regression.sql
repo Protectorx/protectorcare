@@ -16,7 +16,8 @@
 --   W12 soft-deleting an issued invoice frees its shifts; re-billing never double-debits the budget
 --   W13 consumers resolve the participant of a weekly invoice
 --   W14 the cron job is scheduled; new functions are VOLATILE SECURITY DEFINER with a search_path
---   W15 an issued weekly invoice can't be reverted to draft (it would collect shifts and be re-numbered)
+--   W15 a plain update can't take an issued weekly invoice back to draft (only reopen_weekly_invoice on a
+--       DISPUTED invoice can; see weekly_invoice_revisions_regression.sql)
 --   W16 an existing invoice can't be re-typed as a weekly invoice from the app
 --   W17 billing_week_start is the ISO Monday independent of the session TimeZone
 --   (W12g) a re-billed shift's draft NDIS claim moves to the live invoice
@@ -280,7 +281,7 @@ begin
     fails := fails || '[W12g the re-billed shift''s draft claim still points at the deleted invoice] ';
   end if;
 
-  -- ---- W15 an issued weekly invoice never reopens as a draft -------------------------------------------
+  -- ---- W15 a plain update never reopens an issued weekly invoice as a draft ------------------------------
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   update public.invoices set status = 'disputed' where id = inv_b;
@@ -290,7 +291,7 @@ begin
   exception when others then
     if sqlerrm not like 'WEEKLY_INVOICE_ISSUED%' then fails := fails || '[W15a unexpected: ' || sqlerrm || '] '; end if;
   end;
-  update public.invoices set status = 'approved' where id = inv_b;   -- Finance's "Revert to Approved"
+  update public.invoices set status = 'approved' where id = inv_b;   -- withdraw the dispute
   -- ---- W16 an existing invoice can't be turned into a weekly invoice from the app -----------------------
   begin
     update public.invoices

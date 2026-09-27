@@ -37,14 +37,28 @@ export type InvoiceLike = {
   status: string;
   source_type?: string | null;
   billing_week_start?: string | null;
+  /** Set while a disputed weekly invoice is back in draft for correction (migration 20260929090100). */
+  reopened_at?: string | null;
 };
 
+/** A weekly draft that is still collecting the week's shifts (not a disputed invoice under correction). */
 export function isOpenWeeklyDraft(inv: InvoiceLike): boolean {
-  return inv.source_type === WEEKLY_SOURCE && inv.status === "draft";
+  return inv.source_type === WEEKLY_SOURCE && inv.status === "draft" && !inv.reopened_at;
+}
+
+/** A disputed weekly invoice reverted to draft: it keeps its number and shifts and is re-issued as <base>-NN. */
+export function isReopenedWeeklyDraft(inv: InvoiceLike): boolean {
+  return inv.source_type === WEEKLY_SOURCE && inv.status === "draft" && !!inv.reopened_at;
+}
+
+/** The number a re-issue gets: the original number plus a two-digit revision (INV-0101 -> INV-0101-01). */
+export function revisionNumber(base: string, revision: number): string {
+  return `${base}-${String(revision).padStart(2, "0")}`;
 }
 
 /** An open weekly draft carries a placeholder number until it is issued; never show the placeholder. */
 export function invoiceDisplayNumber(inv: InvoiceLike): string {
+  if (isReopenedWeeklyDraft(inv)) return `${inv.invoice_number ?? "—"} (in correction)`;
   if (isOpenWeeklyDraft(inv)) {
     return inv.billing_week_start ? `Draft · week of ${billingWeekLabel(inv.billing_week_start)}` : "Draft (weekly)";
   }
@@ -147,6 +161,7 @@ const ISSUE_REASONS: Record<string, string> = {
   empty: "no billable lines left — the empty draft was withdrawn",
   deleted: "the invoice was deleted",
   not_a_weekly_invoice: "not a weekly invoice",
+  reopened_use_reissue: "it is a disputed invoice under correction — use Re-issue in the invoice list",
 };
 export function issueReasonText(reason: string | undefined, error?: string | null): string {
   if (reason === "error") return error ? `failed: ${error}` : "failed";

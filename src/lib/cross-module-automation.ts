@@ -154,6 +154,9 @@ export async function sendInvoiceToClient(
     if (error || !invoice) throw new Error(error?.message || "Invoice not found");
     // An open weekly participant invoice is still collecting the week's shifts and has no real number
     // yet: never send it (it is numbered and issued after the week closes).
+    if ((invoice as any).source_type === "participant_week" && invoice.status === "draft" && (invoice as any).reopened_at) {
+      throw new Error("This weekly invoice is back in draft after a dispute. Re-issue it first, then send the re-issued invoice.");
+    }
     if ((invoice as any).source_type === "participant_week" && invoice.status === "draft") {
       throw new Error("This weekly invoice is still collecting shifts for its week. Issue it first (after the week closes), then send it.");
     }
