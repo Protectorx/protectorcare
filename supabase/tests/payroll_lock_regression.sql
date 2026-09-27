@@ -13,6 +13,8 @@
 --   A  apply_payroll_adjustments folds pending adjustments into a draft run; discard_payroll_run_draft
 --      releases them again
 --   F  mismatch flags: a worker on their own entry, never someone else's; staff dismiss with a note
+--   E  pay uses the award rate as at the shift date (a later increase does not reach it); a worker with
+--      no SCHADS level goes to review (R1), never a default level
 --   G  a worker cannot re-roster/reclassify their own shift, change its support item / service type,
 --      approve / authorise / unlock it, insert it already completed or priced, or approve
 --      their own hours overrun
@@ -63,6 +65,14 @@ begin
   -- a weekday in the past that is not a public holiday: last week's Wednesday
   v_d := date_trunc('week', current_date)::date - 5;
   delete from public.public_holidays where holiday_date = v_d;
+  -- E1 (owner decision E): a later award increase, effective the day AFTER the shift, must not reach
+  -- it — the shift is paid at the rate as at its date (P1 still expects $40/h, not $50/h)
+  insert into public.schads_pay_rates (tenant_id, classification_level, pay_point, description, base_hourly_rate,
+    saturday_multiplier, sunday_multiplier, public_holiday_multiplier, evening_loading, night_loading,
+    overtime_first_2h_multiplier, overtime_after_2h_multiplier, sleepover_allowance, broken_shift_allowance,
+    is_active, effective_from, stream, employment_type, source)
+  values (v_t, 2, 1, 'PLK L2.1 increase', 50, 1.5, 2, 2.5, 0.125, 0.15, 1.5, 2, 60, 20, true, v_d + 1, 'sacs', 'full_time_part_time', 'award_default');
+
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_t, v_c, v_e1, v_d, '09:00', '12:00', 'scheduled') returning id into v_s1;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
