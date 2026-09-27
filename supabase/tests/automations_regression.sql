@@ -83,8 +83,9 @@ begin
 
   -- a server-side write (no JWT — e.g. the billing cron) emits the event
   perform set_config('request.jwt.claims', '', true);
-  insert into public.invoices (tenant_id, invoice_number, subtotal, total, status, due_date)
-  values (v_t, 'AUTO-1', 100, 100, 'draft', current_date + 14) returning id into v_inv;
+  -- source_type/source_id satisfy invoices_source_required once the invoice leaves draft
+  insert into public.invoices (tenant_id, invoice_number, subtotal, total, status, due_date, source_type, source_id)
+  values (v_t, 'AUTO-1', 100, 100, 'draft', current_date + 14, 'manual', gen_random_uuid()) returning id into v_inv;
   select count(*), max(actor_user_id::text) into v_n, v_s from public.workflow_event_outbox
    where tenant_id = v_t and trigger_type = 'invoice_created' and record->>'id' = v_inv::text;
   if v_n <> 1 or v_s is not null then fails := fails || '[E1 cron invoice event ' || v_n || '/' || coalesce(v_s,'null') || '] '; end if;
@@ -117,8 +118,8 @@ begin
 
   -- overdue sweep: an invoice that fell due after the workflow existed fires once; old history does not
   update public.invoices set status = 'sent', due_date = current_date - 1 where id = v_inv;
-  insert into public.invoices (tenant_id, invoice_number, subtotal, total, status, due_date)
-  values (v_t, 'AUTO-OLD', 50, 50, 'sent', current_date - 400) returning id into v_inv_old;
+  insert into public.invoices (tenant_id, invoice_number, subtotal, total, status, due_date, source_type, source_id)
+  values (v_t, 'AUTO-OLD', 50, 50, 'sent', current_date - 400, 'manual', gen_random_uuid()) returning id into v_inv_old;
   v_n := public._workflow_outbox_sweep_overdue();
   v_n := public._workflow_outbox_sweep_overdue();
   select count(*) into v_n from public.workflow_event_outbox where tenant_id = v_t and trigger_type = 'invoice_overdue' and record->>'id' = v_inv::text;
