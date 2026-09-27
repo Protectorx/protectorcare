@@ -285,10 +285,14 @@ export default function EMARTab() {
 
   const discontinueMed = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await dbUntyped.from("medications")
+      const { data, error } = await dbUntyped.from("medications")
         .update({ is_active: false, end_date: new Date().toISOString().split("T")[0], updated_at: new Date().toISOString() })
-        .eq("id", id);
+        .eq("id", id)
+        .select("id");
       if (error) throw error;
+      // RLS refuses a chart change by returning zero rows (medication charts are written by managers,
+      // company admins and the client's support coordinator) — don't report it as discontinued.
+      if (!data || data.length === 0) throw new Error("Medication not discontinued — you don't have permission to change this medication chart.");
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["medications"] });

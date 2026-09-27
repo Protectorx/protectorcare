@@ -221,7 +221,10 @@ async function extractDocumentText(file: File) {
 }
 
 export default function CarePlanUpload({ segment, onPlanCreated, trigger }: CarePlanUploadProps) {
-  const { tenantId, user, tenant } = useAuth();
+  const { tenantId, user, tenant, hasRole } = useAuth();
+  // Intake approval is a manager decision (DB: tg_clinical_plan_review_gate). A support coordinator
+  // may upload a plan for their assigned client, but an AI extraction always waits for a manager.
+  const isPlanApprover = hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin");
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"upload" | "manual">("upload");
@@ -517,9 +520,10 @@ support_categories must be an array of objects with category, support_item_numbe
       // AI auto-approval: once the extraction flow is "trained" (>=20 verdicts, >=90% accepted)
       // AND this extraction is high-confidence, skip the review queue and activate directly —
       // "reads, learns, then automates". Otherwise it still lands in pending_review for a human.
-      const autoApprove = isAiExtracted
+      const autoApprove = isAiExtracted && isPlanApprover
         && shouldAutoApprove(await getAiStats("care_plan_extraction"), extractedData?.confidence);
-      const goesLive = !isAiExtracted || autoApprove;
+      // Any stored AI extraction from a non-approver goes to the manager queue, even in manual mode.
+      const goesLive = (!isAiExtracted || autoApprove) && (isPlanApprover || !extractedData);
 
       // File the plan under the programme the AI detected from the document content when it
       // confidently disagrees with the chosen tab — so an NDIS plan uploaded in Aged Care (or vice
@@ -557,6 +561,21 @@ support_categories must be an array of objects with category, support_item_numbe
         .insert(payload)
         .select()
         .single();
+      // This result used to be ignored: a refused insert fell through to shift generation and a
+      // "Care plan created" toast with no plan behind it. Care-plan writes are limited to managers,
+      // company admins and the client's assigned support coordinator (RLS), so say that plainly.
+      if (error) {
+        if ((error.message ?? "").includes("care_plan_review_requires_manager")) {
+          throw new Error("An AI-extracted care plan has to be approved by a manager or company admin. It was not saved as active.");
+        }
+        const denied = error.code === "42501" || /row-level security/i.test(error.message ?? "");
+        throw new Error(denied
+          ? "You don't have permission to save care plans for this client. Managers, company admins and the client's assigned support coordinator can."
+          : `The care plan was not saved: ${error.message}`);
+      }
+      if (!plan?.id) throw new Error("The care plan was not saved.");
+      // Partial failures after the plan itself saved — surfaced on success instead of console-only.
+      const saveWarnings: string[] = [];
       let shiftCount = 0;
       let assignedShiftCount = 0;
 
@@ -572,7 +591,7 @@ support_categories must be an array of objects with category, support_item_numbe
         // was cosmetic for every child record.
         const childReviewStatus = goesLive ? "active" : "pending_review";
         if (plan?.id && extractedData?.goals?.length) {
-          await dbUntyped.from("care_plan_goals").insert(
+          const { error: goalsError } = await dbUntyped.from("care_plan_goals").insert(
             extractedData.goals.map((g) => ({
               tenant_id: tenantId,
               care_plan_id: plan.id,
@@ -582,9 +601,10 @@ support_categories must be an array of objects with category, support_item_numbe
               review_status: childReviewStatus,
             }))
           );
+          if (goalsError) saveWarnings.push(`Goals were not saved (${goalsError.message}) — add them in the Goals tab.`);
         }
         if (plan?.id && plannedSupports.length) {
-          await dbUntyped.from("care_plan_supports").insert(
+          const { error: supportsError } = await dbUntyped.from("care_plan_supports").insert(
             plannedSupports.map((cat) => ({
               tenant_id: tenantId,
               care_plan_id: plan.id,
@@ -597,9 +617,11 @@ support_categories must be an array of objects with category, support_item_numbe
               review_status: childReviewStatus,
             }))
           );
+          if (supportsError) saveWarnings.push(`Support lines were not saved (${supportsError.message}).`);
         }
       } catch (e) {
         console.warn("Persisting care plan goals/supports failed (non-fatal):", e);
+        saveWarnings.push(`Goals / support lines were not saved (${e instanceof Error ? e.message : String(e)}).`);
       }
 
       // AI learns from the plan: when it detects a complex / restrictive-practice participant,
@@ -639,6 +661,7 @@ support_categories must be an array of objects with category, support_item_numbe
         }
       } catch (e) {
         console.warn("Funding bucket initialization failed (non-fatal):", e);
+        saveWarnings.push(`${e instanceof Error ? e.message : String(e)} — a manager or company admin needs to set up this plan's funding.`);
       }
 
       const { data: assignedWorkers = [] } = await dbUntyped.from("client_assignments")
@@ -840,16 +863,17 @@ support_categories must be an array of objects with category, support_item_numbe
         }
       }
 
-      return { plan, shiftCount, assignedShiftCount, autoApprove, agreementDrafted, invitesSent };
+      return { plan, shiftCount, assignedShiftCount, autoApprove, goesLive, agreementDrafted, invitesSent, saveWarnings };
     },
-    onSuccess: ({ shiftCount, assignedShiftCount, autoApprove, agreementDrafted, invitesSent }) => {
+    onSuccess: ({ shiftCount, assignedShiftCount, autoApprove, goesLive, agreementDrafted, invitesSent, saveWarnings }) => {
+      for (const w of saveWarnings) toast.warning(w);
       qc.invalidateQueries({ queryKey: ["care_plans"] });
       qc.invalidateQueries({ queryKey: ["client_shifts"] });
       qc.invalidateQueries({ queryKey: ["worker_shifts"] });
       qc.invalidateQueries({ queryKey: ["care_plans_pending_review"] });
       qc.invalidateQueries({ queryKey: ["ai_extraction_stats"] });
-      const wasAiExtracted = Boolean(extractedData) && mode === "upload";
-      const needsReview = wasAiExtracted && !autoApprove;
+      // Whatever went in as pending_review (AI extraction, or any extraction saved by a non-approver).
+      const needsReview = !goesLive;
       const baseMsg = autoApprove
         ? "Care plan auto-approved — the AI is trained on your plans and activated this directly."
         : needsReview

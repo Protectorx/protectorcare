@@ -162,17 +162,18 @@ export async function initializeFundingFromCarePlan(
         { name: "Consumables", code: "consumables", pct: 0.1 },
       ];
 
-  for (const cat of categories) {
-    await dbUntyped.from("funding_buckets").insert({
-      tenant_id: tenantId,
-      client_id: clientId,
-      care_plan_id: carePlanId,
-      segment,
-      category_name: cat.name,
-      category_code: cat.code,
-      allocated_amount: Math.round(totalBudget * cat.pct * 100) / 100,
-    });
-  }
+  // One insert for all categories, and the result is checked: funding buckets are staff-write-only,
+  // and a refused insert used to be ignored (the plan then had no budget gate and nobody was told).
+  const { error } = await dbUntyped.from("funding_buckets").insert(categories.map((cat) => ({
+    tenant_id: tenantId,
+    client_id: clientId,
+    care_plan_id: carePlanId,
+    segment,
+    category_name: cat.name,
+    category_code: cat.code,
+    allocated_amount: Math.round(totalBudget * cat.pct * 100) / 100,
+  })));
+  if (error) throw new Error(`Funding buckets were not created: ${error.message}`);
 
   logAuditAction(tenantId, userId, "funding_initialized", "care_plans", carePlanId, null, {
     segment,

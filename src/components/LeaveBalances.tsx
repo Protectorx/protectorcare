@@ -36,7 +36,7 @@ export default function LeaveBalances() {
     enabled: !!tenant,
   });
 
-  const { data: holidays = [] } = useQuery({
+  const { data: holidays = [], error: holidaysError } = useQuery({
     queryKey: ["leave_holidays", tenant?.id],
     queryFn: async (): Promise<string[]> => fetchHolidayDates(jurisdictionFromTimezone((tenant as { timezone?: string } | null)?.timezone)),
     enabled: !!tenant,
@@ -81,6 +81,9 @@ export default function LeaveBalances() {
         <CardTitle className="text-base flex items-center gap-2"><Wallet className="h-4 w-4" /> Leave balances</CardTitle>
       </CardHeader>
       <CardContent className="p-0 overflow-x-auto">
+        {holidaysError && (
+          <p role="alert" className="px-4 py-2 text-xs text-destructive">{(holidaysError as Error).message} Balances below don't exclude public holidays until it loads.</p>
+        )}
         <Table>
           <TableHeader>
             <TableRow>
