@@ -95,14 +95,16 @@ begin
   end;
 
   -- P6: anon's entire reachable surface. Reads are the two genuine public-reference tables; writes are
-  -- the two deliberate public forms. Anything else appearing here means the surface widened.
+  -- the deliberate public form(s). Anything else appearing here means the surface widened.
   declare v_anon text;
   begin
     select string_agg(distinct table_name || ':' || privilege_type, ', ' order by table_name || ':' || privilege_type)
       into v_anon
       from information_schema.role_table_grants
      where table_schema = 'public' and grantee = 'anon';
-    if coalesce(v_anon,'') <> 'demo_requests:INSERT, family_verification_attempts:INSERT, '
+    -- demo_requests:INSERT left the surface in 20260929070000 (demo requests go through the
+    -- Turnstile-verified submit-demo-request function).
+    if coalesce(v_anon,'') <> 'family_verification_attempts:INSERT, '
                               || 'ndis_support_category_rules:SELECT, subscription_plans:SELECT' then
       v_fail := v_fail || format(' [P6 anon grant surface changed: %s]', coalesce(v_anon,'(none)'));
     end if;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { trialStatus, isTrialPathAllowed, fromServerStatus, TRIAL_DAYS } from "@/lib/trial";
+import { trialStatus, isTrialPathAllowed, fromServerStatus, trialBannerText, TRIAL_DAYS } from "@/lib/trial";
 
 const NOW = new Date("2026-09-23T12:00:00Z");
 const days = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString();
@@ -47,5 +47,25 @@ describe("30-day trial rule", () => {
     expect(s?.state).toBe("expired");
     expect(fromServerStatus({ state: "weird" })?.state).toBe("exempt");
     expect(fromServerStatus(null)).toBeNull();
+  });
+
+  it("maps the Stripe trial, the first-payment lock and the activation path", () => {
+    const s = fromServerStatus({ state: "paid", trial_ends_at: days(10), days_left: 10, stripe_trialing: true, first_charge_at: days(10) });
+    expect(s?.stripeTrialing).toBe(true);
+    expect(s?.firstChargeAt?.toISOString()).toBe(days(10));
+    const locked = fromServerStatus({ state: "expired", first_payment_failed: true, activation: "pay_invoice" });
+    expect(locked?.firstPaymentFailed).toBe(true);
+    expect(locked?.activation).toBe("pay_invoice");
+    expect(fromServerStatus({ state: "expired" })?.activation).toBe("checkout");
+  });
+
+  it("shows trial days remaining — card-less and Stripe trials, nothing otherwise", () => {
+    expect(trialBannerText(trialStatus({ trial_ends_at: days(12.5), plan: "starter" }, false, NOW))).toMatch(/^Free trial: 13 days left/);
+    expect(trialBannerText(trialStatus({ trial_ends_at: days(0.5), plan: "starter" }, false, NOW))).toMatch(/1 day left/);
+    const stripe = fromServerStatus({ state: "paid", trial_ends_at: days(5), days_left: 5, stripe_trialing: true, first_charge_at: days(5) });
+    expect(trialBannerText(stripe)).toMatch(/5 days left.*card on file is charged/);
+    expect(trialBannerText(fromServerStatus({ state: "paid" }))).toBeNull();
+    expect(trialBannerText(fromServerStatus({ state: "expired" }))).toBeNull();
+    expect(trialBannerText(null)).toBeNull();
   });
 });

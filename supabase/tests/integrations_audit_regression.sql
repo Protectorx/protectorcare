@@ -10,7 +10,7 @@
 --   * The windowed rate limit counts and refuses at the limit.
 --   * Webhook endpoint URLs must be public https (constraint + function).
 --   * The provider register swap never leaves the register empty/truncated on a short load.
---   * SMS status callbacks only move forward; STOP/START maintain sms_suppression.
+--   * SMS status callbacks only move forward; STOP/START maintain sms_suppression (per tenant since 20260929070000).
 --   * /v1/participants pages through every row with a cursor.
 --   * New internal RPCs are service_role-only, writers are VOLATILE, SECURITY DEFINER pins search_path.
 
@@ -193,9 +193,15 @@ begin
   if (select status || '|' || error_message from public.sms_logs where provider_sid = 'SMreg2') <> 'undelivered|twilio_error_30003' then
     fails := fails || '[T2 undelivered not recorded with its error code] ';
   end if;
+  -- Per-tenant opt-out (20260929070000): a STOP applies only to the tenant whose message most
+  -- recently REACHED the phone, not to every tenant that ever messaged it. v_t2's message is newer
+  -- but undelivered, so it cannot capture the STOP: v_t's delivered one decides. Full coverage in
+  -- resend_sms_trial_regression.sql.
+  update public.sms_logs set created_at = now() - interval '2 hours' where provider_sid = 'SMreg1';
   v_n := public.sms_record_opt_keyword('+61412345678', 'STOP');
-  if v_n <> 2 or (select count(*) from public.sms_suppression where phone_number = '+61412345678') <> 2 then
-    fails := fails || format('[T3 STOP should suppress for both tenants that messaged the number, got %s] ', v_n);
+  if v_n <> 1 or (select count(*) from public.sms_suppression where phone_number = '+61412345678') <> 1
+     or not exists (select 1 from public.sms_suppression where phone_number = '+61412345678' and tenant_id = v_t) then
+    fails := fails || format('[T3 STOP should suppress only the tenant whose message last reached the phone, got %s] ', v_n);
   end if;
   perform public.sms_record_opt_keyword('0412345678', 'START');
   if exists (select 1 from public.sms_suppression where phone_number = '+61412345678') then

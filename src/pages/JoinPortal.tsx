@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { Loader2, ClipboardCheck, ShieldCheck, HeartHandshake, Users, Briefcase,
 import { toast } from "sonner";
 import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
 import { errorId, fieldA11y } from "@/lib/form-feedback";
+import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
 
 // One portal, every actor type — but a distinct flow per type, and EVERY onboarding is reviewed
 // and approved by ProtectorCare (the platform owner/operator) before it goes live.
@@ -40,6 +41,9 @@ export default function JoinPortal() {
   const [signup, setSignup] = useState<Kind | null>(initial === "provider" || initial === "pm" || initial === "sc" ? initial : null);
   const [form, setForm] = useState({ legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
   const [submitting, setSubmitting] = useState(false);
+  // Cloudflare Turnstile token (verified by register-business-entity; single-use).
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captcha = useRef<TurnstileHandle>(null);
 
   // The ABN is optional on this form (PRTCAS chases a missing one at review) but it must be a real
   // one if given — "11 digits" would wave 12345678901 through, and this is the first record the
@@ -50,7 +54,8 @@ export default function JoinPortal() {
   const canSubmit =
     form.legal_name.trim().length >= 2 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.contact_email) &&
-    !abnProblem;
+    !abnProblem &&
+    !!captchaToken;
 
   const submit = async () => {
     if (!signup || !canSubmit) return;
@@ -58,7 +63,7 @@ export default function JoinPortal() {
     try {
       // Send the digits, not the spaces and hyphens people paste.
       const payload = { ...form, abn: normalizeAbn(form.abn) };
-      const { data, error } = await supabase.functions.invoke("register-business-entity", { body: { entity_type: signup, ...payload } });
+      const { data, error } = await supabase.functions.invoke("register-business-entity", { body: { entity_type: signup, ...payload, turnstile_token: captchaToken } });
       // `detail` first: the server sends the sentence a registrant can act on, `error` is the code.
       if (error) throw new Error(await readEdgeError(error, "Registration failed"));
       const failure = data as { error?: string; detail?: string } | null;
@@ -69,6 +74,7 @@ export default function JoinPortal() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
+      captcha.current?.reset();
       setSubmitting(false);
     }
   };
@@ -142,6 +148,7 @@ export default function JoinPortal() {
               <div className="space-y-1"><Label className="text-xs">NDIS registration ID</Label><Input value={form.ndis_registration_id} onChange={(e) => setForm((f) => ({ ...f, ndis_registration_id: e.target.value }))} /></div>
             </div>
           </div>
+          <TurnstileWidget ref={captcha} action="business_registration" onToken={setCaptchaToken} />
           <DialogFooter><Button onClick={submit} disabled={submitting || !canSubmit}>{submitting && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Submit registration</Button></DialogFooter>
         </DialogContent>
       </Dialog>

@@ -17,6 +17,8 @@ const corsHeaders = {
 // our wallet all benefit from this being conservative; tune per tenant
 // later via a column on `tenants` if a legitimate user blows past it.
 const MAX_SMS_PER_TENANT_PER_MINUTE = 30;
+// Twilio "Attempt to send to unsubscribed recipient".
+const TWILIO_UNSUBSCRIBED_RECIPIENT = 21610;
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -110,7 +112,8 @@ serveWithSentry("send-sms", async (req) => {
       return json(429, { error: "rate_limited", retry_after_seconds: 60 });
     }
 
-    // ── Suppression check (opt-out list, fed by STOP replies via twilio-sms-webhook) ──
+    // ── Suppression check (THIS tenant's opt-out list; a STOP is attributed to one tenant by
+    //    twilio-sms-webhook → sms_record_opt_keyword_v2, so other tenants' opt-outs never block us) ──
     // Fail closed: if the opt-out list cannot be read, do not send.
     const { data: suppressed, error: suppressionErr } = await supabase
       .from("sms_suppression")
@@ -150,6 +153,15 @@ serveWithSentry("send-sms", async (req) => {
       });
     }
 
+    // TWILIO_FROM may be a number or an alphanumeric sender ID; send with it as configured, and record
+    // the E.164 form (when it is a number) so inbound STOP/START to it can be attributed.
+    const fromNumber = (Deno.env.get("TWILIO_FROM") ?? "").trim();
+    const fromNumberE164 = /\d/.test(fromNumber) ? normalizeAuPhone(fromNumber) : fromNumber;
+    if (!fromNumber) {
+      console.error("send-sms: no from number (set TWILIO_FROM)");
+      return json(500, { error: "not_configured" });
+    }
+
     // ── Insert log row + send ────────────────────────────────────────
     const { data: smsLog, error: logError } = await supabase.from("sms_logs").insert({
       tenant_id: tenantId,
@@ -160,6 +172,9 @@ serveWithSentry("send-sms", async (req) => {
       triggered_by,
       created_by: user.id,
       idempotency_key: idempotencyKey,
+      // Which number sent it: an inbound STOP/START to that number is attributed to the tenant that
+      // most recently messaged the phone from it (sms_record_opt_keyword_v2).
+      from_number: fromNumberE164,
     }).select().single();
 
     if (logError) {
@@ -177,13 +192,6 @@ serveWithSentry("send-sms", async (req) => {
       }
       console.error("send-sms: log insert failed:", logError);
       return json(500, { error: "internal_error" });
-    }
-
-    const fromNumber = Deno.env.get("TWILIO_FROM");
-    if (!fromNumber) {
-      console.error("send-sms: no from number (set TWILIO_FROM)");
-      await supabase.from("sms_logs").update({ status: "failed", error_message: "no_from_number" }).eq("id", smsLog.id);
-      return json(500, { error: "not_configured" });
     }
 
     const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Messages.json`, {
@@ -212,11 +220,18 @@ serveWithSentry("send-sms", async (req) => {
         .replace(/AC[A-Za-z0-9]{20,}/g, "[sid]")
         .replace(/SK[A-Za-z0-9]{20,}/g, "[key]")
         .slice(0, 500);
+      const twilioCode = Number((twilioData as { code?: number | string }).code ?? 0);
+      // 21610: Twilio itself holds a STOP for this phone on the sending number (its own opt-out
+      // handling, which is per number, not per tenant). Say so instead of a generic failure.
+      const carrierOptOut = twilioCode === TWILIO_UNSUBSCRIBED_RECIPIENT;
       await supabase.from("sms_logs").update({
         status: "failed",
-        error_message: scrubbed,
+        error_message: carrierOptOut ? "recipient_opted_out_at_twilio (21610)" : scrubbed,
       }).eq("id", smsLog.id);
-      console.error("send-sms: twilio error", response.status, scrubbed);
+      console.error("send-sms: twilio error", response.status, twilioCode, scrubbed);
+      if (carrierOptOut) {
+        return json(409, { success: false, error: "recipient_opted_out_at_twilio", code: twilioCode });
+      }
       return json(502, { success: false, error: "send_failed", code: (twilioData as { code?: string }).code });
     }
 

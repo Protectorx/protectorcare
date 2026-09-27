@@ -33,6 +33,7 @@ import {
   useCanCorrectPayroll, useOpenFlagCounts, usePendingAdjustments,
   type PayrollEntryLike, type ShiftPayRow,
 } from "@/components/payroll/PayrollCorrections";
+import { PayslipEmailCell } from "@/components/payroll/PayslipEmailCell";
 
 const statusColors: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -99,7 +100,7 @@ export default function Payroll() {
     queryKey: ["payroll_entries", selectedRunId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("payroll_entries")
-        .select("*, employees(full_name, schads_level, user_id)")
+        .select("*, employees(full_name, schads_level, user_id, email)")
         .eq("payroll_run_id", selectedRunId!)
         .order("gross_pay", { ascending: false });
       if (error) throw error;
@@ -542,16 +543,17 @@ export default function Payroll() {
                           <TableHead className="text-right">Tax</TableHead>
                           <TableHead className="text-right">Super</TableHead>
                           <TableHead className="text-right">Net</TableHead>
+                          <TableHead>Payslip email</TableHead>
                           <TableHead></TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {runEntriesLoading ? (
-                           <TableRow><TableCell colSpan={9} className="text-center py-8"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></TableCell></TableRow>
+                           <TableRow><TableCell colSpan={10} className="text-center py-8"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></TableCell></TableRow>
                          ) : runEntriesError ? (
-                           <TableRow><TableCell colSpan={9} className="text-center py-8 text-destructive">Entries could not be loaded: {(runEntriesError as Error).message}</TableCell></TableRow>
+                           <TableRow><TableCell colSpan={10} className="text-center py-8 text-destructive">Entries could not be loaded: {(runEntriesError as Error).message}</TableCell></TableRow>
                          ) : runEntries.length === 0 ? (
-                           <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">No entries</TableCell></TableRow>
+                           <TableRow><TableCell colSpan={10} className="text-center py-8 text-muted-foreground">No entries</TableCell></TableRow>
                          ) : runEntries.map((e: any) => (
                            <TableRow key={e.id}>
                              <TableCell className="font-medium">
@@ -573,6 +575,15 @@ export default function Payroll() {
                              <TableCell className="text-right text-muted-foreground">${Number(e.tax_amount).toFixed(2)}</TableCell>
                              <TableCell className="text-right text-muted-foreground">${Number(e.super_amount).toFixed(2)}</TableCell>
                              <TableCell className="text-right font-semibold">${Number(e.net_pay).toFixed(2)}</TableCell>
+                             <TableCell>
+                               <PayslipEmailCell
+                                 runId={selectedRunId!}
+                                 runStatus={String((selectedRun as any)?.status ?? "")}
+                                 entryId={e.id}
+                                 entryIds={runEntries.map((x: any) => x.id)}
+                                 hasEmail={!!e.employees?.email}
+                               />
+                             </TableCell>
                              <TableCell>
                                <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={payslipBusy === e.id} onClick={async () => {
                                  // Open the window inside the click (before any await) so pop-up
