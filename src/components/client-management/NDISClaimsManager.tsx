@@ -203,40 +203,6 @@ export default function NDISClaimsManager() {
     onError: (e: any) => toast.error(e.message),
   });
 
-  const submitProdaMut = useMutation({
-    mutationFn: async () => {
-      const { data, error } = await supabase.functions.invoke("submit-proda-claims", {
-        method: "POST",
-      });
-      if (error) throw error;
-      if (data && data.ok === false) {
-        const first = data.errors?.[0]?.message || "PRODA submission reported errors";
-        throw new Error(first);
-      }
-      return data as { claim_count: number; submitted_count: number; request_id: string | null };
-    },
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
-      if (!result || result.claim_count === 0) {
-        toast.info("No pending PRODA claims to submit");
-      } else {
-        toast.success(`PRODA: ${result.submitted_count}/${result.claim_count} claim(s) submitted`);
-      }
-    },
-    onError: (e: any) => {
-      const msg = e?.message || "PRODA submission failed";
-      const isCredError = /credential|device|activate|key|not configured|not found|unauthori[sz]ed/i.test(msg);
-      if (isCredError) {
-        toast.error("PRODA not configured for this tenant", {
-          description: "Activate your PRODA device in Admin → PRODA before submitting claims.",
-          action: { label: "Open PRODA setup", onClick: () => { window.location.href = "/admin?tab=proda"; } },
-        });
-      } else {
-        toast.error(msg);
-      }
-    },
-  });
-
   const generateInvoiceMut = useMutation({
     mutationFn: async () => {
       if (!tenant || selected.length === 0) throw new Error("Select claims");
@@ -510,10 +476,13 @@ export default function NDISClaimsManager() {
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) importOutcomes(f); e.currentTarget.value = ""; }} />
             </label>
           </Button>
-          <Button size="sm" onClick={() => submitProdaMut.mutate()} disabled={submitProdaMut.isPending}>
-            <Send className="h-4 w-4 mr-1" />
-            {submitProdaMut.isPending ? "Submitting…" : "Submit to PRODA"}
-          </Button>
+          {/* Direct PRODA (B2B) lodgement is not offered: it needs Services Australia software-vendor
+              registration, which ProtectorCare does not hold yet, so the submit-proda-claims function
+              can only answer vendor_registration_required. Claims are lodged with the Bulk Claim CSV
+              in the myplace provider portal, and outcomes come back through Import Outcome. */}
+          <span className="text-xs text-muted-foreground self-center max-w-[16rem]" title="Direct PRODA lodgement needs Services Australia software-vendor registration, which is not in place yet.">
+            Lodge via Bulk Claim CSV in myplace — direct PRODA submission isn't available yet.
+          </span>
           <ClaimGateSettings />
         </div>
         <Dialog open={open} onOpenChange={setOpen}>

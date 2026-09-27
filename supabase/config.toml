@@ -40,6 +40,16 @@ project_id = "vdvjthiuabourrnhmgjr"
   # would pass. Do not flip this off.
   [functions.proda-refresh-key]
     verify_jwt = true
+  # Pinned true: execute-workflow trusts gateway-verified JWT claims (isServiceRoleAuth) for the
+  # server-side dispatcher (public.dispatch_workflow_events posts with the vault service_role key).
+  # Without verification an unsigned JWT claiming role=service_role could run any tenant's
+  # workflows. Do not flip this off.
+  [functions.execute-workflow]
+    verify_jwt = true
+  # Pinned true: qualification-expiry-reminders is cron-only and trusts gateway-verified JWT claims
+  # (isServiceRoleAuth). Do not flip this off.
+  [functions.qualification-expiry-reminders]
+    verify_jwt = true
   # Self-authenticating (anon limited to demo-invitation; otherwise a staff JWT or an internal
   # service caller). Internal callers present the vault service_role JWT (see
   # _shared/service-auth.ts: invokeInternalFunction / isTrustedServiceCaller), because the runtime

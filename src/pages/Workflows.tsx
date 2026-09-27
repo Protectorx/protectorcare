@@ -5,7 +5,9 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
-import { insertMutation, updateMutation as updateMut, migrateMutation } from "@/lib/migrate-mutation";
+import { updateMutation as updateMut, migrateMutation } from "@/lib/migrate-mutation";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
+import { WORKFLOW_TRIGGERS, WORKFLOW_ACTIONS, actionLabel, validateWorkflowActions, type WorkflowActionInput } from "@/lib/workflow-catalog";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,35 +22,17 @@ import { toast } from "sonner";
 import { isDemo, DEMO_WORKFLOWS } from "@/lib/demo-data";
 import { WorkflowVisualEditor } from "@/components/WorkflowVisualEditor";
 import { ModuleHeader } from "@/components/ModuleHeader";
-import { webhookUrlError } from "@/lib/webhook-url";
 
-// Only triggers that are actually emitted to the workflow engine. deal_stage_changed
-// and invoice_overdue were never emitted (see WorkflowVisualEditor TRIGGERS) — a
-// workflow saved on them shows "Active" but silently never fires, so they're removed.
-const triggers = [
-  { value: "deal_created", label: "Deal Created", description: "When a new deal is added to CRM" },
-  { value: "invoice_created", label: "Invoice Created", description: "When a new invoice is generated" },
-  { value: "task_completed", label: "Task Completed", description: "When a task status changes to done" },
-  { value: "task_created", label: "Task Created", description: "When a new task is added" },
-  { value: "order_created", label: "Order Created", description: "When a new sales order is placed" },
-  { value: "employee_added", label: "Employee Added", description: "When a new employee joins" },
-];
-
-const actions = [
-  { value: "send_notification", label: "Send Notification", description: "Show in-app notification" },
-  { value: "create_task", label: "Create Task", description: "Automatically create a follow-up task" },
-  { value: "call_webhook", label: "Call Webhook", description: "Send data to an external URL" },
-  { value: "update_field", label: "Update Field", description: "Change a field value on the record" },
-  { value: "assign_user", label: "Assign User", description: "Assign the record to a team member" },
-  { value: "send_email", label: "Send Email", description: "Send an email notification" },
-];
+const triggers = WORKFLOW_TRIGGERS;
+const actions = WORKFLOW_ACTIONS;
 
 const workflowSchema = z.object({
   name: z.string().min(2, "Name is required"),
   description: z.string().optional(),
   triggerType: z.string().min(1, "Select a trigger"),
   actionType: z.string().min(1, "Select an action"),
-  webhookUrl: z.string().url().optional().or(z.literal("")),
+  webhookUrl: z.string().optional(),
+  emailTo: z.string().optional(),
 });
 type WorkflowFormData = z.infer<typeof workflowSchema>;
 
@@ -62,11 +46,33 @@ export default function Workflows() {
   const selectedAction = watch("actionType");
   const demo = isDemo();
 
-  const { data: dbWorkflows = [], isLoading } = useQuery({
+  const { data: dbWorkflows = [], isLoading, error: loadError, refetch } = useQuery({
     queryKey: ["workflows"],
     queryFn: async () => {
       const { data, error } = await supabase.from("workflows").select("*, workflow_actions(*)").order("created_at", { ascending: false });
-      return data;
+      if (error) throw error;
+      return data ?? [];
+    },
+    enabled: !!tenant && !demo,
+  });
+
+  // Real run and delivery figures: workflow_logs (one row per workflow run, written by
+  // execute-workflow) and workflow_event_outbox (server-side event delivery).
+  const { data: runStats, error: statsError } = useQuery({
+    queryKey: ["workflow_run_stats", tenant?.id],
+    queryFn: async () => {
+      const count = async (q: PromiseLike<{ count: number | null; error: { message: string } | null }>) => {
+        const { count: n, error } = await q;
+        if (error) throw new Error(error.message);
+        return n ?? 0;
+      };
+      const [runs, runProblems, pending, failed] = await Promise.all([
+        count(supabase.from("workflow_logs").select("id", { count: "exact", head: true })),
+        count(supabase.from("workflow_logs").select("id", { count: "exact", head: true }).neq("status", "success")),
+        count(dbUntyped.from("workflow_event_outbox").select("id", { count: "exact", head: true }).in("status", ["pending", "dispatched"])),
+        count(dbUntyped.from("workflow_event_outbox").select("id", { count: "exact", head: true }).eq("status", "failed")),
+      ]);
+      return { runs, runProblems, pending, failed };
     },
     enabled: !!tenant && !demo,
   });
@@ -76,21 +82,19 @@ export default function Workflows() {
   const createMutation = useMutation({
     mutationFn: async (data: WorkflowFormData) => {
       if (!tenant || !user) throw new Error("Not authenticated");
-      if (data.actionType === "call_webhook") {
-        const urlErr = webhookUrlError(data.webhookUrl || "");
-        if (urlErr) throw new Error(urlErr);
-      }
-      const wf = await insertMutation<{ id: string }>("workflows", {
-        tenant_id: tenant.id, name: data.name, description: data.description || null,
-        trigger_type: data.triggerType as any, trigger_config: {}, created_by: user.id,
-      }, { select: "id", single: true, tenantId: tenant.id, userId: user.id });
-      const actionConfig: Record<string, string> = {};
-      if (data.actionType === "call_webhook" && data.webhookUrl) {
-        actionConfig.url = data.webhookUrl;
-      }
-      await insertMutation("workflow_actions", {
-        workflow_id: wf.id, action_type: data.actionType as any, action_config: actionConfig, action_order: 0,
-      }, { tenantId: tenant.id, userId: user.id });
+      const action: WorkflowActionInput = {
+        type: data.actionType as WorkflowActionInput["type"],
+        config: data.actionType === "call_webhook" ? { url: (data.webhookUrl ?? "").trim() }
+          : data.actionType === "send_email" ? { to: (data.emailTo ?? "").trim() } : {},
+      };
+      const invalid = validateWorkflowActions([action]);
+      if (invalid) throw new Error(invalid);
+      // One transaction: the workflow and its action are saved together or not at all.
+      const { error } = await dbRpc<string>("save_workflow", {
+        p_name: data.name, p_description: data.description || null, p_trigger_type: data.triggerType,
+        p_actions: [action], p_is_active: true,
+      });
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["workflows"] }); setIsOpen(false); reset(); toast.success("Workflow created"); },
     onError: (e) => toast.error(e.message),
@@ -101,6 +105,7 @@ export default function Workflows() {
       await updateMut("workflows", id, { is_active: isActive });
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["workflows"] }); toast.success("Workflow updated"); },
+    onError: (e) => toast.error(e.message),
   });
 
   const deleteMutation = useMutation({
@@ -108,9 +113,21 @@ export default function Workflows() {
       await migrateMutation("workflows", "delete", {}, { id });
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["workflows"] }); toast.success("Workflow deleted"); },
+    onError: (e) => toast.error(e.message),
   });
 
   if (!demo && isLoading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+  if (!demo && loadError) {
+    return (
+      <Card>
+        <CardContent className="py-10 text-center space-y-3">
+          <p className="font-semibold">Workflows could not be loaded</p>
+          <p className="text-sm text-muted-foreground">{(loadError as Error).message}</p>
+          <Button variant="outline" onClick={() => refetch()}>Try again</Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -163,6 +180,15 @@ export default function Workflows() {
                     {errors.webhookUrl && <p className="text-sm text-destructive">{errors.webhookUrl.message}</p>}
                   </div>
                 )}
+                {selectedAction === "send_email" && (
+                  <div className="space-y-2">
+                    <Label>Send the email to</Label>
+                    <Input type="email" placeholder="team@example.com" {...register("emailTo")} />
+                  </div>
+                )}
+                {selectedTrigger && (
+                  <p className="text-xs text-muted-foreground">{triggers.find((t) => t.value === selectedTrigger)?.description}</p>
+                )}
                 {selectedTrigger && selectedAction && (
                   <Card className="bg-muted/50">
                     <CardContent className="pt-4">
@@ -197,11 +223,18 @@ export default function Workflows() {
           { label: "Total Workflows", value: workflows.length },
           { label: "Active", value: workflows.filter((w) => w.is_active).length },
           { label: "Inactive", value: workflows.filter((w) => !w.is_active).length },
-          { label: "Executions", value: "—" },
+          { label: "Runs (with problems)", value: demo ? "—" : statsError ? "Unavailable" : runStats ? `${runStats.runs} (${runStats.runProblems})` : "…" },
         ].map((kpi) => (
           <Card key={kpi.label}><CardContent className="pt-6"><p className="text-sm text-muted-foreground">{kpi.label}</p><p className="text-2xl font-bold mt-1">{kpi.value}</p></CardContent></Card>
         ))}
       </div>
+
+      {!demo && runStats && (runStats.failed > 0 || runStats.pending > 0) && (
+        <p className={`text-sm ${runStats.failed > 0 ? "text-destructive" : "text-muted-foreground"}`}>
+          {runStats.failed > 0 && `${runStats.failed} event${runStats.failed === 1 ? "" : "s"} could not be delivered to the workflow engine after 5 attempts. `}
+          {runStats.pending > 0 && `${runStats.pending} event${runStats.pending === 1 ? " is" : "s are"} queued for delivery (runs every 2 minutes).`}
+        </p>
+      )}
 
       {workflows.length === 0 ? (
         <Card>
@@ -219,8 +252,7 @@ export default function Workflows() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {workflows.map((wf) => {
             const trigger = triggers.find((t) => t.value === wf.trigger_type);
-            const wfActions = (wf as any).workflow_actions || [];
-            const action = actions.find((a) => a.value === wfActions[0]?.action_type);
+            const wfActions = [...((wf as any).workflow_actions || [])].sort((a: any, b: any) => (a.action_order ?? 0) - (b.action_order ?? 0));
             return (
               <Card key={wf.id} className={!wf.is_active ? "opacity-60" : ""}>
                 <CardHeader className="pb-3">
@@ -233,10 +265,16 @@ export default function Workflows() {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  <div className="flex items-center gap-2 text-xs mb-3">
+                  <div className="flex flex-wrap items-center gap-2 text-xs mb-3">
                     <Badge variant="outline" className="bg-info/10 text-info">{trigger?.label || wf.trigger_type}</Badge>
                     <ArrowRight className="h-3 w-3 text-muted-foreground" />
-                    <Badge variant="outline" className="bg-success/10 text-success">{action?.label || "Action"}</Badge>
+                    {wfActions.length === 0
+                      ? <Badge variant="outline" className="bg-destructive/10 text-destructive">No actions</Badge>
+                      : wfActions.map((a: any) => (
+                          <Badge key={a.id ?? a.action_type} variant="outline" className={actions.some((x) => x.value === a.action_type) ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive"}>
+                            {actionLabel(a.action_type)}
+                          </Badge>
+                        ))}
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-muted-foreground">{new Date(wf.created_at).toLocaleDateString()}</span>

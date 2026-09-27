@@ -225,6 +225,14 @@ serveWithSentry("refresh-provider-register", async (req) => {
     sources = (data ?? []).map((s: any) => ({ id: s.id, program: s.program, source_label: s.source_label, url: s.url, format: s.format || "csv" }));
   }
 
+  // Nothing configured: say so explicitly (the quarterly cron otherwise "succeeds" doing nothing).
+  if (sources.length === 0) {
+    return json({
+      ran: 0, results: [], revalidated: false, status: "skipped", reason: "no_active_source",
+      detail: "No official register source is active. Configure one with set_provider_register_source (Admin → Registration workflow).",
+    });
+  }
+
   const results: any[] = [];
   let anySuccess = false;
   for (const src of sources) {
@@ -254,5 +262,6 @@ serveWithSentry("refresh-provider-register", async (req) => {
   }
 
   const anyFailure = results.some((r) => !r.ok);
-  return json({ ran: sources.length, results, revalidated, revalidate_error: revalidateError }, anyFailure || revalidateError ? 207 : 200);
+  return json({ ran: sources.length, results, revalidated, revalidate_error: revalidateError,
+    status: anySuccess ? (anyFailure || revalidateError ? "partial" : "ran") : "failed" }, anyFailure || revalidateError ? 207 : 200);
 });
