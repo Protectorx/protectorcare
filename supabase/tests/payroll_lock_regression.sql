@@ -13,7 +13,8 @@
 --   A  apply_payroll_adjustments folds pending adjustments into a draft run; discard_payroll_run_draft
 --      releases them again
 --   F  mismatch flags: a worker on their own entry, never someone else's; staff dismiss with a note
---   G  a worker cannot re-roster/reclassify their own shift, insert it already completed, or approve
+--   G  a worker cannot re-roster/reclassify their own shift, change its support item / service type,
+--      approve / authorise / unlock it, insert it already completed or priced, or approve
 --      their own hours overrun
 --   H  server pay sums only the shift worker's own attendance and caps unapproved hours at the roster;
 --      a worker cannot attach attendance to a colleague's shift
@@ -62,7 +63,6 @@ begin
   -- a weekday in the past that is not a public holiday: last week's Wednesday
   v_d := date_trunc('week', current_date)::date - 5;
   delete from public.public_holidays where holiday_date = v_d;
-
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_t, v_c, v_e1, v_d, '09:00', '12:00', 'scheduled') returning id into v_s1;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
@@ -166,6 +166,39 @@ begin
     values (v_t, v_c, v_e1, v_d, '16:00', '18:00', 'completed');
     fails := fails || '[G4 worker inserted an already-completed shift] ';
   exception when insufficient_privilege then null; end;
+  -- G5-G9 (owner decision C, 20260929090500): the fields that set the price, the funding, the
+  -- approval and the locks of their own shift are the office's too
+  begin
+    update public.client_shifts set ndis_support_item_number = '01_011_0107_1_1' where id = v_s1;
+    fails := fails || '[G5 worker changed their shift''s support item (its price)] ';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.client_shifts set service_type = 'nursing' where id = v_s1;
+    fails := fails || '[G5b worker changed their shift''s service type] ';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.client_shifts set status = 'approved', approved_by = v_emp where id = v_s1;
+    fails := fails || '[G6 worker approved their own shift] ';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.client_shifts set authorization_status = 'authorized', provider_authorized_by = v_emp where id = v_s1;
+    fails := fails || '[G7 worker authorised their own shift] ';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.client_shifts set is_locked = false, shift_pay_locked = false where id = v_s1 and (is_locked or shift_pay_locked);
+    get diagnostics v_n = row_count;
+    if v_n > 0 then fails := fails || '[G8 worker unlocked their own shift] '; end if;
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, unit_price)
+    values (v_t, v_c, v_e1, v_d + 1, '16:00', '18:00', 'scheduled', 999);
+    fails := fails || '[G9 worker inserted a shift carrying a price] ';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.client_shifts set notes = 'Arrived early', mileage_km = 4 where id = v_s1;
+    get diagnostics v_n = row_count;
+    if v_n <> 1 then fails := fails || '[G10 worker notes / mileage on own shift affected ' || v_n || ' rows] '; end if;
+  exception when others then fails := fails || '[G10 worker refused notes / mileage on own shift: ' || sqlerrm || '] '; end;
   perform set_config('role', 'postgres', true); reset role;
   -- (the JWT is still the worker's after reset role; the fixture writes below act as the manager)
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
@@ -406,10 +439,17 @@ begin
      and p.proname in ('_compute_shift_pay', '_shift_pay_mark_review', '_notify_payroll_managers', 'tg_client_shift_compute_pay',
                        'recalculate_shift_pay', 'correct_payroll_entry', 'apply_payroll_adjustments', 'flag_payroll_entry',
                        'dismiss_payroll_entry_flag', 'discard_payroll_run_draft', '_payroll_recompute_run_totals',
-                       'tg_client_shift_worker_pay_guard', 'tg_attendance_worker_guard', 'tg_payroll_entry_lock')
+                       'tg_attendance_worker_guard', 'tg_payroll_entry_lock')
      and (p.provolatile <> 'v' or not p.prosecdef
           or not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%'));
   if v_txt is not null then fails := fails || '[V1 not VOLATILE SECURITY DEFINER with search_path: ' || v_txt || '] '; end if;
+  -- the shift guard is SECURITY INVOKER on purpose (20260929090500): it tells a worker's own API write
+  -- (current_user = authenticated) from a write made inside a SECURITY DEFINER server function
+  select count(*) into v_n from pg_proc p
+   where p.oid = 'public.tg_client_shift_worker_pay_guard()'::regprocedure
+     and p.provolatile = 'v' and not p.prosecdef
+     and exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
+  if v_n <> 1 then fails := fails || '[V1b tg_client_shift_worker_pay_guard is not VOLATILE SECURITY INVOKER with search_path] '; end if;
   if has_function_privilege('authenticated', 'public._compute_shift_pay(uuid,uuid)', 'execute')
      or has_function_privilege('authenticated', 'public._shift_pay_mark_review(uuid,text,jsonb,numeric,text,uuid)', 'execute') then
     fails := fails || '[V2 internal pay functions are client-callable] ';
