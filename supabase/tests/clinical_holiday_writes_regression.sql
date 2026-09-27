@@ -8,6 +8,9 @@
 --        a support coordinator is allowed ONLY for clients with an active coordinator_assignments row,
 --        cannot move review_status (intake approval stays with managers) and cannot delete plans or
 --        medications (the deletes cascade into funding / eMAR records)
+--   D  owner decision D: an assigned coordinator amends plans, goals, supports and medications with
+--      the web app's own payloads; a manual plan (and its goals) is live without manager approval;
+--      an inactive assignment amends nothing
 --   E  a worker still records medication ADMINISTRATION (emar_records) for their own client
 --   S  the SC entity path (set_sc_goal_progress) keeps working; manager approval still works
 --   H  holidays: company admins override only their own state, only for their own tenant; another
@@ -223,7 +226,61 @@ begin
   delete from public.medications where id = v_med;
   get diagnostics v_n = row_count;
   if v_n <> 0 then fails := fails || '[C29 coordinator deleted a medication (and its eMAR history)] '; end if;
+
+  -- ============================================================================================
+  -- D (owner decision D, 2026-09-27): an assigned coordinator AMENDS care plans end to end, with the
+  -- same payloads the web app sends (CarePlansTab save, GoalsTracker, EMARTab addMed / discontinue),
+  -- and a manual plan goes live without manager approval.
+  -- ============================================================================================
+  begin
+    update public.care_plans
+       set client_id = v_client, plan_type = 'ndis', ndis_number = '430000001',
+           plan_start_date = current_date - 30, plan_end_date = current_date + 330,
+           plan_manager = 'PM Co', support_coordinator = 'CHW Coordinator', status = 'active',
+           total_budget = 61000, notes = 'Amended by coordinator', tenant_id = v_a,
+           created_by = v_coord, updated_at = now()
+     where id = v_plan;
+    get diagnostics v_n = row_count;
+    if v_n <> 1 then fails := fails || '[D1 coordinator plan amendment (CarePlansTab payload) affected ' || v_n || ' rows] '; end if;
+  exception when others then fails := fails || '[D1 coordinator plan amendment refused: ' || sqlerrm || '] '; end;
+  begin
+    v_t := public.decrypt_care_plan_ndis(v_plan);
+    if v_t is distinct from '430000001' then fails := fails || '[D2 coordinator cannot read back the plan NDIS number for editing: ' || coalesce(v_t, 'null') || '] '; end if;
+  exception when others then fails := fails || '[D2 decrypt_care_plan_ndis refused for the coordinator: ' || sqlerrm || '] '; end;
+  begin
+    insert into public.care_plans (tenant_id, client_id, plan_type, status, plan_start_date, plan_end_date, total_budget, created_by)
+    values (v_a, v_client, 'ndis', 'active', current_date, current_date + 365, 0, v_coord) returning id into v_ov;
+    select count(*) into v_n from public.care_plans where id = v_ov and review_status = 'active';
+    if v_n <> 1 then fails := fails || '[D3 coordinator manual plan is not live (review_status)] '; end if;
+    insert into public.care_plan_goals (tenant_id, care_plan_id, goal_text, category, status) values (v_a, v_ov, 'Manual goal', 'daily_living', 'in_progress') returning id into v_ov_add;
+    select count(*) into v_n from public.care_plan_goals where id = v_ov_add and review_status = 'active';
+    if v_n <> 1 then fails := fails || '[D4 goal on a coordinator manual plan is not live] '; end if;
+    update public.care_plan_goals set status = 'achieved', updated_at = now() where id = v_ov_add;
+    get diagnostics v_n = row_count;
+    if v_n <> 1 then fails := fails || '[D5 coordinator goal status change affected ' || v_n || ' rows] '; end if;
+  exception when others then fails := fails || '[D3-D5 coordinator manual plan / goal refused: ' || sqlerrm || '] '; end;
+  begin
+    insert into public.care_plan_supports (tenant_id, care_plan_id, support_category, allocated_amount) values (v_a, v_plan, 'capacity_building', 2500);
+    update public.care_plan_supports set allocated_amount = 1500 where id = v_sup;
+    get diagnostics v_n = row_count;
+    if v_n <> 1 then fails := fails || '[D6 coordinator support update affected ' || v_n || ' rows] '; end if;
+  exception when others then fails := fails || '[D6 coordinator support insert / update refused: ' || sqlerrm || '] '; end;
+  begin
+    insert into public.medications (tenant_id, client_id, medication_name, dosage, frequency, route, prescriber, instructions,
+                                    is_prn, start_date, end_date, allergy_override_ack, allergy_override_detail)
+    values (v_a, v_client, 'Movicol', '1 sachet', 'once daily', 'oral', 'Dr CHW', 'In water', false, current_date, null, false, null)
+    returning id into v_ov;
+    update public.medications set dosage = '2 sachets', updated_at = now() where id = v_ov;
+    get diagnostics v_n = row_count;
+    if v_n <> 1 then fails := fails || '[D7 coordinator medication plan update affected ' || v_n || ' rows] '; end if;
+    update public.medications set is_active = false, end_date = current_date, updated_at = now() where id = v_ov;
+    get diagnostics v_n = row_count;
+    if v_n <> 1 then fails := fails || '[D8 coordinator could not discontinue a medication (' || v_n || ')] '; end if;
+  exception when others then fails := fails || '[D7-D8 coordinator medication insert / update refused: ' || sqlerrm || '] '; end;
+  v_ov := null; v_ov_add := null;
   perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.care_plans where id = v_plan and total_budget = 61000 and ndis_number_enc is not null and ndis_number is null;
+  if v_n <> 1 then fails := fails || '[D9 coordinator plan amendment not saved (or NDIS number left in clear text)] '; end if;
 
   -- an inactive assignment grants nothing
   update public.coordinator_assignments set is_active = false where user_id = v_coord;
@@ -232,6 +289,12 @@ begin
   update public.care_plan_goals set progress_pct = 10 where id = v_goal;
   get diagnostics v_n = row_count;
   if v_n <> 0 then fails := fails || '[C22 inactive coordinator assignment still writes] '; end if;
+  update public.care_plans set notes = 'after unassignment' where id = v_plan;
+  get diagnostics v_n = row_count;
+  if v_n <> 0 then fails := fails || '[D10 inactive coordinator assignment still amends the plan] '; end if;
+  update public.medications set dosage = '3 sachets' where id = v_med;
+  get diagnostics v_n = row_count;
+  if v_n <> 0 then fails := fails || '[D11 inactive coordinator assignment still amends medications] '; end if;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ============================================================================================
