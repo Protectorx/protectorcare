@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, Wallet, Download, FileText, Printer, Info } from "lucide-react";
+import { Loader2, Wallet, Download, FileText, Printer, Info, Flag } from "lucide-react";
+import { FlagEntryDialog } from "@/components/payroll/PayrollCorrections";
 import { toast } from "sonner";
 
 type Payslip = { id: string; period_start: string; period_end: string; gross_pay: number; tax_amount: number; super_amount: number; net_pay: number; total_hours: number; run_status: string; approved_at: string | null };
@@ -29,8 +30,9 @@ const DISCLAIMER = "Summary only — this is not your official ATO Income Statem
 export default function WorkerPayslipsTab({ employeeId }: { employeeId?: string; tenantId?: string | null }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [fy, setFy] = useState<number>(currentFy());
+  const [flagEntryId, setFlagEntryId] = useState<string | null>(null);
 
-  const { data: payslips = [], isLoading } = useQuery({
+  const { data: payslips = [], isLoading, error: payslipsError } = useQuery({
     queryKey: ["my_payslips", employeeId],
     queryFn: async (): Promise<Payslip[]> => { const { data, error } = await dbRpc<Payslip[]>("get_my_payslips"); if (error) throw error; return data ?? []; },
     enabled: !!employeeId,
@@ -165,6 +167,7 @@ export default function WorkerPayslipsTab({ employeeId }: { employeeId?: string;
               </TableRow></TableHeader>
               <TableBody>
                 {isLoading ? <TableRow><TableCell colSpan={7} className="text-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground mx-auto" /></TableCell></TableRow>
+                : payslipsError ? <TableRow><TableCell colSpan={7} className="text-center py-8 text-destructive">Your payslips could not be loaded: {(payslipsError as Error).message}</TableCell></TableRow>
                 : payslips.length === 0 ? <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No payslips yet — they appear once your pay run is finalised.</TableCell></TableRow>
                 : payslips.map((p) => (
                   <TableRow key={p.id}>
@@ -178,6 +181,9 @@ export default function WorkerPayslipsTab({ employeeId }: { employeeId?: string;
                       <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={busyId === p.id} onClick={() => downloadPayslip(p.id)}>
                         {busyId === p.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                       </Button>
+                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setFlagEntryId(p.id)} title="Something wrong with this pay? Tell your manager">
+                        <Flag className="h-3.5 w-3.5" /><span className="sr-only">Report a pay problem</span>
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -186,6 +192,7 @@ export default function WorkerPayslipsTab({ employeeId }: { employeeId?: string;
           </div>
         </CardContent>
       </Card>
+      <FlagEntryDialog open={!!flagEntryId} onOpenChange={(o) => { if (!o) setFlagEntryId(null); }} entryId={flagEntryId} />
     </div>
   );
 }
