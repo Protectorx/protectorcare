@@ -14,6 +14,7 @@
 --   A  the last company_admin cannot be removed
 --   M  manual payslips are unique per employee+period; billing_grace_period has a fixed search_path
 --   V  every new function is VOLATILE SECURITY DEFINER with a search_path
+--   K  the unused api_keys table is gone (admin-only write checks use ip_allowlists)
 
 \set ON_ERROR_STOP on
 begin;
@@ -156,8 +157,8 @@ begin
   get diagnostics v_n = row_count;
   if v_n <> 1 then fails := fails || '[W12 manager could not update a payroll run] '; end if;
   begin
-    insert into public.api_keys (tenant_id, name, key_prefix, key_hash) values (v_a, 'mgr', 'pk_x', 'h');
-    fails := fails || '[W13 manager created an API key (admin only)] ';
+    insert into public.ip_allowlists (tenant_id, ip_address) values (v_a, '203.0.113.10');
+    fails := fails || '[W13 manager added an IP allowlist entry (admin only)] ';
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
@@ -168,8 +169,8 @@ begin
     insert into public.payments (tenant_id, invoice_id, amount, method) values (v_a, v_inv, 10, 'cash');
   exception when others then fails := fails || '[W14 company_admin could not record a payment: ' || sqlerrm || '] '; end;
   begin
-    insert into public.api_keys (tenant_id, name, key_prefix, key_hash) values (v_a, 'adm', 'pk_y', 'h');
-  exception when others then fails := fails || '[W15 company_admin could not create an API key: ' || sqlerrm || '] '; end;
+    insert into public.ip_allowlists (tenant_id, ip_address) values (v_a, '203.0.113.11');
+  exception when others then fails := fails || '[W15 company_admin could not add an IP allowlist entry: ' || sqlerrm || '] '; end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ============================================================================================
@@ -464,7 +465,7 @@ begin
     'payments', 'payroll_runs', 'payroll_entries', 'payslips', 'super_records', 'super_batches',
     'payroll_payment_batches', 'payroll_bank_sessions', 'ndis_claims', 'ndis_price_guide',
     'hcp_price_guide', 'schads_pay_rates', 'funding_buckets', 'bank_accounts',
-    'coordinator_billing_entries', 'tenant_ccss_credentials', 'role_permissions', 'api_keys', 'ip_allowlists']) as t(n)
+    'coordinator_billing_entries', 'tenant_ccss_credentials', 'role_permissions', 'ip_allowlists']) as t(n)
   where p.pronamespace = 'public'::regnamespace and not p.prosecdef
     and p.prosrc ~* ('(insert\s+into|update|delete\s+from)\s+(public\.)?' || t.n || '\M');
   if v_t is not null then fails := fails || '[V2 SECURITY INVOKER writers of staff-only tables: ' || v_t || '] '; end if;
@@ -474,6 +475,9 @@ begin
   where p.pronamespace = 'public'::regnamespace and not p.prosecdef
     and p.prosrc ~* '(ensure_pm_invoice_review|worker_mobile_invite_code_issue|worker_mobile_invite_code_verify|worker_mobile_set_pin|bill_completed_shift)\s*\(';
   if v_t is not null then fails := fails || '[V3 SECURITY INVOKER callers of service-only functions: ' || v_t || '] '; end if;
+
+  -- the unused api_keys table was dropped (20260929090300); API access is OAuth clients only
+  if to_regclass('public.api_keys') is not null then fails := fails || '[K1 public.api_keys still exists] '; end if;
 
   if fails <> '' then raise exception 'audit_money_security_regression FAIL: %', fails; end if;
   raise notice 'audit_money_security_regression PASS';
