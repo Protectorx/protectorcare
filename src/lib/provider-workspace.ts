@@ -343,14 +343,23 @@ export function fundingCard(atRisk: FundingRisk[], tracked: number, names: Map<s
   };
 }
 
-export type InvoiceState = { id: string; invoice_number: string | null; status: string; total: number | null } | undefined;
+export type InvoiceState = {
+  id: string; invoice_number: string | null; status: string; total: number | null;
+  /** Weekly participant invoices (source_type participant_week): whether its billing week has closed. */
+  weekly?: boolean; weekClosed?: boolean;
+} | undefined;
 
-/** Row action for a costed shift: approve a drafted invoice, or say where it stands. */
-export function invoiceCell(inv: InvoiceState): { label: string; tone: TagTone; canApprove: boolean } {
-  if (!inv) return { label: "Not invoiced — check shift alerts", tone: "outline", canApprove: false };
-  if (inv.status === "draft") return { label: "Invoice drafted", tone: "accent", canApprove: true };
-  if (inv.status === "approved") return { label: "Approved", tone: "neutral", canApprove: false };
-  return { label: inv.status.replace(/^\w/, (x) => x.toUpperCase()), tone: "neutral", canApprove: false };
+/** Row action for a costed shift: approve (or issue) a drafted invoice, or say where it stands. */
+export function invoiceCell(inv: InvoiceState): { label: string; tone: TagTone; canApprove: boolean; actionLabel: string } {
+  if (!inv) return { label: "Not invoiced — check shift alerts", tone: "outline", canApprove: false, actionLabel: "" };
+  if (inv.weekly && inv.status === "draft") {
+    return inv.weekClosed
+      ? { label: "Weekly invoice ready to issue", tone: "accent", canApprove: true, actionLabel: "Issue weekly invoice" }
+      : { label: "On this week's invoice", tone: "outline", canApprove: false, actionLabel: "" };
+  }
+  if (inv.status === "draft") return { label: "Invoice drafted", tone: "accent", canApprove: true, actionLabel: `Approve ${inv.invoice_number ?? "invoice"}` };
+  if (inv.status === "approved") return { label: inv.weekly ? `Issued ${inv.invoice_number ?? ""}`.trim() : "Approved", tone: "neutral", canApprove: false, actionLabel: "" };
+  return { label: inv.status.replace(/^\w/, (x) => x.toUpperCase()), tone: "neutral", canApprove: false, actionLabel: "" };
 }
 
 // ── service agreements (design table) ─────────────────────────────────────────────────────────────

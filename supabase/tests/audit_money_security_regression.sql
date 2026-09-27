@@ -4,7 +4,7 @@
 -- Pins:
 --   W  money-table writes: an employee / viewer is refused, a manager / company_admin is allowed
 --   B  worker web billing goes through bill_my_completed_shift (own shift only)
---   G  shift invoice generator: one invoice per shift (no double billing), unpriced shifts refused
+--   G  shift invoice generator: each shift on exactly one live (weekly) invoice, unpriced shifts refused
 --   S  confirm_sales_order / receive_purchase_order: callable by staff, caller from auth.uid(), tenant-scoped
 --   N  invoice_ndis_claims: atomic invoice + submit; never re-invoices; never half-done
 --   R  release_contractor_faults: tenant-scoped, never your own provider
@@ -186,8 +186,8 @@ begin
     fails := fails || '[B2 worker billed someone else''s shift] ';
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
-  select count(*) into v_n from public.invoices where source_type = 'client_shift' and source_id = v_s1 and deleted_at is null;
-  if v_n <> 1 then fails := fails || '[B3 worker-billed shift has ' || v_n || ' invoices] '; end if;
+  select count(*) into v_n from public.invoice_shift_links where shift_id = v_s1 and released_at is null;
+  if v_n <> 1 then fails := fails || '[B3 worker-billed shift is on ' || v_n || ' live invoices] '; end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
@@ -217,7 +217,7 @@ begin
     if sqlerrm not like 'UNPRICED_SHIFTS%' or sqlerrm not like '%AMS Participant%' then fails := fails || '[G2 unexpected: ' || sqlerrm || '] '; end if;
   end;
   perform set_config('role', 'postgres', true); reset role;
-  select count(*) into v_n from public.invoices where source_type = 'client_shift' and source_id = v_s2;
+  select count(*) into v_n from public.invoice_shift_links where shift_id = v_s2;
   if v_n <> 0 then fails := fails || '[G3 the priced shift in a refused batch was billed anyway] '; end if;
 
   perform set_config('role', 'authenticated', true);
@@ -229,8 +229,22 @@ begin
     fails := fails || '[G5 re-run double-billed: ' || v_j::text || '] ';
   end if;
   perform set_config('role', 'postgres', true); reset role;
-  select count(*) into v_n from public.invoices where source_type = 'client_shift' and source_id in (v_s2, v_s3, v_s4) and deleted_at is null;
-  if v_n <> 3 then fails := fails || '[G6 expected exactly one invoice per shift (3), got ' || v_n || '] '; end if;
+  -- Weekly participant invoices (20260929040000): each shift is on exactly one live invoice, and two
+  -- shifts for the same participant in the same billing week share it.
+  select count(*) into v_n from public.invoice_shift_links where shift_id in (v_s2, v_s3, v_s4) and released_at is null;
+  if v_n <> 3 or (select count(distinct shift_id) from public.invoice_shift_links where shift_id in (v_s2, v_s3, v_s4) and released_at is null) <> 3 then
+    fails := fails || '[G6 expected exactly one live invoice per shift (3 links), got ' || v_n || '] ';
+  end if;
+  -- v_s2 / v_s3 / v_s4 are all the same participant and payer: they share an invoice exactly when
+  -- they fall in the same billing week.
+  if (public.billing_week_start(current_date - 3) = public.billing_week_start(current_date - 2))
+     is distinct from (public.shift_invoice_id(v_s2) = public.shift_invoice_id(v_s3)) then
+    fails := fails || '[G7 weekly grouping wrong for v_s2/v_s3] ';
+  end if;
+  if (public.billing_week_start(current_date - 2) = public.billing_week_start(current_date - 1))
+     is distinct from (public.shift_invoice_id(v_s3) = public.shift_invoice_id(v_s4)) then
+    fails := fails || '[G8 weekly grouping wrong for v_s3/v_s4] ';
+  end if;
 
   -- ============================================================================================
   -- S: confirm sales order / receive goods

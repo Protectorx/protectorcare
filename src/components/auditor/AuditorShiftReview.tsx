@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { Shield, CheckCircle2, XCircle, MinusCircle, Eye, Loader2, AlertTriangle } from "lucide-react";
 import { logAuditAction } from "@/lib/audit-log";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { fetchShiftInvoiceMap, invoiceDisplayNumber, WEEKLY_SOURCE } from "@/lib/billing-week";
 
 const VAGUE_REGEX = /^(ok|fine|all good|no issue|good|all fine|nothing|no issues|went well|n\/a|na|nil|none|no problems)$/i;
 
@@ -93,16 +94,15 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
     },
   });
 
-  // Fetch invoices linked to the shift
-  const { data: linkedInvoices } = useQuery({
+  // The invoice this shift is billed on (its participant's weekly invoice, or a legacy per-shift one)
+  const { data: linkedInvoices, error: linkedInvoicesError } = useQuery({
     queryKey: ["auditor-shift-invoices", shiftId, tenantId],
     queryFn: async () => {
-      const { data } = await (dbUntyped
-        .from("invoices"))
-        .select("id, invoice_number, total, status")
-        .eq("tenant_id", tenantId)
-        .eq("source_id", shiftId);
-      return data || [];
+      const map = await fetchShiftInvoiceMap(tenantId, [shiftId]);
+      return [...map.values()].map((r) => ({
+        id: r.invoice_id, invoice_number: invoiceDisplayNumber(r), total: r.total, status: r.status,
+        weekly: r.source_type === WEEKLY_SOURCE,
+      }));
     },
   });
 
@@ -245,6 +245,9 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
       )}
 
       {/* Invoices */}
+      {linkedInvoicesError && (
+        <p className="text-xs text-destructive">Couldn't load the invoice for this shift: {(linkedInvoicesError as Error).message}</p>
+      )}
       {linkedInvoices && linkedInvoices.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
@@ -253,7 +256,7 @@ export function AuditorShiftReview({ shiftId, tenantId, auditorUserId, assignmen
           <CardContent>
             {linkedInvoices.map((inv: any) => (
               <div key={inv.id} className="text-xs p-2 border rounded-md flex justify-between">
-                <span>{inv.invoice_number}</span>
+                <span>{inv.invoice_number}{inv.weekly ? " (weekly invoice)" : ""}</span>
                 <span>${inv.total}</span>
                 <Badge variant={inv.status === "paid" ? "default" : "secondary"}>{inv.status}</Badge>
               </div>
