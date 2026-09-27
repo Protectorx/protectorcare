@@ -1,5 +1,5 @@
 -- Money-path regression (audit #10). Guards the SQL functions that move money:
---   * bill_completed_shift        — hours/total, no_hours guard, invoice idempotency
+--   * bill_completed_shift        — hours/total, no_hours guard, invoice idempotency (weekly line link)
 --   * the zero-length span guard  — end_time = start_time must NOT bill 24x (audit #5)
 --   * the overnight span          — end_time < start_time must add 24h correctly
 --   * budget_ledger recompute     — funding_buckets.spent_amount is the trigger's derived
@@ -87,11 +87,13 @@ begin
 
   -- ---- T4: billing is idempotent — a second call returns the same invoice, never a duplicate ----
   r_norm2 := public.bill_completed_shift(v_s_norm, null);
+  -- Weekly participant invoices (20260929040000): the shift is ONE line on its participant-week
+  -- invoice, reserved by exactly one live invoice_shift_links row.
   select count(*) into v_inv_count
-    from public.invoices
-    where source_type='client_shift' and source_id=v_s_norm and deleted_at is null;
+    from public.invoice_shift_links
+    where shift_id=v_s_norm and released_at is null;
   if coalesce(r_norm2->>'existing','') <> 'true' or v_inv_count <> 1 then
-    v_fail := v_fail || format(' [T4 idempotency: expected existing=true / 1 invoice, got existing=%s count=%s]',
+    v_fail := v_fail || format(' [T4 idempotency: expected existing=true / 1 live link, got existing=%s count=%s]',
                                r_norm2->>'existing', v_inv_count);
   end if;
 

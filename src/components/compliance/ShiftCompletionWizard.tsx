@@ -23,8 +23,7 @@ import { logAuditAction } from "@/lib/audit-log";
 import { calculateShiftSchadsPayForEmployee, getDayType } from "@/lib/schads-engine";
 import { recordKmReimbursement, getKmRateForDate } from "@/lib/km-reimbursement";
 import { enqueueWrite, hasShiftPendingCompletion } from "@/lib/offline/sync-queue";
-import { onClientShiftCompleted } from "@/lib/automations/clientmgmt-finance";
-import { onAgedCareShiftCompleted } from "@/lib/automations/agedcare-finance";
+import { billingWeekLabel } from "@/lib/billing-week";
 import { createAgedCareServiceRecord } from "@/lib/automations/agedcare-service-record";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { emitEvent } from "@/lib/event-bus";
@@ -359,10 +358,7 @@ interface ShiftCompletionWizardProps {
 type Step = "arrival" | "services" | "notes" | "checklist" | "incident" | "exit" | "signoff";
 
 export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: ShiftCompletionWizardProps) {
-  const { tenantId, user, roles } = useAuth();
-  // Money tables are staff-write only. A support worker's completion is billed by the server
-  // chain (bill_my_completed_shift → bill_completed_shift) instead of browser-side inserts.
-  const isStaff = roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
+  const { tenantId, user } = useAuth();
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>("arrival");
   const isOnline = navigator.onLine;
@@ -981,26 +977,23 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
 
         const shiftSegment = shift.segment || shift.clients?.segment || "ndis";
         try {
-          if (!isStaff) {
-            if (shiftSegment === "aged_care") await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
-            const { data: bill, error: billErr } = await dbRpc<{ billed: boolean; existing?: boolean; reason?: string }>(
-              "bill_my_completed_shift", { _shift_id: shiftId });
-            if (billErr) throw new Error(billErr.message);
-            if (!bill?.billed) {
-              toast.warning("Shift completed, but it wasn't billed automatically.", {
-                description: `Reason: ${(bill?.reason ?? "unknown").replace(/_/g, " ")}. Your office will need to review it before it can be invoiced.`,
-              });
-            }
-          } else if (shiftSegment === "aged_care") {
-            await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
-            await onAgedCareShiftCompleted(tenantId, user.id, shiftPayload);
-          } else {
-            await onClientShiftCompleted(tenantId, user.id, shiftPayload);
+          // Everyone — worker or manager — bills through the server chain (bill_my_completed_shift →
+          // bill_completed_shift): the shift becomes a line on its participant's weekly invoice.
+          if (shiftSegment === "aged_care") await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
+          const { data: bill, error: billErr } = await dbRpc<{ billed: boolean; existing?: boolean; reason?: string; week_start?: string }>(
+            "bill_my_completed_shift", { _shift_id: shiftId });
+          if (billErr) throw new Error(billErr.message);
+          if (!bill?.billed) {
+            toast.warning("Shift completed, but it wasn't billed automatically.", {
+              description: `Reason: ${(bill?.reason ?? "unknown").replace(/_/g, " ")}. Your office will need to review it before it can be invoiced.`,
+            });
+          } else if (!bill.existing && bill.week_start) {
+            toast.success(`Added to ${shift.clients?.name || "the participant"}'s invoice for the week of ${billingWeekLabel(bill.week_start)}.`);
           }
           // Announce completion on the event bus. This drives the previously
           // dormant shift→family in-app notification (shift_family_notify) and
           // lets the compliance/billing agents observe the shift. Invoicing stays
-          // on the direct calls above (single source of truth) — this event carries
+          // on the server call above (single source of truth) — this event carries
           // no billing effect, so there's no double-invoice risk.
           await emitEvent("shift_completed", {
             id: shiftId,

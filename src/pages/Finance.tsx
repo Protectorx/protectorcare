@@ -43,6 +43,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { toast } from "sonner";
 import { isDemo, DEMO_INVOICES, DEMO_PAYMENTS } from "@/lib/demo-data";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { billingWeekLabel, invoiceDisplayNumber, isOpenWeeklyDraft, WEEKLY_SOURCE } from "@/lib/billing-week";
 import { ModuleHeader } from "@/components/ModuleHeader";
 
 const paymentSchema = z.object({
@@ -61,10 +62,13 @@ const statusColors: Record<string, string> = {
   cancelled: "bg-muted text-muted-foreground",
   rejected: "bg-destructive/10 text-destructive",
   disputed: "bg-warning/10 text-warning-emphasis",
+  approved: "bg-info/10 text-info",
 };
 
 const STATUS_FLOW: Record<string, string> = {
   draft: "sent",
+  // Shift invoices are issued as "approved" (weekly finalisation / approve_shift_invoices).
+  approved: "sent",
   sent: "paid",
 };
 
@@ -203,7 +207,8 @@ export default function Finance() {
   const fmt = formatCurrency;
   const totalRevenue = invoices.filter((i: any) => i.status === "paid").reduce((s: number, i: any) => s + Number(i.total), 0);
   const totalOutstanding = invoices.filter((i: any) => ["sent", "overdue"].includes(i.status)).reduce((s: number, i: any) => s + Number(i.total), 0);
-  const unpaidInvoices = invoices.filter((i: any) => ["sent", "overdue", "draft"].includes(i.status));
+  // An open weekly draft is still collecting shifts — it can't take a payment until it is issued.
+  const unpaidInvoices = invoices.filter((i: any) => ["sent", "overdue", "draft", "approved"].includes(i.status) && !isOpenWeeklyDraft(i));
 
   if (!demo && isLoading) return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
 
@@ -329,6 +334,7 @@ export default function Finance() {
                 filterLabel="Status"
                 filterOptions={[
                   { label: "Draft", value: "draft" },
+                  { label: "Approved", value: "approved" },
                   { label: "Sent", value: "sent" },
                   { label: "Paid", value: "paid" },
                   { label: "Overdue", value: "overdue" },
@@ -337,7 +343,7 @@ export default function Finance() {
                   { label: "Cancelled", value: "cancelled" },
                 ]}
                 columns={[
-                  { key: "invoice_number", label: "Invoice #", sortable: true, render: (row: any) => <span className="font-medium">{row.invoice_number}</span> },
+                  { key: "invoice_number", label: "Invoice #", sortable: true, render: (row: any) => <span className="font-medium">{invoiceDisplayNumber(row)}</span> },
                   { key: "customer", label: "Customer", sortable: true, getValue: (row: any) => row.display_customer || "", render: (row: any) => row.display_customer || "—" },
                   { key: "source", label: "Source", render: (row: any) => {
                     if ((row as any).source_type === "sales_order") {
@@ -348,6 +354,9 @@ export default function Finance() {
                     }
                     if ((row as any).source_type === "client_shift") {
                       return <Badge variant="outline">Shift</Badge>;
+                    }
+                    if ((row as any).source_type === WEEKLY_SOURCE) {
+                      return <Badge variant="outline">Weekly · {row.billing_week_start ? billingWeekLabel(row.billing_week_start) : "shifts"}</Badge>;
                     }
                     return <span className="text-muted-foreground text-xs">Manual</span>;
                   }},
@@ -369,7 +378,7 @@ export default function Finance() {
                           Print
                         </Button>
                         <InvoicePrintView invoice={{
-                          invoice_number: row.invoice_number,
+                          invoice_number: invoiceDisplayNumber(row),
                           issued_date: row.issued_date,
                           due_date: row.due_date,
                           status: row.status,
@@ -392,7 +401,12 @@ export default function Finance() {
                           })),
                           settings: invoiceSettings,
                         }} />
-                        {row.status === "draft" && (
+                        {isOpenWeeklyDraft(row) && (
+                          <Badge variant="outline" className="h-7 text-[11px]" title="Shifts for this participant and week are still being added. It is numbered and issued after the week closes, or with Issue now under Shift invoices.">
+                            Collecting shifts
+                          </Badge>
+                        )}
+                        {row.status === "draft" && !isOpenWeeklyDraft(row) && (
                           <Button variant="ghost" size="sm" className="h-7 text-xs" title="Route this invoice through the approval workflow" onClick={async () => {
                             const id = await startApproval("invoice", row.id, `Invoice ${row.invoice_number} — ${fmt(Number(row.total))}`, Number(row.total));
                             if (id) toast.success("Sent for approval — track in Approvals → My approvals");
@@ -401,7 +415,7 @@ export default function Finance() {
                             <ShieldAlert className="h-3 w-3 mr-1" />For approval
                           </Button>
                         )}
-                        {STATUS_FLOW[row.status] && (
+                        {STATUS_FLOW[row.status] && !isOpenWeeklyDraft(row) && (
                           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => {
                             // "Mark paid" records a real payment for the outstanding balance; the
                             // invoice flips to paid only when that payment exists.
@@ -425,11 +439,13 @@ export default function Finance() {
                           </>
                         )}
                         {(row.status === "rejected" || row.status === "disputed") && (
-                          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => updateStatusMutation.mutate({ id: row.id, status: "draft" })}>
-                            <ArrowRight className="h-3 w-3 mr-1" />Revert to Draft
+                          // An issued weekly invoice never reopens as a draft (it would collect new shifts and be
+                          // re-numbered); it goes back to approved instead. The database enforces this too.
+                          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => updateStatusMutation.mutate({ id: row.id, status: row.source_type === WEEKLY_SOURCE ? "approved" : "draft" })}>
+                            <ArrowRight className="h-3 w-3 mr-1" />{row.source_type === WEEKLY_SOURCE ? "Revert to Approved" : "Revert to Draft"}
                           </Button>
                         )}
-                        {row.status !== "paid" && row.status !== "cancelled" && row.status !== "rejected" && (
+                        {row.status !== "paid" && row.status !== "cancelled" && row.status !== "rejected" && !isOpenWeeklyDraft(row) && (
                           <Button variant="ghost" size="sm" className="h-7 text-xs text-primary" onClick={() => {
                             const invoicePayments = payments.filter((p: any) => p.invoice_id === row.id);
                             const totalPaid = invoicePayments.reduce((sum: number, p: any) => sum + Number(p.amount), 0);
@@ -438,10 +454,12 @@ export default function Finance() {
                             <SplitSquareHorizontal className="h-3 w-3 mr-1" />Partial Pay
                           </Button>
                         )}
-                        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setAdjustmentInvoiceId(row.id)}>
-                          <ClipboardList className="h-3 w-3 mr-1" />Adjustments
-                        </Button>
-                        {row.status !== "paid" && row.status !== "cancelled" && row.status !== "rejected" && row.status !== "disputed" && (
+                        {!isOpenWeeklyDraft(row) && (
+                          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setAdjustmentInvoiceId(row.id)}>
+                            <ClipboardList className="h-3 w-3 mr-1" />Adjustments
+                          </Button>
+                        )}
+                        {row.status !== "paid" && row.status !== "cancelled" && row.status !== "rejected" && row.status !== "disputed" && !isOpenWeeklyDraft(row) && (
                           <Button variant="ghost" size="sm" className="h-7 text-xs text-primary" onClick={async () => {
                             if (!tenant || !user) return;
                             try {

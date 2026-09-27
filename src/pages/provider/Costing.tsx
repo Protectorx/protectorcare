@@ -1,6 +1,7 @@
 // Costing & invoicing — Desktop design → Provider → "Costing & invoicing": each completed shift's
-// bill against its SCHADS staff cost, and the invoice generated from it. Generated invoices wait as
-// drafts until a provider manager approves them (approve_shift_invoices); billing runs pick them up.
+// bill against its SCHADS staff cost, and the invoice it is billed on. Shifts accumulate on their
+// participant's weekly invoice; once the week closes a provider manager can issue it here
+// (approve_shift_invoices), or the weekly finalisation issues it; billing runs pick it up.
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
@@ -15,6 +16,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useApproveShiftInvoices } from "@/hooks/use-provider-workspace";
 import { fetchShiftProfit } from "@/lib/shift-profit-data";
+import { fetchShiftInvoiceMap, WEEKLY_SOURCE } from "@/lib/billing-week";
 import { addDays, mondayOf } from "@/lib/roster";
 import {
   costingTotals, fundingCard, invoiceCell, profitabilityInsight, schadsTag, shortName, type FundingRisk, type InvoiceState,
@@ -62,21 +64,34 @@ export default function Costing() {
     },
   });
   const ids = completed.map((r) => r.shiftId);
+  // The live invoice for each shift: its participant's weekly invoice (or a legacy per-shift invoice).
   const invoices = useQuery({
     queryKey: ["provider_shift_invoices", tenantId, ids.join(",")],
     enabled: !!tenantId && ids.length > 0,
     queryFn: async () => {
-      const { data, error } = await dbUntyped.from("invoices").select("id, invoice_number, status, total, source_id")
-        .eq("tenant_id", tenantId!).eq("source_type", "client_shift").is("deleted_at", null).in("source_id", ids);
-      if (error) throw new Error(error.message);
-      return new Map(((data ?? []) as Array<NonNullable<InvoiceState> & { source_id: string }>).map((i) => [i.source_id, i]));
+      const [map, drafts] = await Promise.all([
+        fetchShiftInvoiceMap(tenantId!, ids),
+        dbRpc<Array<{ invoice_id: string; week_closed: boolean }>>("weekly_invoice_drafts"),
+      ]);
+      if (drafts.error) throw new Error(drafts.error.message);
+      const closed = new Set((drafts.data ?? []).filter((d) => d.week_closed).map((d) => d.invoice_id));
+      const out = new Map<string, NonNullable<InvoiceState>>();
+      for (const [shiftId, r] of map) {
+        const weekly = r.source_type === WEEKLY_SOURCE;
+        out.set(shiftId, {
+          id: r.invoice_id, invoice_number: r.invoice_number, status: r.status, total: r.total,
+          weekly, weekClosed: weekly ? closed.has(r.invoice_id) : undefined,
+        });
+      }
+      return out;
     },
   });
 
   const t = costingTotals(completed);
   const names = profit.data?.names ?? new Map<string, string>();
   const insight = profitabilityInsight(completed, names);
-  const drafts = [...(invoices.data?.values() ?? [])].filter((i) => i.status === "draft");
+  // Several shifts share one weekly invoice: count invoices, not shifts.
+  const drafts = [...new Map([...(invoices.data?.values() ?? [])].map((i) => [i.id, i])).values()].filter((i) => i.status === "draft");
   const readiness = profit.data?.readiness;
   // "Alice (L3.2)" — first name and the SCHADS coordinates the cost was worked out at.
   const worker = (id: string | null) => {
@@ -120,13 +135,20 @@ export default function Costing() {
           <WorkspaceCard className="border-2 border-border" kicker="Funding period" title={funding.data.title} meta={funding.data.meta} tag={funding.data.tag} tone={funding.data.tone} />
         )}
 
+        {invoices.error && (
+          <p className="border-2 border-destructive/40 p-3 text-sm text-destructive">
+            Couldn't load the invoices for these shifts: {(invoices.error as Error).message}
+          </p>
+        )}
         {completed.length === 0 ? (
           <p className="border-2 border-dashed border-border p-6 text-center text-sm text-muted-foreground">No completed shifts this week.</p>
         ) : (
           <DesignTable cols={["Shift", "Bill", "Cost (SCHADS)", "Margin", ""]}>
             {completed.map((r) => {
               const inv = invoices.data?.get(r.shiftId);
-              const cell = invoiceCell(inv);
+              const cell = invoices.error
+                ? { label: "Invoice status unavailable", tone: "outline" as const, canApprove: false, actionLabel: "" }
+                : invoiceCell(inv);
               return (
                 <tr key={r.shiftId}>
                   <td>
@@ -139,7 +161,7 @@ export default function Costing() {
                   <td className="text-right">
                     {cell.canApprove && !isReadOnly ? (
                       <Button size="sm" variant="outline" className="min-h-[34px] px-2.5 text-xs" disabled={approve.isPending} onClick={() => approve.mutate([inv!.id])}>
-                        Approve {inv?.invoice_number ?? "invoice"}
+                        {cell.actionLabel}
                       </Button>
                     ) : <Tag tone={cell.tone}>{cell.label}</Tag>}
                   </td>

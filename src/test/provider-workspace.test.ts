@@ -125,6 +125,16 @@ describe("costing", () => {
     expect(invoiceCell({ id: "i", invoice_number: "N-1", status: "approved", total: 1 }).label).toBe("Approved");
     expect(invoiceCell(undefined).canApprove).toBe(false);
   });
+  it("offers to issue a weekly invoice only once its week has closed", () => {
+    const open = invoiceCell({ id: "w", invoice_number: "DRAFT-x", status: "draft", total: 100, weekly: true, weekClosed: false });
+    expect(open.canApprove).toBe(false);
+    expect(open.label).toBe("On this week's invoice");
+    const closed = invoiceCell({ id: "w", invoice_number: "DRAFT-x", status: "draft", total: 100, weekly: true, weekClosed: true });
+    expect(closed.canApprove).toBe(true);
+    expect(closed.actionLabel).toBe("Issue weekly invoice");
+    expect(closed.actionLabel).not.toContain("DRAFT-");
+    expect(invoiceCell({ id: "w", invoice_number: "NDIS-0012", status: "approved", total: 100, weekly: true }).label).toBe("Issued NDIS-0012");
+  });
 });
 
 describe("roster builder", () => {

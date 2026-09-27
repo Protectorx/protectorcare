@@ -151,6 +151,12 @@ export async function sendInvoiceToClient(
       .select("*, partners(name, email, phone)")
       .eq("id", invoiceId)
       .single();
+    if (error || !invoice) throw new Error(error?.message || "Invoice not found");
+    // An open weekly participant invoice is still collecting the week's shifts and has no real number
+    // yet: never send it (it is numbered and issued after the week closes).
+    if ((invoice as any).source_type === "participant_week" && invoice.status === "draft") {
+      throw new Error("This weekly invoice is still collecting shifts for its week. Issue it first (after the week closes), then send it.");
+    }
     // Fetch tenant-specific invoice settings for branding
     const { data: invoiceSettings } = await supabase
       .from("invoice_settings")

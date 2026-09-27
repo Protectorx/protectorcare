@@ -20,6 +20,7 @@ import FamilyVerificationForm from "./FamilyVerificationForm";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { errorId, reportSaveError } from "@/lib/form-feedback";
+import { invoiceDisplayNumber } from "@/lib/billing-week";
 
 /**
  * The consent a family portal grant requires — the same question the self-service endpoint
@@ -104,26 +105,39 @@ export default function FamilyPortalTab() {
   });
 
   // Invoices for client
-  const { data: clientInvoices = [] } = useQuery({
+  const { data: clientInvoices = [], error: clientInvoicesError } = useQuery({
     queryKey: ["family-invoices", selectedClient],
     queryFn: async () => {
-      // invoices have no client_id column; a client_shift invoice links to the
-      // client via source_id -> client_shifts.id. Resolve this client's shift ids
-      // first, then scope — otherwise this showed every client's invoices.
-      const { data: shiftRows, error: shiftError } = await supabase.from("client_shifts")
-        .select("id").eq("client_id", selectedClient);
-      if (shiftError) throw shiftError;
-      const shiftIds = (shiftRows || []).map((s: any) => s.id);
-      if (shiftIds.length === 0) return [];
-      const { data, error } = await supabase.from("invoices")
-        .select("id, invoice_number, total, status, due_date, created_at")
-        .eq("source_type", "client_shift")
-        .in("source_id", shiftIds)
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false })
-        .limit(20);
-      if (error) throw error;
-      return data || [];
+      // Weekly participant invoices carry the participant (billing_client_id); legacy per-shift
+      // invoices link to the client via source_id -> client_shifts.id.
+      const [weekly, shiftRows] = await Promise.all([
+        dbUntyped.from("invoices")
+          .select("id, invoice_number, total, status, due_date, created_at, source_type, billing_week_start")
+          .eq("source_type", "participant_week")
+          .eq("billing_client_id", selectedClient)
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        supabase.from("client_shifts").select("id").eq("client_id", selectedClient),
+      ]);
+      if (weekly.error) throw weekly.error;
+      if (shiftRows.error) throw shiftRows.error;
+      const shiftIds = (shiftRows.data || []).map((s: any) => s.id);
+      let legacy: any[] = [];
+      if (shiftIds.length > 0) {
+        const { data, error } = await supabase.from("invoices")
+          .select("id, invoice_number, total, status, due_date, created_at, source_type")
+          .eq("source_type", "client_shift")
+          .in("source_id", shiftIds)
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (error) throw error;
+        legacy = data || [];
+      }
+      return [...(weekly.data || []), ...legacy]
+        .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))
+        .slice(0, 20);
     },
     enabled: !!selectedClient,
   });
@@ -544,11 +558,13 @@ export default function FamilyPortalTab() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {clientInvoices.length === 0 ? (
+                    {clientInvoicesError ? (
+                      <TableRow><TableCell colSpan={4} className="text-center py-6 text-destructive">Couldn't load invoices: {(clientInvoicesError as Error).message}</TableCell></TableRow>
+                    ) : clientInvoices.length === 0 ? (
                       <TableRow><TableCell colSpan={4} className="text-center py-6 text-muted-foreground">No invoices</TableCell></TableRow>
                     ) : clientInvoices.map((inv: any) => (
                       <TableRow key={inv.id}>
-                        <TableCell className="font-medium">{inv.invoice_number}</TableCell>
+                        <TableCell className="font-medium">{invoiceDisplayNumber(inv)}</TableCell>
                         <TableCell>${Number(inv.total).toFixed(2)}</TableCell>
                         <TableCell className="text-sm">{inv.due_date}</TableCell>
                         <TableCell>
