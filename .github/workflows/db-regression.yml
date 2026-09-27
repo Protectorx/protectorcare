@@ -125,6 +125,7 @@ jobs:
             clinical_holiday_writes_regression.sql \
             resend_sms_trial_regression.sql \
             honest_ui_regression.sql \
+            payroll_tenant_holidays_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then
