@@ -15,8 +15,14 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useAuth } from "@/contexts/AuthContext";
 import { SsoSignIn } from "@/components/auth/SsoSignIn";
 import { Loader2, Boxes } from "lucide-react";
+import { employeeHomeRoute, type CoordinationAccess } from "@/lib/coordination";
+import { useCoordinationAccess } from "@/hooks/use-coordination";
 
-export function landingRouteForRoles(roles: string[]): string {
+/**
+ * Home route for a role set. `coordination` (my_coordination_access) refines the employee case: a
+ * coordinator who is not also a support worker lands on /coordination instead of the worker portal.
+ */
+export function landingRouteForRoles(roles: string[], coordination?: Pick<CoordinationAccess, "active_assignments" | "is_support_worker"> | null): string {
   const isAdminish =
     roles.includes("platform_admin") ||
     roles.includes("company_admin") ||
@@ -28,7 +34,7 @@ export function landingRouteForRoles(roles: string[]): string {
     if (roles.includes("partner")) return "/entity";
     if (roles.includes("provider")) return "/provider-portal";
     if (roles.includes("auditor")) return "/auditor";
-    if (roles.includes("employee")) return "/worker";
+    if (roles.includes("employee")) return employeeHomeRoute(coordination);
   }
   return "/dashboard";
 }
@@ -45,6 +51,10 @@ export default function Login() {
   const { user, isLoading: authLoading, roles, isReadOnly, loadError } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  // Only an employee-only account's home depends on coordination (see landingRouteForRoles).
+  const employeeOnly = roles.includes("employee")
+    && !roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
+  const { data: coordination, isLoading: coordinationLoading } = useCoordinationAccess();
 
   useEffect(() => {
     // Wait for roles. If the account failed to load, go to the app anyway: ProtectedRoute shows the
@@ -54,6 +64,9 @@ export default function Login() {
       return;
     }
     if (!authLoading && user) {
+      // Wait for the coordination lookup before choosing an employee's home. If it fails the
+      // employee goes to the worker portal, which links to (or redirects to) Coordination itself.
+      if (employeeOnly && coordinationLoading) return;
       const params = new URLSearchParams(window.location.search);
       // Validate the post-login redirect to prevent open redirects: only accept
       // internal paths beginning with a single "/" (rejects "//host" and full URLs).
@@ -61,10 +74,10 @@ export default function Login() {
       // A live-audit session (read-only, minted by PRTCAS) goes straight to the auditor portal — the
       // 'auditor' role isn't stamped until the portal runs auditor_begin_session(), so roles-based
       // routing alone would land them on the ops dashboard.
-      const home = isReadOnly ? "/auditor" : landingRouteForRoles(roles);
+      const home = isReadOnly ? "/auditor" : landingRouteForRoles(roles, coordination);
       navigate(next ?? home, { replace: true });
     }
-  }, [user, authLoading, roles, isReadOnly, loadError, navigate]);
+  }, [user, authLoading, roles, isReadOnly, loadError, navigate, employeeOnly, coordinationLoading, coordination]);
 
   const {
     register,

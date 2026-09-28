@@ -18,6 +18,7 @@ import ShiftsTab from "@/components/client-management/ShiftsTab";
 import ComplianceChecklistManager from "@/components/compliance/ComplianceChecklistManager";
 import ComplianceDashboard from "@/components/compliance/ComplianceDashboard";
 import CarePlansTab from "@/components/client-management/CarePlansTab";
+import CoordinatorAssignmentsBoard from "@/components/coordination/CoordinatorAssignmentsBoard";
 import ClientContactsTab from "@/components/client-management/ClientContactsTab";
 import ConsentTab from "@/components/client-management/ConsentTab";
 import ClinicalTab from "@/components/client-management/ClinicalTab";
@@ -105,6 +106,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "clinical_bookings", label: "Clinic Bookings", icon: CalendarClock },
       { id: "change_requests", label: "Change Requests", icon: GitPullRequestArrow },
       { id: "care_plans", label: "Care Plans", icon: Heart },
+      { id: "coordinators", label: "Coordinators", icon: Users2 },
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "plan_reviews", label: "Plan Reviews", icon: CalendarClock },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
@@ -245,6 +247,7 @@ export default function ClientManagement() {
       );
       case "clients": return <ClientsTab segment={legacySegment} />;
       case "care_plans": return <CarePlansTab segment={legacySegment} />;
+      case "coordinators": return <CoordinatorAssignmentsBoard />;
       case "review_queue": return <ClientReviewQueue />;
       case "plan_reviews": return <PlanReviewsTab />;
       case "note_review": return <NoteQualityReview />;

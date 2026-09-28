@@ -3,6 +3,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { insertMutation, updateMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { useAuth } from "@/contexts/AuthContext";
+import { Link, Navigate } from "react-router-dom";
+import { useCoordinationAccess } from "@/hooks/use-coordination";
 import { QueryError } from "@/components/QueryError";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -737,6 +739,9 @@ export default function WorkerPortal() {
   const [tab, setTab] = useState("today");
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
   const [preShiftDialog, setPreShiftDialog] = useState<{ open: boolean; shift: any } | null>(null);
+  // Support coordinators reach their Coordination workspace from here; a coordinator with no
+  // employee (support-worker) record has no worker portal and is sent there instead.
+  const { data: coordAccess, isLoading: coordLoading } = useCoordinationAccess();
 
   // Find current employee record
   const {
@@ -970,7 +975,7 @@ export default function WorkerPortal() {
       </div>
     );
   }
-  if (employeeQueryEnabled && employeePending) {
+  if ((employeeQueryEnabled && employeePending) || (!currentEmployee && coordLoading)) {
     return (
       <div className="flex h-[60vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -979,6 +984,9 @@ export default function WorkerPortal() {
   }
 
   // Access Control: No employee record
+  if (!currentEmployee && (coordAccess?.active_assignments ?? 0) > 0) {
+    return <Navigate to="/coordination" replace />;
+  }
   if (!currentEmployee) {
     return <WorkerSelfLinkFlow userId={user?.id} tenantId={tenantId} />;
   }
@@ -1020,6 +1028,11 @@ export default function WorkerPortal() {
           <p className="text-muted-foreground">Your shifts, compliance & attendance dashboard</p>
           {isAdmin && !isAdminPreview && (
             <a href="/dashboard" className="text-xs text-primary hover:underline">← Switch to admin view</a>
+          )}
+          {(coordAccess?.active_assignments ?? 0) > 0 && (
+            <Link to="/coordination" className="block text-sm font-medium text-primary hover:underline">
+              Coordination — {coordAccess!.active_assignments} participant{coordAccess!.active_assignments === 1 ? "" : "s"} you coordinate →
+            </Link>
           )}
         </div>
         <div className="flex items-center gap-2">

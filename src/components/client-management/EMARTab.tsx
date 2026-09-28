@@ -18,6 +18,7 @@ import { format } from "date-fns";
 import { insertMutation } from "@/lib/migrate-mutation";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { reportSaveError, reportSaveSuccess } from "@/lib/form-feedback";
+import { QueryError } from "@/components/QueryError";
 import {
   allergyConflicts, acknowledgementNote, conflictAllergenSummary, hasSevereConflict,
   type AllergyConflict, type AllergyLike,
@@ -88,10 +89,17 @@ function AllergyWarning({
   );
 }
 
-export default function EMARTab() {
+/**
+ * eMAR: the medication chart plus administration records. The coordinator workspace passes
+ * `clientId` (one participant, no picker) and `chartOnly`: the chart can be added to, amended and
+ * discontinued (never deleted — RLS can_delete_client_plan), but recording administration and the
+ * administration history stay with the people delivering care.
+ */
+export default function EMARTab({ clientId, chartOnly = false }: { clientId?: string; chartOnly?: boolean } = {}) {
   const qc = useQueryClient();
   const { tenantId, user } = useAuth();
-  const [selectedClient, setSelectedClient] = useState("");
+  const [selectedClient, setSelectedClient] = useState(clientId ?? "");
+  const [editMedId, setEditMedId] = useState<string | null>(null);
   const [medOpen, setMedOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [selectedMedId, setSelectedMedId] = useState("");
@@ -110,6 +118,7 @@ export default function EMARTab() {
 
   const { data: clients } = useQuery({
     queryKey: ["clients-list"],
+    enabled: !clientId,
     queryFn: async () => {
       const { data, error } = await supabase.from("clients").select("id, name").order("name");
       if (error) throw error;
@@ -117,7 +126,7 @@ export default function EMARTab() {
     },
   });
 
-  const { data: medications, isLoading: medsLoading } = useQuery({
+  const { data: medications, isLoading: medsLoading, error: medsError, refetch: refetchMeds, isFetching: medsFetching } = useQuery({
     queryKey: ["medications", selectedClient],
     enabled: !!selectedClient,
     queryFn: async () => {
@@ -131,9 +140,9 @@ export default function EMARTab() {
     },
   });
 
-  const { data: emarRecords } = useQuery({
+  const { data: emarRecords, error: emarError, refetch: refetchEmar, isFetching: emarFetching } = useQuery({
     queryKey: ["emar-records", selectedClient],
-    enabled: !!selectedClient,
+    enabled: !!selectedClient && !chartOnly,
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("emar_records")
         .select("*, medications(medication_name, dosage)")
@@ -147,7 +156,7 @@ export default function EMARTab() {
 
   // The clinical record this tab was ignoring. Only CURRENT allergies (ended_at null) — a ceased
   // allergy is history, not a contraindication.
-  const { data: allergies = [] } = useQuery({
+  const { data: allergies = [], error: allergiesError, refetch: refetchAllergies, isFetching: allergiesFetching } = useQuery({
     queryKey: ["client-allergies", selectedClient],
     enabled: !!selectedClient,
     queryFn: async () => {
@@ -213,14 +222,41 @@ export default function EMARTab() {
   const resetMedForm = () => {
     setMedForm({ medication_name: "", dosage: "", frequency: "once daily", route: "oral", prescriber: "", instructions: "", is_prn: false, start_date: new Date().toISOString().split("T")[0], end_date: "" });
     setMedAllergyAck(false);
+    setEditMedId(null);
+  };
+
+  const openEditMed = (med: any) => {
+    setEditMedId(med.id);
+    setMedForm({
+      medication_name: med.medication_name ?? "", dosage: med.dosage ?? "", frequency: med.frequency ?? "once daily",
+      route: med.route ?? "oral", prescriber: med.prescriber ?? "", instructions: med.instructions ?? "",
+      is_prn: !!med.is_prn, start_date: med.start_date ?? "", end_date: med.end_date ?? "",
+    });
+    setMedAllergyAck(!!med.allergy_override_ack);
+    setMedOpen(true);
   };
 
   const addMed = useMutation({
     mutationFn: async () => {
       if (!tenantId) throw new Error("No tenant");
       if (!medForm.medication_name.trim()) throw new Error("Medication name is required");
+      if (allergiesError) throw new Error("The client's allergies couldn't be loaded, so the allergy check can't run. Reload and try again.");
       if (medConflicts.length && !medAllergyAck) {
         throw new Error(`This medication conflicts with a recorded allergy (${conflictAllergenSummary(medConflicts)}). Confirm the prescriber has authorised it before saving.`);
+      }
+      if (editMedId) {
+        const { data, error } = await dbUntyped.from("medications").update({
+          ...medForm,
+          start_date: medForm.start_date || null,
+          end_date: medForm.end_date || null,
+          allergy_override_ack: medConflicts.length > 0,
+          allergy_override_detail: medConflicts.length ? acknowledgementNote(medForm.medication_name, medConflicts) : null,
+          updated_at: new Date().toISOString(),
+        }).eq("id", editMedId).select("id");
+        if (error) throw error;
+        // RLS refuses a chart change by returning zero rows — never report that as saved.
+        if (!data || data.length === 0) throw new Error("Medication not updated — you don't have permission to change this medication chart.");
+        return "updated" as const;
       }
       await insertMutation("medications", {
         tenant_id: tenantId,
@@ -234,13 +270,14 @@ export default function EMARTab() {
           : null,
       });
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["medications"] });
+      qc.invalidateQueries({ queryKey: ["coordinator-caseload"] });
       setMedOpen(false);
       resetMedForm();
-      reportSaveSuccess("Medication", "added");
+      reportSaveSuccess("Medication", result === "updated" ? "updated" : "added");
     },
-    onError: (e) => reportSaveError(e, { entity: "medication", verb: "add" }),
+    onError: (e) => reportSaveError(e, { entity: "medication", verb: editMedId ? "update" : "add" }),
   });
 
   const recordAdmin = useMutation({
@@ -303,12 +340,14 @@ export default function EMARTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <Select value={selectedClient} onValueChange={setSelectedClient}>
-          <SelectTrigger className="w-[250px]"><SelectValue placeholder="Select client" /></SelectTrigger>
-          <SelectContent>{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-        </Select>
-      </div>
+      {!clientId && (
+        <div className="flex items-center gap-3">
+          <Select value={selectedClient} onValueChange={setSelectedClient}>
+            <SelectTrigger className="w-[250px]"><SelectValue placeholder="Select client" /></SelectTrigger>
+            <SelectContent>{clients?.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+      )}
 
       {!selectedClient ? (
         <Card><CardContent className="py-8 text-center text-muted-foreground">Select a client to manage medications</CardContent></Card>
@@ -316,15 +355,15 @@ export default function EMARTab() {
         <Tabs defaultValue="medications">
           <TabsList>
             <TabsTrigger value="medications"><Pill className="h-4 w-4 mr-1" />Medications</TabsTrigger>
-            <TabsTrigger value="history"><Clock className="h-4 w-4 mr-1" />Administration History</TabsTrigger>
+            {!chartOnly && <TabsTrigger value="history"><Clock className="h-4 w-4 mr-1" />Administration History</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="medications" className="space-y-3">
             <div className="flex justify-end">
               <Dialog open={medOpen} onOpenChange={(o) => { setMedOpen(o); if (!o) resetMedForm(); }}>
-                <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-1" />Add Medication</Button></DialogTrigger>
+                <DialogTrigger asChild><Button disabled={!!allergiesError}><Plus className="h-4 w-4 mr-1" />Add Medication</Button></DialogTrigger>
                 <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-                  <DialogHeader><DialogTitle>Add Medication</DialogTitle></DialogHeader>
+                  <DialogHeader><DialogTitle>{editMedId ? "Amend Medication" : "Add Medication"}</DialogTitle></DialogHeader>
                   <div className="space-y-3">
                     <div>
                       <Label htmlFor="emar-med-name">Medication Name *</Label>
@@ -376,13 +415,17 @@ export default function EMARTab() {
                       onClick={() => addMed.mutate()}
                       disabled={!medForm.medication_name.trim() || addMed.isPending || (medConflicts.length > 0 && !medAllergyAck)}
                     >
-                      {medConflicts.length > 0 && !medAllergyAck ? "Acknowledge the allergy to continue" : "Add Medication"}
+                      {medConflicts.length > 0 && !medAllergyAck ? "Acknowledge the allergy to continue" : editMedId ? "Save changes" : "Add Medication"}
                     </Button>
                   </div>
                 </DialogContent>
               </Dialog>
             </div>
 
+            {allergiesError && (
+              <QueryError compact what="this client's allergies — the allergy check can't run until they load" error={allergiesError}
+                onRetry={() => void refetchAllergies()} retrying={allergiesFetching} />
+            )}
             {allergies.length > 0 && (
               <div className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
                 <AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
@@ -395,7 +438,9 @@ export default function EMARTab() {
               </div>
             )}
 
-            {medsLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : !medications?.length ? (
+            {medsError ? (
+              <QueryError what="medications" error={medsError} onRetry={() => void refetchMeds()} retrying={medsFetching} />
+            ) : medsLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : !medications?.length ? (
               <Card><CardContent className="py-6 text-center text-muted-foreground">No active medications</CardContent></Card>
             ) : (
               <div className="grid gap-3 md:grid-cols-2">
@@ -429,7 +474,10 @@ export default function EMARTab() {
                         </p>
                       )}
                       <div className="flex gap-2 pt-2">
-                        <Button size="sm" onClick={() => { setSelectedMedId(med.id); setAdminAllergyAck(false); setAdminOpen(true); }}>Record Admin</Button>
+                        {!chartOnly && (
+                          <Button size="sm" onClick={() => { setSelectedMedId(med.id); setAdminAllergyAck(false); setAdminOpen(true); }}>Record Admin</Button>
+                        )}
+                        <Button size="sm" variant="outline" disabled={!!allergiesError} onClick={() => openEditMed(med)}>Amend</Button>
                         <Button size="sm" variant="destructive" onClick={() => discontinueMed.mutate(med.id)}>Discontinue</Button>
                       </div>
                     </CardContent>
@@ -441,7 +489,9 @@ export default function EMARTab() {
           </TabsContent>
 
           <TabsContent value="history" className="space-y-3">
-            {!emarRecords?.length ? (
+            {emarError ? (
+              <QueryError what="administration records" error={emarError} onRetry={() => void refetchEmar()} retrying={emarFetching} />
+            ) : !emarRecords?.length ? (
               <Card><CardContent className="py-6 text-center text-muted-foreground">No administration records</CardContent></Card>
             ) : (
               <div className="space-y-2">
