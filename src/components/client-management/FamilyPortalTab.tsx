@@ -20,6 +20,9 @@ import FamilyVerificationForm from "./FamilyVerificationForm";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { errorId, reportSaveError } from "@/lib/form-feedback";
+import { invoiceDisplayNumber } from "@/lib/billing-week";
+import { EmailDeliveryBadge, useEmailDeliveryStatus } from "@/components/email/EmailDeliveryStatus";
+import { describeSendOutcome } from "@/lib/email-delivery";
 
 /**
  * The consent a family portal grant requires — the same question the self-service endpoint
@@ -43,6 +46,8 @@ export default function FamilyPortalTab() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ client_id: "", name: "", email: "", relationship: "" });
+  // Set when a send reports that outbound email is not configured: queued mail cannot leave.
+  const [emailNotConfigured, setEmailNotConfigured] = useState(false);
   const [activeTab, setActiveTab] = useState("manage");
   const [selectedClient, setSelectedClient] = useState<string>("");
 
@@ -104,26 +109,39 @@ export default function FamilyPortalTab() {
   });
 
   // Invoices for client
-  const { data: clientInvoices = [] } = useQuery({
+  const { data: clientInvoices = [], error: clientInvoicesError } = useQuery({
     queryKey: ["family-invoices", selectedClient],
     queryFn: async () => {
-      // invoices have no client_id column; a client_shift invoice links to the
-      // client via source_id -> client_shifts.id. Resolve this client's shift ids
-      // first, then scope — otherwise this showed every client's invoices.
-      const { data: shiftRows, error: shiftError } = await supabase.from("client_shifts")
-        .select("id").eq("client_id", selectedClient);
-      if (shiftError) throw shiftError;
-      const shiftIds = (shiftRows || []).map((s: any) => s.id);
-      if (shiftIds.length === 0) return [];
-      const { data, error } = await supabase.from("invoices")
-        .select("id, invoice_number, total, status, due_date, created_at")
-        .eq("source_type", "client_shift")
-        .in("source_id", shiftIds)
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false })
-        .limit(20);
-      if (error) throw error;
-      return data || [];
+      // Weekly participant invoices carry the participant (billing_client_id); legacy per-shift
+      // invoices link to the client via source_id -> client_shifts.id.
+      const [weekly, shiftRows] = await Promise.all([
+        dbUntyped.from("invoices")
+          .select("id, invoice_number, total, status, due_date, created_at, source_type, billing_week_start")
+          .eq("source_type", "participant_week")
+          .eq("billing_client_id", selectedClient)
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        supabase.from("client_shifts").select("id").eq("client_id", selectedClient),
+      ]);
+      if (weekly.error) throw weekly.error;
+      if (shiftRows.error) throw shiftRows.error;
+      const shiftIds = (shiftRows.data || []).map((s: any) => s.id);
+      let legacy: any[] = [];
+      if (shiftIds.length > 0) {
+        const { data, error } = await supabase.from("invoices")
+          .select("id, invoice_number, total, status, due_date, created_at, source_type")
+          .eq("source_type", "client_shift")
+          .in("source_id", shiftIds)
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (error) throw error;
+        legacy = data || [];
+      }
+      return [...(weekly.data || []), ...legacy]
+        .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))
+        .slice(0, 20);
     },
     enabled: !!selectedClient,
   });
@@ -211,26 +229,48 @@ export default function FamilyPortalTab() {
         _type: "info",
         _link: "/client-management",
       });
-      // Email the family their access link (code) automatically on generation.
+      // Email the family their access link (code) automatically on generation. The outcome is
+      // reported as it is: queued (not "sent"), not configured, or failed.
       if (newId) {
         try {
-          const { data } = await supabase.functions.invoke("send-family-access", { body: { family_user_id: newId } });
-          if ((data as any)?.ok) toast.success("Access email sent to the family");
-        } catch { /* email pipeline may be unconfigured; access is still generated */ }
+          const { data, error } = await supabase.functions.invoke("send-family-access", { body: { family_user_id: newId } });
+          const d = data as { ok?: boolean; error?: string; status?: string; delivery_configured?: boolean } | null;
+          if (error || d?.error || !d?.ok) {
+            toast.error(`The access email was not queued: ${d?.error || error?.message || "unknown error"}. Use "Send access email" to try again.`);
+          } else {
+            if (d.delivery_configured === false) setEmailNotConfigured(true);
+            toast.success(`Access email: ${describeSendOutcome(d).message}`);
+          }
+        } catch (e) {
+          toast.error(`The access email was not queued: ${(e as Error)?.message || "unknown error"}. Use "Send access email" to try again.`);
+        }
+        qc.invalidateQueries({ queryKey: ["email-delivery-status", "family_portal_user"] });
       }
     },
     onError: (e: unknown) => reportSaveError(e, { entity: "family portal user", verb: "create" }),
   });
 
-  // Resend the access email (magic link + code) to an existing family user.
+  // Delivery status of each family member's latest access email (queued / sent / failed).
+  const accessEmailStatus = useEmailDeliveryStatus("family_portal_user", (portalUsers ?? []).map((u: { id: string }) => u.id));
+
+  // Send (first time) or explicitly re-send the access email. A re-send issues a new link (the old
+  // one stops working) and is never deduplicated against the earlier email.
   const sendAccess = useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await supabase.functions.invoke("send-family-access", { body: { family_user_id: id } });
-      if (error || (data as any)?.error) throw new Error((data as any)?.error || error?.message || "Send failed");
-      return data;
+    mutationFn: async ({ id, resend }: { id: string; resend: boolean }) => {
+      const { data, error } = await supabase.functions.invoke("send-family-access", { body: { family_user_id: id, resend } });
+      let reason = (data as { error?: string } | null)?.error;
+      if (error && !reason) {
+        try { reason = String((await (error as { context?: Response }).context?.clone().json())?.error ?? ""); } catch { /* no body */ }
+      }
+      if (error || reason) throw new Error(reason || error?.message || "Send failed");
+      return data as { status?: string; delivery_configured?: boolean };
     },
-    onSuccess: () => toast.success("Access email sent"),
-    onError: (e: any) => toast.error(e.message),
+    onSuccess: (d) => {
+      if (d?.delivery_configured === false) setEmailNotConfigured(true);
+      toast.success(`Access email: ${describeSendOutcome(d).message}`);
+      qc.invalidateQueries({ queryKey: ["email-delivery-status", "family_portal_user"] });
+    },
+    onError: (e: Error) => toast.error(`Access email not queued: ${e.message}`),
   });
 
   const toggleActive = useMutation({
@@ -405,9 +445,27 @@ export default function FamilyPortalTab() {
                     </div>
                     <div className="flex items-center gap-3">
                       {u.last_login && <span className="text-xs text-muted-foreground">Last login: {format(new Date(u.last_login), "dd MMM")}</span>}
-                      <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={sendAccess.isPending} onClick={() => sendAccess.mutate(u.id)} title="Email the access link/code to this family member">
-                        {sendAccess.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <><Send className="h-3 w-3 mr-1" /> Send access</>}
-                      </Button>
+                      <EmailDeliveryBadge
+                        row={accessEmailStatus.data?.get(u.id)}
+                        loading={accessEmailStatus.isLoading}
+                        error={accessEmailStatus.error}
+                        deliveryConfigured={emailNotConfigured ? false : undefined}
+                      />
+                      {(() => {
+                        const sentBefore = !!accessEmailStatus.data?.get(u.id)?.status;
+                        const busy = sendAccess.isPending && sendAccess.variables?.id === u.id;
+                        return (
+                          <Button
+                            size="sm" variant="ghost" className="h-7 text-xs"
+                            disabled={sendAccess.isPending || accessEmailStatus.isLoading}
+                            onClick={() => sendAccess.mutate({ id: u.id, resend: sentBefore })}
+                            title={sentBefore ? "Email a new access link/code (the previous link stops working)" : "Email the access link/code to this family member"}
+                            data-testid="family-access-send"
+                          >
+                            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <><Send className="h-3 w-3 mr-1" /> {sentBefore ? "Resend access email" : "Send access email"}</>}
+                          </Button>
+                        );
+                      })()}
                       {u.user_id ? (
                         <Badge variant="outline" className="text-[10px] gap-1"><KeyRound className="h-3 w-3" /> Login enabled</Badge>
                       ) : (
@@ -544,11 +602,13 @@ export default function FamilyPortalTab() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {clientInvoices.length === 0 ? (
+                    {clientInvoicesError ? (
+                      <TableRow><TableCell colSpan={4} className="text-center py-6 text-destructive">Couldn't load invoices: {(clientInvoicesError as Error).message}</TableCell></TableRow>
+                    ) : clientInvoices.length === 0 ? (
                       <TableRow><TableCell colSpan={4} className="text-center py-6 text-muted-foreground">No invoices</TableCell></TableRow>
                     ) : clientInvoices.map((inv: any) => (
                       <TableRow key={inv.id}>
-                        <TableCell className="font-medium">{inv.invoice_number}</TableCell>
+                        <TableCell className="font-medium">{invoiceDisplayNumber(inv)}</TableCell>
                         <TableCell>${Number(inv.total).toFixed(2)}</TableCell>
                         <TableCell className="text-sm">{inv.due_date}</TableCell>
                         <TableCell>

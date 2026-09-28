@@ -103,13 +103,15 @@ export default function Projects() {
 
   const { data: projects = [], isLoading } = useQuery({
     queryKey: ["projects"],
-    queryFn: async () => { const { data, error } = await supabase.from("projects").select("*").is("deleted_at", null).order("created_at", { ascending: false }); return data; },
+    queryFn: async () => { const { data, error } = await supabase.from("projects").select("*").is("deleted_at", null).order("created_at", { ascending: false });
+    if (error) throw error; return data; },
     enabled: !!tenant,
     staleTime: 30_000,
   });
   const { data: tasks = [] } = useQuery({
     queryKey: ["tasks"],
-    queryFn: async () => { const { data, error } = await supabase.from("tasks").select("*, projects(name)").order("created_at", { ascending: false }); return data as Task[]; },
+    queryFn: async () => { const { data, error } = await supabase.from("tasks").select("*, projects(name)").order("created_at", { ascending: false });
+    if (error) throw error; return data as Task[]; },
     enabled: !!tenant,
     staleTime: 30_000,
   });

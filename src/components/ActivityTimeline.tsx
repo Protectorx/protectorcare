@@ -32,6 +32,7 @@ export function ActivityTimeline({ entityType, entityId }: ActivityTimelineProps
         .eq("entity_type", entityType)
         .eq("entity_id", entityId)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,

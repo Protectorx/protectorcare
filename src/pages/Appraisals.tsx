@@ -42,13 +42,15 @@ export default function Appraisals() {
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],
-    queryFn: async () => { const { data } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).order("full_name"); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("employees").select("id, full_name").is("deleted_at", null).order("full_name");
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
   const { data: appraisals = [], isLoading } = useQuery({
     queryKey: ["appraisals"],
-    queryFn: async () => { const { data } = await supabase.from("appraisals").select("*, employees(full_name)").order("appraisal_date", { ascending: false }); return data || []; },
+    queryFn: async () => { const { data, error } = await supabase.from("appraisals").select("*, employees(full_name)").order("appraisal_date", { ascending: false });
+    if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 

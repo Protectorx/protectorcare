@@ -2,6 +2,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Issue a magic-link mobile invite for a worker. Tenant staff only (manager / company_admin /
 // platform_admin) — workers join via a manager's invite — and only for the caller's own tenant.
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { invokeInternalFunction } from '../_shared/service-auth.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -105,31 +106,33 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
   const setupUrl = `${SETUP_URL_BASE}/${token}`
   const firstName = (employee.full_name || '').split(' ')[0] || ''
   let emailQueued = false
+  let emailError: string | null = null
   // Outbound email only leaves the queue once SES credentials exist (process-email-queue no-ops
   // without them). Tell the UI, so it never claims "sent" for mail that cannot go anywhere.
   let deliveryConfigured = !!(Deno.env.get('SES_AWS_ACCESS_KEY_ID') && Deno.env.get('SES_AWS_SECRET_ACCESS_KEY'))
-  try {
-    const emailRes = await admin.functions.invoke('send-transactional-email', {
-      body: {
-        templateName: 'worker-mobile-invite',
-        recipientEmail: employee.email,
-        idempotencyKey: `wmi-${invite.id}`,
-        templateData: {
-          employee_first_name: firstName,
-          employee_name: employee.full_name,
-          tenant_name: tenant?.name || '',
-          setup_url: setupUrl,
-        },
+  // Internal call with the vault service token: the runtime service key was rejected (401) here and
+  // the invite still reported success.
+  const emailRes = await invokeInternalFunction<{ queued?: boolean; delivery_configured?: boolean; reason?: string }>(
+    admin, 'send-transactional-email', {
+      templateName: 'worker-mobile-invite',
+      recipientEmail: employee.email,
+      idempotencyKey: `wmi-${invite.id}`,
+      templateData: {
+        employee_first_name: firstName,
+        employee_name: employee.full_name,
+        tenant_name: tenant?.name || '',
+        setup_url: setupUrl,
       },
-    })
-    if (emailRes.error) console.error('email queue error', emailRes.error)
-    else {
-      emailQueued = !!(emailRes.data as { queued?: boolean } | null)?.queued
-      const dc = (emailRes.data as { delivery_configured?: boolean } | null)?.delivery_configured
-      if (typeof dc === 'boolean') deliveryConfigured = dc
-    }
-  } catch (e) {
-    console.error('email invoke threw', e)
+    },
+  )
+  if (!emailRes.ok) {
+    emailError = emailRes.error
+    console.error('email queue error', emailRes.error)
+  } else {
+    emailQueued = emailRes.data?.queued === true
+    if (!emailQueued) emailError = emailRes.data?.reason ? `email not queued: ${emailRes.data.reason}` : 'email not queued'
+    const dc = emailRes.data?.delivery_configured
+    if (typeof dc === 'boolean') deliveryConfigured = dc
   }
 
   return json({
@@ -137,6 +140,7 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
     invite_id: invite.id,
     email_sent_to: employee.email,
     email_queued: emailQueued,
+    email_error: emailError,
     delivery_configured: deliveryConfigured,
     setup_url: setupUrl,
   })

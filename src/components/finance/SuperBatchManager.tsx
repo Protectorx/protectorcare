@@ -42,6 +42,7 @@ export default function SuperBatchManager() {
         .eq("tenant_id", tenant!.id)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,
@@ -57,6 +58,7 @@ export default function SuperBatchManager() {
         .in("status", ["approved", "processed", "paid"])
         .order("period_end", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,

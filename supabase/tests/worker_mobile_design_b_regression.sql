@@ -92,9 +92,10 @@ begin
 
   -- P1: pay slip detail, only the worker's own approved run; board shows the paid run
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, approved_at)
-  values (v_t, 'PR-1', v_mon - 14, v_mon - 1, 'approved', now()) returning id into v_run;
+  values (v_t, 'PR-1', v_mon - 14, v_mon - 1, 'draft', now()) returning id into v_run;
   insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, shifts, gross_pay, tax_amount, super_amount, net_pay, breakdown_json)
   values (v_t, v_run, v_emp, 4, 800, 120, 96, 680, '{"schadsLevel":3,"superRate":0.12}') returning id into v_entry;
+  update public.payroll_runs set status = 'approved' where id = v_run;  -- runs are created draft, then approved (payroll lock)
   v_j := public.worker_mobile_get_payslip_detail(v_tok, v_entry);
   if (v_j->>'net')::numeric is distinct from 680 then fails := fails || '[P1 ' || coalesce(v_j::text, 'null') || '] '; end if;
   v_j := public.worker_mobile_get_work_board(v_tok);

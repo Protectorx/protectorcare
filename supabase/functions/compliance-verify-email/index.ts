@@ -15,6 +15,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { serveWithSentry } from '../_shared/sentry-edge.ts';
 import { sha256Hex, clientIp } from '../_shared/compliance-identity.ts';
+import { invokeInternalFunction } from '../_shared/service-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': Deno.env.get('PUBLIC_SITE_ORIGIN') ?? 'https://prtcas.com.au',
@@ -134,16 +135,16 @@ serveWithSentry('compliance-verify-email', async (req) => {
       }
       // Deliver the code. No idempotencyKey: send-transactional-email derives a
       // payload-hash key that includes the code, so every distinct code sends.
-      try {
-        await sb.functions.invoke('send-transactional-email', {
-          body: {
-            templateName: 'compliance-access-code',
-            recipientEmail: email,
-            templateData: { code, ttlMinutes: Math.round(OTP_TTL_MS / 60000) },
-          },
-        });
-      } catch (e) {
-        console.error('otp email send failed', e);
+      // Internal call with the vault service token (the runtime key was rejected with 401 and the
+      // code never queued). The response to the caller stays identical either way (anti-enumeration),
+      // so a failure is logged loudly for the operator instead.
+      const sent = await invokeInternalFunction(sb, 'send-transactional-email', {
+        templateName: 'compliance-access-code',
+        recipientEmail: email,
+        templateData: { code, ttlMinutes: Math.round(OTP_TTL_MS / 60000) },
+      })
+      if (!sent.ok || (sent.data as { queued?: boolean } | null)?.queued !== true) {
+        console.error('otp email NOT queued', sent.error ?? sent.data)
       }
     }
 

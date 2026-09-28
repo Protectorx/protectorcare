@@ -52,9 +52,10 @@ export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToke
     queryFn: async () => {
       const map: Record<string, AuditorQual[]> = {};
       for (const e of employees ?? []) {
-        const { data } = await dbRpc("list_employee_qualifications_for_auditor", {
+        const { data, error } = await dbRpc("list_employee_qualifications_for_auditor", {
           _employee_id: e.id,
         });
+        if (error) throw error;
         map[e.id] = (data ?? []) as unknown as AuditorQual[];
       }
       return map;

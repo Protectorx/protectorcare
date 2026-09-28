@@ -25,18 +25,19 @@ export default function LeaveBalances() {
   const { data: employees = [], isLoading: le } = useQuery({
     queryKey: ["leave_balance_employees", tenant?.id],
     queryFn: async (): Promise<EmpRow[]> => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("employees")
         .select("id, full_name, hire_date, schads_employment_type")
         .eq("tenant_id", tenant!.id)
         .is("deleted_at", null)
         .order("full_name");
+      if (error) throw error;
       return (data ?? []) as EmpRow[];
     },
     enabled: !!tenant,
   });
 
-  const { data: holidays = [] } = useQuery({
+  const { data: holidays = [], error: holidaysError } = useQuery({
     queryKey: ["leave_holidays", tenant?.id],
     queryFn: async (): Promise<string[]> => fetchHolidayDates(jurisdictionFromTimezone((tenant as { timezone?: string } | null)?.timezone)),
     enabled: !!tenant,
@@ -45,11 +46,12 @@ export default function LeaveBalances() {
   const { data: leaves = [], isLoading: ll } = useQuery({
     queryKey: ["leave_balance_leaves", tenant?.id],
     queryFn: async (): Promise<LeaveRow[]> => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("leave_requests")
         .select("employee_id, type, start_date, end_date, status")
         .eq("tenant_id", tenant!.id)
         .eq("status", "approved");
+      if (error) throw error;
       return (data ?? []) as LeaveRow[];
     },
     enabled: !!tenant,
@@ -81,6 +83,9 @@ export default function LeaveBalances() {
         <CardTitle className="text-base flex items-center gap-2"><Wallet className="h-4 w-4" /> Leave balances</CardTitle>
       </CardHeader>
       <CardContent className="p-0 overflow-x-auto">
+        {holidaysError && (
+          <p role="alert" className="px-4 py-2 text-xs text-destructive">{(holidaysError as Error).message} Balances below don't exclude public holidays until it loads.</p>
+        )}
         <Table>
           <TableHeader>
             <TableRow>

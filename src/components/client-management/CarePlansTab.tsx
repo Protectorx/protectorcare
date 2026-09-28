@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
+import { insertMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { useAuth } from "@/contexts/AuthContext";
+import { toast } from "sonner";
+import { QueryError } from "@/components/QueryError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -78,6 +80,7 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
         .eq("tenant_id", tenantId!)
         .is("deleted_at", null)
         .order("name");
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -85,14 +88,16 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
 
   const [selectedClientId, setSelectedClientId] = useState<string>("");
 
-  const { data: plans = [], isLoading } = useQuery({
+  const { data: plans = [], isLoading, error: plansError, refetch: refetchPlans, isFetching: plansFetching } = useQuery({
     queryKey: ["care_plans", tenantId],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await supabase
         .from("care_plans")
         .select("*")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId,
@@ -117,7 +122,15 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
         updated_at: new Date().toISOString(),
       };
       if (editId) {
-        await updateMutation("care_plans", editId, payload, { tenantId: tenantId!, userId: user?.id });
+        // RLS refuses an edit by matching zero rows, not with an error (care plans are written by
+        // managers, company admins and the client's assigned support coordinator) — never report
+        // that as "updated".
+        const updated = await migrateMutation<Array<{ id: string }>>("care_plans", "update", payload, {
+          id: editId, select: "id", tenantId: tenantId!, userId: user?.id,
+        });
+        if (!updated || updated.length === 0) {
+          throw new Error("The care plan was not updated — you don't have permission to change this client's plan.");
+        }
       } else {
         const created = await insertMutation<{ id: string }>("care_plans", payload, {
           tenantId: tenantId!, userId: user?.id, select: "id", single: true,
@@ -128,16 +141,22 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
         const budget = parseFloat(form.total_budget) || 0;
         if (created?.id && budget > 0) {
           const { initializeFundingFromCarePlan } = await import("@/lib/funding-engine");
-          await initializeFundingFromCarePlan(
-            tenantId!, user?.id ?? "", created.id, selectedClientId,
-            form.plan_type === "ndis" ? "ndis" : "aged_care", budget,
-          );
+          try {
+            await initializeFundingFromCarePlan(
+              tenantId!, user?.id ?? "", created.id, selectedClientId,
+              form.plan_type === "ndis" ? "ndis" : "aged_care", budget,
+            );
+          } catch (e) {
+            // The plan itself saved; say so rather than failing the dialog (a retry would duplicate it).
+            return { fundingWarning: `${e instanceof Error ? e.message : String(e)} — a manager or company admin needs to set up this plan's funding.` };
+          }
         }
       }
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["care_plans"] });
       reportSaveSuccess("Care plan", editId ? "updated" : "created");
+      if (result?.fundingWarning) toast.warning(result.fundingWarning);
       setOpen(false);
       setEditId(null);
       setForm({ ...emptyForm, plan_type: viewSegment });
@@ -331,7 +350,9 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading ? (
+              {plansError ? (
+                <TableRow><TableCell colSpan={7}><QueryError what="care plans" error={plansError} onRetry={() => void refetchPlans()} retrying={plansFetching} /></TableCell></TableRow>
+              ) : isLoading ? (
                 <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No care plans yet.</TableCell></TableRow>

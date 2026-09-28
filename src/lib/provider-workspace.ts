@@ -42,7 +42,7 @@ export const PROVIDER_MODULE_GROUPS: Array<{ key: string; label: string; moduleI
   { key: "ops", label: "Operations", moduleIds: ["documents", "approvals", "projects", "fleet", "inventory", "purchase", "locations", "franchise", "usign"] },
   { key: "comms", label: "Communications", moduleIds: ["communications", "discuss", "knowledge", "live-chat"] },
   { key: "ai", label: "AI & Automation", moduleIds: ["ai", "agents", "workflows", "ai-forms"] },
-  { key: "platform", label: "Platform", moduleIds: ["reporting", "api-keys", "webhooks", "mcp"] },
+  { key: "platform", label: "Platform", moduleIds: ["reporting", "webhooks", "mcp"] },
 ];
 
 /** Non-module destinations the design's provider still needs, placed in its groups. Shift
@@ -53,7 +53,7 @@ export const PROVIDER_EXTRA_LINKS: Record<string, ProviderNavEntry[]> = {
 };
 
 /** Modules whose routes are gated to tenant admins — a manager's sidebar must not advertise them. */
-export const ADMIN_ONLY_MODULE_IDS = new Set(["auditor-portal", "franchise", "api-keys", "webhooks", "mcp", "enterprise", "data-migration", "monitoring", "install"]);
+export const ADMIN_ONLY_MODULE_IDS = new Set(["auditor-portal", "franchise", "webhooks", "mcp", "enterprise", "data-migration", "monitoring", "install"]);
 
 /** Every provider-only destination, for the sidebar's longest-match highlighting. */
 export const PROVIDER_ROUTES: string[] = [
@@ -343,14 +343,23 @@ export function fundingCard(atRisk: FundingRisk[], tracked: number, names: Map<s
   };
 }
 
-export type InvoiceState = { id: string; invoice_number: string | null; status: string; total: number | null } | undefined;
+export type InvoiceState = {
+  id: string; invoice_number: string | null; status: string; total: number | null;
+  /** Weekly participant invoices (source_type participant_week): whether its billing week has closed. */
+  weekly?: boolean; weekClosed?: boolean;
+} | undefined;
 
-/** Row action for a costed shift: approve a drafted invoice, or say where it stands. */
-export function invoiceCell(inv: InvoiceState): { label: string; tone: TagTone; canApprove: boolean } {
-  if (!inv) return { label: "Not invoiced — check shift alerts", tone: "outline", canApprove: false };
-  if (inv.status === "draft") return { label: "Invoice drafted", tone: "accent", canApprove: true };
-  if (inv.status === "approved") return { label: "Approved", tone: "neutral", canApprove: false };
-  return { label: inv.status.replace(/^\w/, (x) => x.toUpperCase()), tone: "neutral", canApprove: false };
+/** Row action for a costed shift: approve (or issue) a drafted invoice, or say where it stands. */
+export function invoiceCell(inv: InvoiceState): { label: string; tone: TagTone; canApprove: boolean; actionLabel: string } {
+  if (!inv) return { label: "Not invoiced — check shift alerts", tone: "outline", canApprove: false, actionLabel: "" };
+  if (inv.weekly && inv.status === "draft") {
+    return inv.weekClosed
+      ? { label: "Weekly invoice ready to issue", tone: "accent", canApprove: true, actionLabel: "Issue weekly invoice" }
+      : { label: "On this week's invoice", tone: "outline", canApprove: false, actionLabel: "" };
+  }
+  if (inv.status === "draft") return { label: "Invoice drafted", tone: "accent", canApprove: true, actionLabel: `Approve ${inv.invoice_number ?? "invoice"}` };
+  if (inv.status === "approved") return { label: inv.weekly ? `Issued ${inv.invoice_number ?? ""}`.trim() : "Approved", tone: "neutral", canApprove: false, actionLabel: "" };
+  return { label: inv.status.replace(/^\w/, (x) => x.toUpperCase()), tone: "neutral", canApprove: false, actionLabel: "" };
 }
 
 // ── service agreements (design table) ─────────────────────────────────────────────────────────────

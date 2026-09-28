@@ -102,7 +102,7 @@ export default function CareServices() {
     queryKey: ["subscription_plan_code", tenant?.id],
     queryFn: async () => {
       if (!tenant?.id) return null;
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("subscriptions")
         .select("plan_code")
         .eq("tenant_id", tenant.id)
@@ -110,6 +110,7 @@ export default function CareServices() {
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
+      if (error) throw error;
       return ((data?.plan_code as PlanCode | null) ?? null);
     },
     enabled: !!tenant?.id,

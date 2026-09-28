@@ -3,7 +3,7 @@ import { RefreshCw, Link2, Unlink, Loader2, Wifi, WifiOff, Clock, ArrowDownToLin
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { triggerBasiqSync, disconnectBasiq, connectBankViaBasiq } from "@/lib/basiq-sync";
+import { triggerBasiqSync, disconnectBasiq } from "@/lib/basiq-sync";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +13,6 @@ export default function BankFeedManager() {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [syncingId, setSyncingId] = useState<string | null>(null);
-  const [connecting, setConnecting] = useState(false);
 
   const { data: connections = [], isLoading } = useQuery({
     queryKey: ["basiq_connections"],
@@ -23,6 +22,7 @@ export default function BankFeedManager() {
         .select("*")
         .eq("tenant_id", tenant!.id)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,
@@ -37,6 +37,7 @@ export default function BankFeedManager() {
         .eq("tenant_id", tenant!.id)
         .order("started_at", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,
@@ -71,29 +72,6 @@ export default function BankFeedManager() {
     onError: (err: any) => toast.error(err.message),
   });
 
-  const handleConnectBank = async () => {
-    if (!tenant || !user) return;
-    setConnecting(true);
-    try {
-      const { consentUrl } = await connectBankViaBasiq(tenant.id, user.id);
-      // Open Basiq consent UI in new window
-      const popup = window.open(consentUrl, "_blank", "width=600,height=700");
-      if (!popup) {
-        toast.info("Please allow popups to connect your bank account");
-      } else {
-        toast.success("Complete the bank connection in the new window, then return here and refresh.");
-      }
-      // Poll for new connections after a delay
-      setTimeout(() => {
-        qc.invalidateQueries({ queryKey: ["basiq_connections"] });
-      }, 10000);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to start bank connection");
-    } finally {
-      setConnecting(false);
-    }
-  };
-
   const statusIcon = (status: string) => {
     switch (status) {
       case "active": return <Wifi className="h-4 w-4 text-primary" />;
@@ -115,20 +93,24 @@ export default function BankFeedManager() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-lg font-semibold">Bank Feeds (Basiq)</h3>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={connecting}
-          onClick={handleConnectBank}
-        >
-          {connecting ? (
-            <Loader2 className="h-4 w-4 animate-spin mr-1" />
-          ) : (
-            <Link2 className="h-4 w-4 mr-1" />
-          )}
-          Connect Bank
+        <Button size="sm" variant="outline" disabled title="Bank feed connections are not available yet">
+          <Link2 className="h-4 w-4 mr-1" />
+          Connect Bank — not available yet
         </Button>
       </div>
+
+      {/* Audit 2026-09: Basiq consent could start but never finish — nothing records the connection
+          after the user consents, so a "connected" bank never appeared and sync could never run. Until
+          that completion step exists, say so instead of offering a button that cannot work. */}
+      <Card className="border-warning/40 bg-warning/5">
+        <CardContent className="py-3 text-sm">
+          <p className="font-medium">Automatic bank feeds are not available yet.</p>
+          <p className="text-muted-foreground">
+            Connecting a bank through Basiq cannot be completed in ProtectorCare yet. Import your bank
+            statement as a CSV in Reconciliation to match payments in the meantime.
+          </p>
+        </CardContent>
+      </Card>
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">Loading connections…</p>
@@ -136,7 +118,7 @@ export default function BankFeedManager() {
         <Card>
           <CardContent className="py-8 text-center text-muted-foreground">
             <ArrowDownToLine className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            No bank feeds connected. Connect your bank to auto-import transactions.
+            No bank feeds connected.
           </CardContent>
         </Card>
       ) : (

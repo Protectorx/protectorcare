@@ -104,7 +104,7 @@ export default function NoteQualityReview() {
   const { data: notes = [], isLoading } = useQuery({
     queryKey: ["note_quality_unreviewed", tenant?.id],
     queryFn: async (): Promise<NoteRow[]> => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("client_notes")
         .select("id, client_id, content, note_type, created_at, ai_quality_score, ai_quality_feedback, client:clients!client_notes_client_id_fkey ( name )")
         .eq("tenant_id", tenant!.id)
@@ -112,6 +112,7 @@ export default function NoteQualityReview() {
         .not("content", "is", null)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return ((data ?? []) as unknown as NoteRow[]).filter((n) => (n.content ?? "").trim().length >= 50);
     },
     enabled: !!tenant,

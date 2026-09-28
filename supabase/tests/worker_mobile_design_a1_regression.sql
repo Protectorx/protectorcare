@@ -34,7 +34,10 @@ begin
   insert into public.profiles (id, tenant_id, full_name) values (v_coord, v_t, 'Grace Kim') on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
   insert into public.coordinator_assignments (tenant_id, user_id, client_id, is_active) values (v_t, v_coord, v_c, true);
 
-  v_local := (now() at time zone public.tenant_tz(v_t)) - interval '30 minutes';
+  -- started up to 30 minutes ago, but never before local midnight (00:00-00:30 local would otherwise
+  -- put the shift on yesterday's date and "today" would be empty)
+  v_local := greatest((now() at time zone public.tenant_tz(v_t)) - interval '30 minutes',
+                      date_trunc('day', now() at time zone public.tenant_tz(v_t)));
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, service_type, ndis_support_item_number)
   values (v_t, v_c, v_emp, v_local::date, v_local::time, (v_local + interval '2 hours')::time, 'scheduled', 'Community Access', '04_104_0125_6_1')
   returning id into v_sh;

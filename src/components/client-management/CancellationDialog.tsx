@@ -99,7 +99,8 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
       const item = billingCode!;
       if (isNdis) {
         try {
-          const { data: u } = await dbRpc<string>("ndis_item_unit", { _item: item, _on: shift!.shift_date });
+          const { data: u, error } = await dbRpc<string>("ndis_item_unit", { _item: item, _on: shift!.shift_date });
+          if (error) throw error;
           if (u) return u;
         } catch { /* fall through */ }
       }
@@ -107,8 +108,9 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
         .select("unit").eq("tenant_id", tenant!.id).eq(billingSource.idColumn, item)
         .lte("effective_from", shift!.shift_date);
       if (billingSource.filters.activeFlagColumn) q = q.eq(billingSource.filters.activeFlagColumn, true);
-      const { data: pg } = await q
+      const { data: pg, error: error2 } = await q
         .order("effective_from", { ascending: false }).limit(1).maybeSingle();
+      if (error2) throw error2;
       return (pg as { unit?: string | null } | null)?.unit ?? null;
     },
     enabled: open && !!billingCode && !!tenant,
@@ -118,8 +120,9 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
   const { data: rule } = useQuery({
     queryKey: ["canc-rule", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbRpc<{ params: { worker_pay_window_hours?: number }; version: number }>(
+      const { data, error } = await dbRpc<{ params: { worker_pay_window_hours?: number }; version: number }>(
         "ops_policy_rule_for", { _tenant: tenant!.id, _rule: "CANC-01" });
+      if (error) throw error;
       return data;
     },
     enabled: !!tenant && open,
@@ -132,8 +135,9 @@ export default function CancellationDialog({ shiftId, open, onOpenChange, onCanc
     queryKey: ["canc-pattern", shift?.client_id],
     queryFn: async () => {
       const since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
-      const { data } = await dbUntyped.from("ndis_claims")
+      const { data, error } = await dbUntyped.from("ndis_claims")
         .select("total").eq("client_id", shift!.client_id).eq("claim_type", "CANC").gte("claim_date", since);
+      if (error) throw error;
       const rows = data ?? [];
       return { count: rows.length, total: rows.reduce((a: number, r: { total: number }) => a + Number(r.total), 0) };
     },

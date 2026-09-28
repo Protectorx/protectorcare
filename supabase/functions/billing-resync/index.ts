@@ -1,9 +1,11 @@
 // Platform-admin repair: re-read every tenant's live Stripe subscription and resync the billing row
 // and tenants.plan through the same code path as payments-webhook. For recovering from missed or
-// failed webhooks, or from state written by older code (e.g. the AI-usage meter that overwrote the
+// failed webhooks (including a missed invoice.paid: first_paid_at is recovered from Stripe's paid
+// invoices), or from state written by older code (e.g. the AI-usage meter that overwrote the
 // billing status with 'warning' / 'blocked' before 20260925140000). POST {dry_run?: boolean}.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
+import { firstPaidAtFromStripe } from "../_shared/billing-grace.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { handleSubscriptionEvent } from "../_shared/billing-sync.ts";
 
@@ -50,7 +52,10 @@ serveWithSentry("billing-resync", async (req) => {
         // Stripe's subscription metadata carries tenant_id; fall back to our row if an old
         // subscription predates that.
         if (!sub.metadata?.tenant_id) sub.metadata = { ...sub.metadata, tenant_id: String(r.tenant_id) };
-        await handleSubscriptionEvent(() => admin, sub);
+        // Has it ever collected money? first_paid_at is reported to the tenant (a failed FIRST charge
+        // vs a failed renewal; both get the same 10-day grace). Recovers a missed invoice.paid webhook.
+        const firstPaidAt = await firstPaidAtFromStripe(stripe, sub.id);
+        await handleSubscriptionEvent(() => admin, sub, { firstPaidAt });
       }
       results.push({ tenant_id: r.tenant_id, was: r.status, stripe: sub.status, changed });
     } catch (e) {

@@ -60,8 +60,9 @@ export default function ChangeRequestsTab() {
     queryKey: ["clients-for-cr", tenantId],
     enabled: !!tenantId,
     queryFn: async () => {
-      const { data } = await supabase.from("clients")
+      const { data, error } = await supabase.from("clients")
         .select("id, name").eq("tenant_id", tenantId!).is("deleted_at", null).order("name");
+      if (error) throw error;
       return (data ?? []) as { id: string; name: string }[];
     },
   });
@@ -70,8 +71,9 @@ export default function ChangeRequestsTab() {
     queryKey: ["service_change_requests", tenantId],
     enabled: !!tenantId,
     queryFn: async () => {
-      const { data } = await dbUntyped.from("service_change_requests")
+      const { data, error } = await dbUntyped.from("service_change_requests")
         .select("*").eq("tenant_id", tenantId!).order("created_at", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as ChangeRequest[];
     },
   });

@@ -20,6 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Home, Plus, Users, CalendarDays, CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { format } from "date-fns";
 import SilReconcilePanel from "@/components/sil/SilReconcilePanel";
 import { ModuleHeader } from "@/components/ModuleHeader";
@@ -50,8 +51,9 @@ export default function SilHousesPage() {
   const { data: houses = [], isLoading } = useQuery({
     queryKey: ["sil_houses", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_houses").select("id, name, address, capacity, sda_enrolled, high_intensity, is_active")
+      const { data, error } = await dbUntyped.from("sil_houses").select("id, name, address, capacity, sda_enrolled, high_intensity, is_active")
         .eq("tenant_id", tenant!.id).eq("is_active", true).order("name");
+      if (error) throw error;
       return (data ?? []) as House[];
     },
     enabled: !!tenant,
@@ -61,9 +63,10 @@ export default function SilHousesPage() {
   const { data: residencies = [] } = useQuery({
     queryKey: ["sil_residencies", house?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_residencies")
+      const { data, error } = await dbUntyped.from("sil_residencies")
         .select("id, client_id, room, move_in_date, move_out_date, tenancy_reference, clients(name)")
         .eq("house_id", house!.id).order("move_in_date");
+      if (error) throw error;
       return (data ?? []) as Residency[];
     },
     enabled: !!house,
@@ -73,9 +76,10 @@ export default function SilHousesPage() {
   const { data: versions = [] } = useQuery({
     queryKey: ["sil_roc_versions", house?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_roc_versions")
+      const { data, error } = await dbUntyped.from("sil_roc_versions")
         .select("id, version_no, status, effective_from, effective_to, ndia_submitted, created_by")
         .eq("house_id", house!.id).order("version_no", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as RocVersion[];
     },
     enabled: !!house,
@@ -85,9 +89,10 @@ export default function SilHousesPage() {
   const { data: blocks = [] } = useQuery({
     queryKey: ["sil_roc_blocks", version?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_roc_blocks")
+      const { data, error } = await dbUntyped.from("sil_roc_blocks")
         .select("id, day_of_week, start_time, end_time, coverage_type, worker_count, ratio_label, shares")
         .eq("roc_version_id", version!.id).order("day_of_week").order("start_time");
+      if (error) throw error;
       return (data ?? []) as RocBlock[];
     },
     enabled: !!version,
@@ -96,8 +101,9 @@ export default function SilHousesPage() {
   const { data: allClients = [] } = useQuery({
     queryKey: ["sil_clients", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("clients").select("id, name")
+      const { data, error } = await dbUntyped.from("clients").select("id, name")
         .eq("tenant_id", tenant!.id).is("deleted_at", null).order("name");
+      if (error) throw error;
       return (data ?? []) as { id: string; name: string }[];
     },
     enabled: !!tenant,
@@ -213,6 +219,7 @@ export default function SilHousesPage() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const [pendingConfirm, setPendingConfirm] = useState<{ title: string; description: string; label: string; run: () => void } | null>(null);
   const removeBlock = useMutation({
     mutationFn: async (id: string) => { const { error } = await dbUntyped.from("sil_roc_blocks").delete().eq("id", id); if (error) throw new Error(error.message); },
     onSuccess: () => { invalidate(["sil_roc_blocks"]); },
@@ -229,6 +236,15 @@ export default function SilHousesPage() {
   return (
     <div className="space-y-4">
       <Helmet><title>SIL Homes | ProtectorCare</title></Helmet>
+      <ConfirmActionDialog
+        open={!!pendingConfirm}
+        onOpenChange={(o) => { if (!o) setPendingConfirm(null); }}
+        title={pendingConfirm?.title ?? ""}
+        description={<p>{pendingConfirm?.description}</p>}
+        confirmLabel={pendingConfirm?.label ?? "Confirm"}
+        destructive
+        onConfirm={() => { pendingConfirm?.run(); setPendingConfirm(null); }}
+      />
       <ModuleHeader
         moduleId="sil-homes"
         title="SIL Homes"
@@ -281,7 +297,12 @@ export default function SilHousesPage() {
                       </span>
                     </span>
                     {!r.move_out_date && (
-                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => moveOut.mutate(r.id)}>Move out</Button>
+                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setPendingConfirm({
+                        title: "Record this move-out?",
+                        description: "The resident is moved out of the house from today. They stop counting toward this house's SIL sharing and claims from that date.",
+                        label: "Move out",
+                        run: () => moveOut.mutate(r.id),
+                      })}>Move out</Button>
                     )}
                   </div>
                 ))}
@@ -355,7 +376,12 @@ export default function SilHousesPage() {
                               </td>
                               {version.status === "draft" && (
                                 <td className="text-right">
-                                  <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => removeBlock.mutate(b.id)}>Remove</Button>
+                                  <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => setPendingConfirm({
+                                    title: "Remove this roster-of-care block?",
+                                    description: "The block is deleted from this draft roster of care. SIL claiming follows the active roster, so check the draft before you activate it.",
+                                    label: "Remove block",
+                                    run: () => removeBlock.mutate(b.id),
+                                  })}>Remove</Button>
                                 </td>
                               )}
                             </tr>

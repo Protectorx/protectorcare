@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
+import { useStorageUrl } from "@/lib/storage-refs";
 
 interface LineItem {
   service_date?: string | null;
@@ -102,6 +103,8 @@ function buildStyles(color: string) {
 export function InvoicePrintView({ invoice }: { invoice: InvoiceData }) {
   const printRef = useRef<HTMLDivElement>(null);
   const s = invoice.settings;
+  // The logo lives in the private `files` bucket: sign it for this render.
+  const { data: logoSrc } = useStorageUrl(s?.logo_url);
 
   const handlePrint = async () => {
     const content = printRef.current;
@@ -158,7 +161,7 @@ export function InvoicePrintView({ invoice }: { invoice: InvoiceData }) {
             <div className="inv-title">Invoice</div>
           </div>
           <div className="top-right">
-            {s?.logo_url && <img src={s.logo_url} alt="Logo" />}
+            {logoSrc && <img src={logoSrc} alt="Logo" />}
           </div>
         </div>
 

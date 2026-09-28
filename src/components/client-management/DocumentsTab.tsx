@@ -26,6 +26,7 @@ export default function DocumentsTab() {
     queryKey: ["clients", tenantId],
     queryFn: async () => {
       const { data, error } = await supabase.from("clients").select("id, name").order("name");
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -37,6 +38,7 @@ export default function DocumentsTab() {
       let q = supabase.from("client_documents").select("*").order("created_at", { ascending: false }).limit(50);
       if (clientId) q = q.eq("client_id", clientId);
       const { data, error } = await q;
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,

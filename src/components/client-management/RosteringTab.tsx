@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { Plus, Calendar, Copy, Trash2 } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
@@ -250,6 +251,7 @@ export default function RosteringTab({ segment }: { segment?: string }) {
     onError: (e: any) => toast.error(e.message),
   });
 
+  const [pendingConfirm, setPendingConfirm] = useState<{ title: string; description: string; label: string; run: () => void } | null>(null);
   const deleteShift = useMutation({
     mutationFn: async (id: string) => {
       await migrateMutation("roster_template_shifts", "delete", {}, { id });
@@ -269,6 +271,15 @@ export default function RosteringTab({ segment }: { segment?: string }) {
 
   return (
     <div className="space-y-4">
+      <ConfirmActionDialog
+        open={!!pendingConfirm}
+        onOpenChange={(o) => { if (!o) setPendingConfirm(null); }}
+        title={pendingConfirm?.title ?? ""}
+        description={<p>{pendingConfirm?.description}</p>}
+        confirmLabel={pendingConfirm?.label ?? "Confirm"}
+        destructive
+        onConfirm={() => { pendingConfirm?.run(); setPendingConfirm(null); }}
+      />
       <div className="flex items-center gap-3 flex-wrap">
         <Select value={selectedTemplate || ""} onValueChange={setSelectedTemplate}>
           <SelectTrigger className="w-[250px]"><SelectValue placeholder="Select template" /></SelectTrigger>
@@ -316,7 +327,12 @@ export default function RosteringTab({ segment }: { segment?: string }) {
                   <div key={s.id} className="p-2 rounded bg-muted text-xs space-y-1">
                     <div className="flex justify-between items-center">
                       <span className="font-medium">{s.start_time?.slice(0, 5)}–{s.end_time?.slice(0, 5)}</span>
-                      <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => deleteShift.mutate(s.id)}><Trash2 className="h-3 w-3" /></Button>
+                      <Button size="icon" variant="ghost" className="h-5 w-5" aria-label="Remove template shift" onClick={() => setPendingConfirm({
+                        title: "Remove this template shift?",
+                        description: `The ${s.start_time?.slice(0, 5) ?? ""}–${s.end_time?.slice(0, 5) ?? ""} shift is removed from the roster template. Shifts already generated from it are not changed.`,
+                        label: "Remove shift",
+                        run: () => deleteShift.mutate(s.id),
+                      })}><Trash2 className="h-3 w-3" /></Button>
                     </div>
                     {s.clients?.name && (
                       <p className="text-muted-foreground">

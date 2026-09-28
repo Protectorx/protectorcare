@@ -90,6 +90,7 @@ export default function Purchase() {
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,
@@ -104,6 +105,7 @@ export default function Purchase() {
         .select("*, products(name)")
         .eq("order_id", selectedPO!)
         .order("created_at");
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!selectedPO,
@@ -113,6 +115,7 @@ export default function Purchase() {
     queryKey: ["products"],
     queryFn: async () => {
       const { data, error } = await supabase.from("products").select("*").is("deleted_at", null).order("name").limit(50);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenant,
@@ -128,6 +131,7 @@ export default function Purchase() {
         .eq("is_vendor", true)
         .is("deleted_at", null)
         .order("name");
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,
@@ -141,6 +145,7 @@ export default function Purchase() {
         .from("reorder_rules")
         .select("*, products(name, stock_qty), partners(name)")
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,

@@ -52,8 +52,9 @@ export default function SocialMarketing() {
   const { data: posts = [], isLoading } = useQuery({
     queryKey: ["social_posts", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("social_posts")
+      const { data, error } = await dbUntyped.from("social_posts")
         .select("*").order("created_at", { ascending: false });
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenantId,

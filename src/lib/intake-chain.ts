@@ -56,10 +56,11 @@ export async function sendPortalInvites(candidates: PortalCandidate[], orgName?:
     const ok = !error && Boolean((data as { ok?: boolean } | null)?.ok);
     let texted = false;
     if (ok && c.phone) {
-      const { error: smsErr } = await supabase.functions.invoke("send-sms", {
+      const { data: smsRes, error: smsErr } = await supabase.functions.invoke("send-sms", {
         body: { to: c.phone, message: inviteText(orgName, c.name), triggered_by: "portal_invite", idempotency_key: `portal-invite-${c.record_id}` },
       });
-      texted = !smsErr;
+      // A 200 can still be "not sent" (recipient opted out: success:false, skipped:true).
+      texted = !smsErr && (smsRes as { success?: boolean } | null)?.success === true;
     }
     out.push({ record_id: c.record_id, kind: c.kind, ok, texted, error: ok ? undefined : (error?.message ?? "invite_failed") });
   }

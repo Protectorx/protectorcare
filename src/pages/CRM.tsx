@@ -8,6 +8,7 @@ import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEn
 import { SortableContext, verticalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { supabase } from "@/integrations/supabase/client";
+import { isDemo as isDemoMode } from "@/lib/demo-data";
 import { useAuth } from "@/contexts/AuthContext";
 import { onDealWon } from "@/lib/cross-module-automation";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -110,7 +111,7 @@ export default function CRM() {
   const queryClient = useQueryClient();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
-  const isDemo = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("dev_bypass") === "true";
+  const isDemo = isDemoMode(); // local dev_bypass preview only; never in a production build
 
   const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<DealFormData>({
     resolver: zodResolver(dealSchema),
@@ -132,6 +133,7 @@ export default function CRM() {
     queryKey: ["crm_deals"],
     queryFn: async () => {
       const { data, error } = await supabase.from("crm_deals").select("id, title, value, probability, stage, partner_id, partners(name, company)").is("deleted_at", null).order("created_at", { ascending: false }).limit(50);
+      if (error) throw error;
       return data as Deal[];
     },
     enabled: !!tenant && !isDemo,
@@ -379,6 +381,7 @@ function LeadsTab() {
     queryKey: ["leads"],
     queryFn: async () => {
       const { data, error } = await supabase.from("leads").select("*").eq("tenant_id", tenant.id).is("deleted_at", null).order("created_at", { ascending: false }).limit(50);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenant,

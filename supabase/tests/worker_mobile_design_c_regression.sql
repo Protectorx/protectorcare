@@ -32,7 +32,8 @@ begin
 
   -- P1: employee file
   insert into public.employee_qualifications (tenant_id, employee_id, qualification_type, expiry_date, document_url)
-  values (v_t, v_emp, 'first_aid', current_date + 20, 'x/y.pdf') returning id into v_q;
+  -- expiry 20 days after the TENANT's today (the profile counts days in tenant time, not UTC)
+  values (v_t, v_emp, 'first_aid', (now() at time zone public.tenant_tz(v_t))::date + 20, 'x/y.pdf') returning id into v_q;
   v_j := public.worker_mobile_get_profile(v_tok);
   if v_j->>'full_name' is distinct from 'Alice Johnson' or (v_j->'emergency'->>'relationship') is distinct from 'Sister'
      or (v_j->>'voluntary_super_pct')::int is distinct from 5 or jsonb_array_length(v_j->'qualifications') <> 1
@@ -42,9 +43,10 @@ begin
 
   -- S1: payment summaries — three financial years, this one YTD
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, approved_at)
-  values (v_t, 'PR-C', current_date - 20, current_date - 7, 'approved', now()) returning id into v_run;
+  values (v_t, 'PR-C', current_date - 20, current_date - 7, 'draft', now()) returning id into v_run;
   insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, gross_pay, tax_amount, super_amount, net_pay)
   values (v_t, v_run, v_emp, 1000, 150, 120, 850);
+  update public.payroll_runs set status = 'approved' where id = v_run;  -- runs are created draft, then approved (payroll lock)
   select count(*), max(gross) filter (where current_year) into v_n, v_s from public.worker_mobile_get_payment_summaries(v_tok);
   if v_n <> 3 or v_s::numeric is distinct from 1000 then fails := fails || '[S1 ' || v_n || ' ' || coalesce(v_s, 'null') || '] '; end if;
 

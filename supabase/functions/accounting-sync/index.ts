@@ -45,17 +45,26 @@ serveWithSentry("accounting-sync", async (req) => {
       return json({ error: "reauth_required" }, 400);
     }
 
-    // ── PUSH ── unsynced local invoices → provider.
-    const { data: toPush } = await admin.from("invoices")
+    // ── PUSH ── unsynced local invoices → provider. An OPEN weekly participant invoice (source_type
+    // participant_week, still draft) is excluded: it is still collecting the week's shifts and has no
+    // real number yet. It is pushed once the week is issued (status approved).
+    const { data: toPush, error: toPushErr } = await admin.from("invoices")
       .select("id, invoice_number, reference, issued_date, due_date, partners(name)")
       .eq("tenant_id", tenantId).is("deleted_at", null).is("external_id", null)
-      .in("status", ["draft", "sent", "approved", "overdue"]).limit(PUSH_CAP);
+      .in("status", ["draft", "sent", "approved", "overdue"])
+      .or("source_type.is.null,source_type.neq.participant_week,status.neq.draft")
+      .limit(PUSH_CAP);
+    if (toPushErr) throw new Error(`invoice query failed: ${toPushErr.message}`);
     let pushed = 0, pushSkipped = 0;
+    const pushErrors: string[] = [];
     for (const inv of (toPush ?? []) as any[]) {
       const contactName = inv.partners?.name;
       if (!contactName) { pushSkipped++; continue; }
-      const { data: lines } = await admin.from("invoice_line_items")
-        .select("description, quantity, unit_price, gst_treatment, account_code").eq("invoice_id", inv.id).order("sort_order");
+      // invoice_line_items has no account_code column (selecting it failed the query, so every invoice
+      // was skipped as "no lines"); the adapters fall back to their default sales account.
+      const { data: lines, error: linesErr } = await admin.from("invoice_line_items")
+        .select("description, quantity, unit_price, gst_treatment").eq("invoice_id", inv.id).order("sort_order");
+      if (linesErr) { pushSkipped++; pushErrors.push(`${inv.invoice_number}: ${linesErr.message}`); continue; }
       if (!lines || !lines.length) { pushSkipped++; continue; }
       let extId: string | null = null;
       try {
@@ -97,8 +106,8 @@ serveWithSentry("accounting-sync", async (req) => {
       }
     }
 
-    const summary = { provider: adapter.provider, pushed, pushSkipped, pulled, at: new Date().toISOString() };
-    await admin.from("accounting_connections").update({ last_sync_at: new Date().toISOString(), last_sync_summary: summary, status: "connected", last_error: null, updated_at: new Date().toISOString() }).eq("id", conn.id);
+    const summary = { provider: adapter.provider, pushed, pushSkipped, pushErrors, pulled, at: new Date().toISOString() };
+    await admin.from("accounting_connections").update({ last_sync_at: new Date().toISOString(), last_sync_summary: summary, status: "connected", last_error: pushErrors.length ? pushErrors.slice(0, 5).join("; ") : null, updated_at: new Date().toISOString() }).eq("id", conn.id);
     return json({ ok: true, ...summary });
   } catch (err) {
     console.error("accounting-sync error:", err);

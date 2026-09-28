@@ -10,6 +10,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
+import { checkOutboundUrl, UNRESOLVED_HOST, type Resolver } from "../_shared/url-safety.ts";
 
 // 12 attempts at 2^n-minute backoff reaches the 24h cap (2^11 > 1440) — the
 // advertised "backoff to 24h" is actually reachable before a delivery dies.
@@ -27,6 +28,19 @@ async function hmacSha256Hex(secret: string, message: string): Promise<string> {
   );
   return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
 }
+
+// DNS for the SSRF pre-flight. "No such record" resolves to []; any other failure (the runtime cannot
+// resolve at all) throws, and checkOutboundUrl then falls back to the syntactic check only.
+const resolveDns: Resolver | undefined = typeof Deno.resolveDns === "function"
+  ? async (host, type) => {
+    try {
+      return await Deno.resolveDns(host, type);
+    } catch (e) {
+      if (e instanceof Deno.errors.NotFound) return [];
+      throw e;
+    }
+  }
+  : undefined;
 
 serveWithSentry("deliver-webhooks", async (req) => {
   if (!isServiceRoleAuth(req)) {
@@ -66,24 +80,59 @@ serveWithSentry("deliver-webhooks", async (req) => {
 
     let statusCode = 0;
     let errText: string | null = null;
-    try {
-      const res = await fetch(ep.url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Signature": `t=${ts},n=${nonce},v1=${signature}`,
-          "X-Webhook-Event": d.event_type,
-          "X-Delivery-Id": d.id,
-        },
-        body,
-        signal: AbortSignal.timeout(10_000),
+
+    // SSRF guard: https only, no private / loopback / link-local / metadata targets — checked on the
+    // literal URL and again on what the host resolves to right now. A blocked URL is a configuration
+    // fault, not a transient one: park the delivery and disable the endpoint so it cannot probe again.
+    const safety = await checkOutboundUrl(ep.url, resolveDns);
+    if (!safety.ok && safety.reason !== UNRESOLVED_HOST) {
+      const { error: deadErr } = await db.from("webhook_deliveries").update({
+        status: "dead", attempts: d.attempts + 1, last_status_code: null,
+        last_error: `blocked: ${safety.reason}`,
+      }).eq("id", d.id);
+      if (deadErr) console.error("deliver-webhooks: could not park blocked delivery", d.id, deadErr.message);
+      const { error: disErr } = await db.from("webhook_endpoints").update({
+        is_active: false, disabled_reason: `blocked destination: ${safety.reason}`,
+      }).eq("id", ep.id);
+      if (disErr) console.error("deliver-webhooks: could not disable blocked endpoint", ep.id, disErr.message);
+      const { error: notifyErr } = await db.rpc("_notify_tenant_managers", {
+        _tenant: d.tenant_id,
+        _title: "Webhook endpoint blocked",
+        _msg: `Deliveries to ${ep.url} were refused (${safety.reason}). Webhook endpoints must be public https:// addresses. The endpoint has been disabled.`,
+        _type: "error",
+        _link: "/api-integrations",
       });
-      statusCode = res.status;
-      if (!res.ok) errText = `HTTP ${res.status}`;
-      // Read and discard so the connection frees.
-      await res.text().catch(() => "");
-    } catch (e) {
-      errText = e instanceof Error ? e.message : String(e);
+      // The delivery row records the reason either way; a failed notification is logged, not hidden.
+      if (notifyErr) console.error("deliver-webhooks: blocked-endpoint notification failed", ep.id, notifyErr.message);
+      dead++;
+      continue;
+    }
+    if (!safety.ok) {
+      errText = safety.reason; // unresolvable host: retry with backoff like any other failure
+    } else {
+      if (!safety.dnsChecked) console.warn("deliver-webhooks: DNS unavailable, syntactic URL check only", ep.id);
+      try {
+        const res = await fetch(ep.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Signature": `t=${ts},n=${nonce},v1=${signature}`,
+            "X-Webhook-Event": d.event_type,
+            "X-Delivery-Id": d.id,
+          },
+          body,
+          // Never follow redirects: a public URL could 30x to an internal one. A redirect is a failure.
+          redirect: "manual",
+          signal: AbortSignal.timeout(10_000),
+        });
+        statusCode = res.status;
+        if (res.status >= 300 && res.status < 400) errText = `HTTP ${res.status} redirect (redirects are not followed)`;
+        else if (!res.ok) errText = `HTTP ${res.status}`;
+        // Read and discard so the connection frees.
+        await res.text().catch(() => "");
+      } catch (e) {
+        errText = e instanceof Error ? e.message : String(e);
+      }
     }
 
     if (statusCode >= 200 && statusCode < 300) {

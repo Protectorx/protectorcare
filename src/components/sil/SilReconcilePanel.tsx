@@ -61,9 +61,10 @@ export default function SilReconcilePanel({ tenantId, houseId, houseName, userId
   const { data: reconRuns = [] } = useQuery({
     queryKey: ["sil_reconciliations", houseId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_reconciliations")
+      const { data, error } = await dbUntyped.from("sil_reconciliations")
         .select("id, period_start, period_end, status, created_at, summary")
         .eq("house_id", houseId).order("created_at", { ascending: false }).limit(8);
+      if (error) throw error;
       return (data ?? []) as ReconRow[];
     },
   });
@@ -71,9 +72,10 @@ export default function SilReconcilePanel({ tenantId, houseId, houseName, userId
   const { data: absences = [] } = useQuery({
     queryKey: ["sil_absences", houseId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_absences")
+      const { data, error } = await dbUntyped.from("sil_absences")
         .select("id, client_id, from_date, to_date, treatment, agreement_permits_irss, reason")
         .eq("house_id", houseId).order("from_date", { ascending: false }).limit(10);
+      if (error) throw error;
       return (data ?? []) as AbsenceRow[];
     },
   });

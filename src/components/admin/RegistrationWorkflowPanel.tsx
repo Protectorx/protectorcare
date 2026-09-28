@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2, RefreshCw, AlertTriangle, CheckCircle2, BellRing, Database } from "lucide-react";
 import { PROGRAM_LABEL, PROGRAM_REGISTRAR } from "@/lib/registration";
+import { edgeFunctionMessage } from "@/lib/edge-function-error";
 
 type Source = {
   id: string; label: string; url: string; configured: boolean; format: string;
@@ -90,7 +91,7 @@ export function RegistrationWorkflowPanel() {
   const refreshRegister = useMutation({
     mutationFn: async () => {
       const { data, error } = await supabase.functions.invoke("refresh-provider-register", { body: {} });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(await edgeFunctionMessage(error, data, "Register refresh failed"));
       return data;
     },
     onSuccess: (data: any) => {
@@ -100,6 +101,7 @@ export function RegistrationWorkflowPanel() {
       if (ok.length) toast.success(`Ingested ${ok.reduce((n: number, r: any) => n + (r.rows ?? 0), 0)} rows from ${ok.length} source(s)`);
       if (bad.length) toast.error(`${bad.length} source(s) failed: ${bad.map((r: any) => r.error).join("; ").slice(0, 180)}`);
       if (!results.length) toast.info("No active sources to refresh — configure a URL and activate it first.");
+      if (data?.revalidate_error) toast.error(`Register loaded, but re-validation failed: ${String(data.revalidate_error).slice(0, 180)}`);
       invalidate();
     },
     onError: (e: Error) => toast.error(e.message),

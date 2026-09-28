@@ -42,11 +42,17 @@ type LoginFormData = z.infer<typeof loginSchema>;
 
 export default function Login() {
   const navigate = useNavigate();
-  const { user, isLoading: authLoading, roles, isReadOnly } = useAuth();
+  const { user, isLoading: authLoading, roles, isReadOnly, loadError } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
+    // Wait for roles. If the account failed to load, go to the app anyway: ProtectedRoute shows the
+    // "couldn't load your account" screen with a retry instead of guessing a home from roles = [].
+    if (!authLoading && user && loadError) {
+      navigate("/dashboard", { replace: true });
+      return;
+    }
     if (!authLoading && user) {
       const params = new URLSearchParams(window.location.search);
       // Validate the post-login redirect to prevent open redirects: only accept
@@ -58,7 +64,7 @@ export default function Login() {
       const home = isReadOnly ? "/auditor" : landingRouteForRoles(roles);
       navigate(next ?? home, { replace: true });
     }
-  }, [user, authLoading, roles, isReadOnly, navigate]);
+  }, [user, authLoading, roles, isReadOnly, loadError, navigate]);
 
   const {
     register,

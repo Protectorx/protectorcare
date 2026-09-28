@@ -1,18 +1,24 @@
 import { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Lock } from "lucide-react";
+import { AlertTriangle, Clock, Lock } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { Button } from "@/components/ui/button";
-import { fromServerStatus, isTrialPathAllowed, trialStatus, type ServerTrialStatus, type TrialStatus } from "@/lib/trial";
+import { fromServerStatus, graceBannerText, isTrialPathAllowed, lockedWallText, trialBannerText, trialStatus, type ServerTrialStatus, type TrialStatus } from "@/lib/trial";
+import { ActivateSubscriptionButton } from "@/components/billing/ActivateSubscriptionButton";
 
 /**
  * Enforces the 30-day trial in the back-office app.
  *
- *  - trial, ≤7 days left → banner above the page ("ends in N days, add payment details").
- *  - expired (no live Stripe subscription) → the page is replaced by the paywall, except on the
- *    subscription page itself so payment details can be added. Server truth is
+ *  - trial → a slim "N days left" bar on every page; from 7 days out it turns into a warning with
+ *    "Add payment details". A Stripe trial (card on file) shows the days left and the first charge date.
+ *  - a failed payment (the first charge after the trial or a renewal) → 10 days of grace with a red bar
+ *    ("everything keeps working until …"); admins also get in-app / SMS / email notices
+ *    (run_billing_grace_notices).
+ *  - expired (trial over with no paid subscription, or a failed payment whose grace ran out) → the page is
+ *    replaced by "Activate your subscription", except on the subscription page itself. Activate goes
+ *    straight to Stripe (Checkout, or the failed invoice's payment page). Server truth is
  *    tenant_trial_status(); the tenant row is used until it answers so there is no flash of content.
  *  - paid / exempt (platform tenant, Enterprise) → nothing.
  */
@@ -46,25 +52,32 @@ export function TrialGate({ children }: { children: ReactNode }) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[70vh] text-center p-8" data-testid="trial-expired-wall">
         <Lock className="h-12 w-12 text-destructive mb-4" />
-        <h2 className="text-2xl font-bold mb-2">Your 30-day trial has ended</h2>
+        <h2 className="text-2xl font-bold mb-2">Activate your subscription</h2>
         <p className="text-muted-foreground mb-6 max-w-md">
-          {status.endsAt ? `The trial ended on ${status.endsAt.toLocaleDateString("en-AU")}. ` : ""}
+          {lockedWallText(status)}
           {isAdmin
-            ? "Choose a plan and add payment details to pick up exactly where you left off — nothing has been deleted."
-            : "Ask your organisation's admin to add payment details. Nothing has been deleted."}
+            ? "Activate your subscription to pick up exactly where you left off — nothing has been deleted."
+            : "Ask your organisation's admin to activate the subscription. Nothing has been deleted."}
         </p>
         {isAdmin && (
-          <Button asChild size="lg">
-            <Link to="/settings/subscription">Choose a plan &amp; add payment details</Link>
-          </Button>
+          <div className="flex flex-col items-center gap-2">
+            <ActivateSubscriptionButton size="lg" activation={status.activation ?? "checkout"}
+              label={status.activation === "pay_invoice" ? "Activate — pay now" : "Activate your subscription"} />
+            <Link to="/settings/subscription" className="text-sm text-muted-foreground underline underline-offset-2">
+              Choose a different plan
+            </Link>
+          </div>
         )}
       </div>
     );
   }
 
+  const bannerText = trialBannerText(status);
+  const trialWarning = status.state === "trial" && status.daysLeft <= 7;
+
   return (
     <>
-      {status.state === "paid" && status.graceEndsAt && (
+      {graceBannerText(status) && (
         <div
           className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive bg-destructive/10 px-4 py-2 text-sm"
           role="alert"
@@ -72,8 +85,7 @@ export function TrialGate({ children }: { children: ReactNode }) {
         >
           <span className="inline-flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-destructive" />
-            Your last payment didn't go through. We'll retry automatically — everything keeps working until{" "}
-            {status.graceEndsAt.toLocaleDateString("en-AU")}.
+            {graceBannerText(status)}
             {isAdmin ? " Update your card to avoid interruption." : " Let your admin know to update the card."}
           </span>
           {isAdmin && (
@@ -83,19 +95,21 @@ export function TrialGate({ children }: { children: ReactNode }) {
           )}
         </div>
       )}
-      {status.state === "trial" && status.daysLeft <= 7 && (
+      {bannerText && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-warning bg-warning/10 px-4 py-2 text-sm"
+          className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-sm ${
+            trialWarning ? "border-warning bg-warning/10" : "border-border bg-muted/40"}`}
           role="status"
-          data-testid="trial-ending-banner"
+          data-testid={trialWarning ? "trial-ending-banner" : "trial-days-banner"}
         >
           <span className="inline-flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-warning-emphasis" />
-            Your free trial ends in {status.daysLeft} day{status.daysLeft === 1 ? "" : "s"}
-            {status.endsAt ? ` (${status.endsAt.toLocaleDateString("en-AU")})` : ""}.
-            {isAdmin ? " Add payment details to keep going without interruption." : " Your admin needs to add payment details."}
+            {trialWarning ? <AlertTriangle className="h-4 w-4 text-warning-emphasis" /> : <Clock className="h-4 w-4 text-muted-foreground" />}
+            {bannerText}
+            {status.state === "trial" && (isAdmin
+              ? " Add payment details any time — you won't be charged until the trial ends."
+              : " Your admin can add payment details to keep going after it.")}
           </span>
-          {isAdmin && (
+          {isAdmin && status.state === "trial" && (
             <Button asChild size="sm" variant="outline">
               <Link to="/settings/subscription">Add payment details</Link>
             </Button>

@@ -26,12 +26,13 @@ begin
 
   -- an approved pay run with salary sacrifice and a km reimbursement
   insert into public.payroll_runs (tenant_id, run_number, period_start, period_end, status, approved_at)
-  values (v_t, 'PAY-T1', make_date(extract(year from current_date)::int, 7, 1), make_date(extract(year from current_date)::int, 7, 14), 'approved', now())
+  values (v_t, 'PAY-T1', make_date(extract(year from current_date)::int, 7, 1), make_date(extract(year from current_date)::int, 7, 14), 'draft', now())
   returning id into v_run;
   insert into public.payroll_entries (tenant_id, payroll_run_id, employee_id, total_hours, shifts, hourly_rate, gross_pay, tax_amount, super_amount, net_pay, breakdown_json)
   values (v_t, v_run, v_emp, 60, 10, 0, 2000, 300, 440, 1525.34,
           '{"salarySacrificePct":10,"salarySacrificeSuper":200,"reimbursements":{"km_travel":25.34}}'::jsonb)
   returning id into v_entry;
+  update public.payroll_runs set status = 'approved' where id = v_run;  -- runs are created draft, then approved (payroll lock)
   insert into public.payslips (tenant_id, employee_id, period_start, period_end, gross_salary, deductions, net_salary, status)
   values (v_t, v_emp, current_date - 60, current_date - 46, 500, 50, 450, 'paid');
 

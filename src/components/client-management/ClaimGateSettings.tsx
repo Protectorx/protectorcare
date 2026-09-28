@@ -32,9 +32,10 @@ export default function ClaimGateSettings() {
   const { data: cfg } = useQuery({
     queryKey: ["claim-gate-config", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("claim_gate_config")
+      const { data, error } = await dbUntyped.from("claim_gate_config")
         .select("price_cap_mode, claim_window_days, require_attendance")
         .eq("tenant_id", tenant!.id).maybeSingle();
+      if (error) throw error;
       return data ?? null;
     },
     enabled: !!tenant,

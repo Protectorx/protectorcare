@@ -29,7 +29,7 @@ export function EntityTimeline({ entityType, entityId, tenantId }: EntityTimelin
       const results: TimelineEntry[] = [];
 
       // Sessions
-      const { data: sessions } = await supabase
+      const { data: sessions, error } = await supabase
         .from("module_sessions")
         .select("id, action, data, created_at, user_id")
         .eq("tenant_id", tenantId)
@@ -37,6 +37,7 @@ export function EntityTimeline({ entityType, entityId, tenantId }: EntityTimelin
         .eq("entity_id", entityId)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
 
       if (sessions) {
         for (const s of sessions as any[]) {
@@ -52,7 +53,7 @@ export function EntityTimeline({ entityType, entityId, tenantId }: EntityTimelin
       }
 
       // Audit logs
-      const { data: audits } = await supabase
+      const { data: audits, error: error2 } = await supabase
         .from("audit_logs")
         .select("id, action, new_data, created_at, user_id")
         .eq("tenant_id", tenantId)
@@ -60,6 +61,7 @@ export function EntityTimeline({ entityType, entityId, tenantId }: EntityTimelin
         .eq("entity_id", entityId)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error2) throw error2;
 
       if (audits) {
         for (const a of audits) {
@@ -75,12 +77,13 @@ export function EntityTimeline({ entityType, entityId, tenantId }: EntityTimelin
       }
 
       // Automation logs
-      const { data: autos } = await supabase
+      const { data: autos, error: error3 } = await supabase
         .from("automation_logs")
         .select("id, chain_name, status, created_at")
         .eq("tenant_id", tenantId)
         .order("created_at", { ascending: false })
         .limit(20);
+      if (error3) throw error3;
 
       if (autos) {
         for (const a of autos) {

@@ -124,9 +124,10 @@ export function EvidenceDialog({ row, onClose, onRebuild, rebuilding }: { row: B
   const { data: review, isLoading } = useQuery({
     queryKey: ["plan_review_evidence", row.care_plan_id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("plan_reviews")
+      const { data, error } = await dbUntyped.from("plan_reviews")
         .select("id, status, reason, evidence, evidence_built_at, notes")
         .eq("care_plan_id", row.care_plan_id).neq("status", "closed").maybeSingle();
+      if (error) throw error;
       return data as { id: string; status: ReviewStatus; reason: string; evidence: Evidence | null; evidence_built_at: string | null } | null;
     },
   });

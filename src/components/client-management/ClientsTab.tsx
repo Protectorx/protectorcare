@@ -21,6 +21,8 @@ import { fieldErrorsFromZod, firstError, reportSaveError, reportSaveSuccess, fie
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { edgeFunctionFailed, edgeFunctionMessage } from "@/lib/edge-function-error";
 import AssignWorkerDialog from "./AssignWorkerDialog";
+import { QueryError } from "@/components/QueryError";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { ParticipantSubmissionsPanel } from "./ParticipantSubmissionsPanel";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { getClientPii } from "@/lib/client-pii";
@@ -101,8 +103,10 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
 
-  const { data: clients = [], isLoading } = useQuery({
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
+  const { data: clients = [], isLoading, error: clientsError, refetch: refetchClients, isFetching: clientsFetching } = useQuery({
     queryKey: ["clients", tenantId],
+    meta: { errorInline: true },
     queryFn: async () => {
       // Columns are named rather than "*" because `authenticated` no longer holds table-wide SELECT
       // on clients — atsi_status, country_of_birth and means_test_class are revoked at the column
@@ -124,6 +128,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenantId,
@@ -137,6 +142,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
         .select("*, employees(full_name)")
         .eq("tenant_id", tenantId!)
         .eq("is_active", true);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
@@ -296,6 +302,17 @@ export default function ClientsTab({ segment }: { segment?: string }) {
 
   return (
     <div className="space-y-4">
+      <ConfirmActionDialog
+        open={!!pendingDelete}
+        onOpenChange={(o) => { if (!o) setPendingDelete(null); }}
+        title={`Delete ${pendingDelete?.name ?? "this client"}?`}
+        description={<>
+          <p>The client is removed from every roster, claim picker and portal. Their records are kept (soft delete), but restoring them needs an administrator.</p>
+        </>}
+        confirmLabel="Delete client"
+        destructive
+        onConfirm={() => { if (pendingDelete) remove.mutate(pendingDelete.id); setPendingDelete(null); }}
+      />
       <div className="flex items-center justify-between gap-4">
         <Input placeholder={`Search clients or ${t.identifierShort}…`} value={search} onChange={e => setSearch(e.target.value)} className="max-w-sm" />
         <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm(emptyForm); setFormSegment(viewSegment); } }}>
@@ -433,7 +450,9 @@ export default function ClientsTab({ segment }: { segment?: string }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? (
+            {clientsError ? (
+              <TableRow><TableCell colSpan={6}><QueryError what="clients" error={clientsError} onRetry={() => void refetchClients()} retrying={clientsFetching} /></TableCell></TableRow>
+            ) : isLoading ? (
               <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
             ) : filtered.length === 0 ? (
               <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">No clients yet. Create your first client above.</TableCell></TableRow>
@@ -501,7 +520,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                       <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="h-4 w-4" /></Button>
                     )}
                     {canDelete && !isMirror ? (
-                      <Button variant="ghost" size="icon" onClick={() => remove.mutate(c.id)} aria-label="Delete client">
+                      <Button variant="ghost" size="icon" onClick={() => setPendingDelete({ id: c.id, name: c.name })} aria-label="Delete client">
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
                     ) : (

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -10,7 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
-import { insertMutation } from "@/lib/migrate-mutation";
+import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
+import { turnstileSiteKey } from "@/lib/turnstile";
 
 const demoSchema = z.object({
   name: z.string().trim().min(1, "Full name is required").max(100),
@@ -28,46 +29,64 @@ interface DemoRequestModalProps {
   onOpenChange: (open: boolean) => void;
 }
 
+async function edgeErrorBody(error: unknown, data: unknown): Promise<{ error?: string; message?: string }> {
+  try {
+    const ctx = (error as { context?: Response } | null)?.context;
+    return (ctx ? await ctx.clone().json() : data) ?? {};
+  } catch { return {}; }
+}
+
 export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) {
   const [loading, setLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const captcha = useRef<TurnstileHandle>(null);
+  const captchaConfigured = !!turnstileSiteKey();
   const { register, handleSubmit, formState: { errors }, reset } = useForm<DemoForm>({
     resolver: zodResolver(demoSchema),
   });
 
   const onSubmit = async (data: DemoForm) => {
+    if (!captchaToken) { setFormError("Please complete the verification check."); return; }
     setLoading(true);
+    setFormError(null);
     try {
-      const requestId = crypto.randomUUID();
-
-      // Store the demo request via the mutation pipeline
-      await insertMutation("demo_requests", {
-        id: requestId,
-        name: data.name,
-        email: data.email,
-        phone: data.phone,
-        company: data.company,
-        message: data.message || null,
+      // Stored server-side only after the Turnstile token is verified (submit-demo-request).
+      const { data: saved, error: saveErr } = await supabase.functions.invoke("submit-demo-request", {
+        body: { ...data, message: data.message || "", turnstile_token: captchaToken },
       });
+      const requestId = (saved as { id?: string } | null)?.id;
+      if (saveErr || !requestId) {
+        const b = await edgeErrorBody(saveErr, saved);
+        setFormError(b.message || "We couldn't submit your request. Please try again.");
+        return;
+      }
 
-      // Send demo invitation email
-      await supabase.functions.invoke("send-transactional-email", {
-        body: {
-          templateName: "demo-invitation",
-          recipientEmail: data.email,
-          idempotencyKey: `demo-invite-${requestId}`,
-          templateData: {
-            name: data.name,
-            company: data.company,
-          },
-        },
+      // Demo invitation email. The server sends it only for this just-recorded request, to its email,
+      // with no free text from the form (anti-relay), and throttles per IP and recipient.
+      const { data: sent, error: sendErr } = await supabase.functions.invoke("send-transactional-email", {
+        body: { templateName: "demo-invitation", demoRequestId: requestId },
       });
-
-      toast.success("Demo request submitted! Check your email for access details.");
+      const res = sendErr ? null : (sent as { queued?: boolean; already_sent?: boolean; delivery_configured?: boolean } | null);
+      // Say exactly what happened. "Queued" is not "delivered"; queued mail only leaves once outbound
+      // email is configured, so never promise an email that cannot go.
+      if (res?.already_sent) {
+        toast.success("Demo request submitted. We already emailed your access details — check your inbox and spam folder.");
+      } else if (res?.queued === true && res.delivery_configured !== false) {
+        toast.success("Demo request submitted. Your access email is queued and should arrive within a few minutes.");
+      } else if (res?.queued === true) {
+        toast.warning("We've saved your demo request, but our email delivery isn't set up yet, so no access email will arrive. Please reach us through the Contact page.");
+      } else {
+        // The request itself is stored; only the automatic email failed. Say so.
+        toast.warning("We've saved your demo request, but the access email could not be sent. Please reach us through the Contact page.");
+      }
       reset();
       onOpenChange(false);
     } catch {
-      toast.error("Failed to submit. Please try again.");
+      setFormError("Failed to submit. Please try again.");
     } finally {
+      // Turnstile tokens are single-use.
+      captcha.current?.reset();
       setLoading(false);
     }
   };
@@ -77,7 +96,7 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Book a Demo</DialogTitle>
-          <DialogDescription>Fill in your details and we'll send you instant access to explore ProtectorCare.</DialogDescription>
+          <DialogDescription>Fill in your details and we'll email you access to explore ProtectorCare.</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 mt-2">
           <div className="space-y-1.5">
@@ -104,7 +123,9 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
             <Label htmlFor="demo-message">Message (optional)</Label>
             <Textarea id="demo-message" placeholder="Tell us about your needs..." rows={3} {...register("message")} />
           </div>
-          <Button type="submit" className="w-full" disabled={loading}>
+          <TurnstileWidget ref={captcha} action="demo_request" onToken={setCaptchaToken} />
+          {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
+          <Button type="submit" className="w-full" disabled={loading || !captchaConfigured || !captchaToken}>
             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Book Demo & Get Access
           </Button>

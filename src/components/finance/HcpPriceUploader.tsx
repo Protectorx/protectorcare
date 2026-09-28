@@ -104,13 +104,14 @@ export default function HcpPriceUploader() {
   const { data: pending = [], isLoading } = useQuery({
     queryKey: ["hcp_pending_review", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped
+      const { data, error } = await dbUntyped
         .from("hcp_price_guide")
         .select("*")
         .eq("tenant_id", tenant!.id)
         .eq("review_status", "pending_review")
         .order("created_at", { ascending: false })
         .limit(500);
+      if (error) throw error;
       return (data ?? []) as PendingHcpPrice[];
     },
     enabled: !!tenant,

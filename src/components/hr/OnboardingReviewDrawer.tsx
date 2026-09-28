@@ -69,7 +69,11 @@ export function OnboardingReviewDrawer({ employee, open, onOpenChange }: Props) 
   // reviewer can verify the full number against the worker's bank document.
   const { data: bankNo } = useQuery({
     queryKey: ["employee_bank", employee?.id],
-    queryFn: async () => (await dbRpc<string>("decrypt_employee_bank", { _employee_id: employee!.id })).data ?? null,
+    queryFn: async () => {
+      const { data, error } = await dbRpc<string>("decrypt_employee_bank", { _employee_id: employee!.id });
+      if (error) throw error;
+      return data ?? null;
+    },
     enabled: open && !!employee?.id,
   });
 

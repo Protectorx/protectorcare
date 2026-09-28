@@ -1,0 +1,187 @@
+// Weekly participant invoices (migration 20260929040000_weekly_participant_invoices).
+//
+// Each participant gets ONE invoice per billing week (Monday–Sunday of the service date) per payer.
+// Completed shifts accumulate as lines on that week's DRAFT invoice; after the week closes (Monday
+// 00:00 in the tenant's timezone) the finalisation job issues it with a real number, or staff can
+// "Issue now". A shift is on at most one live invoice (public.invoice_shift_links).
+import { dbUntyped } from "@/integrations/supabase/db";
+
+export const WEEKLY_SOURCE = "participant_week";
+
+/** Monday of the billing week holding an ISO date (yyyy-mm-dd). Pure date arithmetic, no timezone. */
+export function billingWeekStart(isoDate: string): string {
+  const [y, m, d] = isoDate.slice(0, 10).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dow = dt.getUTCDay(); // 0 = Sunday
+  dt.setUTCDate(dt.getUTCDate() - ((dow + 6) % 7));
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Sunday that ends the billing week starting on `weekStart`. */
+export function billingWeekEnd(weekStart: string): string {
+  const [y, m, d] = weekStart.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 6)).toISOString().slice(0, 10);
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "15–21 Sep" or "29 Sep – 5 Oct". */
+export function billingWeekLabel(weekStart: string): string {
+  const end = billingWeekEnd(weekStart);
+  const [, sm, sd] = weekStart.split("-").map(Number);
+  const [, em, ed] = end.split("-").map(Number);
+  return sm === em ? `${sd}–${ed} ${MONTHS[em - 1]}` : `${sd} ${MONTHS[sm - 1]} – ${ed} ${MONTHS[em - 1]}`;
+}
+
+export type InvoiceLike = {
+  invoice_number: string | null;
+  status: string;
+  source_type?: string | null;
+  billing_week_start?: string | null;
+  /** Set while a disputed weekly invoice is back in draft for correction (migration 20260929090100). */
+  reopened_at?: string | null;
+};
+
+/** A weekly draft that is still collecting the week's shifts (not a disputed invoice under correction). */
+export function isOpenWeeklyDraft(inv: InvoiceLike): boolean {
+  return inv.source_type === WEEKLY_SOURCE && inv.status === "draft" && !inv.reopened_at;
+}
+
+/** A disputed weekly invoice reverted to draft: it keeps its number and shifts and is re-issued as <base>-NN. */
+export function isReopenedWeeklyDraft(inv: InvoiceLike): boolean {
+  return inv.source_type === WEEKLY_SOURCE && inv.status === "draft" && !!inv.reopened_at;
+}
+
+/** The number a re-issue gets: the original number plus a two-digit revision (INV-0101 -> INV-0101-01). */
+export function revisionNumber(base: string, revision: number): string {
+  return `${base}-${String(revision).padStart(2, "0")}`;
+}
+
+/** An open weekly draft carries a placeholder number until it is issued; never show the placeholder. */
+export function invoiceDisplayNumber(inv: InvoiceLike): string {
+  if (isReopenedWeeklyDraft(inv)) return `${inv.invoice_number ?? "—"} (in correction)`;
+  if (isOpenWeeklyDraft(inv)) {
+    return inv.billing_week_start ? `Draft · week of ${billingWeekLabel(inv.billing_week_start)}` : "Draft (weekly)";
+  }
+  return inv.invoice_number ?? "—";
+}
+
+/** Payer bucket label from the server's billing_payer_key ("<config_key>:<care_plan>:<partner>"). */
+export function payerLabel(payerKey: string | null | undefined): string {
+  const config = (payerKey ?? "").split(":")[0];
+  switch (config) {
+    case "ndis.ndia_managed": return "NDIA-managed";
+    case "ndis.plan_managed": return "Plan-managed";
+    case "ndis.self_managed": return "Self-managed";
+    case "aged_care.sah": return "Support at Home";
+    default: return config ? config : "Payer";
+  }
+}
+
+export type ShiftInvoiceRef = {
+  invoice_id: string;
+  invoice_number: string;
+  status: string;
+  total: number | null;
+  source_type: string;
+  billing_week_start: string | null;
+};
+
+type LinkRow = {
+  shift_id: string;
+  invoice_id: string;
+  invoices: { id: string; invoice_number: string; status: string; total: number | null; source_type: string; billing_week_start: string | null; deleted_at: string | null } | null;
+};
+type LegacyRow = { id: string; invoice_number: string; status: string; total: number | null; source_id: string; source_type: string };
+
+/**
+ * The live invoice for each shift: a weekly invoice line link, or a legacy per-shift invoice
+ * (source_type client_shift). Throws on any query error — callers must show it, never an empty state.
+ */
+export async function fetchShiftInvoiceMap(tenantId: string, shiftIds: string[]): Promise<Map<string, ShiftInvoiceRef>> {
+  const out = new Map<string, ShiftInvoiceRef>();
+  if (shiftIds.length === 0) return out;
+  const chunks: string[][] = [];
+  for (let i = 0; i < shiftIds.length; i += 200) chunks.push(shiftIds.slice(i, i + 200));
+  for (const ids of chunks) {
+    const [links, legacy] = await Promise.all([
+      dbUntyped.from("invoice_shift_links")
+        .select("shift_id, invoice_id, invoices(id, invoice_number, status, total, source_type, billing_week_start, deleted_at)")
+        .eq("tenant_id", tenantId).is("released_at", null).in("shift_id", ids),
+      dbUntyped.from("invoices")
+        .select("id, invoice_number, status, total, source_id, source_type")
+        .eq("tenant_id", tenantId).in("source_type", ["client_shift", "shift"]).is("deleted_at", null).in("source_id", ids),
+    ]);
+    if (links.error) throw new Error(links.error.message);
+    if (legacy.error) throw new Error(legacy.error.message);
+    for (const r of (legacy.data ?? []) as LegacyRow[]) {
+      out.set(r.source_id, { invoice_id: r.id, invoice_number: r.invoice_number, status: r.status, total: r.total, source_type: r.source_type, billing_week_start: null });
+    }
+    for (const r of (links.data ?? []) as LinkRow[]) {
+      const inv = r.invoices;
+      if (!inv || inv.deleted_at) continue;
+      out.set(r.shift_id, {
+        invoice_id: inv.id, invoice_number: inv.invoice_number, status: inv.status, total: inv.total,
+        source_type: inv.source_type, billing_week_start: inv.billing_week_start,
+      });
+    }
+  }
+  return out;
+}
+
+export type BillResult = {
+  shift_id: string;
+  billed: boolean;
+  existing?: boolean;
+  invoice_id?: string;
+  invoice_number?: string;
+  new_invoice?: boolean;
+  week_start?: string;
+  week_closed?: boolean;
+  total?: number;
+  reason?: string;
+};
+
+export type IssueResult = {
+  issued: boolean;
+  invoice_id: string;
+  invoice_number?: string;
+  total?: number;
+  reason?: string;
+  week_start?: string;
+  ndis_claims_created?: number;
+  ndis_claim_errors?: number;
+  pm_review_error?: string | null;
+  /** Set when reason = "error": the database error that stopped this invoice being issued. */
+  error?: string | null;
+};
+
+const ISSUE_REASONS: Record<string, string> = {
+  week_open: "the week hasn't closed yet",
+  already_issued: "already issued",
+  empty: "no billable lines left — the empty draft was withdrawn",
+  deleted: "the invoice was deleted",
+  not_a_weekly_invoice: "not a weekly invoice",
+  reopened_use_reissue: "it is a disputed invoice under correction — use Re-issue in the invoice list",
+};
+export function issueReasonText(reason: string | undefined, error?: string | null): string {
+  if (reason === "error") return error ? `failed: ${error}` : "failed";
+  return ISSUE_REASONS[reason ?? ""] ?? (reason ? reason.replace(/_/g, " ") : "refused");
+}
+
+/** Group bill results by the weekly invoice they landed on (one entry per invoice). */
+export function summariseBillResults(results: BillResult[]) {
+  const byInvoice = new Map<string, { invoiceId: string; weekStart: string | null; weekClosed: boolean; shifts: number; isNew: boolean }>();
+  for (const r of results) {
+    if (!r.billed || r.existing || !r.invoice_id) continue;
+    const cur = byInvoice.get(r.invoice_id) ?? { invoiceId: r.invoice_id, weekStart: r.week_start ?? null, weekClosed: !!r.week_closed, shifts: 0, isNew: false };
+    cur.shifts += 1;
+    cur.isNew = cur.isNew || !!r.new_invoice;
+    byInvoice.set(r.invoice_id, cur);
+  }
+  return {
+    added: results.filter((r) => r.billed && !r.existing),
+    already: results.filter((r) => r.billed && r.existing),
+    refused: results.filter((r) => !r.billed),
+    invoices: [...byInvoice.values()],
+  };
+}

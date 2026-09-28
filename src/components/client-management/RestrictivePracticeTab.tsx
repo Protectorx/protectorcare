@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { QueryError } from "@/components/QueryError";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { Card, CardContent } from "@/components/ui/card";
@@ -38,16 +39,19 @@ export default function RestrictivePracticeTab({ segment }: { segment?: string }
 
   const { data: clients = [] } = useQuery({
     queryKey: ["rp_clients", tenant?.id],
-    queryFn: async () => { const { data } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name"); return (data ?? []) as { id: string; name: string }[]; },
+    queryFn: async () => { const { data, error } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name");
+    if (error) throw error; return (data ?? []) as { id: string; name: string }[]; },
     enabled: !!tenant,
   });
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, error: rowsError, refetch: refetchRows, isFetching: rowsFetching } = useQuery({
     queryKey: ["restrictive_practices", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async (): Promise<Rpa[]> => {
-      const { data } = await dbUntyped.from("restrictive_practice_authorisations")
+      const { data, error } = await dbUntyped.from("restrictive_practice_authorisations")
         .select("id, client_id, practice_type, description, bsp_reference, risk_level, frequency, authoriser, review_date, status")
         .eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
+      if (error) throw error;
       return (data ?? []) as Rpa[];
     },
     enabled: !!tenant,
@@ -145,7 +149,8 @@ export default function RestrictivePracticeTab({ segment }: { segment?: string }
         </div>
       </div>
 
-      {isLoading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+      {rowsError ? <QueryError what="restrictive practice authorisations" error={rowsError} onRetry={() => void refetchRows()} retrying={rowsFetching} />
+      : isLoading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       : rows.length === 0 ? <Card><CardContent className="py-10 text-center text-muted-foreground text-sm">No restrictive practices recorded.</CardContent></Card>
       : <div className="grid gap-2">{rows.map((r) => (
           <Card key={r.id}><CardContent className="p-3 flex items-start justify-between gap-3">

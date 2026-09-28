@@ -4,6 +4,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { resolveRecipient, checkAccessCode, mintAndInvite } from "../_shared/usign-auth.ts";
+import { invokeInternalFunction } from "../_shared/service-auth.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // link-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -84,14 +85,18 @@ serveWithSentry("usign-sign", async (req) => {
 
   await admin.from("usign_envelopes").update({ status: "completed", completed_at: new Date().toISOString() }).eq("id", envelope.id);
 
-  // Seal + certify (internal, service-role). Best-effort — staff can re-seal if it fails.
-  try {
-    await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/usign-seal`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ envelope_id: envelope.id }),
+  // Seal + certify (internal call with the vault service token — the runtime key was rejected by the
+  // verify_jwt gateway and the discarded result hid it). Signing is complete either way; a seal failure
+  // is recorded on the envelope's audit trail so staff can re-seal from the envelope.
+  const seal = await invokeInternalFunction<{ ok?: boolean; error?: string }>(admin, "usign-seal", { envelope_id: envelope.id }, 60_000);
+  if (!seal.ok) {
+    console.error("usign-seal failed", seal.error);
+    await admin.from("usign_audit_events").insert({
+      envelope_id: envelope.id, tenant_id: envelope.tenant_id, event_type: "seal_failed",
+      actor: "system", detail: { status: seal.status, error: String(seal.error ?? "").slice(0, 500) },
     });
-  } catch { /* seal can be retried by staff */ }
+    return json({ ok: true, completed: true, sealed: false });
+  }
 
-  return json({ ok: true, completed: true });
+  return json({ ok: true, completed: true, sealed: true });
 });

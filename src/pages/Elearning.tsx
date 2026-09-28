@@ -62,8 +62,9 @@ export default function Elearning() {
   const { data: courses = [], isLoading } = useQuery({
     queryKey: ["courses", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("courses").select("*")
+      const { data, error } = await dbUntyped.from("courses").select("*")
         .is("deleted_at", null).order("created_at", { ascending: false });
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenantId,
@@ -72,8 +73,9 @@ export default function Elearning() {
   const { data: enrollments = [] } = useQuery({
     queryKey: ["course_enrollments", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("enrollments")
+      const { data, error } = await dbUntyped.from("enrollments")
         .select("*, profiles(full_name), courses(title)").order("enrolled_at", { ascending: false }).limit(100);
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenantId,
@@ -82,8 +84,9 @@ export default function Elearning() {
   const { data: workers = [] } = useQuery({
     queryKey: ["workers_for_invite", tenantId],
     queryFn: async () => {
-      const { data } = await supabase.from("profiles").select("id, full_name")
+      const { data, error } = await supabase.from("profiles").select("id, full_name")
         .eq("tenant_id", tenantId!).not("full_name", "is", null);
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenantId && inviteOpen,

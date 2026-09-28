@@ -107,8 +107,6 @@ export { onFleetCostRecorded } from "./fleet-finance";
 
 // Services
 export { onProjectCompleted } from "./projects-finance";
-export { onClientShiftCompleted } from "./clientmgmt-finance";
-export { onAgedCareShiftCompleted } from "./agedcare-finance";
 export { createAgedCareServiceRecord, approveServiceRecord } from "./agedcare-service-record";
 
 // Marketing

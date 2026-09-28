@@ -13,6 +13,7 @@ import { fmtHours, schadsSummary, type RosterFlag } from "@/lib/admin-design";
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { ManualTimesheetReview } from "@/components/ManualTimesheetReview";
+import { QueryError } from "@/components/QueryError";
 
 type Row = { id: string; employee_id: string; week_start: string; total_hours: number; line_count: number; submitted_at: string | null; status: string };
 
@@ -26,8 +27,9 @@ export default function TimesheetApprovals() {
   const [rejecting, setRejecting] = useState<Row | null>(null);
   const [note, setNote] = useState("");
 
-  const { data: pending = [], isLoading } = useQuery({
+  const { data: pending = [], isLoading, error: pendingError, refetch, isFetching } = useQuery({
     queryKey: ["timesheet_approvals", tenant?.id],
+    meta: { errorInline: true },
     queryFn: async (): Promise<Row[]> => {
       const { data, error } = await dbUntyped.from("worker_timesheets")
         .select("id, employee_id, week_start, total_hours, line_count, submitted_at, status")
@@ -52,12 +54,14 @@ export default function TimesheetApprovals() {
   // SCHADS checks: the roster rules (rest breaks, broken shifts, overtime, minimum engagement) for
   // each submitted week, per worker — the same checks roster publishing runs.
   const weeks = useMemo(() => Array.from(new Set(pending.map((p) => p.week_start))), [pending]);
-  const { data: flagsByWeek = {} } = useQuery({
+  const { data: flagsByWeek = {}, isError: flagsFailed } = useQuery({
     queryKey: ["timesheet_schads_flags", weeks],
+    meta: { what: "SCHADS checks" },
     queryFn: async (): Promise<Record<string, RosterFlag[]>> => {
       const out: Record<string, RosterFlag[]> = {};
       await Promise.all(weeks.map(async (w) => {
-        const { data } = await dbRpc<RosterFlag[]>("roster_week_flags", { _week_start: w });
+        const { data, error } = await dbRpc<RosterFlag[]>("roster_week_flags", { _week_start: w });
+        if (error) throw new Error(error.message); // a failed check must not read as "no SCHADS flags"
         out[w] = data ?? [];
       }));
       return out;
@@ -86,7 +90,9 @@ export default function TimesheetApprovals() {
         title="Timesheet Approvals"
         description="Submitted timesheets pending sign-off — SCHADS checks already run. Approving locks the week for the next pay run; rejecting returns it to the worker with your note."
       />
-      {isLoading ? <Loading /> : (
+      {pendingError ? (
+        <QueryError what="submitted timesheets" error={pendingError} onRetry={() => void refetch()} retrying={isFetching} />
+      ) : isLoading ? <Loading /> : (
         <DesignTable cols={["Worker", "Shift", "Hours", "SCHADS", ""]} empty={pending.length === 0 ? <TableEmpty>Nothing awaiting approval.</TableEmpty> : null}>
           {pending.map((r) => {
             const flags = flagsByWeek[r.week_start];
@@ -96,7 +102,7 @@ export default function TimesheetApprovals() {
                 <td className="font-semibold">{empMap[r.employee_id] ?? "Worker"}</td>
                 <td>Week of {fmtDay(r.week_start)} · {r.line_count} shift{r.line_count === 1 ? "" : "s"}</td>
                 <td className="tabular-nums">{fmtHours(Number(r.total_hours))}</td>
-                <td>{check == null ? <span className="text-foreground/50">Checking…</span> : <Tag tone={check.pass ? "neutral" : "accent"}>{check.label}</Tag>}</td>
+                <td>{check == null ? <span className={flagsFailed ? "text-destructive" : "text-foreground/50"}>{flagsFailed ? "SCHADS check failed to load" : "Checking…"}</span> : <Tag tone={check.pass ? "neutral" : "accent"}>{check.label}</Tag>}</td>
                 <td className="text-right">
                   <div className="flex justify-end gap-1.5">
                     <Button size="sm" variant="outline" disabled={review.isPending} onClick={() => { setRejecting(r); setNote(""); }}>Reject</Button>

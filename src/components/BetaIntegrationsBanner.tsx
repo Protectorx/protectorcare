@@ -19,10 +19,11 @@ export function BetaIntegrationsBanner() {
   const { data: count = 0 } = useQuery({
     queryKey: ["beta_integration_count"],
     queryFn: async () => {
-      const { count } = await supabase
+      const { count, error } = await supabase
         .from("integration_status")
         .select("*", { count: "exact", head: true })
         .in("state", ["manual", "beta", "planned"]);
+      if (error) throw error;
       return count ?? 0;
     },
     enabled: isAdmin,

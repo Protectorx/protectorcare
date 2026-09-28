@@ -39,10 +39,11 @@ export default function FormBuilder() {
     queryKey: ["forms", tenant?.id],
     enabled: !!tenant?.id,
     queryFn: async () => {
-      const { data } = await dbUntyped.from("surveys")
+      const { data, error } = await dbUntyped.from("surveys")
         .select("id, title, form_kind, is_published, generated_by_ai, ai_source, reviewed_at, response_count, created_at")
         .eq("tenant_id", tenant!.id).is("deleted_at", null)
         .order("created_at", { ascending: false }).limit(50);
+      if (error) throw error;
       return data ?? [];
     },
   });

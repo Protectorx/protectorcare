@@ -60,25 +60,28 @@ export default function ClientPortal() {
     queryKey: ["client_portal", user?.id],
     queryFn: async () => {
       await (supabase as any).rpc("claim_client_access");
-      const { data: clientRows } = await supabase
+      const { data: clientRows, error } = await supabase
         .from("clients")
         .select("id, name, segment, status, ndis_number_mask, aged_care_number_mask, tenant_id")
         .limit(1);
+      if (error) throw error;
       const client = (clientRows as any)?.[0];
       if (!client) throw new Error("No client record is linked to your account yet. Please contact your provider.");
       const today = new Date().toISOString().split("T")[0];
-      const { data: shifts } = await supabase
+      const { data: shifts, error: error2 } = await supabase
         .from("client_shifts")
         .select("id, shift_date, start_time, end_time, status")
         .gte("shift_date", today)
         .in("status", ["scheduled", "approved"])
         .order("shift_date", { ascending: true })
         .limit(20);
-      const { data: carePlans } = await supabase
+      if (error2) throw error2;
+      const { data: carePlans, error: error3 } = await supabase
         .from("care_plans")
         .select("id, plan_type, status, plan_start_date, plan_end_date")
         .order("plan_start_date", { ascending: false })
         .limit(5);
+      if (error3) throw error3;
       return { client, shifts: shifts || [], carePlans: carePlans || [] };
     },
     enabled: !!user,
@@ -102,7 +105,8 @@ export default function ClientPortal() {
   const { data: subs = [] } = useQuery({
     queryKey: ["client_portal_subs", user?.id],
     queryFn: async () => {
-      const { data: rows } = await (supabase as any).rpc("list_participant_subcontractors");
+      const { data: rows, error } = await (supabase as any).rpc("list_participant_subcontractors");
+      if (error) throw error;
       return (rows as Array<{ entity_id: string | null; source: string; name: string; kind: string }>) || [];
     },
     enabled: !!user,

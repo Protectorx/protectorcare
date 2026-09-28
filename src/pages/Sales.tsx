@@ -69,6 +69,7 @@ export default function Sales() {
     queryKey: ["sales_orders"],
     queryFn: async () => {
       const { data, error } = await supabase.from("sales_orders").select("*, partners(name, company)").is("deleted_at", null).order("created_at", { ascending: false }).limit(50);
+      if (error) throw error;
       return data;
     },
     enabled: !!tenant && !demo,

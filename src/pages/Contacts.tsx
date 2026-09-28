@@ -62,6 +62,7 @@ export default function Contacts() {
     queryKey: ["partners"],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("partners").select("*").is("deleted_at", null).order("name").limit(50);
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant && !demo,

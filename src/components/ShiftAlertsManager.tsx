@@ -36,7 +36,8 @@ export default function ShiftAlertsManager() {
       if (tab === "open") query = query.in("status", ["open", "escalated"]);
       else query = query.eq("status", "resolved");
 
-      const { data } = await query;
+      const { data, error } = await query;
+      if (error) throw error;
       return data || [];
     },
     enabled: !!tenant,

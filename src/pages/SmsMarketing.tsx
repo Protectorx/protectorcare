@@ -44,10 +44,11 @@ export default function SmsMarketing() {
   const { data: campaigns = [], isLoading } = useQuery({
     queryKey: ["sms_campaigns", tenantId],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("email_campaigns")
+      const { data, error } = await dbUntyped.from("email_campaigns")
         .select("*").is("deleted_at", null)
         .ilike("name", "[SMS]%")
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!tenantId,

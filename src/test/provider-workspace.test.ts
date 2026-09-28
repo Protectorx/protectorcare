@@ -24,7 +24,7 @@ describe("provider sidebar config", () => {
     expect(PROVIDER_MODULE_GROUPS.map((g) => g.label)).toEqual([
       "Care modules", "Finance insights", "Human Resources", "Sales & CRM", "Operations", "Communications", "AI & Automation", "Platform",
     ]);
-    expect(ADMIN_ONLY_MODULE_IDS.has("api-keys")).toBe(true);
+    expect(ADMIN_ONLY_MODULE_IDS.has("webhooks")).toBe(true);
   });
   it("shows a badge only for a positive count", () => {
     expect(badgeText({ roster: 2 }, "roster")).toBe("2");
@@ -124,6 +124,16 @@ describe("costing", () => {
     expect(invoiceCell({ id: "i", invoice_number: "N-1", status: "draft", total: 1 }).canApprove).toBe(true);
     expect(invoiceCell({ id: "i", invoice_number: "N-1", status: "approved", total: 1 }).label).toBe("Approved");
     expect(invoiceCell(undefined).canApprove).toBe(false);
+  });
+  it("offers to issue a weekly invoice only once its week has closed", () => {
+    const open = invoiceCell({ id: "w", invoice_number: "DRAFT-x", status: "draft", total: 100, weekly: true, weekClosed: false });
+    expect(open.canApprove).toBe(false);
+    expect(open.label).toBe("On this week's invoice");
+    const closed = invoiceCell({ id: "w", invoice_number: "DRAFT-x", status: "draft", total: 100, weekly: true, weekClosed: true });
+    expect(closed.canApprove).toBe(true);
+    expect(closed.actionLabel).toBe("Issue weekly invoice");
+    expect(closed.actionLabel).not.toContain("DRAFT-");
+    expect(invoiceCell({ id: "w", invoice_number: "NDIS-0012", status: "approved", total: 100, weekly: true }).label).toBe("Issued NDIS-0012");
   });
 });
 

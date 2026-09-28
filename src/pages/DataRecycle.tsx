@@ -47,12 +47,13 @@ export default function DataRecycle() {
     queryFn: async () => {
       const results: DeletedRecord[] = [];
       for (const t of SOFT_DELETE_TABLES) {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from(t.table as any)
           .select(`id, deleted_at, ${t.nameCol}`)
           .not("deleted_at", "is", null)
           .order("deleted_at", { ascending: false })
           .limit(50);
+        if (error) throw error;
         if (data) {
           data.forEach((r: any) =>
             results.push({

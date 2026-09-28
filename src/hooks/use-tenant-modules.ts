@@ -15,8 +15,9 @@ export function useTenantModules() {
   const { tenant } = useAuth();
   const devBypass = isDevBypass();
 
-  const { data: enabledModuleIds = [], isLoading } = useQuery({
+  const { data: enabledModuleIds = [], isLoading, error, refetch } = useQuery({
     queryKey: ["tenant_modules", tenant?.id],
+    meta: { what: "your organisation's modules" },
     queryFn: async () => {
       if (!tenant?.id) return [];
       const { data, error } = await supabase
@@ -24,9 +25,9 @@ export function useTenantModules() {
         .select("module_id")
         .eq("tenant_id", tenant.id)
         .eq("is_enabled", true);
-      // Fail safe (don't blank the whole sidebar on a transient blip) but log —
-      // previously the error was swallowed and data.map threw opaquely.
-      if (error) { console.error("[useTenantModules] fetch error", error); return []; }
+      // Throw: a failed read is not "no modules enabled". Route guards show a retryable error instead
+      // of "module not switched on", and the app-wide toast says the page may be incomplete.
+      if (error) throw error;
       return (data ?? []).map((m) => m.module_id);
     },
     enabled: !!tenant?.id && !devBypass,
@@ -72,6 +73,8 @@ export function useTenantModules() {
     enabledModuleIds: effectiveModuleIds,
     isModuleEnabled,
     isLoading: devBypass ? false : isLoading,
+    error: devBypass ? null : error,
+    refetch,
     tenantPlan,
     maxModules,
     activeBusinessModules,

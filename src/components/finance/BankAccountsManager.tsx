@@ -37,6 +37,7 @@ export default function BankAccountsManager() {
         .eq("tenant_id", tenant!.id)
         .eq("is_active", true)
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,

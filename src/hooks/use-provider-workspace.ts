@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { dbRpc } from "@/integrations/supabase/db";
+import { issueReasonText } from "@/lib/billing-week";
 import { useAuth } from "@/contexts/AuthContext";
 import type { ComplianceRow, IntakeChain, IntakeStage, PipelineRow, ProviderBadgeKey } from "@/lib/provider-workspace";
 
@@ -90,10 +91,19 @@ export function useChaseCompliance() {
 export function useApproveShiftInvoices() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (ids: string[]) => rpc<{ approved: number }>("approve_shift_invoices", { _ids: ids }),
+    mutationFn: (ids: string[]) => rpc<{ approved: number; still_open?: number; not_issued?: number; problems?: { reason?: string; error?: string | null }[] }>("approve_shift_invoices", { _ids: ids }),
     onSuccess: (d) => {
-      toast.success(d.approved ? `${d.approved} invoice${d.approved === 1 ? "" : "s"} approved — ready for the next billing run` : "Nothing left to approve.");
+      if (d.approved) toast.success(`${d.approved} invoice${d.approved === 1 ? "" : "s"} approved — ready for the next billing run`);
+      if (d.still_open) toast.info(`${d.still_open} weekly invoice${d.still_open === 1 ? " is" : "s are"} still collecting shifts — issued after the week closes.`);
+      if (d.not_issued) {
+        toast.error(`${d.not_issued} weekly invoice${d.not_issued === 1 ? "" : "s"} could not be issued`, {
+          description: (d.problems ?? []).map((p) => issueReasonText(p.reason, p.error)).join("; ") || undefined,
+          duration: 12000,
+        });
+      }
+      if (!d.approved && !d.still_open && !d.not_issued) toast.info("Nothing left to approve.");
       qc.invalidateQueries({ queryKey: ["provider_shift_invoices"] });
+      qc.invalidateQueries({ queryKey: ["weekly_invoice_drafts"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });

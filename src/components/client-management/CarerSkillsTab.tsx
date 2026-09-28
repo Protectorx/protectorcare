@@ -29,7 +29,8 @@ export default function CarerSkillsTab() {
   const { data: employees } = useQuery({
     queryKey: ["employees-list"],
     queryFn: async () => {
-      const { data } = await supabase.from("employees").select("id, full_name").eq("is_active", true).order("full_name");
+      const { data, error } = await supabase.from("employees").select("id, full_name").eq("is_active", true).order("full_name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -37,9 +38,10 @@ export default function CarerSkillsTab() {
   const { data: skills, isLoading } = useQuery({
     queryKey: ["carer-skills"],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("carer_skills")
+      const { data, error } = await dbUntyped.from("carer_skills")
         .select("*, employees(full_name)")
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
   });

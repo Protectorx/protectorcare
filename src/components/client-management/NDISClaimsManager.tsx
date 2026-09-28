@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/EmptyState";
+import { QueryError } from "@/components/QueryError";
 import { toast } from "sonner";
 import { Plus, Send, Receipt, FileText, DollarSign, Upload, FileDown, CheckCircle2, AlertTriangle } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
@@ -95,8 +96,9 @@ export default function NDISClaimsManager() {
   const { data: silResidentIds = [] } = useQuery({
     queryKey: ["sil-resident-ids", tenant?.id],
     queryFn: async () => {
-      const { data } = await dbUntyped.from("sil_residencies")
+      const { data, error } = await dbUntyped.from("sil_residencies")
         .select("client_id").eq("tenant_id", tenant!.id).is("move_out_date", null);
+      if (error) throw error;
       return [...new Set((data ?? []).map((r: { client_id: string }) => r.client_id))] as string[];
     },
     enabled: !!tenant,
@@ -107,8 +109,9 @@ export default function NDISClaimsManager() {
       ? "This participant is a current SIL resident. Daily-living support normally claims through the house reconciliation on the 0138 series (SIL Homes page) — a hand-picked core item here is only right for genuinely separate supports."
       : null;
 
-  const { data: claims = [] } = useQuery({
+  const { data: claims = [], isLoading: claimsLoading, error: claimsError, refetch: refetchClaims, isFetching: claimsFetching } = useQuery({
     queryKey: ["ndis-claims"],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("ndis_claims")
         .select("*, clients(name)")
@@ -201,40 +204,6 @@ export default function NDISClaimsManager() {
       setSelected([]);
     },
     onError: (e: any) => toast.error(e.message),
-  });
-
-  const submitProdaMut = useMutation({
-    mutationFn: async () => {
-      const { data, error } = await supabase.functions.invoke("submit-proda-claims", {
-        method: "POST",
-      });
-      if (error) throw error;
-      if (data && data.ok === false) {
-        const first = data.errors?.[0]?.message || "PRODA submission reported errors";
-        throw new Error(first);
-      }
-      return data as { claim_count: number; submitted_count: number; request_id: string | null };
-    },
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ["ndis-claims"] });
-      if (!result || result.claim_count === 0) {
-        toast.info("No pending PRODA claims to submit");
-      } else {
-        toast.success(`PRODA: ${result.submitted_count}/${result.claim_count} claim(s) submitted`);
-      }
-    },
-    onError: (e: any) => {
-      const msg = e?.message || "PRODA submission failed";
-      const isCredError = /credential|device|activate|key|not configured|not found|unauthori[sz]ed/i.test(msg);
-      if (isCredError) {
-        toast.error("PRODA not configured for this tenant", {
-          description: "Activate your PRODA device in Admin → PRODA before submitting claims.",
-          action: { label: "Open PRODA setup", onClick: () => { window.location.href = "/admin?tab=proda"; } },
-        });
-      } else {
-        toast.error(msg);
-      }
-    },
   });
 
   const generateInvoiceMut = useMutation({
@@ -510,10 +479,13 @@ export default function NDISClaimsManager() {
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) importOutcomes(f); e.currentTarget.value = ""; }} />
             </label>
           </Button>
-          <Button size="sm" onClick={() => submitProdaMut.mutate()} disabled={submitProdaMut.isPending}>
-            <Send className="h-4 w-4 mr-1" />
-            {submitProdaMut.isPending ? "Submitting…" : "Submit to PRODA"}
-          </Button>
+          {/* Direct PRODA (B2B) lodgement is not offered: it needs Services Australia software-vendor
+              registration, which ProtectorCare does not hold yet, so the submit-proda-claims function
+              can only answer vendor_registration_required. Claims are lodged with the Bulk Claim CSV
+              in the myplace provider portal, and outcomes come back through Import Outcome. */}
+          <span className="text-xs text-muted-foreground self-center max-w-[16rem]" title="Direct PRODA lodgement needs Services Australia software-vendor registration, which is not in place yet.">
+            Lodge via Bulk Claim CSV in myplace — direct PRODA submission isn't available yet.
+          </span>
           <ClaimGateSettings />
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
@@ -662,7 +634,11 @@ export default function NDISClaimsManager() {
         </DialogContent>
       </Dialog>
 
-      {claims.length === 0 ? (
+      {claimsError ? (
+        <QueryError what="NDIS claims" error={claimsError} onRetry={() => void refetchClaims()} retrying={claimsFetching} />
+      ) : claimsLoading ? (
+        <p className="py-10 text-center text-sm text-muted-foreground">Loading claims…</p>
+      ) : claims.length === 0 ? (
         <EmptyState icon={FileText} title="No claims yet" description="Create NDIS claims from completed shifts or manually." />
       ) : (
         <Card className="overflow-x-auto">

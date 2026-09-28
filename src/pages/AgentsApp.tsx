@@ -31,6 +31,8 @@ import {
 import { toast } from "sonner";
 import ReactMarkdown from "react-markdown";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { QueryError } from "@/components/QueryError";
 
 const AGENT_ICONS: Record<AgentType, typeof Bot> = {
   sales: Target, buyer: ShoppingBag, compliance: ShieldCheck, support: Headphones, billing: DollarSign,
@@ -71,11 +73,38 @@ export default function AgentsApp() {
   const { data: pendingApprovals = [] } = useQuery({ queryKey: ["agent_approvals_pending"], queryFn: getPendingApprovals, enabled: !!tenant, refetchInterval: 10000 });
   const { data: allApprovals = [] } = useQuery({ queryKey: ["agent_approvals_all"], queryFn: getAllApprovals, enabled: !!tenant, refetchInterval: 15000 });
   const { data: dlqEvents = [] } = useQuery({ queryKey: ["dlq_events"], queryFn: () => getDeadLetterEvents(50), enabled: !!tenant, refetchInterval: 15000 });
-  const { data: billingStatus } = useQuery({ queryKey: ["billing_status"], queryFn: getBillingStatus, enabled: !!tenant, refetchInterval: 30000 });
+  const { data: billingStatus, error: billingError, refetch: refetchBilling, isFetching: billingFetching } = useQuery({ queryKey: ["billing_status"], queryFn: getBillingStatus, enabled: !!tenant, refetchInterval: 30000, meta: { errorInline: true } });
   const { data: systemAlerts = [] } = useQuery({ queryKey: ["system_alerts"], queryFn: () => getSystemAlerts(30), enabled: !!tenant, refetchInterval: 15000 });
   const { data: billingSnapshots = [] } = useQuery({ queryKey: ["billing_snapshots"], queryFn: () => getBillingSnapshots(10), enabled: !!tenant, refetchInterval: 60000 });
 
   useEffect(() => { if (agents.length > 0 && !selectedAgentId) setSelectedAgentId(agents[0].id); }, [agents, selectedAgentId]);
+
+  // Health check and monthly snapshot run through caller-scoped server wrappers
+  // (evaluate_my_system_health / generate_my_billing_snapshot) — the underlying functions are
+  // service-role only, which is why these used to fail silently.
+  const runHealthCheck = useMutation({
+    mutationFn: evaluateHealth,
+    onSuccess: (r: { alerts_created?: number } | null) => {
+      queryClient.invalidateQueries({ queryKey: ["system_alerts"] });
+      const n = Number(r?.alerts_created ?? 0);
+      toast.success(n > 0 ? `Health check raised ${n} alert${n === 1 ? "" : "s"}` : "Health check complete — no new alerts");
+    },
+    onError: (e: Error) => toast.error(`Health check failed: ${e.message}`),
+  });
+  const lockLastMonth = useMutation({
+    mutationFn: () => {
+      const now = new Date();
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+      const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      return generateBillingSnapshot(start.toISOString(), end.toISOString());
+    },
+    onSuccess: (r: { total_amount?: number } | null) => {
+      queryClient.invalidateQueries({ queryKey: ["billing_snapshots"] });
+      toast.success(`Last month's usage locked: $${Number(r?.total_amount ?? 0).toFixed(2)}`);
+    },
+    onError: (e: Error) => toast.error(`Snapshot not created: ${e.message}`),
+  });
+  const [confirmLock, setConfirmLock] = useState(false);
 
   const toggleStatus = useMutation({
     mutationFn: async (agent: Agent) => updateAgentStatus(agent.id, agent.status === "active" ? "paused" : "active"),
@@ -625,7 +654,17 @@ export default function AgentsApp() {
             <Card>
               <CardHeader><CardTitle className="text-base">Billing & Limits</CardTitle><CardDescription>Usage-based billing with hard limits</CardDescription></CardHeader>
               <CardContent>
-                {billingStatus ? (
+                <ConfirmActionDialog
+                  open={confirmLock}
+                  onOpenChange={setConfirmLock}
+                  title="Lock last month's AI usage?"
+                  description={<p>This records last calendar month's agent usage as a locked billing snapshot. A locked snapshot cannot be regenerated or changed.</p>}
+                  confirmLabel="Lock snapshot"
+                  onConfirm={() => { setConfirmLock(false); lockLastMonth.mutate(); }}
+                />
+                {billingError ? (
+                  <QueryError what="billing status" error={billingError} onRetry={() => void refetchBilling()} retrying={billingFetching} />
+                ) : billingStatus ? (
                   <div className="space-y-6">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                       <div className="p-3 rounded-lg border text-center">
@@ -658,6 +697,14 @@ export default function AgentsApp() {
                 ) : (
                   <div className="text-center text-muted-foreground text-sm py-8">Loading billing status...</div>
                 )}
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+                  <p className="text-xs text-muted-foreground">
+                    {billingSnapshots.length > 0 ? `${billingSnapshots.length} locked snapshot${billingSnapshots.length === 1 ? "" : "s"}` : "No locked snapshots yet."}
+                  </p>
+                  <Button size="sm" variant="outline" disabled={lockLastMonth.isPending} onClick={() => setConfirmLock(true)}>
+                    {lockLastMonth.isPending ? "Locking…" : "Lock last month's usage"}
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           </TabsContent>
@@ -665,11 +712,16 @@ export default function AgentsApp() {
           {/* System Alerts */}
           <TabsContent value="alerts">
             <Card>
-              <CardHeader><CardTitle className="text-base">System Alerts</CardTitle><CardDescription>Automated health alerts — failure rate, DLQ overflow, cost spikes</CardDescription></CardHeader>
+              <CardHeader className="flex flex-row items-start justify-between gap-2">
+                <div><CardTitle className="text-base">System Alerts</CardTitle><CardDescription>Automated health alerts — failure rate, DLQ overflow, cost spikes</CardDescription></div>
+                <Button size="sm" variant="outline" disabled={runHealthCheck.isPending} onClick={() => runHealthCheck.mutate()}>
+                  {runHealthCheck.isPending ? "Checking…" : "Run health check"}
+                </Button>
+              </CardHeader>
               <CardContent>
                 <ScrollArea className="h-[500px]">
                   {systemAlerts.length === 0 ? (
-                    <div className="text-center text-muted-foreground text-sm py-8">No alerts — system healthy.</div>
+                    <div className="text-center text-muted-foreground text-sm py-8">No alerts recorded. Use "Run health check" to evaluate now.</div>
                   ) : (
                     <div className="space-y-3">
                       {systemAlerts.map((alert: SystemAlert) => (

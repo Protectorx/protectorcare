@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
-import { isServiceRoleAuth } from "../_shared/service-auth.ts";
+import { isServiceRoleAuth, fetchInternalFunction } from "../_shared/service-auth.ts";
 import { aiConfigured } from "../_shared/ai.ts";
 
 const corsHeaders = {
@@ -266,19 +266,15 @@ serveWithSentry("agent-trigger", async (req) => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 25000);
 
-        const engineResponse = await fetch(`${supabaseUrl}/functions/v1/agent-engine`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${serviceKey}` },
-          signal: controller.signal,
-          body: JSON.stringify({
-            agent_id: agent.id, agent_type: agent.type,
-            trigger_event: event_name,
-            event_payload: { ...payload, _depth: depth },
-            agent_config: agent.config, agent_state: agent.state || {},
-            mode: "orchestrate",
-            execution_trace_id: traceId,
-          }),
-        });
+        // Vault service token: the runtime key 401s at agent-engine's verify_jwt gateway.
+        const engineResponse = await fetchInternalFunction(supabase, "agent-engine", {
+          agent_id: agent.id, agent_type: agent.type,
+          trigger_event: event_name,
+          event_payload: { ...payload, _depth: depth },
+          agent_config: agent.config, agent_state: agent.state || {},
+          mode: "orchestrate",
+          execution_trace_id: traceId,
+        }, { signal: controller.signal });
         clearTimeout(timeout);
 
         if (!engineResponse.ok) {

@@ -37,12 +37,10 @@ registerAutomation({
   },
 });
 
-// NOTE: shift → NDIS/HCP invoice is invoked DIRECTLY from ShiftCompletionWizard
-// (onClientShiftCompleted / onAgedCareShiftCompleted). It is NOT registered here:
-// the mutation pipeline emits `client_management.updated`, not `shift_completed`,
-// so a registration would never fire — and if the event were ever bridged it
-// would double-invoice alongside the direct call. Keep the direct call as the
-// single source of truth.
+// NOTE: shift → invoice is NOT a client-side automation. Every completion (worker or manager) bills
+// through the server chain bill_my_completed_shift → bill_completed_shift, which adds the shift as a
+// line on the participant's weekly invoice (migration 20260929040000). Do not register a
+// `shift_completed` billing handler here — it would bypass the server gates.
 
 // NOTE: shift_family_notify is deliberately NOT registered. Family notification through the
 // `notifications` table is structurally impossible — family_portal_users are token/email-based
@@ -115,11 +113,11 @@ registerAutomation({
   description: "Generate payroll run from attendance records",
   handler: async (tenantId, userId, payload) => {
     const { generatePayrollRun } = await import("@/lib/automations/attendance-payroll");
+    // Priced by the SCHADS engine; there is no flat hourly rate (payload.hourly_rate is ignored).
     await generatePayrollRun(
       tenantId, userId,
       payload.period_start as string,
       payload.period_end as string,
-      Number(payload.hourly_rate || 30),
     );
   },
 });

@@ -33,8 +33,9 @@ export default function KnowledgeHubAdmin() {
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["kh_admin", tenant?.id],
     queryFn: async (): Promise<Row[]> => {
-      const { data } = await dbUntyped.from("knowledge_articles").select("id, title, slug, category, is_published, seo_mode, enriched_at, url_path")
+      const { data, error } = await dbUntyped.from("knowledge_articles").select("id, title, slug, category, is_published, seo_mode, enriched_at, url_path")
         .eq("tenant_id", tenant!.id).eq("is_public", true).is("deleted_at", null).order("enriched_at", { ascending: false, nullsFirst: false });
+      if (error) throw error;
       return (data ?? []) as Row[];
     },
     enabled: !!tenant,

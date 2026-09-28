@@ -29,6 +29,7 @@ export function ChatterBox({ entityType, entityId }: ChatterBoxProps) {
         .eq("entity_type", entityType)
         .eq("entity_id", entityId)
         .order("created_at", { ascending: true });
+      if (error) throw error;
       return data as any[];
     },
     enabled: !!tenant,
