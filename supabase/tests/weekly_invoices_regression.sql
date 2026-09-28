@@ -83,9 +83,9 @@ begin
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
   values (v_t, v_a, v_pa, w1 + 2, '09:00', '10:00', 'completed', 100, 'ndis', v_item) returning id into s_w1;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
-  values (v_t, v_a, v_pa, wc, '06:00', '07:00', 'completed', 100, 'ndis', v_item) returning id into s_cur;
+  values (v_t, v_a, v_pa, wc, '00:00', '01:00', 'completed', 100, 'ndis', v_item) returning id into s_cur;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
-  values (v_t, v_b, v_pb, wc, '06:00', '07:00', 'completed', 100, 'ndis', v_item) returning id into s_b_cur;
+  values (v_t, v_b, v_pb, wc, '00:00', '01:00', 'completed', 100, 'ndis', v_item) returning id into s_b_cur;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
   values (v_t, v_a, v_pa, w2 + 2, '09:00', '10:00', 'completed', null, 'ndis', v_item) returning id into s_unpriced;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)

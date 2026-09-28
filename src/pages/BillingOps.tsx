@@ -25,7 +25,7 @@ interface Remittance {
   id: string; provider_id: string; gross_amount: number; platform_fee_amount: number;
   remittance_amount: number; platform_fee_pct: number; status: string; created_at: string;
   /** original | reversal (negative: recover or net off) | rebill — see migration 20260929090200. */
-  entry_kind?: string | null; adjustment_reason?: string | null;
+  entry_kind?: string | null; adjustment_reason?: string | null; shift_id?: string | null;
   clients?: { name: string } | null;
 }
 
@@ -66,7 +66,7 @@ export default function BillingOps() {
     queryFn: async (): Promise<Remittance[]> => {
       const { data, error } = await dbUntyped
         .from("provider_remittances")
-        .select("id, provider_id, gross_amount, platform_fee_amount, remittance_amount, platform_fee_pct, status, created_at, entry_kind, adjustment_reason, clients(name)")
+        .select("id, provider_id, shift_id, gross_amount, platform_fee_amount, remittance_amount, platform_fee_pct, status, created_at, entry_kind, adjustment_reason, clients(name)")
         .order("created_at", { ascending: false })
         .limit(200);
       if (error) throw error;
@@ -108,7 +108,17 @@ export default function BillingOps() {
     onError: (e: unknown) => toast.error(`Couldn't release holds: ${(e as { message?: string })?.message ?? "unknown error"}`),
   });
 
-  const pendingRemit = useMemo(() => (remit.data ?? []).filter((r) => r.status !== "paid"), [remit.data]);
+  // 'superseded' rows were replaced by a later adjustment of the same shift before anything was paid:
+  // nothing is payable or recoverable on them (see 20260929090600).
+  const pendingRemit = useMemo(() => (remit.data ?? []).filter((r) => r.status !== "paid" && r.status !== "superseded"), [remit.data]);
+  // A shift whose remittance was adjusted settles as ONE net amount across its open rows
+  // (mark_remittance_paid, 20260929090600). Show that net, not the clicked row's amount.
+  const adjustedNet = (r: Remittance): number | null => {
+    if (!r.shift_id) return null;
+    const open = pendingRemit.filter((x) => x.shift_id === r.shift_id && x.status !== "held");
+    if (!open.some((x) => x.entry_kind && x.entry_kind !== "original")) return null;
+    return Math.round(open.reduce((sum, x) => sum + Number(x.remittance_amount), 0) * 100) / 100;
+  };
 
   return (
     <div className="space-y-10">
@@ -202,7 +212,13 @@ export default function BillingOps() {
           ) : confirm?.kind === "release" ? (
             <p>Provider {shortId(confirm.remit.provider_id)}: all open compliance faults are marked resolved and every held remittance returns to pending, where it can be paid. Only do this once the faults have genuinely been dealt with.</p>
           ) : confirm?.kind === "paid" ? (
-            confirm.remit.entry_kind === "reversal" ? (
+            adjustedNet(confirm.remit) !== null ? (
+              (adjustedNet(confirm.remit) ?? 0) >= 0 ? (
+                <p>This shift&apos;s remittance was adjusted, so all its open rows settle together. Record that the net <strong>{money(adjustedNet(confirm.remit) ?? 0)}</strong> has been transferred to provider {shortId(confirm.remit.provider_id)}. Only confirm after the transfer has been made.</p>
+              ) : (
+                <p>This shift&apos;s remittance was adjusted, so all its open rows settle together. Record that the net <strong>{money(Math.abs(adjustedNet(confirm.remit) ?? 0))}</strong> has been recovered from provider {shortId(confirm.remit.provider_id)}, or netted off against a payment to them. Only confirm once it has actually been recovered.</p>
+              )
+            ) : confirm.remit.entry_kind === "reversal" ? (
               <p>Record that <strong>{money(Math.abs(Number(confirm.remit.remittance_amount)))}</strong> has been recovered from provider {shortId(confirm.remit.provider_id)}, or netted off against a payment to them. Only confirm once it has actually been recovered.</p>
             ) : (
               <p>Record that <strong>{money(confirm.remit.remittance_amount)}</strong> has been transferred to provider {shortId(confirm.remit.provider_id)} (gross {money(confirm.remit.gross_amount)}, fee {money(confirm.remit.platform_fee_amount)}). Only confirm after the transfer has been made.</p>

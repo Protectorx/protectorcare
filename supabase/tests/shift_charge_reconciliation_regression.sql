@@ -13,7 +13,7 @@
 --   C9  a cancelled shift supports nothing
 --   C10 unapproved attendance over the roster is capped at the roster until a manager approves the overrun
 --   C11 every adjustment has a unique idempotency key; hardening of the new functions
---   C12 a reversal can be marked recovered without the funder-payment gate that guards payouts
+--   C12 a shift fully reversed before anything was paid has only superseded rows, none payable
 
 \set ON_ERROR_STOP on
 begin;
@@ -170,21 +170,27 @@ begin
   select sum(amount) into v from public.budget_ledger where shift_id = s3 and entry_type = 'debit';
   if v <> 200 then fails := fails || '[C10c approved overrun: budget ' || v || ' (want 200)] '; end if;
 
-  -- ---- C12 a reversal is recorded as recovered without waiting for the funder -------------------------------
+  -- ---- C12 nothing was ever paid on s1: every adjusted row is superseded, none can be paid ------------------
+  -- (20260929090600: paying rows one by one could send a superseded amount. The paid / recovered paths
+  -- are pinned in release_review_regression.sql.)
   update public.claim_gate_config set require_funder_payment_before_remittance = true where tenant_id = v_t;
   if not found then
     insert into public.claim_gate_config (tenant_id, require_funder_payment_before_remittance) values (v_t, true);
   end if;
+  select count(*) into n from public.provider_remittances where shift_id = s1 and status <> 'superseded';
+  if n <> 0 then fails := fails || '[C12a ' || n || ' row(s) of s1 still payable after it was fully reversed] '; end if;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
-  v_txt := public.mark_remittance_paid((select id from public.provider_remittances where shift_id = s1 and entry_kind = 'reversal'
+  begin
+    perform public.mark_remittance_paid((select id from public.provider_remittances where shift_id = s1 and entry_kind = 'reversal'
                                          order by created_at limit 1));
+    fails := fails || '[C12b a superseded reversal was marked recovered] ';
+  exception when others then null; end;
   begin
     perform public.mark_remittance_paid(v_orig_remit);
-    fails := fails || '[C12b an unfunded original remittance was paid] ';
+    fails := fails || '[C12c a superseded original remittance was paid] ';
   exception when others then null; end;
   perform set_config('role', 'postgres', true); reset role;
-  if v_txt <> 'paid' then fails := fails || '[C12a reversal not recorded as recovered] '; end if;
 
   -- ---- C11 keys and hardening ---------------------------------------------------------------------------------
   select count(*) into n from public.budget_ledger where shift_id in (s1, s2, s3) and idempotency_key is null;

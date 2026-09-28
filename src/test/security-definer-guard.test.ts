@@ -138,11 +138,12 @@ d("SECURITY DEFINER anon-exposure gate", () => {
 
     expect(
       offenders,
-      `RLS tables an auditor can still WRITE (missing auditor_no_insert/update/delete):\n  ${offenders.join(
+      `RLS tables an auditor can still WRITE (neither the trg_auditor_read_only trigger nor auditor_no_insert/update/delete):\n  ${offenders.join(
         "\n  ",
       )}\n` +
         `A read-only auditor must never be able to alter the data they audit.\n` +
-        `FIX: in the migration that CREATED the table, add the three restrictive policies:\n` +
+        `FIX: end the migration that CREATED the table with \`select public._attach_auditor_write_block();\`\n` +
+        `(it installs the trg_auditor_read_only trigger), or add the three restrictive policies:\n` +
         `  create policy auditor_no_insert on public.<t> as restrictive for insert to authenticated\n` +
         `    with check (not public.current_user_is_auditor());\n` +
         `  create policy auditor_no_update on public.<t> as restrictive for update to authenticated\n` +
