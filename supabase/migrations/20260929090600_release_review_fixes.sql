@@ -487,4 +487,10 @@ $function$;
 revoke all on function public._tables_missing_auditor_block() from public, anon, authenticated;
 grant execute on function public._tables_missing_auditor_block() to service_role;
 
+-- ─────────────────────────────── 8. indexes for the per-shift lookups ───────────────────────────────
+-- Reconciliation, settlement and the "removed by staff" rule look up every row of a shift; the existing
+-- shift_id indexes are partial (original rows / live links only) and can't serve those queries.
+create index if not exists idx_provider_remittances_shift_all on public.provider_remittances (shift_id) where shift_id is not null;
+create index if not exists idx_invoice_shift_links_shift_created on public.invoice_shift_links (shift_id, created_at);
+
 drop function pg_temp._rr_patch(text, text, text);
