@@ -159,6 +159,9 @@ d("SECURITY DEFINER anon-exposure gate", () => {
     // Risk-accepted public-form INSERTs (rate-limited by triggers). Any new entry here
     // needs a written justification in docs/security/.
     const ALLOW = new Set<string>([
+      // Dropped by 20260929070000_resend_sms_trial (asserted by release_review_regression V9). Kept here only
+      // because this job runs against the persistent ci-test project, which lags the migration chain.
+      "demo_requests:Anyone can submit demo request",
       "family_verification_attempts:Public can insert verification attempts (rate-limited via trigg",
     ]);
     const { data, error } = await (admin as any).rpc("_permissive_true_write_policies");

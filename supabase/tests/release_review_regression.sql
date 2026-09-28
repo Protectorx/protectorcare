@@ -249,6 +249,12 @@ begin
     fails := fails || '[V8d gate helper callable by clients] ';
   end if;
 
+  -- V9: the anon demo_requests INSERT policy is gone (submit-demo-request edge function is the only path).
+  if exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'demo_requests'
+              and policyname = 'Anyone can submit demo request') then
+    fails := fails || '[V9 anon demo_requests insert policy still present] ';
+  end if;
+
   if fails <> '' then raise exception 'release_review_regression FAIL: %', fails; end if;
   raise notice 'release_review_regression PASS';
 end $$;
