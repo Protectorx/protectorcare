@@ -317,13 +317,19 @@ serveWithSentry("family-portal-data", async (req) => {
     // Same rule for care plans: the family sees that a plan exists and its dates/status (so they
     // know when a reassessment is due), not its clinical narrative. `notes` is the plan's
     // free-text clinical content — dropped.
-    const { data: carePlans, error: plansErr } = await supabase
-      .from("care_plans")
-      .select("id, plan_type, status, plan_start_date, plan_end_date, segment")
-      .eq("client_id", clientId)
-      .eq("tenant_id", tenantId)
-      .order("plan_start_date", { ascending: false })
-      .limit(5);
+    // Care information follows the participant's sharing choice, as in the phone portal: until the
+    // participant (or staff recording their paper consent) has chosen, a family contact sees visit
+    // times only.
+    const shared = !!familyUser.access_scope_set_at;
+    const { data: carePlans, error: plansErr } = shared
+      ? await supabase
+          .from("care_plans")
+          .select("id, plan_type, status, plan_start_date, plan_end_date, segment")
+          .eq("client_id", clientId)
+          .eq("tenant_id", tenantId)
+          .order("plan_start_date", { ascending: false })
+          .limit(5)
+      : { data: [], error: null };
 
     // Schema columns are portal_user_id + comments. Filter/select on those, then
     // alias comments -> comment so the portal UI (which reads f.comment) is unchanged.

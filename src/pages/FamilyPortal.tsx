@@ -541,7 +541,13 @@ export default function FamilyPortal() {
 
               {/* Care Information */}
               <TabsContent value="care">
-                {carePlans.length === 0 ? (
+                {familyUser?.access_decided === false ? (
+                  <Card><CardContent className="py-12 text-center text-muted-foreground">
+                    <FileText className="h-10 w-10 mx-auto mb-3 opacity-50" />
+                    <p>Care information is shared once {clients[0]?.name?.split(" ")[0] || "the participant"} has chosen what to share with you.</p>
+                    <p className="text-xs mt-1">Until then you can see visit times.</p>
+                  </CardContent></Card>
+                ) : carePlans.length === 0 ? (
                   <Card><CardContent className="py-12 text-center text-muted-foreground">
                     <FileText className="h-10 w-10 mx-auto mb-3 opacity-50" />
                     <p>No care plans uploaded yet</p>
