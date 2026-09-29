@@ -3,7 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { PortalRequestPanel } from "@/components/family-portal/PortalRequestPanel";
-import { CareAppCard } from "@/components/family-portal/CareAppCard";
+import { CareAppCard, PortalBrandMark } from "@/components/family-portal/CareAppCard";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -340,10 +340,14 @@ export default function FamilyPortal() {
       <header className="border-b bg-card sticky top-0 z-40">
         <div className="mx-auto max-w-4xl px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded-lg bg-primary flex items-center justify-center">
-              <Shield className="h-3.5 w-3.5 text-primary-foreground" />
-            </div>
-            <span className="font-bold text-foreground">Protector & Care</span>
+            {loggedIn ? <PortalBrandMark fallback="Protector & Care" /> : (
+              <>
+                <div className="h-7 w-7 rounded-lg bg-primary flex items-center justify-center">
+                  <Shield className="h-3.5 w-3.5 text-primary-foreground" />
+                </div>
+                <span className="font-bold text-foreground">Protector & Care</span>
+              </>
+            )}
             <Badge variant="outline" className="text-[10px]">Family Portal</Badge>
           </div>
           <div className="flex items-center gap-3">

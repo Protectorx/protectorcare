@@ -5,7 +5,7 @@
 // participant who only ever uses the web portal is still asked.
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Smartphone, Users } from "lucide-react";
+import { Shield, Smartphone, Users } from "lucide-react";
 import { mcall } from "@/hooks/use-mobile-portal";
 import { portalError, portalHomePath, type PortalContext } from "@/lib/mobile-portal";
 import { useAuth } from "@/contexts/AuthContext";
@@ -55,5 +55,25 @@ export function CareAppCard() {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * White-label mark for the web client / family portals (README: the tenant's logo and name appear
+ * throughout as if the provider published the app). Same rule as the phone portal: the provider's
+ * name and logo only once its registration is verified, otherwise ProtectorCare.
+ */
+export function PortalBrandMark({ fallback, large = false }: { fallback: string; large?: boolean }) {
+  const { user } = useAuth();
+  const q = useQuery({ queryKey: ["mp-context", user?.id], enabled: !!user, queryFn: () => mcall<PortalContext>("mportal_context") });
+  const brand = q.data?.brand;
+  const name = brand?.provider_name ?? fallback;
+  return (
+    <>
+      {brand?.logo_url
+        ? <img src={brand.logo_url} alt="" className={large ? "h-8 w-8 object-contain" : "h-7 w-7 object-contain"} />
+        : <div className={`${large ? "h-8 w-8" : "h-7 w-7"} rounded-lg bg-primary flex items-center justify-center`}><Shield className={`${large ? "h-4 w-4" : "h-3.5 w-3.5"} text-primary-foreground`} /></div>}
+      <span className={`font-bold text-foreground ${large ? "text-lg" : ""}`}>{name}</span>
+    </>
   );
 }

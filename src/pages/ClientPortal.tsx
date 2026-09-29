@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { PortalRequestPanel } from "@/components/family-portal/PortalRequestPanel";
-import { CareAppCard } from "@/components/family-portal/CareAppCard";
+import { CareAppCard, PortalBrandMark } from "@/components/family-portal/CareAppCard";
 import { SpeakUpLinks } from "@/components/SpeakUpLinks";
 import ProviderChoicePanel from "@/components/ProviderChoicePanel";
 import { Helmet } from "react-helmet-async";
@@ -126,10 +126,7 @@ export default function ClientPortal() {
     <header className="border-b bg-card">
       <div className="mx-auto max-w-3xl px-4 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
-            <Shield className="h-4 w-4 text-primary-foreground" />
-          </div>
-          <span className="font-bold text-lg text-foreground">Protector & Care</span>
+          <PortalBrandMark fallback="Protector & Care" large />
           <Badge variant="outline">Client Portal</Badge>
         </div>
         {user && <Button variant="outline" size="sm" onClick={handleSignOut}><LogOut className="h-3.5 w-3.5 mr-1" /> Sign Out</Button>}
