@@ -51,20 +51,37 @@ begin
     insert into public.family_portal_users (tenant_id, client_id, name, email, is_active) values (v_t, v_c2, 'Aunt', 'aunt@example.test', true);
   exception when others then fails := fails || '[F3 manager blocked: ' || sqlerrm || '] '; end;
 
-  -- P1: a family user files a pending request for their own client only
+  -- P1: a family user files a pending request for their own client only. Since 20260930020000 a
+  -- direct insert needs the participant's full-access consent and is limited to detail / extra-hours
+  -- changes (service requests go through mportal_request_service so they are plan-funded and dated).
   perform set_config('request.jwt.claims', json_build_object('sub', v_fam, 'role', 'authenticated')::text, true);
   begin
     insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, status)
-    values (v_t, v_c1, v_fam, 'family', 'service', 'pending');
+    values (v_t, v_c1, v_fam, 'family', 'update_details', 'pending');
+    fails := fails || '[P1e care-only family filed a change] ';
+  exception when others then null; end;
+  reset role;
+  perform set_config('app.mportal_scope', 'on', true);
+  update public.family_portal_users set access_scope = 'full', access_scope_set_at = now() where id = v_fu;
+  perform set_config('app.mportal_scope', 'off', true);
+  perform set_config('role', 'authenticated', true);
+  begin
+    insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, status)
+    values (v_t, v_c1, v_fam, 'family', 'update_details', 'pending');
   exception when others then fails := fails || '[P1a own-client request blocked: ' || sqlerrm || '] '; end;
   begin
     insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, status)
-    values (v_t, v_c2, v_fam, 'family', 'service', 'pending');
+    values (v_t, v_c1, v_fam, 'family', 'service', 'pending');
+    fails := fails || '[P1d undated service request inserted directly] ';
+  exception when others then null; end;
+  begin
+    insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, status)
+    values (v_t, v_c2, v_fam, 'family', 'update_details', 'pending');
     fails := fails || '[P1b request for another client accepted] ';
   exception when others then null; end;
   begin
     insert into public.portal_requests (tenant_id, client_id, requested_by, requester_role, request_type, status)
-    values (v_t, v_c1, v_fam, 'family', 'service', 'approved');
+    values (v_t, v_c1, v_fam, 'family', 'update_details', 'approved');
     fails := fails || '[P1c pre-approved request accepted] ';
   exception when others then null; end;
 
