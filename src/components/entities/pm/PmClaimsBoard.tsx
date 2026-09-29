@@ -12,8 +12,8 @@ import type { EntitySectionId } from "@/lib/entity-sections";
 import { usePmClaimsBoard } from "@/hooks/use-pm-design";
 import type { PmReview } from "@/hooks/use-pm-ndia";
 import { DraftClaimDialog } from "./PmNdiaSections";
-import { useInvoiceFunds } from "@/hooks/use-pm-gaps";
-import { fundsTag } from "@/lib/pm-intake-lines";
+import { useCoordinatorRelease, useInvoiceFunds } from "@/hooks/use-pm-gaps";
+import { fundsTag, releaseTag } from "@/lib/pm-intake-lines";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   const { data, error } = await dbRpc<T>(name, args);
@@ -48,6 +48,7 @@ export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide, onGo }:
   // A PRTCAS subcontractor must bill through PRTCAS; its direct invoice can only be sent back.
   const payees = useQuery({ queryKey: ["pm_payees", entityId], enabled: !!entityId, queryFn: () => rpc<Array<{ invoice_id: string; must_bill_via_prtcas: boolean }>>("get_pm_invoice_payees", { _entity_id: entityId }) });
   const funds = useInvoiceFunds(entityId);
+  const release = useCoordinatorRelease(entityId);
   const redirect = new Set((payees.data ?? []).filter((p) => p.must_bill_via_prtcas).map((p) => p.invoice_id));
   const [drafting, setDrafting] = useState<PmReview | null>(null);
   // Query / Reject need a reason — it is what the provider (or the file) is told.
@@ -61,6 +62,7 @@ export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide, onGo }:
     return <p className="py-8 text-center text-sm text-destructive">Couldn’t load the claims board: {e.message}</p>;
   }
   const fundsBy = new Map((funds.data ?? []).map((f) => [f.invoice_id, f]));
+  const releaseBy = new Map((release.data ?? []).map((r) => [r.invoice_id, r]));
 
   const byId = new Map((invoices.data ?? []).map((i) => [i.invoice_id, i]));
   const lanes = buildPmBoard({ intake: intake.data ?? [], invoices: invoices.data ?? [] });
@@ -119,6 +121,12 @@ export function PmClaimsBoard({ entityId, onDecide, deciding, canDecide, onGo }:
                       if (funds.error) return <div className="mt-1.5 text-[11px] text-destructive">Plan funds couldn’t be checked</div>;
                       const f = fundsTag(fundsBy.get(c.invoiceId));
                       return f ? <div className="mt-1.5"><Tag tone={f.tone}>{f.label}</Tag></div> : null;
+                    })()}
+                    {c.reviewId && c.invoiceId && (() => {
+                      // Coordinator sign-off on the shifts behind a platform invoice (README: SC marks services payable).
+                      if (release.error) return <div className="mt-1.5 text-[11px] text-destructive">Coordinator sign-off couldn’t be checked</div>;
+                      const r = releaseTag(releaseBy.get(c.invoiceId));
+                      return r ? <div className="mt-1.5"><Tag tone={r.tone}>{r.label}</Tag></div> : null;
                     })()}
                     {c.invoiceId && redirect.has(c.invoiceId) && <div className="mt-1.5"><Tag tone="accent">PRTCAS subcontractor — must bill through PRTCAS</Tag></div>}
                     {a && <div className="mt-2.5 flex flex-wrap gap-1.5">{a}</div>}

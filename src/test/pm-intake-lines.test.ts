@@ -66,3 +66,13 @@ describe("plan funds tag", () => {
     expect(fundsTag({ invoice_id: "i", invoice_total: 100, live_categories: 1, remaining: 40 })).toEqual({ label: "Plan funds short — $40.00 left across budgets", tone: "accent" });
   });
 });
+
+describe("coordinator sign-off tag", () => {
+  it("shows released, partly released and not yet released; nothing for invoices without shifts", async () => {
+    const { releaseTag } = await import("@/lib/pm-intake-lines");
+    expect(releaseTag(undefined)).toBeNull();
+    expect(releaseTag({ invoice_id: "i", shifts: 1, released: 1, last_released_at: null })).toEqual({ label: "Coordinator released ✓", tone: "neutral" });
+    expect(releaseTag({ invoice_id: "i", shifts: 3, released: 1, last_released_at: null })?.label).toBe("Coordinator released 1 of 3 shifts");
+    expect(releaseTag({ invoice_id: "i", shifts: 2, released: 0, last_released_at: null })?.label).toBe("Not yet released by the coordinator");
+  });
+});

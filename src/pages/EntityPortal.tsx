@@ -117,7 +117,7 @@ export default function EntityPortal() {
       if (error) throw new Error(error.message);
     },
     onSuccess: () => {
-      for (const key of ["pm_invoice_queue", "pm_claims_board", "pm_badges", "pm_risk_flags", "pm_payees", "pm_payable"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["pm_invoice_queue", "pm_claims_board", "pm_badges", "pm_risk_flags", "pm_payees", "pm_payable", "pm_invoice_funds", "pm_coordinator_release"]) qc.invalidateQueries({ queryKey: [key] });
       setApproveFor(null); setReason(""); toast.success("Decision recorded");
     },
     onError: (e: Error) => toast.error(pmClaimError(e)),

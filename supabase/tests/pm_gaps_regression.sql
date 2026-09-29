@@ -9,7 +9,7 @@ do $$
 declare
   v_t uuid; v_p uuid; v_p2 uuid; v_e uuid; v_e2 uuid; v_admin uuid; v_member uuid; v_x uuid; v_pa uuid; v_mgr uuid;
   v_in uuid; v_in2 uuid; v_inv uuid; v_plat uuid; v_bucket uuid; v_n int; v_s text; v_j jsonb; v_local text; v_batch uuid;
-  v_mail uuid; fails text := '';
+  v_mail uuid; v_sc uuid; v_shift uuid; v_sinv uuid; fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('PMG tenant', 'pmg-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
   v_admin := gen_random_uuid(); v_member := gen_random_uuid(); v_x := gen_random_uuid(); v_pa := gen_random_uuid(); v_mgr := gen_random_uuid();
@@ -219,6 +219,28 @@ begin
   -- One notice for the platform invoice only (the intake invoice's provider is outside the platform).
   select count(*), max(message) into v_n, v_s from public.notifications where user_id = v_mgr and title = 'Plan manager paid your invoices';
   if v_n <> 1 or v_s not like '%1 invoice (INV-PMG-PLAT)%EFT-PMG-7781%' then fails := fails || '[R1d ' || v_n || ' ' || coalesce(v_s, 'null') || '] '; end if;
+
+  -- ---- C1: coordinator sign-off on the shifts behind a platform invoice ---------------------------
+  perform set_config('role', 'postgres', true);
+  insert into public.business_entities (tenant_id, entity_type, legal_name, status) values (v_t, 'support_coordination', 'PMG SC', 'active') returning id into v_sc;
+  insert into public.participant_engagements (tenant_id, participant_id, entity_id, service_kind, status) values (v_t, v_p, v_sc, 'sc', 'active');
+  insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time) values (v_t, v_p, current_date - 3, '09:00', '12:00') returning id into v_shift;
+  insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type, source_type, source_id)
+  values (v_t, 'INV-PMG-SHIFT', 202.68, 202.68, 'payable', 'client_shift', v_shift) returning id into v_sinv;
+  insert into public.pm_invoice_reviews (tenant_id, invoice_id, participant_id, entity_id, decision)
+  values (v_t, v_sinv, v_p, v_e, 'pending') on conflict (invoice_id) do update set decision = 'pending', entity_id = excluded.entity_id;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_member, 'role', 'authenticated')::text, true);
+  select shifts || '/' || released into v_s from public.get_pm_invoice_coordinator_release(v_e) where invoice_id = v_sinv;
+  if v_s is distinct from '1/0' then fails := fails || '[C1a ' || coalesce(v_s, 'null') || '] '; end if;
+  perform set_config('role', 'postgres', true);
+  insert into public.sc_shift_reviews (shift_id, entity_id, route, reviewed_by) values (v_shift, v_sc, 'plan_managed', v_admin);
+  perform set_config('role', 'authenticated', true);
+  select shifts || '/' || released into v_s from public.get_pm_invoice_coordinator_release(v_e) where invoice_id = v_sinv;
+  if v_s is distinct from '1/1' then fails := fails || '[C1b ' || coalesce(v_s, 'null') || '] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_pm_invoice_coordinator_release(v_e);
+  if v_n <> 0 then fails := fails || '[C1c another firm read coordinator sign-off] '; end if;
 
   reset role;
   if fails <> '' then

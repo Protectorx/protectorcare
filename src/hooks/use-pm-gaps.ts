@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { dbRpc } from "@/integrations/supabase/db";
-import type { InvoiceFunds, InvoiceLine } from "@/lib/pm-intake-lines";
+import type { CoordinatorRelease, InvoiceFunds, InvoiceLine } from "@/lib/pm-intake-lines";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   const { data, error } = await dbRpc<T>(name, args);
@@ -155,4 +155,12 @@ export function deliveryLabel(status: string | null): string {
     case "failed": case "dlq": return "Failed to send";
     default: return status.charAt(0).toUpperCase() + status.slice(1);
   }
+}
+
+export function useCoordinatorRelease(entityId: string | null) {
+  return useQuery({
+    queryKey: ["pm_coordinator_release", entityId],
+    enabled: !!entityId,
+    queryFn: async () => (await rpc<CoordinatorRelease[]>("get_pm_invoice_coordinator_release", { _entity_id: entityId })) ?? [],
+  });
 }

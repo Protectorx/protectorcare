@@ -21,6 +21,8 @@
 --   7. Remittance advice: get_pm_invoice_remittance (the "Receipt" on a paid remittance row) and a
 --      notice to the provider's managers when a payment run that pays their platform invoices is
 --      marked paid.
+--   8. get_pm_invoice_coordinator_release: how many of the shifts behind a platform invoice the
+--      participant's support coordinator has released for payment, shown before the plan manager approves.
 
 -- ═══ 0. helpers ══════════════════════════════════════════════════════════════════════════════════
 create or replace function public._pm_try_date(_s text)
@@ -635,5 +637,36 @@ revoke all on function public.tg_pm_batch_paid_notify() from public, anon, authe
 drop trigger if exists pm_batch_paid_notify on public.pm_payment_batches;
 create trigger pm_batch_paid_notify after update of status on public.pm_payment_batches
   for each row execute function public.tg_pm_batch_paid_notify();
+
+-- ═══ 9. coordinator sign-off on the shifts behind an invoice ══════════════════════════════════════
+-- README: the support coordinator "marks services payable → routes by funding type (plan-managed → PM)".
+-- For an invoice built from platform shifts, the plan manager sees how many of those shifts the
+-- participant's coordinator has released (sc_shift_reviews) before approving. Informational: payment is
+-- the plan manager's decision; an invoice with no shifts (received from an outside provider) or a
+-- participant with no coordinator on the platform returns no row.
+create or replace function public.get_pm_invoice_coordinator_release(_entity_id uuid)
+returns table(invoice_id uuid, shifts integer, released integer, last_released_at timestamptz)
+language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
+  with inv as (
+    select r.invoice_id, r.participant_id
+      from public.pm_invoice_reviews r
+     where r.entity_id = _entity_id and r.decision in ('pending', 'queried')
+       and auth.uid() is not null and public._pm_is_member(_entity_id, auth.uid())
+       and exists (select 1 from public.participant_engagements pe where pe.participant_id = r.participant_id
+                    and pe.service_kind = 'sc' and pe.status = 'active')
+  ), sh as (
+    select inv.invoice_id, i.source_id as shift_id from inv join public.invoices i on i.id = inv.invoice_id where i.source_type = 'client_shift'
+    union
+    select inv.invoice_id, li.shift_id from inv join public.invoice_line_items li on li.invoice_id = inv.invoice_id where li.shift_id is not null
+    union
+    select inv.invoice_id, l.shift_id from inv join public.invoice_shift_links l on l.invoice_id = inv.invoice_id where l.released_at is null
+  )
+  select sh.invoice_id, count(*)::integer, count(rv.shift_id)::integer, max(rv.reviewed_at)
+    from sh left join public.sc_shift_reviews rv on rv.shift_id = sh.shift_id
+   where sh.shift_id is not null
+   group by sh.invoice_id;
+$$;
+revoke all on function public.get_pm_invoice_coordinator_release(uuid) from public, anon;
+grant execute on function public.get_pm_invoice_coordinator_release(uuid) to authenticated;
 
 select public._attach_auditor_write_block();

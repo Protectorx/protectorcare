@@ -123,3 +123,13 @@ export function fundsTag(f: InvoiceFunds | undefined): { label: string; tone: "n
   const aud = (v: number) => `$${v.toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return left >= due ? { label: `Plan funds ✓ — ${aud(left)} left across budgets`, tone: "neutral" } : { label: `Plan funds short — ${aud(left)} left across budgets`, tone: "accent" };
 }
+
+/** Coordinator sign-off on the shifts behind a platform invoice (get_pm_invoice_coordinator_release). */
+export interface CoordinatorRelease { invoice_id: string; shifts: number; released: number; last_released_at: string | null }
+
+export function releaseTag(r: CoordinatorRelease | undefined): { label: string; tone: "neutral" | "accent" | "outline" } | null {
+  if (!r || r.shifts === 0) return null;
+  if (r.released >= r.shifts) return { label: r.shifts === 1 ? "Coordinator released ✓" : `Coordinator released all ${r.shifts} shifts ✓`, tone: "neutral" };
+  if (r.released === 0) return { label: "Not yet released by the coordinator", tone: "outline" };
+  return { label: `Coordinator released ${r.released} of ${r.shifts} shifts`, tone: "outline" };
+}
