@@ -6,18 +6,15 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
-import { submitPortalRequest } from "@/lib/portal-requests";
+import { PortalRequestPanel } from "@/components/family-portal/PortalRequestPanel";
+import { CareAppCard } from "@/components/family-portal/CareAppCard";
 import { SpeakUpLinks } from "@/components/SpeakUpLinks";
 import ProviderChoicePanel from "@/components/ProviderChoicePanel";
 import { Helmet } from "react-helmet-async";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Shield, LogOut, CalendarDays, Send, Eye, AlertTriangle, FileText, Users, Building2 } from "lucide-react";
 import { toast } from "sonner";
 import { format, parseISO } from "date-fns";
@@ -52,10 +49,6 @@ export default function ClientPortal() {
   const qc = useQueryClient();
   const [tab, setTab] = useState("overview");
   const [pendingDisengage, setPendingDisengage] = useState<{ entity_id: string; name: string } | null>(null);
-  const [requestForm, setRequestForm] = useState<{ type: "additional_hours" | "service" | "update_details"; details: string; hours: string }>(
-    { type: "additional_hours", details: "", hours: "" }
-  );
-
   const { data, isLoading, error } = useQuery({
     queryKey: ["client_portal", user?.id],
     queryFn: async () => {
@@ -125,31 +118,6 @@ export default function ClientPortal() {
       setPendingDisengage(null);
     },
     onError: (e: Error) => { toast.error(e.message); setPendingDisengage(null); },
-  });
-
-  const submitRequest = useMutation({
-    mutationFn: async () => {
-      const client = (data as any)?.client;
-      if (!client?.tenant_id) throw new Error("We couldn't identify your record");
-      if (requestForm.type !== "additional_hours" && !requestForm.details.trim()) throw new Error("Please describe your request");
-      const payload: Record<string, unknown> =
-        requestForm.type === "additional_hours" ? { hours: requestForm.hours }
-        : requestForm.type === "service" ? { service: requestForm.details }
-        : { fields: { note: requestForm.details } };
-      await submitPortalRequest({
-        tenantId: client.tenant_id,
-        clientId: client.id,
-        requesterRole: "client",
-        requestType: requestForm.type,
-        payload,
-        message: requestForm.details || `Requested ${requestForm.hours} additional hours/week`,
-      });
-    },
-    onSuccess: () => {
-      toast.success("Request submitted — your provider will review it.");
-      setRequestForm({ type: "additional_hours", details: "", hours: "" });
-    },
-    onError: (e: Error) => toast.error(e.message),
   });
 
   const handleSignOut = async () => { await signOut(); };
@@ -244,6 +212,7 @@ export default function ClientPortal() {
               </TabsList>
 
               <TabsContent value="overview" className="space-y-4">
+                <CareAppCard />
                 {/* Provider options the coordinator has offered but the participant hasn't answered
                     yet sit ABOVE the current-providers list — it's the one thing here awaiting them. */}
                 <ProviderChoicePanel />
@@ -374,39 +343,7 @@ export default function ClientPortal() {
               </TabsContent>
 
               <TabsContent value="requests">
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-sm flex items-center gap-2"><Send className="h-4 w-4" /> Request hours or a service</CardTitle>
-                    <CardDescription>Ask your provider for additional support hours, a new service, or a detail update. They'll review and action it.</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div>
-                      <Label className="text-xs">Request type</Label>
-                      <Select value={requestForm.type} onValueChange={(v) => setRequestForm((p) => ({ ...p, type: v as any }))}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="additional_hours">Additional hours</SelectItem>
-                          <SelectItem value="service">A service</SelectItem>
-                          <SelectItem value="update_details">Update a detail</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    {requestForm.type === "additional_hours" && (
-                      <div>
-                        <Label className="text-xs">Hours per week</Label>
-                        <Input type="number" min="1" value={requestForm.hours} onChange={(e) => setRequestForm((p) => ({ ...p, hours: e.target.value }))} placeholder="e.g. 4" />
-                      </div>
-                    )}
-                    <div>
-                      <Label className="text-xs">{requestForm.type === "additional_hours" ? "Notes (optional)" : requestForm.type === "service" ? "What service do you need?" : "What should be updated?"}</Label>
-                      <Textarea value={requestForm.details} onChange={(e) => setRequestForm((p) => ({ ...p, details: e.target.value }))} rows={3}
-                        placeholder={requestForm.type === "service" ? "e.g. Physiotherapy on Tuesdays" : requestForm.type === "update_details" ? "e.g. Update my contact phone number to…" : "Any extra context"} />
-                    </div>
-                    <Button className="w-full" disabled={submitRequest.isPending} onClick={() => submitRequest.mutate()}>
-                      {submitRequest.isPending ? "Submitting…" : "Submit Request"}
-                    </Button>
-                  </CardContent>
-                </Card>
+                <PortalRequestPanel />
               </TabsContent>
             </Tabs>
           </>

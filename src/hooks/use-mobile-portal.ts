@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { rpc } from "@/hooks/use-worker-mobile";
 import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
+import type { ChangeRequest, PortalNotification, PortalPlan } from "@/lib/portal-plan";
 import { portalError, type Funding, type PortalContext, type PortalHome, type PortalRequest, type Bucket } from "@/lib/mobile-portal";
 
 export async function mcall<T>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -48,13 +50,45 @@ export const usePortalMessages = () => useQuery({
   queryFn: () => mcall<{ thread_id: string | null; coordinator: string | null; messages: ThreadMessage[] }>("mportal_messages"),
 });
 
+export const usePortalPlan = () => useQuery({ queryKey: ["mp-plan", useUid()], queryFn: () => mcall<PortalPlan>("mportal_plan") });
+export const useChangeRequests = (enabled = true) => useQuery({ queryKey: ["mp-changes", useUid()], enabled, queryFn: () => mcall<ChangeRequest[]>("mportal_change_requests") });
+
+/** The signed-in person's own notifications (RLS: user_id = auth.uid()). */
+export function usePortalNotifications() {
+  const uid = useUid();
+  return useQuery({
+    queryKey: ["mp-inbox", uid], enabled: !!uid, refetchInterval: 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("notifications")
+        .select("id, title, message, type, is_read, created_at")
+        .eq("user_id", uid!).order("created_at", { ascending: false }).limit(50);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as PortalNotification[];
+    },
+  });
+}
+
+export function useMarkNotificationsRead() {
+  const qc = useQueryClient();
+  const uid = useUid();
+  return useMutation({
+    mutationFn: async (ids: string[]) => {
+      if (ids.length === 0) return;
+      const { error } = await supabase.from("notifications").update({ is_read: true }).in("id", ids).eq("user_id", uid!);
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["mp-inbox"] }),
+    onError: (e) => toast.error(portalError(e)),
+  });
+}
+
 /** A mutation that toasts the friendly error and refreshes the portal's queries. */
 export function usePortalAction<A extends Record<string, unknown>, R = unknown>(fn: string, opts?: { onDone?: (r: R, a: A) => void; keys?: string[] }) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: A) => mcall<R>(fn, args),
     onSuccess: (r, a) => {
-      (opts?.keys ?? ["mp-home", "mp-budget", "mp-context", "mc-home", "mc-approvals", "mc-caseload", "mc-case", "mp-messages", "mc-threads", "mc-thread"])
+      (opts?.keys ?? ["mp-home", "mp-budget", "mp-context", "mp-plan", "mp-changes", "mc-home", "mc-approvals", "mc-caseload", "mc-case", "mp-messages", "mc-threads", "mc-thread"])
         .forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       opts?.onDone?.(r, a);
     },

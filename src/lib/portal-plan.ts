@@ -1,0 +1,78 @@
+// Participant / family portal — the plan & goals view, change requests and the notifications inbox.
+// Wording and rules only (pure, tested); data comes from mportal_plan / mportal_change_requests and
+// the viewer's own notifications rows.
+import { shortDate, longDay } from "@/lib/mobile-portal";
+
+export interface PlanGoal { id: string; goal: string; category: string | null; status: string | null; target_date: string | null; progress_pct: number | null }
+export interface PlanAgreement {
+  status: "sent" | "signed"; version: number; start: string | null; end: string | null;
+  sent_at: string | null; signed_at: string | null; value?: number | null; services: string[];
+}
+export interface PortalPlan {
+  shared: boolean;
+  funding?: string;
+  plan?: { type: string | null; segment: string | null; start: string | null; end: string | null; level: number | null } | null;
+  goals?: PlanGoal[];
+  agreement?: PlanAgreement | null;
+}
+
+export interface ChangeRequest {
+  id: string; kind: "update_details" | "additional_hours"; status: "pending" | "approved" | "rejected" | "actioned";
+  message: string | null; hours: string | null; decision_note: string | null; created_at: string; reviewed_at: string | null; mine: boolean;
+}
+
+export interface PortalNotification { id: string; title: string; message: string | null; type: string | null; is_read: boolean; created_at: string }
+
+/** Goal status as the participant reads it. */
+export function goalTag(status: string | null | undefined): { tag: string; cls: string } {
+  switch (status) {
+    case "achieved": return { tag: "Achieved", cls: "tag-accent" };
+    case "at_risk": return { tag: "Needs attention", cls: "tag-outline" };
+    case "not_started": return { tag: "Not started", cls: "tag-neutral" };
+    case "in_progress": return { tag: "In progress", cls: "tag-neutral" };
+    default: return { tag: "Working on it", cls: "tag-neutral" };
+  }
+}
+
+/** "Target 14 Mar 2027" / "Target passed 2 Jan" style note for a goal. */
+export function goalTarget(g: Pick<PlanGoal, "target_date" | "status">, today: string): string | null {
+  if (!g.target_date) return null;
+  if (g.status === "achieved") return `Target ${longDay(g.target_date)}`;
+  return g.target_date < today ? `Target date ${longDay(g.target_date)} has passed — your coordinator will review it` : `Target ${longDay(g.target_date)}`;
+}
+
+/** The service agreement line: signed, or sent and waiting for a signature. */
+export function agreementCopy(a: PlanAgreement | null | undefined, provider: string): { head: string; body: string } | null {
+  if (!a) return null;
+  const period = a.start || a.end ? ` · ${[a.start, a.end].filter(Boolean).map((d) => shortDate(d)).join(" – ")}` : "";
+  if (a.status === "signed") {
+    return { head: `Service agreement · version ${a.version}${period}`, body: `${a.signed_at ? `Signed ${shortDate(a.signed_at.slice(0, 10))}` : "Signed"}. This is what ${provider} has agreed to deliver.` };
+  }
+  return { head: `Service agreement · version ${a.version}${period}`, body: `${a.sent_at ? `Sent ${shortDate(a.sent_at.slice(0, 10))}` : "Sent"} and waiting for a signature. Ask ${provider} if you haven’t received it.` };
+}
+
+export function changeRequestTag(r: Pick<ChangeRequest, "status">): { tag: string; cls: string } {
+  switch (r.status) {
+    case "approved": return { tag: "Approved", cls: "tag-accent" };
+    case "actioned": return { tag: "Done", cls: "tag-accent" };
+    case "rejected": return { tag: "Not approved", cls: "tag-outline" };
+    default: return { tag: "With the team", cls: "tag-neutral" };
+  }
+}
+
+export function changeRequestTitle(r: Pick<ChangeRequest, "kind" | "hours">): string {
+  return r.kind === "additional_hours" ? `${r.hours ?? "Extra"} more hours a week` : "Update my details";
+}
+
+/** Client-side check before the RPC (the RPC enforces the same rules). */
+export function validateChange(kind: ChangeRequest["kind"], details: string, hours: string): string | null {
+  if (kind === "update_details" && !details.trim()) return "Tell us what should change.";
+  if (kind === "additional_hours") {
+    const h = Number(hours);
+    if (!hours.trim() || !Number.isFinite(h) || h <= 0 || h > 80) return "Enter the extra hours per week (1–80).";
+  }
+  if (details.length > 1000) return "Keep it under 1,000 characters.";
+  return null;
+}
+
+export const unreadCount = (rows: Array<Pick<PortalNotification, "is_read">> | undefined) => (rows ?? []).filter((n) => !n.is_read).length;

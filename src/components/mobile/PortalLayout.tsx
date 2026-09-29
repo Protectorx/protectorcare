@@ -5,7 +5,8 @@ import { useEffect } from "react";
 import { Link, Navigate, Outlet, useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { usePortalContext, useCoordApprovals } from "@/hooks/use-mobile-portal";
+import { usePortalContext, useCoordApprovals, usePortalNotifications } from "@/hooks/use-mobile-portal";
+import { unreadCount } from "@/lib/portal-plan";
 import { brandVars as brandStyle, rememberBrand } from "@/lib/worker-auth";
 import { portalHomePath, type PortalContext } from "@/lib/mobile-portal";
 import { ProviderLogo } from "./auth-kit";
@@ -42,6 +43,19 @@ function CoordApprovalsTab({ active }: { active: boolean }) {
   const { data } = useCoordApprovals();
   const pending = !!data && (data.reviews.length + data.requests.length + data.invoices.length + data.leave.length) > 0;
   return <Tab to="/m/c/approvals" icon={I.check} label="Approvals" active={active} dot={pending} />;
+}
+
+// Participant / family: the updates inbox (request decisions, cancellations, incident alerts).
+function InboxBell({ active }: { active: boolean }) {
+  const { data } = usePortalNotifications();
+  const n = unreadCount(data);
+  return (
+    <Link to="/m/inbox" aria-label={n > 0 ? `Updates — ${n} new` : "Updates"} aria-current={active ? "page" : undefined}
+      style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", width: 44, height: 44, color: active ? "var(--color-accent-700)" : "var(--color-text)" }}>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
+      {n > 0 && <span aria-hidden style={{ position: "absolute", top: 8, right: 8, width: 8, height: 8, background: "var(--color-accent)" }} />}
+    </Link>
+  );
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -86,7 +100,8 @@ export function PortalLayout() {
 
   const role = ctx.role;
   const home = portalHomePath(ctx)!;
-  const inRole = path.startsWith(ROLE_PREFIX[role]) || path === "/m/me" || (role === "participant" && path === "/m/consent");
+  const inRole = path.startsWith(ROLE_PREFIX[role]) || path === "/m/me" || (role === "participant" && path === "/m/consent")
+    || (role !== "coordinator" && path === "/m/inbox");
   if (!inRole) return <Navigate to={home} replace />;
   if (role === "participant" && home === "/m/consent" && path !== "/m/consent" && path !== "/m/me") return <Navigate to="/m/consent" replace />;
 
@@ -108,6 +123,7 @@ export function PortalLayout() {
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {role === "coordinator" && <CoordPlus />}
+            {role !== "coordinator" && <InboxBell active={path === "/m/inbox"} />}
             <Link to="/m/me" className="tag tag-outline" style={{ textDecoration: "none" }} title="Settings">{ROLE_TAG[role]}</Link>
           </div>
         </div>

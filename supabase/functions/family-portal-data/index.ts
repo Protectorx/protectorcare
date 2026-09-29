@@ -29,7 +29,7 @@ serveWithSentry("family-portal-data", async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
 
-    const SEL = "id, tenant_id, client_id, guardian_id, name, relationship";
+    const SEL = "id, tenant_id, client_id, guardian_id, name, relationship, access_scope, access_scope_set_at";
     let familyUser: any = null;
 
     // Primary: logged-in family member (unified login). Resolve their linked
@@ -45,6 +45,10 @@ serveWithSentry("family-portal-data", async (req) => {
         const { data: rows } = await supabase
           .from("family_portal_users").select(SEL)
           .eq("user_id", uid).eq("is_active", true)
+          // Same validity as the phone portal (_mportal_viewer): a withdrawn, unapproved or expired
+          // contact keeps no access just because their login still works.
+          .is("revoked_at", null).eq("approval_status", "approved")
+          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
           .order("created_at", { ascending: false }).limit(1);
         familyUser = rows?.[0] || null;
       }
@@ -267,7 +271,7 @@ serveWithSentry("family-portal-data", async (req) => {
       });
     }
 
-    const { data: clients } = await supabase
+    const { data: clients, error: clientsErr } = await supabase
       .from("clients")
       // Family members receive only the MASKED NDIS number (last 3) — the plaintext is nulled at
       // rest and the family portal never needs the full value. Aliased to keep the response shape.
@@ -281,7 +285,7 @@ serveWithSentry("family-portal-data", async (req) => {
     // `compliance_status` is an internal staff-supervision flag. Neither is family-safe, and a
     // guardian is not automatically entitled to the participant's clinical record. Select only the
     // whitelisted attendance fields so a future column can't widen this payload by accident.
-    const { data: shifts } = await supabase
+    const { data: shifts, error: shiftsErr } = await supabase
       .from("client_shifts")
       .select("id, shift_date, start_time, end_time, status, employees(full_name)")
       .eq("client_id", clientId)
@@ -296,7 +300,7 @@ serveWithSentry("family-portal-data", async (req) => {
 
     const today = new Date().toISOString().split("T")[0];
     const nextWeek = new Date(Date.now() + 7 * 86_400_000).toISOString().split("T")[0];
-    const { data: schedule } = await supabase
+    const { data: schedule, error: scheduleErr } = await supabase
       .from("client_shifts")
       .select("id, shift_date, start_time, end_time, status, employees(full_name)")
       .eq("client_id", clientId)
@@ -313,7 +317,7 @@ serveWithSentry("family-portal-data", async (req) => {
     // Same rule for care plans: the family sees that a plan exists and its dates/status (so they
     // know when a reassessment is due), not its clinical narrative. `notes` is the plan's
     // free-text clinical content — dropped.
-    const { data: carePlans } = await supabase
+    const { data: carePlans, error: plansErr } = await supabase
       .from("care_plans")
       .select("id, plan_type, status, plan_start_date, plan_end_date, segment")
       .eq("client_id", clientId)
@@ -323,19 +327,33 @@ serveWithSentry("family-portal-data", async (req) => {
 
     // Schema columns are portal_user_id + comments. Filter/select on those, then
     // alias comments -> comment so the portal UI (which reads f.comment) is unchanged.
-    const { data: feedback } = await supabase
+    const { data: feedback, error: feedbackErr } = await supabase
       .from("family_portal_feedback")
       .select("id, rating, comments, created_at")
       .eq("portal_user_id", familyUser.id)
       .order("created_at", { ascending: false })
       .limit(20);
 
+    // A failed read must never reach the portal as an empty list ("no visits", "no plans").
+    const readErr = clientsErr || shiftsErr || scheduleErr || plansErr || feedbackErr;
+    if (readErr) {
+      console.error("family-portal-data read failed", readErr.message);
+      return new Response(JSON.stringify({ error: "We couldn't load the portal right now — please try again." }), {
+        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     const formattedFeedback = (feedback || []).map((f: any) => ({
       id: f.id, rating: f.rating, comment: f.comments, created_at: f.created_at,
     }));
 
     return new Response(JSON.stringify({
-      family_user: { family_name: familyUser.name, relationship: familyUser.relationship, tenant_id: tenantId, client_id: clientId },
+      family_user: {
+        family_name: familyUser.name, relationship: familyUser.relationship, tenant_id: tenantId, client_id: clientId,
+        // The participant's consent choice: 'care' (visits, notes, wellbeing) or 'full' (plus money,
+        // approvals and changes). access_decided=false → the participant hasn't chosen yet.
+        access_scope: familyUser.access_scope ?? "care", access_decided: !!familyUser.access_scope_set_at,
+      },
       kind: "client",
       clients: clients || [],
       shifts: formattedShifts,

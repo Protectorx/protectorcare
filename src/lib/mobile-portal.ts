@@ -307,6 +307,13 @@ export function portalError(e: unknown): string {
     use_mportal_set_family_access: "Family access is changed through the participant’s consent choice.",
     nothing_to_import: "The file has no participant rows.",
     too_many_rows: "Import up to 200 participants at a time.",
+    contact_not_found: "That contact isn’t on your record any more.",
+    already_revoked: "Their access has already been stopped.",
+    reason_too_long: "Keep the reason under 500 characters.",
+    invalid_kind: "Pick what you’d like to change.",
+    details_required: "Tell us what should change.",
+    invalid_hours: "Enter the extra hours per week (1–80).",
+    note_too_long: "Keep it under 1,000 characters.",
   };
   return map[msg] ?? (msg || "Something went wrong — try again.");
 }

@@ -40,7 +40,11 @@ serveWithSentry("family-portal-chat", async (req) => {
     const uid = userData?.user?.id;
     if (uid) {
       const { data: rows } = await supabase.from("family_portal_users").select(SEL)
-        .eq("user_id", uid).eq("is_active", true).order("created_at", { ascending: false }).limit(1);
+        .eq("user_id", uid).eq("is_active", true)
+          // Same validity as the phone portal (_mportal_viewer): a withdrawn, unapproved or expired
+          // contact keeps no access just because their login still works.
+          .is("revoked_at", null).eq("approval_status", "approved")
+          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`).order("created_at", { ascending: false }).limit(1);
       familyUser = rows?.[0] || null;
     }
   }
