@@ -3,7 +3,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { PortalContext } from "@/lib/mobile-portal";
-import { agreementCopy, changeRequestTag, changeRequestTitle, goalTag, goalTarget, unreadCount, validateChange } from "@/lib/portal-plan";
+import { agreementCopy, changeRequestTag, changeRequestTitle, goalTag, goalTarget, statementHtml, unreadCount, validateChange } from "@/lib/portal-plan";
 
 describe("portal-plan rules", () => {
   it("goal tags", () => {
@@ -33,6 +33,16 @@ describe("portal-plan rules", () => {
     expect(changeRequestTitle({ kind: "additional_hours", hours: "4" })).toBe("4 more hours a week");
     expect(changeRequestTag({ status: "pending" }).tag).toBe("With the team");
     expect(changeRequestTag({ status: "rejected" }).tag).toBe("Not approved");
+  });
+  it("statement page: escaped, totals only where money is shown", () => {
+    const rows = [{ date: "2026-07-03", service: "<b>Community</b>", worker: "Alice", hours: 3, amount: 150 }, { date: "2026-07-10", service: "Daily", worker: null, hours: 2, amount: null }];
+    const self = statementHtml({ rows, withAmounts: true, monthLabel: "July 2026", provider: "Harbour Care", person: "Sarah Mitchell", kindLabel: "Services and charges by date" });
+    expect(self).toContain("&lt;b&gt;Community&lt;/b&gt;");
+    expect(self).toContain("$150.00");
+    expect(self).toContain("not yet invoiced");
+    const pm = statementHtml({ rows, withAmounts: false, monthLabel: "July 2026", provider: "Harbour Care", person: "Sarah Mitchell", kindLabel: "Services by date" });
+    expect(pm).not.toContain("$");
+    expect(pm).toContain("go to your plan manager");
   });
   it("unread count", () => {
     expect(unreadCount([{ is_read: false }, { is_read: true }, { is_read: false }])).toBe(2);

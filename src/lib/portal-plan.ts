@@ -76,3 +76,30 @@ export function validateChange(kind: ChangeRequest["kind"], details: string, hou
 }
 
 export const unreadCount = (rows: Array<Pick<PortalNotification, "is_read">> | undefined) => (rows ?? []).filter((n) => !n.is_read).length;
+
+export interface StatementRow { date: string; service: string; worker: string | null; hours: number; amount: number | null }
+
+const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/**
+ * The monthly statement as a printable page — the design's "statement · PDF": the phone's or
+ * browser's print sheet saves it as a PDF. Built only from the mportal_statement rows; plan-managed
+ * statements carry no dollar figures, exactly like the CSV.
+ */
+export function statementHtml(opts: { rows: StatementRow[]; withAmounts: boolean; monthLabel: string; provider: string; person: string; kindLabel: string }): string {
+  const { rows, withAmounts, monthLabel, provider, person, kindLabel } = opts;
+  const money2 = (n: number) => "$" + n.toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const total = rows.reduce((a, r) => a + Number(r.amount ?? 0), 0);
+  const body = rows.length === 0
+    ? `<tr><td colspan="${withAmounts ? 5 : 4}">No completed services this month.</td></tr>`
+    : rows.map((r) => `<tr><td>${escHtml(r.date)}</td><td>${escHtml(r.service)}</td><td>${escHtml(r.worker ?? "")}</td><td class="n">${Number(r.hours).toFixed(2)}</td>${withAmounts ? `<td class="n">${r.amount == null ? "not yet invoiced" : money2(Number(r.amount))}</td>` : ""}</tr>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escHtml(monthLabel)} statement</title>
+<style>body{font-family:Archivo,Arial,sans-serif;color:#201e1d;margin:32px}h1{font-size:22px;margin:0 0 4px}p{margin:0 0 16px;color:#555;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #ccc}th{border-bottom:2px solid #201e1d}
+.n{text-align:right;font-variant-numeric:tabular-nums}tfoot td{font-weight:700;border-top:2px solid #201e1d}</style></head><body>
+<h1>${escHtml(monthLabel)} statement</h1><p>${escHtml(person)} · ${escHtml(provider)} · ${escHtml(kindLabel)}</p>
+<table><thead><tr><th>Date</th><th>Service</th><th>Worker</th><th class="n">Hours</th>${withAmounts ? '<th class="n">Amount</th>' : ""}</tr></thead>
+<tbody>${body}</tbody>${withAmounts && rows.length > 0 ? `<tfoot><tr><td colspan="4">Total invoiced</td><td class="n">${money2(total)}</td></tr></tfoot>` : ""}</table>
+${withAmounts ? "" : "<p style=\"margin-top:16px\">Invoices for these services go to your plan manager.</p>"}
+</body></html>`;
+}
