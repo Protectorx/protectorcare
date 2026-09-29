@@ -13,7 +13,7 @@
 // Messages SES marks as containing a virus are dropped. Database/storage failures answer 500 so SNS
 // retries; a redelivered message is recognised by its Message-ID and filed once.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import PostalMime from "npm:postal-mime@2.4.3";
+import PostalMime from "npm:postal-mime@2.7.6";
 import { AwsClient } from "npm:aws4fetch@1.0.20";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isValidSnsCertUrl, isValidSnsSubscribeUrl, verifySnsSignature, type SnsMessage } from "../_shared/sns.ts";
