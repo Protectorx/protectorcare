@@ -1,6 +1,6 @@
 // Read a third-party provider invoice that a plan manager has received, so the operator confirms
 // figures rather than keying them. Extraction is ADVISORY — nothing here writes an invoice or
-// touches a budget; convert_pm_intake_to_invoice does that, from values the operator has seen.
+// touches a budget; pm_enter_intake_invoice does that, from values the operator has seen.
 //
 // Reading runs on the intake tenant's OWN AI connection when they have configured one (see
 // _shared/tenant-ai.ts), else the platform key — Ollama when a vision model is set, else Anthropic.
@@ -13,6 +13,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { platformVisionConfigured, resolveTenantAi, visionRead } from "../_shared/tenant-ai.ts";
+import { lineIssues, normaliseInvoiceLines } from "../_shared/invoice-lines.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -50,7 +51,7 @@ serveWithSentry("extract-provider-invoice", async (req) => {
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const { data: intake } = await admin
       .from("pm_invoice_intake")
-      .select("id, entity_id, tenant_id, status, file_bucket, file_path, file_mime")
+      .select("id, entity_id, tenant_id, status, source, file_bucket, file_path, file_mime")
       .eq("id", intake_id).maybeSingle();
     if (!intake) return json(404, { error: "not_found" });
 
@@ -94,6 +95,11 @@ serveWithSentry("extract-provider-invoice", async (req) => {
     if ((scan as { scan_status?: string } | null)?.scan_status === "infected") {
       return json(200, { available: true, extracted: null, is_trained: isTrained, note: "quarantined", issues: ["This document was flagged by malware scanning and cannot be opened."] });
     }
+    // An emailed document comes from an untrusted sender: like the storage read policy, it is only
+    // opened once the scanner has passed it.
+    if (intake.source === "email" && (scan as { scan_status?: string } | null)?.scan_status !== "clean") {
+      return json(200, { available: true, extracted: null, is_trained: isTrained, note: "awaiting_scan", issues: ["This emailed document hasn’t passed malware scanning yet — it can be read once it has."] });
+    }
 
     const { data: fileData, error: dlErr } = await admin.storage.from(intake.file_bucket ?? "pm-invoices").download(intake.file_path);
     if (dlErr || !fileData) return json(200, { available: true, extracted: null, is_trained: isTrained, issues: ["Couldn't open the attached document."] });
@@ -115,6 +121,8 @@ Extract these fields and return ONLY a JSON object with exactly these keys:
   total               number  - the GST-INCLUSIVE amount payable
   tax_amount          number  - the GST component, or 0 if the invoice states no GST (most NDIS supports are GST-free)
   support_item_number string  - the NDIS support item / line item code if one appears (e.g. 01_011_0107_1_1), or null
+  lines               array   - one object per charged line, in document order: { description string, support_item_number string|null,
+                                service_date "YYYY-MM-DD"|null, quantity number|null (hours, km or units as charged), unit_price number|null (GST-exclusive rate) }
   participant_name    string  - the participant the supports were delivered to, or null
   confidence          number  - 0 to 1, how confident you are that you read this correctly
   notes               string  - short; flag anything unusual: altered figures, illegible text, a credit note rather than an invoice, a statement covering several invoices
@@ -123,7 +131,7 @@ Rules: use null for anything not clearly legible — never guess a figure or an 
 
     const vr = await visionRead(conn, {
       prompt, b64, mediaType: isPdf ? "application/pdf" : IMG[ext], isPdf,
-      maxTokens: 900, label: "extract-provider-invoice",
+      maxTokens: 2500, label: "extract-provider-invoice",
       svc: admin, tenantId: intake.tenant_id,
     });
     if ("tenantFailed" in vr) {
@@ -158,6 +166,7 @@ Rules: use null for anything not clearly legible — never guess a figure or an 
       tax_amount: money(raw.tax_amount) ?? 0,
       support_item_number: str(raw.support_item_number),
       participant_name: str(raw.participant_name),
+      lines: normaliseInvoiceLines(raw.lines),
     };
 
     const issues: string[] = [];
@@ -171,6 +180,8 @@ Rules: use null for anything not clearly legible — never guess a figure or an 
     if (extracted.total != null && extracted.tax_amount > extracted.total) {
       issues.push("The GST figure read is larger than the total — check both before paying.");
     }
+
+    issues.push(...lineIssues(extracted.lines, extracted.total, extracted.tax_amount));
 
     const confidence = typeof raw.confidence === "number" ? raw.confidence : null;
 

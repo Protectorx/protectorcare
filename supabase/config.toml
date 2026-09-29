@@ -87,6 +87,9 @@ project_id = "vdvjthiuabourrnhmgjr"
   # SES bounce/complaint feedback over SNS: SNS message signature + topic ARN verified in-function.
   [functions.ses-sns-events]
     verify_jwt = false
+  # Plan-manager invoice intake by email (SES receipt rule -> SNS): signature + topic ARN verified in-function.
+  [functions.pm-invoice-email-inbound]
+    verify_jwt = false
   # Public forms behind Cloudflare Turnstile (verified in-function with TURNSTILE_SECRET_KEY, fail
   # closed) + per-IP rate limit: anonymous by design. (feat/resend-sms-trial)
   [functions.submit-demo-request]
