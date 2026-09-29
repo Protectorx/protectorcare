@@ -68,7 +68,7 @@ export default function EntityPortal() {
     enabled: !!user,
   });
 
-  const { data: participants = [] } = useEntityParticipants(!!user);
+  const { data: participants = [], error: participantsError } = useEntityParticipants(!!user);
 
   // Until the entity is approved, the portal IS the onboarding form (compliance pack).
   const { data: onboarding } = useQuery({
@@ -227,7 +227,8 @@ export default function EntityPortal() {
       )}
 
       {section.id === "statements" && (
-        <PmStatementsSection participants={pmPicker} selected={pmPid} onSelect={setSelectedPid} firmName={pmMemberEntity ? (pmMemberEntity.trading_name || pmMemberEntity.legal_name) : brandName} />
+        <PmStatementsSection participants={pmPicker} selected={pmPid} onSelect={setSelectedPid} firmName={pmMemberEntity ? (pmMemberEntity.trading_name || pmMemberEntity.legal_name) : brandName}
+          entityId={pmMemberEntity?.entity_id ?? null} participantsError={participantsError as Error | null} />
       )}
 
       {section.id === "submissions" && <PmSubmissionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}

@@ -88,7 +88,9 @@ export function PmOnboardSection({ entityId }: { entityId: string | null }) {
 
       <div>
         <h2 className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Requests</h2>
-        {requests.isLoading ? <Loading /> : (requests.data ?? []).length === 0 ? (
+        {requests.isLoading ? <Loading /> : requests.error ? (
+          <p className="text-sm text-destructive">Couldn’t load your onboarding requests: {(requests.error as Error).message}</p>
+        ) : (requests.data ?? []).length === 0 ? (
           <p className="text-sm text-muted-foreground">No onboarding requests yet.</p>
         ) : (
           <div className="divide-y border-2 border-border">

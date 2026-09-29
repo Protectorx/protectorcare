@@ -86,7 +86,7 @@ export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: s
   const [reference, setReference] = useState("");
   const [openBatch, setOpenBatch] = useState<BatchRow | null>(null);
 
-  const { data: payable = [], isLoading: lp } = useQuery({
+  const { data: payable = [], isLoading: lp, error: payableError } = useQuery({
     queryKey: ["pm_payable", entityId],
     queryFn: async () => {
       const { data, error } = await dbRpc<PayableRow[]>("get_pm_payable_invoices", { _entity_id: entityId });
@@ -96,7 +96,7 @@ export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: s
     enabled: !!entityId,
   });
 
-  const { data: batches = [], isLoading: lb } = useQuery({
+  const { data: batches = [], isLoading: lb, error: batchesError } = useQuery({
     queryKey: ["pm_batches", entityId],
     queryFn: async () => {
       const { data, error } = await dbRpc<BatchRow[]>("get_pm_payment_batches", { _entity_id: entityId });
@@ -106,7 +106,7 @@ export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: s
     enabled: !!entityId,
   });
 
-  const { data: batchItems = [] } = useQuery({
+  const { data: batchItems = [], isLoading: li, error: itemsError } = useQuery({
     queryKey: ["pm_batch_items", openBatch?.id],
     queryFn: async () => {
       const { data, error } = await dbRpc<BatchItem[]>("get_pm_payment_batch_items", { _batch_id: openBatch!.id });
@@ -207,7 +207,9 @@ export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: s
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
-          {lp ? (
+          {payableError ? (
+            <p className="px-4 py-10 text-center text-sm text-destructive">Couldn’t load invoices ready to pay: {(payableError as Error).message}</p>
+          ) : lp ? (
             <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
           ) : payable.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-muted-foreground">
@@ -267,7 +269,9 @@ export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: s
           <CardTitle className="text-base">Payment runs</CardTitle>
         </CardHeader>
         <CardContent className="p-0 divide-y">
-          {lb ? (
+          {batchesError ? (
+            <p className="px-4 py-8 text-center text-sm text-destructive">Couldn’t load payment runs: {(batchesError as Error).message}</p>
+          ) : lb ? (
             <div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
           ) : batches.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-muted-foreground">No payment runs yet.</p>
@@ -336,6 +340,12 @@ export default function PmPaymentRunPanel({ entityId, preselect }: { entityId: s
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {itemsError && (
+                  <TableRow><TableCell colSpan={5} className="text-xs text-destructive">Couldn’t load this run’s invoices: {(itemsError as Error).message}</TableCell></TableRow>
+                )}
+                {li && (
+                  <TableRow><TableCell colSpan={5} className="text-xs text-muted-foreground">Loading…</TableCell></TableRow>
+                )}
                 {batchItems.map((i) => (
                   <TableRow key={i.invoice_id}>
                     <TableCell className="text-xs">{i.provider_name || "—"}</TableCell>
@@ -407,7 +417,7 @@ function PayableLine({
   onToggle: (v: boolean) => void;
   onBucket: (v: string) => void;
 }) {
-  const { data: cats = [] } = useQuery({
+  const { data: cats = [], error: catsError } = useQuery({
     queryKey: ["entity_participant_budget", row.participant_id],
     queryFn: async () => {
       const { data, error } = await dbRpc<BudgetRow[]>("get_entity_participant_budget", { _participant_id: row.participant_id });
@@ -441,6 +451,8 @@ function PayableLine({
       <TableCell className="py-2 text-xs">
         {!checked ? (
           <span className="text-muted-foreground">{row.suggested_bucket_name || "Select to choose"}</span>
+        ) : catsError ? (
+          <span className="text-destructive">Couldn’t load budgets</span>
         ) : (
           <Select value={bucketId} onValueChange={onBucket}>
             <SelectTrigger className="h-7 text-xs w-44"><SelectValue placeholder="Not charged to a budget" /></SelectTrigger>

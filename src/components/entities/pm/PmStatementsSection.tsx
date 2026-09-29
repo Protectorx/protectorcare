@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { downloadCsv, toCsv } from "@/lib/csv";
 import { periodOptions, planStart, statementBlocks, type StatementData } from "@/lib/pm-statement";
 import { ParticipantPicker, type PickerParticipant } from "@/components/entities/sc/ParticipantPicker";
+import { deliveryLabel, useSendStatement, useStatementSends } from "@/hooks/use-pm-gaps";
 
 const aud = (n: number) => Number(n).toLocaleString("en-AU", { style: "currency", currency: "AUD" });
 
@@ -20,8 +21,11 @@ async function fetchStatement(participantId: string, from: string | null, to: st
   return data;
 }
 
-export function PmStatementsSection({ participants, selected, onSelect, firmName }: {
+export function PmStatementsSection({ participants, selected, onSelect, firmName, entityId, participantsError }: {
   participants: PickerParticipant[]; selected: string | null; onSelect: (id: string) => void; firmName: string;
+  /** The plan-management firm sending statements (any active member may send). */
+  entityId: string | null;
+  participantsError?: Error | null;
 }) {
   const periods = periodOptions();
   const [periodKey, setPeriodKey] = useState(periods[0].key);
@@ -44,6 +48,10 @@ export function PmStatementsSection({ participants, selected, onSelect, firmName
     },
   });
 
+  const sends = useStatementSends(entityId, selected);
+  const send = useSendStatement(entityId);
+
+  if (participantsError) return <p className="text-sm text-destructive">Couldn’t load your participants: {participantsError.message}</p>;
   if (participants.length === 0) return <p className="text-sm text-muted-foreground">No plan-managed participants yet.</p>;
   const name = participants.find((p) => p.id === selected)?.name ?? "Participant";
   const d = showing ? statement.data : null;
@@ -126,10 +134,36 @@ export function PmStatementsSection({ participants, selected, onSelect, firmName
                 )}
               </div>
               <div className="mt-5 flex flex-wrap gap-2.5">
+                <Button className="min-h-[42px]" disabled={!entityId || send.isPending}
+                  onClick={() => selected && send.mutate({ participantId: selected, from: d.period.from, to: d.period.to })}>
+                  {send.isPending ? "Sending…" : "Email to participant"}
+                </Button>
                 <Button variant="outline" className="min-h-[42px]" onClick={print}>Print / save as PDF</Button>
                 <Button variant="ghost" className="min-h-[42px]" onClick={csv}>Download CSV</Button>
               </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">Emailed to the address on the participant’s record, and kept here as sent. The participant app doesn’t show plan-managed statements.</p>
             </>
+          )}
+        </div>
+      )}
+
+      {selected && entityId && (
+        <div className="mt-6 max-w-[760px]">
+          <h2 className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Sent to {name}</h2>
+          {sends.isLoading ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          : sends.error ? <p className="text-sm text-destructive">Couldn’t load sent statements: {(sends.error as Error).message}</p>
+          : (sends.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No statements sent yet.</p>
+          : (
+            <div className="divide-y border-2 border-border">
+              {(sends.data ?? []).map((x) => (
+                <div key={x.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]">
+                  <span>{format(parseISO(x.period_from), "d MMM yyyy")} – {format(parseISO(x.period_to), "d MMM yyyy")} · to {x.sent_to_email}</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {format(parseISO(x.sent_at), "d MMM yyyy, h:mm a")}{x.sent_by_name ? ` · ${x.sent_by_name}` : ""} · {deliveryLabel(x.delivery_status)}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}
