@@ -447,7 +447,7 @@ export default function FamilyPortal() {
                   </Card>
                   <Card>
                     <CardContent className="pt-4 pb-3 text-center">
-                      <p className="text-2xl font-bold">{carePlans.length}</p>
+                      <p className="text-2xl font-bold">{familyUser?.access_decided === false ? "—" : carePlans.length}</p>
                       <p className="text-xs text-muted-foreground">Care Plans</p>
                     </CardContent>
                   </Card>
