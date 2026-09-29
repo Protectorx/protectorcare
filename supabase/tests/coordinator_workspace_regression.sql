@@ -20,6 +20,9 @@
 --      direct table inserts naming an ineligible person are refused by RLS
 --   M  the phone coordinator portal (/m, mportal_coord_caseload) lists exactly the same current
 --      assignments as the web caseload — upcoming and ended ones in neither
+--   E  eligibility holds for the life of an assignment: a coordinator demoted, given a viewer role or
+--      moved out of the tenant loses it (and plan writes) at commit, audited; a role swap keeps it;
+--      eligibility is not readable across tenants; employees read only their own coordinator mark
 --   V  new functions have a pinned search_path; writers are VOLATILE; the new table carries the
 --      auditor write block
 
@@ -405,6 +408,78 @@ begin
   perform set_config('role', 'postgres', true); reset role;
 
   -- ============================================================================================
+  -- E: eligibility is enforced for the life of the assignment, not only when assigning
+  -- ============================================================================================
+  -- E1 eligibility is not an oracle into another tenant
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
+  if public._coordinator_eligible(v_a, v_mgr) then fails := fails || '[E1 eligibility readable across tenants] '; end if;
+  -- E2 designations: an employee sees only their own mark; managers see the tenant's
+  perform set_config('request.jwt.claims', json_build_object('sub', v_emp, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.coordinator_designations;
+  if v_n <> 0 then fails := fails || '[E2 undesignated employee reads other people''s coordinator marks (' || v_n || ')] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_coord, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.coordinator_designations;
+  if v_n <> 1 then fails := fails || '[E2b coordinator should read only their own mark (' || v_n || ')] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.coordinator_designations where tenant_id = v_a;
+  if v_n <> 2 then fails := fails || '[E2c manager should read the tenant''s marks (' || v_n || ')] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+
+  -- E7 an employee-coordinator given a viewer role instead loses the assignment (and the write) at commit
+  if not exists (select 1 from public.coordinator_assignments where user_id = v_worker_coord and client_id = v_c1 and is_active) then
+    fails := fails || '[E7 setup: worker-coordinator assignment not active] ';
+  end if;
+  delete from public.user_roles where user_id = v_worker_coord and role = 'employee';
+  insert into public.user_roles (user_id, role) values (v_worker_coord, 'viewer');
+  set constraints all immediate;
+  set constraints all deferred;
+  if exists (select 1 from public.coordinator_assignments where user_id = v_worker_coord and ended_at is null) then
+    fails := fails || '[E7 demoted coordinator keeps an open assignment] ';
+  end if;
+  if not exists (select 1 from public.audit_logs where action = 'coordinator_unassigned' and tenant_id = v_a
+                   and new_data->>'end_reason' = 'No longer eligible to coordinate') then
+    fails := fails || '[E8 automatic unassign not audited] ';
+  end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_worker_coord, 'role', 'authenticated')::text, true);
+  update public.care_plans set notes = 'Demoted' where id = v_plan1;
+  get diagnostics v_n = row_count;
+  if v_n <> 0 then fails := fails || '[E9 demoted coordinator still amends the plan] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+
+  -- E10 a role swap done as delete + insert (manager -> company admin) keeps the assignment
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  v_asg := (public.assign_coordinator(v_c3, v_mgr, null, null, null)->>'id')::uuid;
+  perform set_config('role', 'postgres', true); reset role;
+  delete from public.user_roles where user_id = v_mgr and role = 'manager';
+  insert into public.user_roles (user_id, role) values (v_mgr, 'company_admin');
+  set constraints all immediate;
+  set constraints all deferred;
+  if not exists (select 1 from public.coordinator_assignments where id = v_asg and is_active and ended_at is null) then
+    fails := fails || '[E10 role swap ended an eligible coordinator''s assignment] ';
+  end if;
+  -- E11 demoted to a plain employee without the coordinator mark → ended
+  delete from public.user_roles where user_id = v_mgr and role = 'company_admin';
+  insert into public.user_roles (user_id, role) values (v_mgr, 'employee');
+  set constraints all immediate;
+  set constraints all deferred;
+  if not exists (select 1 from public.coordinator_assignments where id = v_asg and not is_active and ended_at is not null) then
+    fails := fails || '[E11 unmarked employee (ex-manager) keeps the assignment] ';
+  end if;
+  -- E12 moved to another tenant → ended
+  if not exists (select 1 from public.coordinator_assignments where user_id = v_admin and client_id = v_c2 and ended_at is null) then
+    fails := fails || '[E12 setup: admin assignment missing] ';
+  end if;
+  update public.profiles set tenant_id = v_b where id = v_admin;
+  set constraints all immediate;
+  set constraints all deferred;
+  if exists (select 1 from public.coordinator_assignments where user_id = v_admin and tenant_id = v_a and ended_at is null) then
+    fails := fails || '[E12 coordinator moved out of the tenant keeps open assignments] ';
+  end if;
+
+  -- ============================================================================================
   -- V: function hygiene
   -- ============================================================================================
   select string_agg(p.proname, ', ') into v_t
@@ -414,7 +489,8 @@ begin
                        'set_coordinator_designation', 'coordinator_candidates', 'coordinator_assignment_list', 'coordinator_caseload',
                        'coordinator_client_overview', 'coordinator_client_timeline', 'my_coordination_access', '_coordinator_eligible',
                        '_is_client_coordinator', 'sync_coordinator_assignment_windows', 'tg_coordinator_assignment_window',
-                       '_assign_coordinator_one', '_coordination_audit')
+                       '_assign_coordinator_one', '_coordination_audit', '_coordinator_eligible_core',
+                       '_end_ineligible_coordinator_assignments', 'tg_coordinator_eligibility_changed')
      and p.prosecdef
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) c where c like 'search_path=%');
   if v_t is not null then fails := fails || '[V1 search_path not pinned: ' || v_t || '] '; end if;
@@ -422,7 +498,8 @@ begin
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.provolatile <> 'v'
      and p.proname in ('assign_coordinator', 'assign_coordinator_bulk', 'update_coordinator_assignment', 'end_coordinator_assignment',
-                       'set_coordinator_designation', 'sync_coordinator_assignment_windows', '_assign_coordinator_one', '_coordination_audit');
+                       'set_coordinator_designation', 'sync_coordinator_assignment_windows', '_assign_coordinator_one', '_coordination_audit',
+                       '_end_ineligible_coordinator_assignments');
   if v_t is not null then fails := fails || '[V2 writer not VOLATILE: ' || v_t || '] '; end if;
   if not exists (select 1 from pg_trigger where tgrelid = 'public.coordinator_designations'::regclass and tgname = 'trg_auditor_read_only') then
     fails := fails || '[V3 coordinator_designations missing auditor write block] ';

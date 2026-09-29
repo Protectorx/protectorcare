@@ -73,7 +73,9 @@ update public.coordinator_assignments
  where not is_active and ended_at is null;
 
 alter table public.coordinator_assignments alter column start_date set not null;
-alter table public.coordinator_assignments alter column start_date set default current_date;
+-- No column default: a server-UTC current_date is the wrong calendar day for an Australian tenant for
+-- part of every day. The window trigger fills a missing start date with the tenant's own today.
+alter table public.coordinator_assignments alter column start_date drop default;
 
 do $$ begin
   alter table public.coordinator_assignments add constraint coordinator_assignments_window_check
@@ -193,16 +195,19 @@ create table if not exists public.coordinator_designations (
   unique (tenant_id, user_id)
 );
 alter table public.coordinator_designations enable row level security;
--- Tenant members read their organisation's designations; writes go only through the RPC.
+-- Writes go only through the RPC.
 drop policy if exists coordinator_designations_read on public.coordinator_designations;
+-- Managers / company admins read the tenant's designations; anyone else only their own row.
 create policy coordinator_designations_read on public.coordinator_designations
-  for select to authenticated using (tenant_id = public.get_user_tenant_id(auth.uid()));
+  for select to authenticated using (tenant_id = public.get_user_tenant_id(auth.uid())
+                                     and (public.is_tenant_staff(auth.uid()) or user_id = auth.uid()));
 revoke all on public.coordinator_designations from anon;
 revoke all on public.coordinator_designations from authenticated;
 grant select on public.coordinator_designations to authenticated;
 grant all on public.coordinator_designations to service_role;
 
-create or replace function public._coordinator_eligible(_tenant uuid, _user uuid)
+-- Eligibility of any user in any tenant — internal (triggers, and the wrapper below).
+create or replace function public._coordinator_eligible_core(_tenant uuid, _user uuid)
 returns boolean
 language sql
 stable
@@ -221,6 +226,22 @@ as $$
            and exists (select 1 from public.coordinator_designations d
                         where d.tenant_id = _tenant and d.user_id = _user and d.revoked_at is null))
      )
+$$;
+revoke all on function public._coordinator_eligible_core(uuid, uuid) from public, anon, authenticated;
+grant execute on function public._coordinator_eligible_core(uuid, uuid) to service_role;
+
+-- The caller-facing check: a signed-in user may only ask about their OWN tenant (otherwise this
+-- would be an oracle for another organisation's roles). Service-role / cron callers (no auth.uid())
+-- are not limited.
+create or replace function public._coordinator_eligible(_tenant uuid, _user uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_catalog
+as $$
+  select (auth.uid() is null or _tenant = public.get_user_tenant_id(auth.uid()))
+     and public._coordinator_eligible_core(_tenant, _user)
 $$;
 revoke all on function public._coordinator_eligible(uuid, uuid) from public, anon;
 -- authenticated needs EXECUTE: the coordinator_assignments write policy below evaluates it.
@@ -579,6 +600,9 @@ begin
     raise exception 'end_before_start' using errcode = '22023', hint = 'The end date must be on or after the start date.';
   end if;
   if _notes is not null and length(_notes) > 1000 then raise exception 'notes_too_long' using errcode = '22023'; end if;
+  if _start_date < a.start_date and _start_date < (now() at time zone public.tenant_tz(v_tenant))::date - 366 then
+    raise exception 'start_too_far_back' using errcode = '22023', hint = 'Back-dating is limited to one year.';
+  end if;
   -- Changing the window of someone who is no longer eligible would extend access they should not have.
   if (_start_date < a.start_date
       or (_end_date is distinct from a.end_date and (_end_date is null or (a.end_date is not null and _end_date > a.end_date))))
@@ -912,5 +936,87 @@ create policy clinical_plan_write_delete on public.care_plan_goals as restrictiv
 drop policy if exists clinical_plan_write_delete on public.care_plan_supports;
 create policy clinical_plan_write_delete on public.care_plan_supports as restrictive for delete to authenticated
   using (public.can_delete_care_plan(care_plan_id));
+
+-- =============================================================================================
+-- 7. losing eligibility ends the assignment
+-- =============================================================================================
+-- is_active is what grants plan / medication writes (can_write_client_plan), the mobile portal and
+-- job-board approvals. Eligibility is only checked when a manager ASSIGNS, so without this a
+-- coordinator who is later demoted (manager -> employee without the coordinator mark), given a
+-- viewer / auditor / client / family role, or moved out of the tenant would keep writing the
+-- participant's plan. Any change to a user's roles, tenant or coordinator mark re-checks their open
+-- assignments at COMMIT (deferred, so a role swap done as delete + insert is judged on the end
+-- state) and ends the ones they may no longer hold — audited, and the coordinator is told.
+create or replace function public._end_ineligible_coordinator_assignments(_user uuid)
+returns integer
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_catalog
+as $$
+declare r record; v_n int := 0; v_today date; v_name text;
+begin
+  if _user is null then return 0; end if;
+  for r in
+    select ca.* from public.coordinator_assignments ca
+     where ca.user_id = _user and ca.ended_at is null
+       and not public._coordinator_eligible_core(ca.tenant_id, _user)
+     for update
+  loop
+    v_today := (now() at time zone public.tenant_tz(r.tenant_id))::date;
+    update public.coordinator_assignments
+       set ended_at = now(), ended_by = auth.uid(), end_reason = 'No longer eligible to coordinate',
+           end_date = greatest(start_date, least(coalesce(end_date, v_today), v_today))
+     where id = r.id;
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
+    values (r.tenant_id, auth.uid(), 'coordinator_unassigned', 'coordinator_assignments', r.id,
+            jsonb_build_object('client_id', r.client_id, 'user_id', r.user_id, 'start_date', r.start_date, 'end_date', r.end_date),
+            jsonb_build_object('end_reason', 'No longer eligible to coordinate', 'automatic', true));
+    select name into v_name from public.clients where id = r.client_id;
+    perform public._notify_user(r.tenant_id, _user, 'Participant removed from your caseload',
+      coalesce(v_name, 'A participant') || ' is no longer on your caseload — your role no longer allows coordinating.',
+      'warning', '/coordination');
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public._end_ineligible_coordinator_assignments(uuid) from public, anon, authenticated;
+
+create or replace function public.tg_coordinator_eligibility_changed()
+returns trigger
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_catalog
+as $$
+begin
+  if tg_table_name = 'profiles' then
+    perform public._end_ineligible_coordinator_assignments(coalesce(new.id, old.id));
+  else
+    perform public._end_ineligible_coordinator_assignments(coalesce(new.user_id, old.user_id));
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public.tg_coordinator_eligibility_changed() from public, anon, authenticated;
+
+drop trigger if exists trg_coordinator_eligibility_roles on public.user_roles;
+create constraint trigger trg_coordinator_eligibility_roles
+  after insert or update or delete on public.user_roles
+  deferrable initially deferred
+  for each row execute function public.tg_coordinator_eligibility_changed();
+
+drop trigger if exists trg_coordinator_eligibility_profile on public.profiles;
+create constraint trigger trg_coordinator_eligibility_profile
+  after update of tenant_id on public.profiles
+  deferrable initially deferred
+  for each row execute function public.tg_coordinator_eligibility_changed();
+
+drop trigger if exists trg_coordinator_eligibility_designation on public.coordinator_designations;
+create constraint trigger trg_coordinator_eligibility_designation
+  after update or delete on public.coordinator_designations
+  deferrable initially deferred
+  for each row execute function public.tg_coordinator_eligibility_changed();
 
 select public._attach_auditor_write_block();
