@@ -49,6 +49,7 @@ import { checkGeofence, logGeofenceViolation } from "@/lib/geofence-engine";
 import { hasBlockingExpiredDocuments } from "@/lib/document-compliance";
 import { withinShiftWindow } from "@/lib/worker-mobile";
 import WorkerSupportTickets from "@/components/WorkerSupportTickets";
+import { WorkerTeamLinks } from "@/components/worker/WorkerTeamLinks";
 import { format, isToday, isTomorrow, parseISO, differenceInMinutes } from "date-fns";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { segmentOf, shiftBillingCode, terminologyFor } from "@/lib/segment-config";
@@ -1459,6 +1460,7 @@ export default function WorkerPortal() {
 
         {/* Help Centre Tab */}
         <TabsContent value="help" className="space-y-4">
+          <WorkerTeamLinks />
           <WorkerHelpTab onContactSupport={() => setTab("tickets")} />
           <SpeakUpLinks title="Report a concern or give feedback" />
         </TabsContent>

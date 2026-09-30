@@ -513,7 +513,8 @@ begin
     insert into public.helpdesk_ticket_messages (tenant_id, ticket_id, author_id, author_kind, author_name, body, is_internal)
     values (v_tenant, t.id, auth.uid(), 'system', v_me,
             'Status changed from ' || replace(t.status, '_', ' ') || ' to ' || replace(n.status, '_', ' ') || '.', true);
-    if n.status in ('resolved','closed') and n.requester_user_id is not null and n.requester_user_id <> auth.uid() then
+    if n.status in ('resolved','closed') and n.requester_user_id is not null and n.requester_user_id <> auth.uid()
+       and public._helpdesk_requester_access_ok(n) then  -- defined in 20260930050300
       perform public._notify_user(v_tenant, n.requester_user_id,
         'Your request ' || public._helpdesk_ref(n.ticket_no) || ' is ' || n.status,
         n.subject || case when n.status = 'resolved' then ' — reply if it isn’t sorted.' else '.' end,

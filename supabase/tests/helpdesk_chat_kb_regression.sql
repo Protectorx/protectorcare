@@ -215,6 +215,28 @@ begin
   if jsonb_array_length(public.helpdesk_my_tickets()->'tickets') <> 2 then fails := fails || '[H9c participant does not see the logged ticket] '; end if;
   perform set_config('role', 'postgres', true); reset role;
 
+  -- H10 withdrawn family access cuts access to their requests too
+  update public.family_portal_users set revoked_at = now(), is_active = false where id = v_fu;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_fam, 'role', 'authenticated')::text, true);
+  if jsonb_array_length(public.helpdesk_my_tickets()->'tickets') <> 0 then fails := fails || '[H10 revoked family still lists requests] '; end if;
+  select count(*) into v_n from public.helpdesk_tickets;
+  if v_n <> 0 then fails := fails || '[H10b revoked family direct-selects requests] '; end if;
+  select count(*) into v_n from public.helpdesk_ticket_messages;
+  if v_n <> 0 then fails := fails || '[H10c revoked family direct-selects replies] '; end if;
+  begin
+    perform public.helpdesk_reply(v_t3, 'still here');
+    fails := fails || '[H10d revoked family replied] ';
+  exception when others then if sqlerrm <> 'ticket_not_found' then fails := fails || '[H10d unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    perform public.helpdesk_raise('New one', null, 'general', 'medium');
+    fails := fails || '[H10e revoked family raised a request] ';
+  exception when others then null; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  if (public.helpdesk_ticket(v_t3)->>'has_login')::boolean then fails := fails || '[H10f staff told a revoked contact can see replies] '; end if;
+  if (public.helpdesk_post(v_t3, 'Following up', false)->>'requester_notified')::boolean then fails := fails || '[H10g revoked contact notified] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+
   -- ============================================================================================
   -- C: team chat
   -- ============================================================================================
