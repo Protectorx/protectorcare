@@ -12,7 +12,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { AlertCircle, Check, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { usePlanSwitch } from "@/hooks/use-plan-switch";
-import { formatAud, billableQuantity, estimateBillCents, type PlanCode } from "@/lib/plan-schemas";
+import { formatAud, billableQuantity, cycleAvailable, estimateBillCents, type PlanCode } from "@/lib/plan-schemas";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { startStripeCheckout } from "@/lib/stripe";
 import { switchDirection } from "@/lib/plan-change";
@@ -165,7 +165,7 @@ export default function SubscriptionSettings() {
                     ≈ {formatAud(estimateBillCents(p, workers, chosenCycle))}/{chosenCycle === "annual" ? "yr" : "mo"} for you ({billableQuantity(workers, p.min_seats)} billable workers)
                   </p>
                 )}
-                {chosenCycle === "annual" && p.monthly_price_cents != null && p.annual_price_cents == null && (
+                {chosenCycle === "annual" && p.monthly_price_cents != null && !cycleAvailable(p, "annual") && (
                   <p className="text-xs text-destructive">Annual billing isn't available for this plan yet.</p>
                 )}
                 <ul className="text-xs text-muted-foreground space-y-1">
@@ -177,7 +177,7 @@ export default function SubscriptionSettings() {
                   size="sm"
                   className="w-full"
                   disabled={(p.code === sub?.plan_code && chosenCycle === cycle) || (p.code === sub?.pending_plan_code && chosenCycle === cycle)
-                    || changePlan.isPending || (chosenCycle === "annual" && p.annual_price_cents == null && p.code !== "enterprise")}
+                    || changePlan.isPending || (chosenCycle === "annual" && !cycleAvailable(p, "annual") && p.code !== "enterprise")}
                   onClick={() => changePlan.mutate(p.code, cycleChoice ?? undefined)}
                   data-testid={`switch-plan-${p.code}`}
                 >
@@ -381,7 +381,7 @@ export default function SubscriptionSettings() {
               )}
               <div className="flex flex-wrap items-center gap-3">
                 {planChooser}
-                {currentPlan && currentPlan.code !== "enterprise" && (otherCycle === "annual" ? currentPlan.annual_price_cents != null : currentPlan.monthly_price_cents != null) && (
+                {currentPlan && currentPlan.code !== "enterprise" && cycleAvailable(currentPlan, otherCycle) && (
                   <Button
                     variant="outline"
                     disabled={changePlan.isPending || (!!sub.pending_plan_code && sub.pending_plan_code === sub.plan_code)}

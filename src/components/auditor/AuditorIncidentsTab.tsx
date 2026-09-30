@@ -47,7 +47,7 @@ export function AuditorIncidentsTab() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by participant, type or text" className="w-64" />
+        <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by participant, type or text" aria-label="Filter incidents" className="w-full sm:w-64" />
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={onlyReportable} onChange={(e) => setOnlyReportable(e.target.checked)} /> Reportable only
         </label>

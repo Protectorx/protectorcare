@@ -48,22 +48,22 @@ export default function AuditEvidence() {
   });
 
   // Each export below runs a server function that consumes an approved request (see AuditExportGate).
-  const runPack = async () => {
+  const runPack = async (stamp: unknown[][]) => {
     const { data, error } = await dbRpc<Pack>("prtcas_export_audit_pack", { _tenant: tenant, _from: from, _to: to });
     if (error) throw new Error(error.message);
-    downloadCsv(`compliance-evidence_${slug}_${from}_${to}.csv`, toCsv([PACK_HEADER, ...packRows(data!, tenantName)]));
+    downloadCsv(`compliance-evidence_${slug}_${from}_${to}.csv`, toCsv([...stamp, PACK_HEADER, ...packRows(data!, tenantName)]));
   };
-  const runSample = async () => {
+  const runSample = async (stamp: unknown[][]) => {
     const { data, error } = await dbRpc<Sample[]>("prtcas_shift_sample", { _tenant: tenant, _from: from, _to: to, _n: 50 });
     if (error) throw new Error(error.message);
     if (!data?.length) throw new Error("No completed shifts in that period.");
-    downloadCsv(`shift-sample_${slug}_${from}_${to}.csv`, toCsv([SAMPLE_HEADER, ...sampleRows(data)]));
+    downloadCsv(`shift-sample_${slug}_${from}_${to}.csv`, toCsv([...stamp, SAMPLE_HEADER, ...sampleRows(data)]));
   };
-  const runScreening = async () => {
+  const runScreening = async (stamp: unknown[][]) => {
     const { data, error } = await dbRpc<Screening[]>("prtcas_screening_audit", { _tenant: tenant });
     if (error) throw new Error(error.message);
     if (!data?.length) throw new Error("No active workers in this tenant.");
-    downloadCsv(`screening-audit_${slug}_${iso(new Date())}.csv`, toCsv([SCREENING_HEADER, ...screeningRows(data)]));
+    downloadCsv(`screening-audit_${slug}_${iso(new Date())}.csv`, toCsv([...stamp, SCREENING_HEADER, ...screeningRows(data)]));
   };
 
   const notesPct = pack ? pct(pack.shifts_with_notes, pack.shifts) : null;
@@ -108,7 +108,7 @@ export default function AuditEvidence() {
             actions={<AuditExportButton tenant={tenant} kind="shift_sample" from={from} to={to} label="Compile & export" run={runSample} disabled={pack.shifts === 0} />}
           />
           <p className="text-xs text-foreground/60">
-            CSV only — no PDF export is built. External auditors’ findings for your own organisation are under <Link to="/audit-reports" className="underline">auditor results</Link>.
+            CSV only — no PDF export is built. Each file starts with the exporter, the approval reference and the approver. External auditors’ findings for your own organisation are under <Link to="/audit-reports" className="underline">auditor results</Link>.
           </p>
         </div>
       )}

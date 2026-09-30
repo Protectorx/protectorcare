@@ -56,8 +56,8 @@ export default function AccessRoles() {
       {error ? <QueryError what="access & roles" error={error} onRetry={() => void refetch()} retrying={isFetching} /> : isLoading || !data ? <Loading /> : (
         <>
           <div className="flex flex-col gap-3">
-            <WorkspaceCard className="border-2 border-border" kicker="Tier 1 — Auditor" title="Read-only everything — auditor sessions are logged"
-              meta={`Cannot alter records, approve payments or edit rosters. ${seats} seat${seats === 1 ? "" : "s"} active.`} tag="Enforced" />
+            <WorkspaceCard className="border-2 border-border" kicker="Tier 1 — Auditor" title="Read-only everything, exports watermarked"
+              meta={`Cannot alter records, approve payments or edit rosters. Every auditor session and export is logged. ${seats} seat${seats === 1 ? "" : "s"} active.`} tag="Enforced" />
             <WorkspaceCard className="border-2 border-border" kicker="Tier 2 — Manager" title="Operational control with dual-factor override"
               meta={<>Payment release, restricted-status changes and audit exports require a second factor + a second Tier 2 approver. Audit exports are requested and approved under <Link to="/admin/audit-reports" className="underline">Audit Reports</Link>.</>}
               tag={data.dual_factor ? "Dual-factor ON" : "Dual-factor OFF"} tone={data.dual_factor ? "accent" : "outline"}

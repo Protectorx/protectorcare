@@ -164,6 +164,18 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   begin perform public.prtcas_export_audit_log(v_a, current_date - 7, current_date); fails := fails || '[E18 declined export ran] ';
   exception when others then if sqlerrm <> 'export_needs_approval' then fails := fails || '[E18 ' || sqlerrm || '] '; end if; end;
+  -- a request left undecided for 7 days lapses: the decision returns 'expired' and the status sticks
+  v_req2 := public.prtcas_request_audit_export(v_a, 'audit_log', current_date - 3, current_date, 'stale request');
+  perform set_config('role', 'postgres', true); reset role;
+  update public.audit_export_requests set requested_at = now() - interval '8 days' where id = v_req2;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pb, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  v_s := public.prtcas_decide_audit_export(v_req2, true, null);
+  if v_s <> 'expired' then fails := fails || '[E18b stale request decided as ' || coalesce(v_s, 'null') || '] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  if (select status from public.audit_export_requests where id = v_req2) <> 'expired' then fails := fails || '[E18c expiry not kept] '; end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   -- direct table writes are refused
   begin
     insert into public.audit_export_requests (tenant_id, kind, reason, requested_by, status, expires_at)

@@ -21,6 +21,7 @@ import { AuditorAuditLogTab } from "@/components/auditor/AuditorAuditLogTab";
 import { AuditorParticipantsTab } from "@/components/auditor/AuditorParticipantsTab";
 import { exportAuditorCsv, exportAuditorText } from "@/components/auditor/auditor-export";
 import { AuditorEvidenceTab } from "@/components/auditor/AuditorEvidenceTab";
+import { auditorComplianceScore } from "@/lib/audit-evidence";
 import { AuditorIncidentsTab } from "@/components/auditor/AuditorIncidentsTab";
 import { QueryError } from "@/components/QueryError";
 import { dbRpc } from "@/integrations/supabase/db";
@@ -203,8 +204,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
   });
   const stats = useMemo(() => {
     if (!summary) return null;
-    const pctCompliant = summary.total_shifts > 0 ? Math.round((summary.compliant_shifts / summary.total_shifts) * 100) : null;
-    return { ...summary, complianceScore: pctCompliant };
+    return { ...summary, complianceScore: auditorComplianceScore(summary) };
   }, [summary]);
 
   const hasLoadError = shiftsError || overridesError || escalationsError || auditsError || !!summaryErr;
@@ -351,7 +351,8 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
         )}
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList>
+          {/* Ten tabs: wrap on narrow screens instead of pushing the page sideways. */}
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
             <TabsTrigger value="dashboard"><BarChart3 className="h-4 w-4 mr-1" /> Dashboard</TabsTrigger>
             <TabsTrigger value="sections"><ListChecks className="h-4 w-4 mr-1" /> Sections</TabsTrigger>
             <TabsTrigger value="shifts"><ClipboardCheck className="h-4 w-4 mr-1" /> Shifts</TabsTrigger>
@@ -408,7 +409,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
                 Every shift of {stats.tenant_name ?? "this organisation"}{stats.first_shift ? ` (${stats.first_shift} – ${stats.last_shift})` : ""}, computed {new Date(stats.computed_at).toLocaleString("en-AU")}.
               </p>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <StatCard label="Compliance score (shifts with completed compliance)" value={stats.complianceScore == null ? "—" : `${stats.complianceScore}%`} icon={<Shield className="h-5 w-5" />}
+                <StatCard label="Compliance score (completed shifts with a complete compliance record)" value={stats.complianceScore == null ? "—" : `${stats.complianceScore}%`} icon={<Shield className="h-5 w-5" />}
                   variant={stats.complianceScore == null ? "neutral" : stats.complianceScore >= 90 ? "success" : stats.complianceScore >= 70 ? "warning" : "danger"} />
                 <StatCard label="Records changed >2 h after shift end" value={stats.late_records} icon={<Clock className="h-5 w-5" />}
                   variant={stats.late_records === 0 ? "success" : "danger"} />

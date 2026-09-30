@@ -212,9 +212,9 @@ export default function IntegrationStatus() {
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label>State</Label>
+              <Label htmlFor="is-state">State</Label>
               <Select value={form.state} onValueChange={(v) => setForm({ ...form, state: v as IntegrationState })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="is-state"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {(Object.keys(STATE_META) as IntegrationState[]).map((k) => <SelectItem key={k} value={k}>{STATE_META[k].label} — {STATE_META[k].description}</SelectItem>)}
                 </SelectContent>

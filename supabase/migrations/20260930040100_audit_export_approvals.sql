@@ -119,10 +119,11 @@ begin
   if not public._is_aal2() then raise exception 'mfa_required' using errcode = '42501'; end if;
   if _approve is null then raise exception 'invalid'; end if;
   if not _approve and coalesce(length(btrim(_note)), 0) < 3 then raise exception 'reason_required'; end if;
-  -- A request nobody decided within 7 days lapses rather than being approved stale.
+  -- A request nobody decided within 7 days lapses rather than being approved stale. Returned (not
+  -- raised) so the 'expired' status is kept: an exception would roll the update back.
   if r.requested_at < now() - interval '7 days' then
     update public.audit_export_requests set status = 'expired', decided_at = now() where id = _id;
-    raise exception 'request_expired';
+    return 'expired';
   end if;
   v_status := case when _approve then 'approved' else 'declined' end;
   update public.audit_export_requests

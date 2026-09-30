@@ -3,7 +3,7 @@ import { useTenantSubscription } from "@/hooks/use-plan-switch";
 import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationWizard";
 import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
 import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useI18n, SUPPORTED_LOCALES } from "@/lib/i18n";
 import { NotificationPreferences } from "@/components/NotificationPreferences";
@@ -393,7 +393,7 @@ export default function SettingsPage() {
                   <div className="space-y-1">
                     <Label htmlFor="expiry-emails">Email workers too</Label>
                     <p className="text-xs text-muted-foreground">
-                      Emails go through the platform email queue — check <a href="/settings/integrations" className="underline">Integrations status</a> that outbound email is live.
+                      Emails go through the platform email queue — check <Link to="/settings/integrations" className="underline">Integrations status</Link> that outbound email is live.
                     </p>
                   </div>
                   <Switch

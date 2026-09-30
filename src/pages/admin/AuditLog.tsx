@@ -34,13 +34,14 @@ export default function AuditLog() {
   const slug = (tenants.find((t) => t.id === tenant)?.name ?? "tenant").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
   // Gated: consumes an approved audit export request (see AuditExportGate).
-  const runExport = async () => {
+  const runExport = async (stamp: unknown[][]) => {
     type Row = { created_at: string; actor: string; action: string; entity_type: string | null; entity_id: string | null; chain_seq: number | null; entry_hash: string | null; prev_hash: string | null };
     const { data, error } = await dbRpc<Row[]>("prtcas_export_audit_log", { _tenant: tenant, _from: from, _to: to });
     if (error) throw new Error(error.message);
     const rows = data ?? [];
     if (rows.length === 0) throw new Error("No audit entries in that period.");
     downloadCsv(`audit-log_${slug}_${from}_${to}.csv`, toCsv([
+      ...stamp,
       ["When", "Actor", "Action", "Entity", "Entity id", "Chain seq", "Entry hash", "Previous hash"],
       ...rows.map((r) => [r.created_at, r.actor, r.action, r.entity_type ?? "", r.entity_id ?? "", r.chain_seq ?? "", r.entry_hash ?? "", r.prev_hash ?? ""]),
     ]));

@@ -18,6 +18,7 @@ import { QueryError } from "@/components/QueryError";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatDate } from "@/lib/display-format";
+import { prtcasExportStamp } from "@/lib/audit-evidence";
 import {
   EXPORT_KIND_LABEL, matchingExportRequest, rpcMessage, type AuditExportKind, type AuditExportRequest,
 } from "@/lib/admin-design";
@@ -54,10 +55,11 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-AU"
  */
 export function AuditExportButton({ tenant, kind, from, to, label, run, disabled }: {
   tenant: string; kind: AuditExportKind; from: string | null; to: string | null; label: ReactNode;
-  run: () => Promise<void>; disabled?: boolean;
+  /** Runs the gated export; `stamp` goes at the top of the file (exporter, approval reference). */
+  run: (stamp: unknown[][]) => Promise<void>; disabled?: boolean;
 }) {
   const qc = useQueryClient();
-  const { aal } = useAuth();
+  const { aal, profile, user } = useAuth();
   const reqs = useAuditExportRequests();
   const policy = useDualFactorPolicy();
   const [open, setOpen] = useState(false);
@@ -81,7 +83,10 @@ export function AuditExportButton({ tenant, kind, from, to, label, run, disabled
     onError: (e: Error) => toast.error(e.message),
   });
   const exec = useMutation({
-    mutationFn: run,
+    mutationFn: async () => {
+      if (!match) throw new Error(rpcMessage("export_needs_approval"));
+      await run(prtcasExportStamp(match, profile?.full_name || user?.email || "PRTCAS operator"));
+    },
     onSuccess: () => { toast.success("Exported — recorded in the tenant's audit log."); void qc.invalidateQueries({ queryKey: ["prtcas_audit_exports"] }); },
     onError: (e: Error) => toast.error(rpcMessage(e.message)),
   });
@@ -146,8 +151,13 @@ export function AuditExportApprovals() {
   const [note, setNote] = useState("");
   const decide = useMutation({
     mutationFn: async ({ id, approve, n }: { id: string; approve: boolean; n?: string }) => {
-      const { error } = await dbRpc<string>("prtcas_decide_audit_export", { _id: id, _approve: approve, _note: n ?? null });
+      const { data, error } = await dbRpc<string>("prtcas_decide_audit_export", { _id: id, _approve: approve, _note: n ?? null });
       if (error) throw new Error(rpcMessage(error.message));
+      // A request older than 7 days lapses instead of being decided.
+      if (data === "expired") {
+        void qc.invalidateQueries({ queryKey: ["prtcas_audit_exports"] });
+        throw new Error(rpcMessage("request_expired"));
+      }
       return approve;
     },
     onSuccess: (approve) => {

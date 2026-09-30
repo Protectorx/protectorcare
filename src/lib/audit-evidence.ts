@@ -72,3 +72,37 @@ export const INCIDENT_HEADER = ["Occurred", "Participant", "Type", "Severity", "
 export const incidentRows = (rows: AuditorIncident[], now = new Date()): unknown[][] =>
   rows.map((i) => [i.occurred_at, i.client_name ?? "", i.incident_type ?? "", i.severity ?? "", i.status, i.reportable_category ?? "",
     i.notification_due_at ?? "", i.notified_at ?? "", i.commission_reference ?? "", notificationStanding(i, now), i.description]);
+
+/** Where the approval behind a PRTCAS audit export came from (subset of AuditExportRequest). */
+export type ExportApproval = {
+  id: string; tenant_name: string; reason: string; auto_approved: boolean; decided_by_name: string | null;
+};
+
+/**
+ * Stamp lines placed at the top of every PRTCAS audit export (Audit Reports / Audit log): who exported,
+ * for which organisation, when, and the approval it ran under. The server has already logged the
+ * export against the same approval reference in the tenant's audit log.
+ */
+export function prtcasExportStamp(approval: ExportApproval, exporterName: string, exportedAt = new Date()): unknown[][] {
+  return [
+    ["CONFIDENTIAL — PRTCAS AUDIT EXPORT"],
+    ["Exported by", exporterName],
+    ["Organisation", approval.tenant_name],
+    ["Exported at", exportedAt.toISOString()],
+    ["Approval reference", approval.id],
+    ["Approved by", approval.auto_approved ? "no second approver (dual-factor off)" : approval.decided_by_name ?? "second approver"],
+    ["Reason", approval.reason],
+    [],
+  ];
+}
+
+/**
+ * Compliance score for the auditor dashboard: completed shifts whose compliance record is complete,
+ * as a share of completed shifts. Rostered, cancelled or future shifts cannot be compliant yet, so
+ * they are not counted against the organisation. null when nothing has been completed.
+ */
+export function auditorComplianceScore(s: { completed_shifts: number; non_compliant_completed: number }): number | null {
+  if (!s.completed_shifts || s.completed_shifts <= 0) return null;
+  const ok = Math.max(0, s.completed_shifts - s.non_compliant_completed);
+  return Math.round((100 * ok) / s.completed_shifts);
+}

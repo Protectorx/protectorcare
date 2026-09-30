@@ -125,3 +125,34 @@ describe("audit export request matching", () => {
     expect(matchingExportRequest([r({ kind: "screening_audit", period_from: null, period_to: null })], "t", "screening_audit", null, null)?.id).toBe("r");
   });
 });
+
+describe("adversarial review fixes", () => {
+  it("scores compliance over completed shifts only (future / cancelled shifts are not counted against the tenant)", async () => {
+    const { auditorComplianceScore } = await import("@/lib/audit-evidence");
+    expect(auditorComplianceScore({ completed_shifts: 10, non_compliant_completed: 1 })).toBe(90);
+    expect(auditorComplianceScore({ completed_shifts: 0, non_compliant_completed: 0 })).toBeNull();
+    expect(auditorComplianceScore({ completed_shifts: 4, non_compliant_completed: 4 })).toBe(0);
+  });
+  it("stamps PRTCAS exports with the exporter, approval reference and approver", async () => {
+    const { prtcasExportStamp } = await import("@/lib/audit-evidence");
+    const rows = prtcasExportStamp({ id: "req-1", tenant_name: "Harbour Care", reason: "Commission audit", auto_approved: false, decided_by_name: "Sam Riley" },
+      "Priya Nair", new Date("2026-09-30T00:00:00Z"));
+    const m = Object.fromEntries(rows.filter((r) => r.length === 2) as [string, string][]);
+    expect(rows[0][0]).toMatch(/PRTCAS AUDIT EXPORT/);
+    expect(m["Exported by"]).toBe("Priya Nair");
+    expect(m["Approval reference"]).toBe("req-1");
+    expect(m["Approved by"]).toBe("Sam Riley");
+    expect(m["Exported at"]).toBe("2026-09-30T00:00:00.000Z");
+    const auto = Object.fromEntries(prtcasExportStamp({ id: "r", tenant_name: "T", reason: "x", auto_approved: true, decided_by_name: null }, "P")
+      .filter((r) => r.length === 2) as [string, string][]);
+    expect(auto["Approved by"]).toMatch(/dual-factor off/);
+  });
+  it("offers a billing cycle only when Stripe has a price for it", async () => {
+    const { cycleAvailable } = await import("@/lib/plan-schemas");
+    const p = { monthly_price_cents: 700, annual_price_cents: 7000, stripe_price_monthly_id: "price_m", stripe_price_annual_id: null };
+    expect(cycleAvailable(p, "monthly")).toBe(true);
+    expect(cycleAvailable(p, "annual")).toBe(false);
+    expect(cycleAvailable({ ...p, stripe_price_annual_id: "price_a" }, "annual")).toBe(true);
+    expect(cycleAvailable({ ...p, annual_price_cents: null, stripe_price_annual_id: "price_a" }, "annual")).toBe(false);
+  });
+});
