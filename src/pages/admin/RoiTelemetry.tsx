@@ -8,6 +8,7 @@ import { WorkspaceCard } from "@/components/workspace/primitives";
 import { BarRow, Loading, StatCard, StatGrid } from "@/components/admin/design";
 import { dbRpc } from "@/integrations/supabase/db";
 import { pct, planLabel, rpcMessage } from "@/lib/admin-design";
+import { QueryError } from "@/components/QueryError";
 
 type Telemetry = {
   tenants: number; tenants_by_plan: Record<string, number>; active_workers: number; modules_enabled: number;
@@ -17,7 +18,7 @@ type Telemetry = {
 };
 
 export default function RoiTelemetry() {
-  const { data: t, isLoading } = useQuery({
+  const { data: t, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["prtcas_roi_telemetry"],
     queryFn: async () => {
       const { data, error } = await dbRpc<Telemetry>("prtcas_roi_telemetry");
@@ -32,7 +33,7 @@ export default function RoiTelemetry() {
     <div className="space-y-5">
       <Helmet><title>ROI & telemetry — ProtectorCare</title></Helmet>
       <ModuleHeader title="ROI & telemetry" description="Network-wide value and automation telemetry, measured continuously across all tenants." />
-      {isLoading || !t ? <Loading /> : (
+      {error ? <QueryError what="telemetry" error={error} onRetry={() => void refetch()} retrying={isFetching} /> : isLoading || !t ? <Loading /> : (
         <>
           <StatGrid>
             <StatCard k="Provider tenants" v={t.tenants} sub={`${t.active_workers.toLocaleString("en-AU")} active workers billed`} />

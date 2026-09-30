@@ -1,189 +1,120 @@
+// Monitoring — Desktop design → PRTCAS-only ("System health, agent metrics, event bus status, and
+// performance monitoring"). Everything here is measured across the whole platform by
+// prtcas_platform_monitoring(): scheduled jobs, queues, the dead-letter queue, Stripe events, client
+// error reports and audit-chain verification. The headline is derived from those numbers — it never
+// claims "operational" on its own, and a failed read is shown as an error, not as zeros.
+import { Link } from "react-router-dom";
+import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { MetricKpiCard, MetricValue } from "@/components/dashboard/MetricValue";
-import { safePercent, formatPercent, NOT_COMPUTABLE_TITLE } from "@/lib/metric-format";
-import { Badge } from "@/components/ui/badge";
-import { Activity, Users, Database, Zap, Server, Shield, Loader2 } from "lucide-react";
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from "recharts";
-import { isDemo, DEMO_MONITORING } from "@/lib/demo-data";
-import { SystemHealthCard } from "@/components/SystemHealthCard";
+import { ModuleHeader } from "@/components/ModuleHeader";
+import { QueryError } from "@/components/QueryError";
+import { Tag } from "@/components/workspace/primitives";
+import { DesignTable, Loading, SectionLabel, StatCard, StatGrid, TableEmpty } from "@/components/admin/design";
+import { dbRpc } from "@/integrations/supabase/db";
+import { rpcMessage } from "@/lib/admin-design";
+import { monitoringIssues, type PlatformMonitoring } from "@/lib/platform-monitoring";
 
-const COLORS = ["hsl(var(--chart-1))", "hsl(var(--chart-2))", "hsl(var(--chart-3))", "hsl(var(--chart-4))", "hsl(var(--chart-5))"];
+type ErrorRow = { occurred_at: string; tenant_name: string | null; component: string | null; action: string | null; error_msg: string; url: string | null };
+
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never");
+const n = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString("en-AU"));
 
 export default function Monitoring() {
-  const { tenant } = useAuth();
-  const demo = isDemo();
-
-  const { data: dbStats, isLoading, isError } = useQuery({
-    queryKey: ["monitoring-stats", tenant?.id],
+  const m = useQuery({
+    queryKey: ["prtcas_platform_monitoring"],
+    meta: { errorInline: true },
+    refetchInterval: 60_000,
     queryFn: async () => {
-      if (!tenant) return null;
-      const results = await Promise.all([
-        supabase.from("profiles").select("*", { count: "exact", head: true }).eq("tenant_id", tenant.id),
-        supabase.from("crm_deals").select("*", { count: "exact", head: true }),
-        supabase.from("invoices").select("*", { count: "exact", head: true }),
-        supabase.from("tasks").select("*", { count: "exact", head: true }),
-        supabase.from("workflows").select("*", { count: "exact", head: true }),
-        supabase.from("audit_logs").select("*", { count: "exact", head: true }),
-        supabase.from("audit_logs").select("entity_type, action, created_at").order("created_at", { ascending: false }).limit(50),
-        supabase.from("workflow_logs").select("status, executed_at").order("executed_at", { ascending: false }).limit(100),
-      ]);
-      for (const res of results) {
-        if (res.error) throw res.error;
-      }
-      const [
-        { count: userCount },
-        { count: dealCount },
-        { count: invoiceCount },
-        { count: taskCount },
-        { count: workflowCount },
-        { count: auditCount },
-        { data: recentLogs },
-        { data: workflowLogs },
-      ] = results;
-
-      // Aggregate audit by entity type
-      const entityCounts: Record<string, number> = {};
-      (recentLogs || []).forEach((l: any) => {
-        entityCounts[l.entity_type] = (entityCounts[l.entity_type] || 0) + 1;
-      });
-      const entityData = Object.entries(entityCounts).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
-
-      // Workflow success/fail
-      const wfSuccess = (workflowLogs || []).filter((l: any) => l.status === "success").length;
-      const wfFail = (workflowLogs || []).filter((l: any) => l.status !== "success").length;
-
-      // Activity by day (last 7 days)
-      const dayMap: Record<string, number> = {};
-      const now = new Date();
-      for (let i = 6; i >= 0; i--) {
-        const d = new Date(now);
-        d.setDate(d.getDate() - i);
-        dayMap[d.toISOString().slice(0, 10)] = 0;
-      }
-      (recentLogs || []).forEach((l: any) => {
-        const day = l.created_at.slice(0, 10);
-        if (dayMap[day] !== undefined) dayMap[day]++;
-      });
-      const activityData = Object.entries(dayMap).map(([date, count]) => ({
-        date: new Date(date).toLocaleDateString("en", { weekday: "short" }),
-        count,
-      }));
-
-      return {
-        userCount: userCount || 0,
-        dealCount: dealCount || 0,
-        invoiceCount: invoiceCount || 0,
-        taskCount: taskCount || 0,
-        workflowCount: workflowCount || 0,
-        auditCount: auditCount || 0,
-        entityData,
-        activityData,
-        wfSuccess,
-        wfFail,
-      };
+      const { data, error } = await dbRpc<PlatformMonitoring>("prtcas_platform_monitoring");
+      if (error) throw new Error(rpcMessage(error.message));
+      return data!;
     },
-    enabled: !!tenant && !demo,
+  });
+  const errors = useQuery({
+    queryKey: ["prtcas_recent_errors"],
+    meta: { errorInline: true },
+    queryFn: async () => {
+      const { data, error } = await dbRpc<ErrorRow[]>("prtcas_recent_errors", { _limit: 25 });
+      if (error) throw new Error(rpcMessage(error.message));
+      return data ?? [];
+    },
   });
 
-  const stats = demo ? DEMO_MONITORING : dbStats;
-  // A failed stats query leaves `stats` undefined — every tile then reads "—", never a fake 0.
-  const loadReason = !demo && isError ? "Not computable — monitoring stats failed to load" : NOT_COMPUTABLE_TITLE;
-  // Success rate only exists once at least one workflow run exists — an empty log is not "100%".
-  const wfSuccessRate = stats ? safePercent(stats.wfSuccess, stats.wfSuccess + stats.wfFail) : null;
-  const wfRateReason = stats ? "Not computable — no workflow runs recorded yet" : loadReason;
-
-  if (!demo && isLoading) {
-    return <div className="flex justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>;
-  }
-
+  const d = m.data;
+  const issues = d ? monitoringIssues(d) : [];
   return (
-    <div className="space-y-6">
-      <div className="module-header">
-        <div>
-          <h1 className="text-2xl font-bold">System Monitoring</h1>
-          <p className="text-muted-foreground text-sm mt-1">Platform health, usage metrics & system overview</p>
-        </div>
-        <Badge variant="outline" className="bg-success/10 text-success border-success/20">
-          <Server className="h-3 w-3 mr-1" /> All Systems Operational
-        </Badge>
-      </div>
-
-      <SystemHealthCard />
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricKpiCard title="Active Users" value={stats?.userCount} format={(n) => String(n)} reason={loadReason} icon={Users} />
-        <MetricKpiCard title="Total Records" value={stats ? stats.dealCount + stats.invoiceCount + stats.taskCount : null} format={(n) => String(n)} reason={loadReason} icon={Database} />
-        <MetricKpiCard title="Workflows" value={stats?.workflowCount} format={(n) => String(n)} reason={loadReason} icon={Zap} />
-        <MetricKpiCard title="Audit Events" value={stats?.auditCount} format={(n) => String(n)} reason={loadReason} icon={Shield} />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base flex items-center gap-2"><Activity className="h-4 w-4" /> Activity (Last 7 Days)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={stats?.activityData || []}>
-                <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Bar dataKey="count" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Activity by Entity</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {(stats?.entityData || []).length > 0 ? (
-              <ResponsiveContainer width="100%" height={220}>
-                <PieChart>
-                  {/* Counts in the legend — in-slice labels clipped at this size (QA 2026-09-24). */}
-                  <Pie data={stats?.entityData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80} labelLine={false}>
-                    {(stats?.entityData || []).map((_: any, i: number) => (
-                      <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend formatter={(value: string, entry) => `${value} (${Number((entry?.payload as { value?: number } | undefined)?.value ?? 0)})`} />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <p className="text-center text-sm text-muted-foreground py-16">No activity data yet</p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Workflow Execution Health</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-center gap-6">
-            <div className="text-center">
-              <MetricValue as="p" value={stats?.wfSuccess} format={(n) => String(n)} reason={loadReason} className="text-3xl font-bold text-success" />
-              <p className="text-xs text-muted-foreground mt-1">Successful</p>
+    <div className="space-y-5">
+      <Helmet><title>Monitoring — ProtectorCare</title></Helmet>
+      <ModuleHeader
+        title="Monitoring"
+        description="Platform health across every tenant — scheduled jobs, queues, event bus and audit chains. Refreshes every minute."
+        actions={d ? <Tag tone={issues.length ? "accent" : "neutral"}>{issues.length ? `${issues.length} issue${issues.length === 1 ? "" : "s"} need attention` : "No problems measured"}</Tag> : undefined}
+      />
+      {m.error ? <QueryError what="platform monitoring" error={m.error} onRetry={() => void m.refetch()} retrying={m.isFetching} /> : !d ? <Loading /> : (
+        <>
+          {issues.length > 0 && (
+            <div className="border-2 border-l-4 border-border border-l-primary bg-card px-4 py-3 text-sm">
+              <div className="text-[10px] uppercase tracking-[0.1em] text-primary">Needs attention</div>
+              <ul className="mt-1 list-disc pl-5">{issues.map((i) => <li key={i}>{i}</li>)}</ul>
             </div>
-            <div className="text-center">
-              <MetricValue as="p" value={stats?.wfFail} format={(n) => String(n)} reason={loadReason} className="text-3xl font-bold text-destructive" />
-              <p className="text-xs text-muted-foreground mt-1">Failed</p>
-            </div>
-            <div className="text-center">
-              {/* Was a hardcoded 100% when there were no runs at all. */}
-              <MetricValue as="p" value={wfSuccessRate} format={(n) => formatPercent(n)} reason={wfRateReason} className="text-3xl font-bold text-foreground" />
-              <p className="text-xs text-muted-foreground mt-1">Success Rate</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+          )}
+          <StatGrid>
+            <StatCard k="Email (24 h)" v={n(d.queues.email_sent_24h)} sub={`sent · ${n(d.queues.email_queued)} queued · ${n(d.queues.email_failed_24h)} failed · ${n(d.queues.email_dlq)} in DLQ`} />
+            <StatCard k="Webhooks (24 h)" v={n(d.queues.webhooks_delivered_24h)} sub={`delivered · ${n(d.queues.webhooks_pending)} pending · ${n(d.queues.webhooks_dead_24h)} dead`} />
+            <StatCard k="Workflow events (24 h)" v={n(d.queues.workflow_done_24h)} sub={`done · ${n(d.queues.workflow_pending_stale)} waiting >10 min · ${n(d.queues.workflow_failed_24h)} failed`} />
+            <StatCard k="Dead-letter queue" v={n(d.queues.dead_letters_unresolved)} sub={`unresolved · ${n(d.queues.system_events_failed_24h)} system events failed (24 h)`} />
+            <StatCard k="Stripe events" v={n(d.queues.stripe_events_failed_7d)} sub={`failed in 7 days · ${n(d.queues.stripe_events_stuck)} stuck`} />
+            <StatCard k="Client errors (24 h)" v={n(d.queues.client_errors_24h)} sub="reported from browsers" />
+            <StatCard k="PRODA submissions" v={n(d.queues.proda_failed)} sub="failed / rejected in the queue" />
+            <StatCard k="Audit chains" v={d.audit_chain && d.audit_chain.tenants_checked > 0 ? `${d.audit_chain.tenants_checked - d.audit_chain.broken}/${d.audit_chain.tenants_checked}` : "—"}
+              sub={d.audit_chain && d.audit_chain.tenants_checked > 0 ? `intact · last anchored ${when(d.audit_chain.last_anchor_at)}` : "no anchors yet"} />
+          </StatGrid>
+          {d.audit_chain && d.audit_chain.broken > 0 && (
+            <p className="text-sm text-destructive">
+              Chain break: {d.audit_chain.broken_tenants.map((b) => `${b.tenant} (entry ${b.first_break_seq ?? "?"})`).join(", ")} — investigate before any export. See <Link to="/admin/audit-log" className="underline">Audit log</Link>.
+            </p>
+          )}
+
+          <section className="space-y-2">
+            <SectionLabel>Scheduled jobs · {d.jobs.length}</SectionLabel>
+            <DesignTable cols={["Job", "Schedule", "Last run", "Status", "Runs / failures (24 h)"]}
+              empty={d.jobs.length === 0 ? <TableEmpty>No scheduled jobs are registered.</TableEmpty> : null}>
+              {d.jobs.map((j) => (
+                <tr key={j.name}>
+                  <td className="font-semibold">{j.name}{!j.active && <span className="ml-1 text-xs font-normal text-foreground/50">(paused)</span>}</td>
+                  <td className="font-mono text-xs">{j.schedule}</td>
+                  <td className="whitespace-nowrap">{when(j.last_run_at)}</td>
+                  <td>
+                    <Tag tone={j.last_status === "failed" ? "accent" : j.last_status === "succeeded" ? "neutral" : "outline"}>{j.last_status ?? "not run yet"}</Tag>
+                    {j.last_status === "failed" && j.last_message && <span className="block max-w-[360px] truncate text-xs text-foreground/60" title={j.last_message}>{j.last_message}</span>}
+                  </td>
+                  <td className="tabular-nums">{j.runs_24h} / <span className={j.failures_24h ? "font-bold text-primary" : undefined}>{j.failures_24h}</span></td>
+                </tr>
+              ))}
+            </DesignTable>
+          </section>
+        </>
+      )}
+
+      <section className="space-y-2">
+        <SectionLabel>Latest client error reports</SectionLabel>
+        {errors.error ? <QueryError compact what="error reports" error={errors.error} onRetry={() => void errors.refetch()} retrying={errors.isFetching} />
+          : errors.isLoading ? <Loading /> : (
+          <DesignTable cols={["When", "Tenant", "Where", "Error"]} empty={(errors.data ?? []).length === 0 ? <TableEmpty>No client errors reported.</TableEmpty> : null}>
+            {(errors.data ?? []).map((e, i) => (
+              <tr key={`${e.occurred_at}-${i}`}>
+                <td className="whitespace-nowrap">{when(e.occurred_at)}</td>
+                <td>{e.tenant_name ?? "—"}</td>
+                <td className="text-xs">{[e.component, e.action].filter(Boolean).join(" · ") || "—"}</td>
+                <td className="max-w-[420px] text-xs">{e.error_msg}</td>
+              </tr>
+            ))}
+          </DesignTable>
+        )}
+      </section>
+      <p className="text-xs text-foreground/60">
+        Credential checks for email, SMS, Stripe and accounting are on <Link to="/settings/integrations" className="underline">Integrations status</Link>.
+      </p>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -287,7 +288,7 @@ export default function NdisProviderAdmin() {
   const [tab, setTab] = useState<"reg" | "unreg">("reg");
   const { tenant } = useAuth();
   const [reviewId, setReviewId] = useState<string | null>(null);
-  const { data: registered = [], isLoading } = useQuery({
+  const { data: registered = [], isLoading, error: regError, refetch: refetchReg, isFetching: regFetching } = useQuery({
     queryKey: ["prtcas_registered_providers"],
     queryFn: async () => {
       const { data, error } = await dbRpc<RegisteredRow[]>("prtcas_registered_providers");
@@ -298,7 +299,7 @@ export default function NdisProviderAdmin() {
   // Registrations declared at signup that PRTCAS has not yet verified (platform_admin only — the
   // same gate as this route). Verifying is what turns on the provider's own branding and claiming.
   const qc = useQueryClient();
-  const { data: pendingRegs = [] } = useQuery({
+  const { data: pendingRegs = [], error: pendingError } = useQuery({
     queryKey: ["pending_tenant_registrations"],
     queryFn: async () => {
       const { data, error } = await dbRpc<Array<{ tenant_id: string; program: string; registration_number: string | null }>>("list_pending_tenant_registrations");
@@ -320,7 +321,7 @@ export default function NdisProviderAdmin() {
     onError: (e: Error) => toast.error(e.message),
   });
   // Unregistered providers onboarding under the umbrella (business_entities of the PRTCAS tenant).
-  const { data: unregistered = [] } = useQuery({
+  const { data: unregistered = [], error: unregError, refetch: refetchUnreg, isFetching: unregFetching } = useQuery({
     queryKey: ["prtcas_unregistered_entities", tenant?.id],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("business_entities")
@@ -349,7 +350,8 @@ export default function NdisProviderAdmin() {
         />
         {tab === "reg" ? (
           <div className="space-y-4">
-            {isLoading ? <Loading /> : (
+            {pendingError && <QueryError compact what="registrations awaiting verification" error={pendingError} />}
+            {regError ? <QueryError what="registered providers" error={regError} onRetry={() => void refetchReg()} retrying={regFetching} /> : isLoading ? <Loading /> : (
               <DesignTable cols={["Provider", "Registration", "Groups", "Tenancy & plan", "Status", ""]}
                 empty={registered.length === 0 ? <TableEmpty>No registered providers yet.</TableEmpty> : null}>
                 {registered.map((r) => {
@@ -386,6 +388,7 @@ export default function NdisProviderAdmin() {
           </div>
         ) : (
           <div className="space-y-5">
+            {unregError ? <QueryError what="unregistered providers" error={unregError} onRetry={() => void refetchUnreg()} retrying={unregFetching} /> : (
             <DesignTable cols={["Provider", "Registration", "ABN", "Tenancy", "Status", ""]}
               empty={unregistered.length === 0 ? <TableEmpty>No unregistered providers have applied.</TableEmpty> : null}>
               {unregistered.map((e) => {
@@ -402,7 +405,7 @@ export default function NdisProviderAdmin() {
                   </tr>
                 );
               })}
-            </DesignTable>
+            </DesignTable>)}
             <WorkspaceCard
               className="border-2 border-border"
               kicker="PRTCAS subcontracting policy"

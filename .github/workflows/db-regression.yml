@@ -131,6 +131,7 @@ jobs:
             billing_grace_regression.sql \
             release_review_regression.sql \
             coordinator_workspace_regression.sql \
+            auditor_admin_gaps_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then

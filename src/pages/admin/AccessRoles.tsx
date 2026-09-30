@@ -12,6 +12,7 @@ import { DesignTable, Loading } from "@/components/admin/design";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { rpcMessage } from "@/lib/admin-design";
+import { QueryError } from "@/components/QueryError";
 
 type Overview = { dual_factor: boolean; auditor_seats: number; roles: Record<string, number> };
 
@@ -29,7 +30,7 @@ const MATRIX: string[][] = [
 export default function AccessRoles() {
   const qc = useQueryClient();
   const { aal } = useAuth();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["prtcas_access_overview"],
     queryFn: async () => {
       const { data, error } = await dbRpc<Overview>("prtcas_access_overview");
@@ -52,13 +53,13 @@ export default function AccessRoles() {
     <div className="space-y-5">
       <Helmet><title>Access & roles — ProtectorCare</title></Helmet>
       <ModuleHeader title="Access & roles" description="RBAC, consent states and the two-tier compliance separation." />
-      {isLoading || !data ? <Loading /> : (
+      {error ? <QueryError what="access & roles" error={error} onRetry={() => void refetch()} retrying={isFetching} /> : isLoading || !data ? <Loading /> : (
         <>
           <div className="flex flex-col gap-3">
             <WorkspaceCard className="border-2 border-border" kicker="Tier 1 — Auditor" title="Read-only everything — auditor sessions are logged"
               meta={`Cannot alter records, approve payments or edit rosters. ${seats} seat${seats === 1 ? "" : "s"} active.`} tag="Enforced" />
             <WorkspaceCard className="border-2 border-border" kicker="Tier 2 — Manager" title="Operational control with dual-factor override"
-              meta="Payment release and restricted-status changes require a second factor + a second Tier 2 approver."
+              meta={<>Payment release, restricted-status changes and audit exports require a second factor + a second Tier 2 approver. Audit exports are requested and approved under <Link to="/admin/audit-reports" className="underline">Audit Reports</Link>.</>}
               tag={data.dual_factor ? "Dual-factor ON" : "Dual-factor OFF"} tone={data.dual_factor ? "accent" : "outline"}
               actions={<>
                 <Button variant="outline" className="min-h-[42px]" disabled={toggle.isPending} onClick={() => toggle.mutate(!data.dual_factor)}>

@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useSearchParams, Link } from "react-router-dom";
 import { Building2, Users, Package, Activity, Plus, UserPlus, Trash2, Loader2, ScrollText, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { AuditorAssignmentManager } from "@/components/admin/AuditorAssignmentManager";
@@ -62,7 +63,7 @@ export default function Admin() {
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get("tab") || "users";
 
-  const { data: tenants } = useQuery({
+  const { data: tenants, error: tenantsError } = useQuery({
     queryKey: ["admin-tenants"],
     queryFn: async () => {
       const { data, error } = await supabase.from("tenants").select("*").order("created_at", { ascending: false });
@@ -72,7 +73,7 @@ export default function Admin() {
     enabled: isPlatformAdmin,
   });
 
-  const { data: users } = useQuery({
+  const { data: users, error: usersError } = useQuery({
     queryKey: ["admin-users", tenant?.id],
     queryFn: async () => {
       if (!tenant?.id) return [];
@@ -145,7 +146,7 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
   const [page, setPage] = useState(0);
   const [entityFilter, setEntityFilter] = useState<string>("all");
 
-  const { data: auditLogs, isLoading } = useQuery({
+  const { data: auditLogs, isLoading, error: auditError } = useQuery({
     queryKey: ["admin-audit-logs", tenantId, page],
     queryFn: async () => {
       if (!tenantId) return [];
@@ -193,7 +194,9 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
         </div>
       </CardHeader>
       <CardContent>
-        {isLoading ? (
+        {auditError ? (
+          <QueryError what="the audit trail" error={auditError} />
+        ) : isLoading ? (
           <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
         ) : filtered.length === 0 ? (
           <p className="text-center text-sm text-muted-foreground py-8">No audit entries found.</p>
@@ -245,8 +248,8 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title="Total Tenants" value={String(isPlatformAdmin ? (tenants?.length || 0) : 1)} icon={Building2} />
-        <KpiCard title="Users" value={String(users?.length || 0)} icon={Users} />
+        <KpiCard title="Total Tenants" value={isPlatformAdmin ? (tenantsError ? "—" : String(tenants?.length || 0)) : "1"} icon={Building2} />
+        <KpiCard title="Users" value={usersError ? "—" : String(users?.length || 0)} icon={Users} />
         <KpiCard title="Active Modules" value={String(enabledModuleIds.size)} icon={Package} />
         <KpiCard title="Workflows" value={String(workflowCount || 0)} icon={Activity} />
       </div>
@@ -284,7 +287,10 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(tenants || []).length === 0 && (
+                    {tenantsError && (
+                      <TableRow><TableCell colSpan={5}><QueryError compact what="tenants" error={tenantsError} /></TableCell></TableRow>
+                    )}
+                    {!tenantsError && tenants && tenants.length === 0 && (
                       <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">No tenants yet</TableCell></TableRow>
                     )}
                     {(tenants || []).map((t) => (
@@ -323,7 +329,10 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(users || []).length === 0 && (
+                  {usersError && (
+                    <TableRow><TableCell colSpan={4}><QueryError compact what="users" error={usersError} /></TableCell></TableRow>
+                  )}
+                  {!usersError && users && users.length === 0 && (
                     <TableRow><TableCell colSpan={4} className="text-center py-8 text-muted-foreground">No users yet</TableCell></TableRow>
                   )}
                   {(users || []).map((u) => {

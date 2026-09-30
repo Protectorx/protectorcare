@@ -253,32 +253,6 @@ export const DEMO_WORKFLOWS = [
   },
 ];
 
-export const DEMO_MONITORING = {
-  userCount: 24,
-  dealCount: 8,
-  invoiceCount: 31,
-  taskCount: 64,
-  workflowCount: 3,
-  auditCount: 256,
-  entityData: [
-    { name: "deal", value: 42 },
-    { name: "invoice", value: 38 },
-    { name: "task", value: 31 },
-    { name: "employee", value: 18 },
-    { name: "product", value: 12 },
-  ],
-  activityData: [
-    { date: "Mon", count: 12 },
-    { date: "Tue", count: 18 },
-    { date: "Wed", count: 8 },
-    { date: "Thu", count: 22 },
-    { date: "Fri", count: 15 },
-    { date: "Sat", count: 3 },
-    { date: "Sun", count: 1 },
-  ],
-  wfSuccess: 47,
-  wfFail: 2,
-};
 
 export const DEMO_DELETED_COUNTS = {
   contacts: 2,

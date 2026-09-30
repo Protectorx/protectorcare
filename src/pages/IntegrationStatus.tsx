@@ -1,4 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { dbRpc } from "@/integrations/supabase/db";
+import { usePrtcasOperator } from "@/hooks/use-prtcas-operator";
+import { rpcMessage } from "@/lib/admin-design";
 import { Helmet } from "react-helmet-async";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
@@ -68,6 +78,26 @@ const STATE_META: Record<
 };
 
 export default function IntegrationStatus() {
+  // PRTCAS keeps this signposting current from here (audit-logged), not by hand-written SQL.
+  const isOperator = usePrtcasOperator();
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState<IntegrationRow | null>(null);
+  const [form, setForm] = useState<{ state: IntegrationState; message: string; action: string }>({ state: "manual", message: "", action: "" });
+  const save = useMutation({
+    mutationFn: async () => {
+      const { error } = await dbRpc("prtcas_set_integration_status", {
+        _key: editing!.integration_key, _state: form.state, _message: form.message, _user_action: form.action || null,
+      });
+      if (error) throw new Error(rpcMessage(error.message));
+    },
+    onSuccess: () => {
+      toast.success("Integration status updated — every tenant sees it now. Audit-logged.");
+      setEditing(null);
+      void qc.invalidateQueries({ queryKey: ["integration_status"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const openEdit = (r: IntegrationRow) => { setEditing(r); setForm({ state: r.state, message: r.status_message, action: r.user_action ?? "" }); };
   const { data: rows, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["integration_status"],
     meta: { errorInline: true },
@@ -134,10 +164,13 @@ export default function IntegrationStatus() {
                   <CardTitle className="text-base">{r.display_name}</CardTitle>
                   <CardDescription>{meta.description}</CardDescription>
                 </div>
-                <Badge variant="outline" className={`gap-1.5 ${meta.tone}`}>
-                  <Icon className="h-3.5 w-3.5" />
-                  {meta.label}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  <Badge variant="outline" className={`gap-1.5 ${meta.tone}`}>
+                    <Icon className="h-3.5 w-3.5" />
+                    {meta.label}
+                  </Badge>
+                  {isOperator && <Button size="sm" variant="outline" onClick={() => openEdit(r)}>Edit</Button>}
+                </div>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 {live && (
@@ -170,6 +203,32 @@ export default function IntegrationStatus() {
           );
         })}
       </div>
+
+      <Dialog open={!!editing} onOpenChange={(o) => { if (!o) setEditing(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit — {editing?.display_name}</DialogTitle>
+            <DialogDescription>Shown to every tenant on this page. The live credential check still overrides it when something is down.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>State</Label>
+              <Select value={form.state} onValueChange={(v) => setForm({ ...form, state: v as IntegrationState })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(STATE_META) as IntegrationState[]).map((k) => <SelectItem key={k} value={k}>{STATE_META[k].label} — {STATE_META[k].description}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div><Label htmlFor="is-msg">Status message</Label><Textarea id="is-msg" rows={4} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} /></div>
+            <div><Label htmlFor="is-act">What the user should do (optional)</Label><Textarea id="is-act" rows={2} value={form.action} onChange={(e) => setForm({ ...form, action: e.target.value })} /></div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
+            <Button disabled={save.isPending || form.message.trim().length < 10} onClick={() => save.mutate()}>Save</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

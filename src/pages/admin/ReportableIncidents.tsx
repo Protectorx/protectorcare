@@ -3,6 +3,7 @@
 // happened, preview the report, then record it. Recording starts the statutory clock through the
 // incident routing triggers and opens the notice in the regulatory queue, where the s20 content is
 // completed and the Commission reference recorded once lodged in the Commission's portal.
+import { QueryError } from "@/components/QueryError";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
@@ -47,7 +48,7 @@ export default function ReportableIncidents() {
   const [preview, setPreview] = useState(false);
   const [recorded, setRecorded] = useState<Recorded | null>(null);
 
-  const { data: clients = [] } = useQuery({
+  const { data: clients = [], error: clientsError } = useQuery({
     queryKey: ["ri_clients", tenantId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("clients").select("id, name").eq("status", "active").order("name").limit(500);
@@ -67,7 +68,7 @@ export default function ReportableIncidents() {
     enabled: !!tenantId,
   });
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, error: rowsError, refetch: refetchRows, isFetching: rowsFetching } = useQuery({
     queryKey: ["reportable_incidents", tenantId],
     queryFn: async () => {
       const { data, error } = await dbRpc<Row[]>("list_reportable_incidents", { _limit: 50 });
@@ -129,7 +130,8 @@ export default function ReportableIncidents() {
         <SectionLabel>Participant</SectionLabel>
         <Input className="mb-2 max-w-xs" placeholder="Search participants…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search participants" />
         <div className="mb-3.5 flex flex-wrap gap-1.5">
-          {shown.length === 0 ? <span className="text-sm text-muted-foreground">No active participants match.</span>
+          {clientsError ? <QueryError compact what="participants" error={clientsError} />
+            : shown.length === 0 ? <span className="text-sm text-muted-foreground">No active participants match.</span>
             : shown.map((c) => <Chip key={c.id} active={clientId === c.id} onClick={() => { setClientId(c.id); setPreview(false); }}>{c.name}</Chip>)}
         </div>
 
@@ -186,7 +188,7 @@ export default function ReportableIncidents() {
 
       <section className="space-y-2">
         <SectionLabel>Recorded reportable incidents</SectionLabel>
-        {isLoading ? <Loading /> : (
+        {rowsError ? <QueryError what="recorded incidents" error={rowsError} onRetry={() => void refetchRows()} retrying={rowsFetching} /> : isLoading ? <Loading /> : (
           <DesignTable cols={["Participant", "Type", "Recorded", "Notice due", "Status", ""]}
             empty={rows.length === 0 ? <TableEmpty>No reportable incidents recorded.</TableEmpty> : null}>
             {rows.map((r) => {

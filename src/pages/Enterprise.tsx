@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { QueryError } from "@/components/QueryError";
+import { dbRpc } from "@/integrations/supabase/db";
+import { postureItems, type Posture } from "@/lib/security-posture";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { isDemo, DEMO_DELETED_COUNTS } from "@/lib/demo-data";
@@ -24,7 +27,7 @@ export default function Enterprise() {
   const { tenant } = useAuth();
   const demo = isDemo();
 
-  const { data: dbDeletedCounts, isLoading } = useQuery({
+  const { data: dbDeletedCounts, isLoading, error: archivedError, refetch: refetchArchived, isFetching: archivedFetching } = useQuery({
     queryKey: ["enterprise-deleted", tenant?.id],
     queryFn: async () => {
       if (!tenant) return { contacts: 0, deals: 0, products: 0, projects: 0, employees: 0 };
@@ -35,6 +38,7 @@ export default function Enterprise() {
         supabase.from("projects").select("*", { count: "exact", head: true }).not("deleted_at", "is", null),
         supabase.from("employees").select("*", { count: "exact", head: true }).not("deleted_at", "is", null),
       ]);
+      for (const r of [contacts, deals, products, projects, employees]) if (r.error) throw r.error;
       return {
         contacts: contacts.count || 0,
         deals: deals.count || 0,
@@ -47,6 +51,17 @@ export default function Enterprise() {
   });
 
   const deletedCounts = demo ? DEMO_DELETED_COUNTS : dbDeletedCounts;
+  // Real posture of this tenant (tenant_security_posture) — replaces a hard-coded checklist.
+  const posture = useQuery({
+    queryKey: ["tenant_security_posture", tenant?.id],
+    enabled: !!tenant && !demo,
+    meta: { errorInline: true },
+    queryFn: async () => {
+      const { data, error } = await dbRpc<Posture>("tenant_security_posture");
+      if (error) throw new Error(error.message);
+      return data!;
+    },
+  });
   const totalArchived = deletedCounts ? Object.values(deletedCounts).reduce((a, b) => a + b, 0) : 0;
 
   if (!demo && isLoading) {
@@ -63,7 +78,7 @@ export default function Enterprise() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title="Archived Records" value={String(totalArchived)} icon={Archive} />
+        <KpiCard title="Archived Records" value={archivedError ? "—" : String(totalArchived)} icon={Archive} />
         <KpiCard title="Permission Rules" value={String(MODULE_PERMISSIONS.length)} icon={Shield} />
         <KpiCard title="Protected Fields" value={String(MODULE_PERMISSIONS.reduce((a, m) => a + m.fields.length, 0))} icon={FileCheck} />
         <KpiCard title="Tenant Plan" value={tenant?.plan || "free"} icon={Users} />
@@ -83,6 +98,7 @@ export default function Enterprise() {
               <CardDescription>Records soft-deleted across modules. These can be restored by admins.</CardDescription>
             </CardHeader>
             <CardContent>
+              {archivedError ? <QueryError what="archived record counts" error={archivedError} onRetry={() => void refetchArchived()} retrying={archivedFetching} /> : (
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -110,7 +126,7 @@ export default function Enterprise() {
                     </TableRow>
                   ))}
                 </TableBody>
-              </Table>
+              </Table>)}
             </CardContent>
           </Card>
         </TabsContent>
@@ -166,29 +182,24 @@ export default function Enterprise() {
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Tenant Compliance Report</CardTitle>
               <CardDescription>
-                Indicative security-posture snapshot (platform-wide defaults), not a live per-tenant
-                scan. Use Monitoring + the Supabase advisors for real-time status.
+                Read live from this workspace. IP allowlists are not built; SSO is configured under Settings → SSO.
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="space-y-4">
-                {[
-                  { label: "Row-Level Security", status: "enabled", ok: true },
-                  { label: "Audit Logging", status: "active", ok: true },
-                  { label: "Data Encryption at Rest", status: "enabled", ok: true },
-                  { label: "MFA Enforcement", status: "not enforced", ok: false },
-                  { label: "Soft-Delete Policy", status: "enabled", ok: true },
-                  { label: "API Key Rotation", status: "manual", ok: false },
-                  { label: "Webhook Signing", status: "enabled", ok: true },
-                ].map((item) => (
-                  <div key={item.label} className="flex items-center justify-between p-3 rounded-lg border">
-                    <span className="text-sm font-medium">{item.label}</span>
-                    <Badge variant="outline" className={item.ok ? "bg-success/10 text-success border-success/20" : "bg-warning/10 text-warning-emphasis border-warning/20"}>
-                      {item.status}
-                    </Badge>
-                  </div>
-                ))}
-              </div>
+              {posture.error ? <QueryError what="the compliance report" error={posture.error} onRetry={() => void posture.refetch()} retrying={posture.isFetching} />
+                : !posture.data ? <p className="text-sm text-muted-foreground">{demo ? "Not available in the demo view." : "Loading…"}</p> : (
+                <div className="space-y-4">
+                  {postureItems(posture.data).map((item) => (
+                    <div key={item.label} className="flex items-center justify-between gap-3 p-3 rounded-lg border">
+                      <span className="text-sm font-medium">{item.label}</span>
+                      <Badge variant="outline" className={item.ok ? "bg-success/10 text-success border-success/20" : "bg-warning/10 text-warning-emphasis border-warning/20"}>
+                        {item.status}
+                      </Badge>
+                    </div>
+                  ))}
+                  <p className="text-xs text-muted-foreground">Checked {new Date(posture.data.checked_at).toLocaleString("en-AU")}.</p>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

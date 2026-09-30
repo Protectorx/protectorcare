@@ -10,7 +10,7 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
 import { useTrialStatus } from "@/components/TrialGate";
-import { changeStripePlan, startStripeCheckout } from "@/lib/stripe";
+import { changeStripePlan, startStripeCheckout, type BillingCycle } from "@/lib/stripe";
 import type { PlanCode } from "@/lib/plan-schemas";
 
 export interface TenantSubscription {
@@ -67,8 +67,8 @@ export function useBillableWorkers() {
   });
 }
 
-async function trialSetPlan(code: PlanCode) {
-  const { data, error } = await supabase.functions.invoke("trial-set-plan", { body: { plan_code: code } });
+async function trialSetPlan(code: PlanCode, cycle?: BillingCycle) {
+  const { data, error } = await supabase.functions.invoke("trial-set-plan", { body: cycle ? { plan_code: code, billing_cycle: cycle } : { plan_code: code } });
   if (error) {
     let detail = "";
     try { detail = String((await (error as { context?: Response }).context?.clone().json())?.detail ?? ""); } catch { /* no body */ }
@@ -95,17 +95,17 @@ export function usePlanSwitch() {
   const hasLiveStripe = !!sub.data?.stripe_subscription_id && LIVE.has(String(sub.data?.status));
 
   const mutation = useMutation({
-    mutationFn: async (code: PlanCode): Promise<SwitchOutcome> => {
+    mutationFn: async ({ code, cycle }: { code: PlanCode; cycle?: BillingCycle }): Promise<SwitchOutcome> => {
       if (code === "enterprise") { window.location.href = SALES_MAILTO; return { mode: "sales" }; }
       // A live subscription always changes in place — even with trial days left — never a second checkout.
       if (hasLiveStripe) {
-        const r = await changeStripePlan(code);
+        const r = await changeStripePlan(code, cycle);
         if (r.mode === "upgraded") return { mode: "upgraded", plan: code };
         if (r.mode === "scheduled") return { mode: "scheduled", plan: code, effectiveAt: r.effective_at };
         return { mode: "unchanged" };
       }
-      if (inTrial) { await trialSetPlan(code); return { mode: "trial", plan: code }; }
-      const interval = sub.data?.billing_cycle === "annual" ? "year" : "month";
+      if (inTrial) { await trialSetPlan(code, cycle); return { mode: "trial", plan: code }; }
+      const interval = (cycle ?? sub.data?.billing_cycle) === "annual" ? "year" : "month";
       await startStripeCheckout({ kind: "subscription", plan_code: code, interval });
       return { mode: "checkout" };
     },
@@ -114,7 +114,9 @@ export function usePlanSwitch() {
       qc.invalidateQueries({ queryKey: ["trial-status", tenantId] });
       if (r.mode === "scheduled") {
         const when = r.effectiveAt ? new Date(r.effectiveAt).toLocaleDateString("en-AU") : "the end of this cycle";
-        toast.success(`Downgrade scheduled for ${when} — you keep your current plan until then`);
+        toast.success(r.plan === sub.data?.plan_code
+          ? `Monthly billing starts ${when} — you keep annual billing until then`
+          : `Downgrade scheduled for ${when} — you keep your current plan until then`);
       } else if (r.mode === "unchanged") {
         toast.success("Scheduled plan change cancelled");
       } else if (r.mode === "trial" || r.mode === "upgraded") {
@@ -132,13 +134,19 @@ export function usePlanSwitch() {
   return {
     plans: plans.data ?? [],
     plansLoading: plans.isLoading,
+    /** A failed read is an error to show — never "no subscription" / "free workspace". */
+    plansError: plans.error ?? null,
+    subLoading: sub.isLoading,
+    subError: sub.error ?? null,
+    retry: () => { void plans.refetch(); void sub.refetch(); void workers.refetch(); },
     sub: sub.data ?? null,
     workers: workers.data ?? sub.data?.seats ?? 0,
     trial,
     inTrial,
     expired: trial?.state === "expired",
     hasLiveStripe,
-    switchPlan: mutation.mutate,
+    /** Switch plan and/or billing cycle (cycle defaults to the current one). */
+    switchPlan: (code: PlanCode, cycle?: BillingCycle) => mutation.mutate({ code, cycle }),
     switching: mutation.isPending,
   };
 }

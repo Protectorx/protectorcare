@@ -18,6 +18,7 @@ import { BarRow, DesignTable, Loading, PolicyCard, SectionLabel, StatCard, StatG
 import { dbRpc } from "@/integrations/supabase/db";
 import { formatDate } from "@/lib/display-format";
 import { registerAlert, registerRight, rpcMessage, type RegisterRow } from "@/lib/admin-design";
+import { QueryError } from "@/components/QueryError";
 
 type Staged = { kind: string; pending: number; oldest: string | null };
 const STAGED: Record<string, { what: string; reviewer: string }> = {
@@ -32,7 +33,7 @@ export default function AiAutomations() {
   const [hours, setHours] = useState("");
   const [note, setNote] = useState("");
 
-  const { data: reg = [], isLoading } = useQuery({
+  const { data: reg = [], isLoading, error: regError, refetch: refetchReg, isFetching: regFetching } = useQuery({
     queryKey: ["prtcas_ai_register"],
     queryFn: async () => {
       const { data, error } = await dbRpc<RegisterRow[]>("prtcas_ai_register");
@@ -40,7 +41,7 @@ export default function AiAutomations() {
       return data ?? [];
     },
   });
-  const { data: staged = [] } = useQuery({
+  const { data: staged = [], error: stagedError, refetch: refetchStaged, isFetching: stagedFetching } = useQuery({
     queryKey: ["prtcas_ai_staged"],
     queryFn: async () => {
       const { data, error } = await dbRpc<Staged[]>("prtcas_ai_staged_overview");
@@ -94,7 +95,7 @@ export default function AiAutomations() {
         <SectionLabel>Confidence by automation · threshold for auto-act: 100%</SectionLabel>
       </div>
 
-      {isLoading ? <Loading /> : (
+      {regError ? <QueryError what="the training register" error={regError} onRetry={() => void refetchReg()} retrying={regFetching} /> : isLoading ? <Loading /> : (
         <>
           <div className="max-w-[860px]">
             {train.map((r) => (
@@ -121,7 +122,7 @@ export default function AiAutomations() {
               tag={`${excluded.length} excluded`} tone="outline" />
           </div>
 
-          <DesignTable cols={["Staged change", "Detail", "Waiting", "Reviewer"]}
+          {stagedError ? <QueryError what="staged changes" error={stagedError} onRetry={() => void refetchStaged()} retrying={stagedFetching} /> : <DesignTable cols={["Staged change", "Detail", "Waiting", "Reviewer"]}
             empty={staged.every((s) => Number(s.pending) === 0) ? <TableEmpty>Nothing staged for review across the network.</TableEmpty> : null}>
             {staged.filter((s) => Number(s.pending) > 0).map((s) => (
               <tr key={s.kind}>
@@ -131,7 +132,7 @@ export default function AiAutomations() {
                 <td>{STAGED[s.kind]?.reviewer ?? "Tenant reviewer"}</td>
               </tr>
             ))}
-          </DesignTable>
+          </DesignTable>}
         </>
       )}
 
