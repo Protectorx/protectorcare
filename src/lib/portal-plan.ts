@@ -103,3 +103,20 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 ${withAmounts ? "" : "<p style=\"margin-top:16px\">Invoices for these services go to your plan manager.</p>"}
 </body></html>`;
 }
+
+/** Feedback, complaints and incident reports from the care app (mportal_speak_up). */
+export type SpeakUpKind = "compliment" | "feedback" | "complaint" | "incident";
+export const SPEAK_UP_KINDS: Array<{ kind: SpeakUpKind; label: string; lead: string }> = [
+  { kind: "compliment", label: "Compliment", lead: "What went well, and who should hear about it?" },
+  { kind: "feedback", label: "Feedback", lead: "What could work better?" },
+  { kind: "complaint", label: "Complaint", lead: "What happened, when, and what would you like done about it?" },
+  { kind: "incident", label: "Report an incident", lead: "What happened, where, and is anyone still at risk?" },
+];
+
+/** Client-side check before mportal_speak_up (the RPC enforces the same rules). */
+export function validateSpeakUp(kind: SpeakUpKind, body: string, incidentDate: string, today: string): string | null {
+  if (!body.trim()) return "Tell us what happened.";
+  if (body.length > 4000) return "Keep it under 4,000 characters.";
+  if (kind === "incident" && incidentDate && incidentDate > today) return "The day it happened can’t be in the future.";
+  return null;
+}

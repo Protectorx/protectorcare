@@ -314,6 +314,9 @@ export function portalError(e: unknown): string {
     details_required: "Tell us what should change.",
     invalid_hours: "Enter the extra hours per week (1–80).",
     note_too_long: "Keep it under 1,000 characters.",
+    body_too_long: "Keep it under 4,000 characters.",
+    invalid_incident_date: "Pick the day it happened — today or earlier, within the last year.",
+    rate_limited: "You’ve sent several reports in the last hour — please call your provider if it’s urgent.",
   };
   return map[msg] ?? (msg || "Something went wrong — try again.");
 }

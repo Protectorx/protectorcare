@@ -76,7 +76,7 @@ export default function ClientHome() {
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><span style={{ fontSize: 12, color: "var(--color-neutral-600)" }}>{w.v}</span><span className={`tag ${w.cls}`}>{w.tag}</span></span>
             </div>
           ))}
-          {h.wellbeing && <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 8, lineHeight: 1.5 }}>Drawn from workers’ wellbeing checks each visit. You’re notified immediately if an incident is reported.</div>}
+          {h.wellbeing && <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 8, lineHeight: 1.5 }}>Drawn from workers’ wellbeing checks each visit. You’re notified immediately if an incident is reported — for the most serious kinds, the care team decides how you’re told.</div>}
           {h.wellbeing && <Link to="/m/f/plan" style={{ display: "inline-block", marginTop: 10, fontSize: 13, fontWeight: 600, color: "var(--color-accent-700)", minHeight: 24 }}>{clientFirst}’s plan &amp; goals ›</Link>}
         </div>
       )}

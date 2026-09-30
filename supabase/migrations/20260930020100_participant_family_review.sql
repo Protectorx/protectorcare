@@ -193,3 +193,28 @@ begin
 end; $$;
 revoke all on function public.mportal_speak_up(text, text, boolean, boolean, date) from public, anon;
 grant execute on function public.mportal_speak_up(text, text, boolean, boolean, date) to authenticated;
+
+-- ── 5. a withdrawn contact stays withdrawn ──────────────────────────────────────────────────────
+-- After the participant stops sharing (mportal_revoke_family_access), nothing may quietly restore
+-- the contact: the staff "Active" switch only flipped is_active (the contact still had no access,
+-- but the switch showed "Active"), recording a paper choice opened a fresh consent record for a
+-- withdrawn contact, and clearing revoked_at would have restored the old sharing choice without the
+-- participant. Sharing again means adding the person as a new contact, with a new choice.
+create or replace function public.tg_family_revoked_is_final() returns trigger
+language plpgsql set search_path to 'public', 'pg_catalog' as $$
+begin
+  if old.revoked_at is not null and (
+       new.revoked_at is null
+       or (coalesce(new.is_active, true) and not coalesce(old.is_active, true))
+       or new.access_scope is distinct from old.access_scope
+       or new.access_scope_set_at is distinct from old.access_scope_set_at
+       or new.access_scope_set_by is distinct from old.access_scope_set_by) then
+    raise exception 'This contact''s access was withdrawn. To share again, add them as a new contact so the participant can choose again.'
+      using errcode = 'P0001', hint = 'contact_revoked';
+  end if;
+  return new;
+end; $$;
+revoke all on function public.tg_family_revoked_is_final() from public, anon, authenticated;
+drop trigger if exists family_revoked_is_final on public.family_portal_users;
+create trigger family_revoked_is_final before update on public.family_portal_users
+  for each row execute function public.tg_family_revoked_is_final();

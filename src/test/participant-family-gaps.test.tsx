@@ -72,6 +72,8 @@ vi.mock("@/hooks/use-mobile-portal", () => ({
 import Plan from "@/pages/mobile/portal/Plan";
 import Inbox from "@/pages/mobile/portal/Inbox";
 import Settings from "@/pages/mobile/portal/Settings";
+import SpeakUp from "@/pages/mobile/portal/SpeakUp";
+import { validateSpeakUp } from "@/lib/portal-plan";
 
 const participant: PortalContext = {
   role: "participant", name: "Sarah Mitchell", scope: "full", client: { id: "c1", name: "Sarah Mitchell", first_name: "Sarah" },
@@ -134,7 +136,39 @@ describe("settings", () => {
   it("care-updates-only family can't ask for changes but can raise feedback", () => {
     ctx = careFamily; at(<Settings />);
     expect(screen.queryByText(/ask for more hours/)).toBeNull();
-    expect(screen.getByText("Make a complaint")).toBeTruthy();
+    const link = screen.getByText("Feedback, complaints or an incident").closest("a")!;
+    // Filed with the participant's own provider — never the platform's public /complaints form.
+    expect(link.getAttribute("href")).toBe("/m/f/speak");
     expect(screen.queryByText(/Stop sharing/)).toBeNull();
+  });
+});
+
+describe("feedback & complaints (to the participant's own provider)", () => {
+  it("validation", () => {
+    expect(validateSpeakUp("feedback", "   ", "", "2026-08-12")).toMatch(/what happened/);
+    expect(validateSpeakUp("incident", "Fell", "2026-08-13", "2026-08-12")).toMatch(/future/);
+    expect(validateSpeakUp("incident", "Fell", "2026-08-12", "2026-08-12")).toBeNull();
+    expect(validateSpeakUp("complaint", "x".repeat(4001), "", "2026-08-12")).toMatch(/4,000/);
+  });
+  it("files an anonymous confidential complaint through mportal_speak_up, naming the provider", () => {
+    ctx = careFamily; at(<SpeakUp />);
+    expect(screen.getByText(/Goes straight to Harbour Care/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Complaint" }));
+    fireEvent.change(screen.getByLabelText(/What happened, when/), { target: { value: "Worker late three times" } });
+    fireEvent.click(screen.getByLabelText(/Send without my name/));
+    fireEvent.click(screen.getByLabelText(/Keep it confidential/));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(actions.mportal_speak_up.mutate).toHaveBeenCalledWith({ _kind: "complaint", _body: "Worker late three times", _anonymous: true, _confidential: true, _incident_date: null });
+  });
+  it("incident report carries the day and warns to call 000; empty text is not sent", () => {
+    ctx = participant; at(<SpeakUp />);
+    fireEvent.click(screen.getByRole("radio", { name: "Report an incident" }));
+    expect(screen.getByText(/call 000 first/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(actions.mportal_speak_up?.mutate ?? vi.fn()).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/Day it happened/), { target: { value: "2026-08-11" } });
+    fireEvent.change(screen.getByLabelText(/What happened, where/), { target: { value: "Bruise on arm" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(actions.mportal_speak_up.mutate).toHaveBeenCalledWith({ _kind: "incident", _body: "Bruise on arm", _anonymous: false, _confidential: false, _incident_date: "2026-08-11" });
   });
 });

@@ -4,7 +4,8 @@
 //   · family sharing for participants: full / care updates only, and stopping sharing altogether
 //   · plan & goals, and updates (the notifications inbox)
 //   · asking for a change (details or extra hours) and where those requests are up to
-//   · feedback, complaints and incident reporting (the public forms, anonymous if wanted)
+//   · feedback, complaints and incident reporting, filed with the participant's own provider
+//     (mportal_speak_up; anonymous if wanted)
 //   · signing out
 import { useState } from "react";
 import { toast } from "sonner";
@@ -15,12 +16,6 @@ import { useChangeRequests, usePortalAction } from "@/hooks/use-mobile-portal";
 import { firstName, shortDate } from "@/lib/mobile-portal";
 import { changeRequestTag, changeRequestTitle, validateChange, type ChangeRequest } from "@/lib/portal-plan";
 import { LoadFail, caps, h1, muted, rowBtn, ruled, segStyle, smallBtn, sub } from "./ui";
-
-const SPEAK_UP = [
-  { to: "/feedback", label: "Give feedback" },
-  { to: "/complaints", label: "Make a complaint" },
-  { to: "/incidents", label: "Report an incident" },
-];
 
 export default function Settings() {
   const ctx = usePortal();
@@ -103,9 +98,7 @@ export default function Settings() {
         <div style={ruled}>
           <div style={{ ...caps, marginBottom: 6 }}>Feedback &amp; complaints</div>
           <div style={{ fontSize: 12, color: "var(--color-neutral-700)", lineHeight: 1.5, marginBottom: 4 }}>Raising a concern never affects {ctx.role === "family" ? "the" : "your"} supports, and you can stay anonymous.</div>
-          {SPEAK_UP.map((l) => (
-            <Link key={l.to} to={l.to} style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>{l.label}</span><span aria-hidden>›</span></Link>
-          ))}
+          <Link to={`${base}/speak`} style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>Feedback, complaints or an incident</span><span aria-hidden>›</span></Link>
         </div>
       )}
 

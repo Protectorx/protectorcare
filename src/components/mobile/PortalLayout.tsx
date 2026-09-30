@@ -103,7 +103,9 @@ export function PortalLayout() {
   const inRole = path.startsWith(ROLE_PREFIX[role]) || path === "/m/me" || (role === "participant" && path === "/m/consent")
     || (role !== "coordinator" && path === "/m/inbox");
   if (!inRole) return <Navigate to={home} replace />;
-  if (role === "participant" && home === "/m/consent" && path !== "/m/consent" && path !== "/m/me") return <Navigate to="/m/consent" replace />;
+  // The first-sign-in sharing choice comes first — but never stands between a participant and
+  // raising a concern (or signing out).
+  if (role === "participant" && home === "/m/consent" && !["/m/consent", "/m/me", "/m/p/speak", "/m/inbox"].includes(path)) return <Navigate to="/m/consent" replace />;
 
   const vars = brandStyle(ctx.brand?.brand_color);
   const fullScreen = path === "/m/consent";

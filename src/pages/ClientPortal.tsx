@@ -8,7 +8,6 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { PortalRequestPanel } from "@/components/family-portal/PortalRequestPanel";
 import { CareAppCard, PortalBrandMark } from "@/components/family-portal/CareAppCard";
-import { SpeakUpLinks } from "@/components/SpeakUpLinks";
 import ProviderChoicePanel from "@/components/ProviderChoicePanel";
 import { Helmet } from "react-helmet-async";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -286,7 +285,16 @@ export default function ClientPortal() {
                     <Button asChild variant="outline" size="sm"><Link to="/request-plan-review">Apply for a plan review</Link></Button>
                   </CardContent>
                 </Card>
-                <SpeakUpLinks className="mt-2" />
+                {/* Feedback, complaints and incident reports go to the participant's own provider
+                    (mportal_speak_up) — the public forms file everything under the platform. */}
+                <Card className="mt-2">
+                  <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><AlertTriangle className="h-4 w-4" /> Report or give feedback</CardTitle>
+                    <CardDescription>Compliments, feedback, complaints and incident reports go straight to your provider. Raising a concern never affects your supports, and you can stay anonymous.</CardDescription></CardHeader>
+                  <CardContent className="flex flex-wrap gap-2">
+                    <Button asChild variant="outline" size="sm"><Link to="/m/p/speak">Feedback, complaint or incident</Link></Button>
+                    <Button asChild variant="ghost" size="sm"><Link to="/whistleblower">Whistleblower disclosure</Link></Button>
+                  </CardContent>
+                </Card>
               </TabsContent>
 
               <TabsContent value="submissions">

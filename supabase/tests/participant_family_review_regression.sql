@@ -128,6 +128,23 @@ begin
   if has_function_privilege('anon', 'public.mportal_speak_up(text, text, boolean, boolean, date)', 'execute') then fails := fails || '[SU5 anon execute] '; end if;
   if has_function_privilege('authenticated', 'public._mportal_notify_client_side_scoped(uuid, uuid, text, text, text, text)', 'execute') then fails := fails || '[SU5 helper exposed] '; end if;
 
+  -- RV1: a withdrawn contact can't be quietly restored — not by the Active switch, a recorded
+  -- paper choice, or clearing revoked_at.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
+  perform public.mportal_revoke_family_access(f_full, null);
+  perform set_config('request.jwt.claims', '', true);
+  begin update public.family_portal_users set is_active = true where id = f_full; fails := fails || '[RV1 reactivated] ';
+  exception when others then if sqlerrm not like 'This contact''s access was withdrawn%' then fails := fails || '[RV1a ' || sqlerrm || '] '; end if; end;
+  begin update public.family_portal_users set revoked_at = null where id = f_full; fails := fails || '[RV1 unrevoked] ';
+  exception when others then null; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  begin perform public.mportal_set_family_access(f_full, 'full'); fails := fails || '[RV1 paper consent on withdrawn contact] ';
+  exception when others then null; end;
+  select count(*) into v_n from public.client_consents where evidence_ref = f_full::text and revoked_at is null;
+  if v_n <> 0 then fails := fails || '[RV1 open consent ' || v_n || '] '; end if;
+  perform set_config('request.jwt.claims', '', true);
+  update public.family_portal_users set last_login = now() where id = f_full;  -- ordinary updates still fine
+
   if fails <> '' then raise exception 'PARTICIPANT FAMILY REVIEW REGRESSION FAILED: %', fails; end if;
   raise notice 'participant family review regression: all checks passed';
 end $$;
