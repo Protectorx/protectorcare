@@ -30,7 +30,13 @@ async function saveOnboarding(sessionToken: string, token: string): Promise<stri
     const { error: e } = await rpc("worker_mobile_request_profile_change", { _session_token: sessionToken, _section: "super", _changes: { super_fund_name: d.superFund.trim() } });
     if (e) failed.push("super fund");
   }
-  if (!failed.length) clearOnboard(token);
+  // Onboarding is done on the phone: it goes to Onboarding approvals for the manager. Today shows
+  // what's still missing (tax declaration, emergency contact…) and lets the worker resend it.
+  if (!failed.length) {
+    const { error: se } = await rpc("worker_mobile_submit_onboarding", { _session_token: sessionToken });
+    if (se) failed.push("sending it to your manager (use Today to send it)");
+    else clearOnboard(token);
+  }
   return failed;
 }
 
@@ -57,7 +63,8 @@ export default function SetupPin() {
         if (!r.ok || !r.body.session_token) { restart(r.body.error === "invalid_or_expired" ? "This invite has expired — ask your manager for a new one" : "Couldn’t finish setup — try again"); return; }
         setSession({ token: r.body.session_token, employee_id: r.body.employee_id, expires_at: r.body.expires_at });
         const failed = await saveOnboarding(r.body.session_token, token);
-        toast(failed.length ? `Set up — but we couldn’t save ${failed.join(", ")}. Add them from Profile.` : "Onboarding complete — you’re all set");
+        if (failed.length) toast.error(`Set up — but we couldn’t save ${failed.join(", ")}. Add them from Profile.`);
+        else toast("Onboarding sent to your manager — finish the checklist on Today");
       } else {
         const r = await setPin(session!.token, pin);
         if (!r.ok) { restart(r.body.error ?? "Couldn’t save your PIN — try again"); return; }

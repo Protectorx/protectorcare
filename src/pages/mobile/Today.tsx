@@ -8,6 +8,7 @@ import { useMobileAlerts, useRecentAccepts, useTodayShifts, useWorkerBrand, type
 import { countdown, distanceLabel, metresBetween, range12, rangeBare, rangeKicker, t12 } from "@/lib/worker-shift";
 import { greeting } from "@/components/mobile/kit";
 import { usePassivePosition } from "@/hooks/use-passive-position";
+import { ReadinessCard } from "@/components/mobile/ReadinessCard";
 
 const kickerLabel: React.CSSProperties = { fontFamily: "var(--font-heading)", fontSize: 12, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)" };
 const sectionLabel: React.CSSProperties = { fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--color-neutral-600)", marginBottom: 10 };
@@ -55,6 +56,8 @@ export default function Today() {
       <div style={{ fontFamily: "var(--font-heading)", fontSize: 28, fontWeight: 700, marginTop: 4 }}>
         {greeting()}{brand?.first_name ? `, ${brand.first_name}` : ""}
       </div>
+
+      <ReadinessCard />
 
       {a?.compliance_gap && (
         <div className="card" style={{ marginTop: 16, padding: 14, borderLeft: "4px solid var(--color-accent)" }}>

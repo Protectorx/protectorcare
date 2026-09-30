@@ -279,6 +279,7 @@ export default function Payroll() {
   const selectedRun = payrollRuns.find((r: any) => r.id === selectedRunId);
   const { data: openFlagCounts, error: openFlagCountsError } = useOpenFlagCounts(selectedRunId);
   const { data: pendingAdjustments, error: pendingAdjustmentsError } = usePendingAdjustments(tenantId);
+  const taxWarnEntries = runEntries.filter((e: any) => typeof e.breakdown_json?.tax_warning === "string");
   const unpricedEntries = runEntries.filter((e: any) => Array.isArray(e.breakdown_json?.pay_needs_review) && e.breakdown_json.pay_needs_review.length > 0);
   const shiftPayNeedsReview = (shiftPayRecords as ShiftPayRow[]).filter((r) => r.pay_status === "needs_review").length;
 
@@ -350,6 +351,9 @@ export default function Payroll() {
                                   <span className="block text-[11px] text-warning-emphasis">
                                     {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not priced — {e.payNeedsReview[0].reason === "no_schads_level" ? "no SCHADS classification" : "no award rate"}
                                   </span>
+                                )}
+                                {typeof e.breakdownJson?.tax_warning === "string" && (
+                                  <span className="block text-[11px] text-warning-emphasis">Tax: {e.breakdownJson.tax_warning as string}</span>
                                 )}
                               </td>
                               <td className="text-right tabular-nums">{e.totalHours.toFixed(1)}</td>
@@ -503,6 +507,18 @@ export default function Payroll() {
                         )}
                       </div>
                     </div>
+                    {taxWarnEntries.length > 0 && (
+                      <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex gap-2">
+                        <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-medium">{taxWarnEntries.length} worker(s) need their tax checked</p>
+                          <p className="text-xs text-muted-foreground">
+                            {taxWarnEntries.map((e: any) => `${e.employees?.full_name || "worker"} (${e.breakdown_json.tax_warning})`).join(", ")}.
+                            {" "}Ask them to complete the TFN declaration in the worker app, or record their paper form from their employee file.
+                          </p>
+                        </div>
+                      </div>
+                    )}
                     {unpricedEntries.length > 0 && (
                       <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex gap-2">
                         <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
