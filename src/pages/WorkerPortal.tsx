@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { WorkerReadinessPanel } from "@/components/worker/WorkerReadinessPanel";
 import { WorkerTaxCard } from "@/components/worker/WorkerTaxCard";
+import { useSetMyDateOfBirth } from "@/hooks/use-worker-readiness";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
@@ -301,6 +302,30 @@ function ChangeRequestDialog({ open, onClose, section, employee, tenantId, userI
 }
 
 /* ─── Worker Profile Sub-Tab (Rewritten) ─── */
+// Date of birth: read-only once on file (identity — a manager corrects it). When it's missing the
+// readiness checklist asks for it, so the worker can fill it in here (set_my_date_of_birth).
+function MyDateOfBirth({ value }: { value: string | null }) {
+  const save = useSetMyDateOfBirth();
+  const [dob, setDob] = useState("");
+  if (value) {
+    return (
+      <div>
+        <Label className="text-xs text-muted-foreground flex items-center gap-1"><Lock className="h-3 w-3" /> Date of birth</Label>
+        <p className="font-medium">{new Date(`${value}T00:00:00`).toLocaleDateString()}</p>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <Label htmlFor="my-dob" className="text-xs text-muted-foreground">Date of birth (missing)</Label>
+      <div className="flex gap-2">
+        <Input id="my-dob" type="date" value={dob} onChange={(e) => setDob(e.target.value)} autoComplete="bday" className="max-w-[12rem]" />
+        <Button size="sm" disabled={!dob || save.isPending} onClick={() => save.mutate(dob)}>{save.isPending ? "Saving…" : "Save"}</Button>
+      </div>
+    </div>
+  );
+}
+
 function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenantId?: string | null; userId?: string }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -412,6 +437,7 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
               <Label className="text-xs text-muted-foreground flex items-center gap-1"><Lock className="h-3 w-3" /> Department</Label>
               <p className="font-medium">{employee.department || "—"}</p>
             </div>
+            <MyDateOfBirth value={employee.date_of_birth ?? null} />
             <div>
               <Label className="text-xs text-muted-foreground">Phone</Label>
               {editing ? (
@@ -755,7 +781,7 @@ export default function WorkerPortal() {
     queryFn: async () => {
       const { data, error } = await (dbUntyped
         .from("employees"))
-        .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason")
+        .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason, date_of_birth")
         .eq("user_id", user!.id)
         .maybeSingle();
       if (error) throw error;

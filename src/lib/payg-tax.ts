@@ -101,6 +101,8 @@ export interface TaxDeclaration {
   claims_tax_free_threshold: boolean;
   has_study_loan: boolean;
   declared_at: string;
+  /** When the TFN was first declared as applied-for (carried across re-declarations). */
+  tfn_applied_at?: string | null;
 }
 export interface Withholding {
   tax: number;
@@ -148,7 +150,7 @@ export function calculateWithholding(grossPay: number, periodsPerYear: number, d
   }
   if (grossPay <= 0) return { tax: 0, basis: basisOf(decl), warning: null };
 
-  const appliedDays = (asOf.getTime() - new Date(decl.declared_at).getTime()) / 86_400_000;
+  const appliedDays = (asOf.getTime() - new Date(decl.tfn_applied_at ?? decl.declared_at).getTime()) / 86_400_000;
   const noTfn = decl.tfn_status === "not_provided" || (decl.tfn_status === "applied" && appliedDays > TFN_APPLIED_GRACE_DAYS);
   if (noTfn) {
     return {

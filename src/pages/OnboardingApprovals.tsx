@@ -14,6 +14,8 @@ import { Inbox, CheckCircle2, XCircle } from "lucide-react";
 import { format } from "date-fns";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { useWorkersReadiness } from "@/hooks/use-worker-readiness";
+import { outstanding } from "@/lib/worker-readiness";
 
 const SELECT_FIELDS =
   "id, full_name, email, phone, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_submitted_at, onboarding_approved_at";
@@ -25,7 +27,7 @@ export default function OnboardingApprovals() {
   const [tab, setTab] = useState<StatusTab>("submitted");
   const [selected, setSelected] = useState<any | null>(null);
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, isError, refetch } = useQuery({
     queryKey: ["onboarding_approvals", tenantId, tab],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("employees")
@@ -40,18 +42,10 @@ export default function OnboardingApprovals() {
     enabled: !!tenantId,
   });
 
-  const completeness = (e: any) => {
-    const checks = [
-      !!e.bank_account_number_mask,
-      !!e.bank_bsb,
-      !!e.super_fund_name,
-      !!e.super_member_number_mask,
-      !!e.emergency_contact_name,
-      !!e.emergency_contact_phone,
-    ];
-    const done = checks.filter(Boolean).length;
-    return { done, total: checks.length };
-  };
+  // The same first-shift checklist the worker sees (details, emergency contact, bank, TFN
+  // declaration, screening) — replaces a field count that ignored tax and screening and counted the
+  // optional super fund as required.
+  const readiness = useWorkersReadiness(rows.slice(0, 500).map((e) => e.id as string));
 
   return (
     <div className="container mx-auto p-4 md:p-6 space-y-4 max-w-6xl">
@@ -87,6 +81,11 @@ export default function OnboardingApprovals() {
             <CardContent className="p-0">
               {isLoading ? (
                 <div className="py-12 text-center text-muted-foreground text-sm">Loading…</div>
+              ) : isError ? (
+                <div className="py-12 text-center text-sm space-y-2">
+                  <p className="text-destructive">Couldn’t load onboarding submissions.</p>
+                  <Button size="sm" variant="outline" onClick={() => refetch()}>Try again</Button>
+                </div>
               ) : rows.length === 0 ? (
                 <div className="py-12 text-center text-muted-foreground text-sm">
                   No submissions in this category.
@@ -98,14 +97,14 @@ export default function OnboardingApprovals() {
                       <TableHead>Worker</TableHead>
                       <TableHead>Email</TableHead>
                       <TableHead>Submitted</TableHead>
-                      <TableHead>Completeness</TableHead>
+                      <TableHead>Before first shift</TableHead>
                       <TableHead className="text-right">Action</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {rows.map((e) => {
-                      const c = completeness(e);
-                      const ok = c.done === c.total;
+                      const r = readiness.data?.get(e.id);
+                      const todo = r ? outstanding(r) : [];
                       return (
                         <TableRow key={e.id} className="cursor-pointer" onClick={() => setSelected(e)}>
                           <TableCell className="font-medium">{e.full_name || "—"}</TableCell>
@@ -116,9 +115,11 @@ export default function OnboardingApprovals() {
                               : "—"}
                           </TableCell>
                           <TableCell>
-                            <Badge variant={ok ? "default" : "secondary"}>
-                              {c.done}/{c.total} fields
-                            </Badge>
+                            {readiness.isLoading ? <span className="text-xs text-muted-foreground">Checking…</span>
+                              : readiness.isError ? <span className="text-xs text-destructive">Couldn’t check</span>
+                              : !r ? <span className="text-xs text-muted-foreground">—</span>
+                              : todo.length === 0 ? <Badge>All done</Badge>
+                              : <Badge variant="secondary" title={todo.map((i) => i.label).join(", ")}>{todo.length} outstanding: {todo.map((i) => i.label.split(" ")[0].toLowerCase()).join(", ")}</Badge>}
                           </TableCell>
                           <TableCell className="text-right">
                             <Button variant="ghost" size="sm" onClick={(ev) => { ev.stopPropagation(); setSelected(e); }}>

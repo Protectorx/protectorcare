@@ -7,7 +7,7 @@ export type Residency = "resident" | "foreign" | "working_holiday";
 
 export interface TaxDeclarationView {
   tfn_status: TfnStatus; tfn_mask: string | null; residency: Residency; claims_tax_free_threshold: boolean;
-  has_study_loan: boolean; signed_name: string; declared_at: string; source: "worker_mobile" | "worker_web" | "staff_paper";
+  has_study_loan: boolean; signed_name: string; declared_at: string; tfn_applied_at?: string | null; source: "worker_mobile" | "worker_web" | "staff_paper";
 }
 
 export type ReadinessKey = "app" | "details" | "emergency" | "bank" | "super" | "tax" | "screening" | "approval";
@@ -111,6 +111,13 @@ const ERRORS: Record<string, string> = {
   qualification_exists: "That qualification is already on your file — upload the renewal against it instead.",
   reason_required: "Tell the worker what to change (at least 10 characters).",
   not_a_worker: "Your login isn’t linked to a worker record yet.",
+  invalid_phone: "Enter an Australian mobile number, like 0412 336 902.",
+  invalid_email: "Enter a valid email address.",
+  email_in_use: "Another worker here already uses that email.",
+  invalid_dob: "Enter your date of birth (you must be at least 15).",
+  dob_on_file: "Your date of birth is already on file — ask your manager to correct it.",
+  nothing_to_change: "Nothing to save — fill in what you want to change.",
+  read_only: "This login is read-only.",
   "not allowed": "You don’t have permission to do that.",
 };
 export function readinessError(e: unknown): string {

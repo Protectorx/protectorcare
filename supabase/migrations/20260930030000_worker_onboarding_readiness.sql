@@ -35,6 +35,9 @@ create table if not exists public.employee_tax_declarations (
   has_study_loan boolean not null default false,
   signed_name text not null check (length(btrim(signed_name)) >= 2),
   declared_at timestamptz not null default now(),
+  -- When a TFN was first declared as applied-for. Carried forward while the worker keeps declaring
+  -- 'applied', so re-signing the form can't restart the ATO's 28-day window.
+  tfn_applied_at timestamptz,
   source text not null check (source in ('worker_mobile', 'worker_web', 'staff_paper')),
   recorded_by uuid,
   superseded_at timestamptz,
@@ -57,7 +60,7 @@ create policy staff_write_etd_block on public.employee_tax_declarations as restr
 revoke all on public.employee_tax_declarations from anon, authenticated;
 -- The ciphertext never leaves the database: grant the readable columns only.
 grant select (id, tenant_id, employee_id, tfn_status, tfn_mask, residency, claims_tax_free_threshold, has_study_loan,
-              signed_name, declared_at, source, recorded_by, superseded_at, created_at)
+              signed_name, declared_at, tfn_applied_at, source, recorded_by, superseded_at, created_at)
   on public.employee_tax_declarations to authenticated;
 
 select public._attach_auditor_write_block();
@@ -80,7 +83,7 @@ create or replace function public._record_tax_declaration(
   _tenant uuid, _employee uuid, _tfn text, _tfn_status text, _residency text, _claims_threshold boolean,
   _study_loan boolean, _signed_name text, _source text, _recorded_by uuid
 ) returns jsonb language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
-declare v_digits text := regexp_replace(coalesce(_tfn, ''), '[\s-]', '', 'g'); v_id uuid; v_mask text;
+declare v_digits text := regexp_replace(coalesce(_tfn, ''), '[\s-]', '', 'g'); v_id uuid; v_mask text; v_applied_at timestamptz;
 begin
   if _tfn_status not in ('provided', 'applied', 'under_18', 'pensioner', 'not_provided') then raise exception 'invalid_tfn_status'; end if;
   if _residency not in ('resident', 'foreign', 'working_holiday') then raise exception 'invalid_residency'; end if;
@@ -94,14 +97,19 @@ begin
     raise exception 'tfn_given_with_exemption';
   end if;
 
+  if _tfn_status = 'applied' then
+    select case when d.tfn_status = 'applied' then coalesce(d.tfn_applied_at, d.declared_at) end into v_applied_at
+      from public.employee_tax_declarations d where d.employee_id = _employee and d.superseded_at is null;
+    v_applied_at := coalesce(v_applied_at, now());
+  end if;
   update public.employee_tax_declarations set superseded_at = now()
    where employee_id = _employee and superseded_at is null;
   insert into public.employee_tax_declarations
     (tenant_id, employee_id, tfn_status, tfn_enc, tfn_mask, residency, claims_tax_free_threshold, has_study_loan,
-     signed_name, source, recorded_by)
+     signed_name, source, recorded_by, tfn_applied_at)
   values (_tenant, _employee, _tfn_status,
           case when _tfn_status = 'provided' then pgp_sym_encrypt(v_digits, public._pii_key()) end, v_mask,
-          _residency, _claims_threshold, coalesce(_study_loan, false), btrim(_signed_name), _source, _recorded_by)
+          _residency, _claims_threshold, coalesce(_study_loan, false), btrim(_signed_name), _source, _recorded_by, v_applied_at)
   returning id into v_id;
   -- Audit without the number.
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
@@ -116,7 +124,7 @@ create or replace function public._tax_declaration_json(_employee uuid)
 returns jsonb language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
   select jsonb_build_object('tfn_status', d.tfn_status, 'tfn_mask', d.tfn_mask, 'residency', d.residency,
            'claims_tax_free_threshold', d.claims_tax_free_threshold, 'has_study_loan', d.has_study_loan,
-           'signed_name', d.signed_name, 'declared_at', d.declared_at, 'source', d.source)
+           'signed_name', d.signed_name, 'declared_at', d.declared_at, 'tfn_applied_at', d.tfn_applied_at, 'source', d.source)
     from public.employee_tax_declarations d
    where d.employee_id = _employee and d.superseded_at is null
 $$;
@@ -287,6 +295,30 @@ grant execute on function public.get_workers_readiness(uuid[]) to authenticated;
 -- ─────────────────────────────────────────────────────────────────────────────────────────────
 -- 3. Submitting onboarding for approval, and the manager's decision
 -- ─────────────────────────────────────────────────────────────────────────────────────────────
+-- The worker field guard refuses a signed-in worker changing anything but contact details. Sending
+-- onboarding for approval (and filling in a MISSING date of birth) is the worker's own step, so it
+-- is allowed — but only through the RPCs below, which mark the transaction; a direct UPDATE of the
+-- same columns is still refused. Without this, submit_my_onboarding (web) and the phone RPCs called
+-- with a signed-in worker's JWT failed on the guard.
+create or replace function public.employees_worker_field_guard()
+returns trigger language plpgsql security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_emp uuid := public.my_employee_id();
+        safe text[] := array['phone','email','address','emergency_contact_name','emergency_contact_phone','emergency_contact_relationship','updated_at'];
+begin
+  if v_emp is null or v_emp <> new.id or public.is_tenant_staff(auth.uid()) then return new; end if;
+  if current_setting('app.voluntary_super_rpc', true) = 'on' then
+    safe := safe || array['voluntary_super_pct', 'voluntary_super_changed_at'];
+  end if;
+  if current_setting('app.worker_onboarding_rpc', true) = 'on' then
+    safe := safe || array['onboarding_status', 'onboarding_submitted_at', 'date_of_birth'];
+  end if;
+  if (to_jsonb(old) - safe) is distinct from (to_jsonb(new) - safe) then
+    raise exception 'workers can self-edit only contact details; bank, super and employment changes need a manager or a change request';
+  end if;
+  return new;
+end; $$;
+revoke execute on function public.employees_worker_field_guard() from public, anon, authenticated;
+
 create or replace function public._submit_onboarding(_employee uuid, _actor uuid, _via text)
 returns jsonb language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
 declare e record;
@@ -296,9 +328,11 @@ begin
   if e.onboarding_status in ('submitted', 'approved') then
     return jsonb_build_object('status', e.onboarding_status, 'changed', false);
   end if;
+  perform set_config('app.worker_onboarding_rpc', 'on', true);
   update public.employees
      set onboarding_status = 'submitted', onboarding_submitted_at = now(), updated_at = now()
    where id = e.id;
+  perform set_config('app.worker_onboarding_rpc', 'off', true);
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
   values (e.tenant_id, _actor, 'worker_onboarding_submitted', 'employee', e.id,
           jsonb_build_object('via', _via, 'previous_status', e.onboarding_status));
@@ -378,7 +412,7 @@ grant execute on function public.review_worker_onboarding(uuid, text, text) to a
 create or replace function public.worker_mobile_update_contact(
   _session_token text, _address text, _ec_name text, _ec_relationship text, _ec_phone text
 ) returns void language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
-declare _session record;
+declare _session record; v_keep_contact boolean;
 begin
   select * into _session from public.worker_mobile_validate_session(_session_token) limit 1;
   if _session.session_id is null then raise exception 'Invalid or expired session'; end if;
@@ -386,19 +420,111 @@ begin
   if nullif(btrim(_ec_phone), '') is not null and regexp_replace(_ec_phone, '[^\d+]', '', 'g') !~ '^(\+?61|0)\d{9}$' then
     raise exception 'invalid_contact_phone';
   end if;
-  if (nullif(btrim(_ec_name), '') is null) <> (nullif(btrim(_ec_phone), '') is null) then raise exception 'contact_name_and_phone'; end if;
+  -- All three contact fields null = leave the emergency contact as it is (an address-only change).
+  -- Empty strings clear it.
+  v_keep_contact := _ec_name is null and _ec_phone is null and _ec_relationship is null;
+  if not v_keep_contact and (nullif(btrim(_ec_name), '') is null) <> (nullif(btrim(_ec_phone), '') is null) then raise exception 'contact_name_and_phone'; end if;
   if length(coalesce(_address, '')) > 300 or length(coalesce(_ec_relationship, '')) > 60 then raise exception 'too_long'; end if;
+  if v_keep_contact and nullif(btrim(_address), '') is null then raise exception 'nothing_to_change'; end if;
   -- employees_audit_contact_change logs what changed.
   update public.employees
      set address = coalesce(nullif(btrim(_address), ''), address),
-         emergency_contact_name = nullif(btrim(_ec_name), ''),
-         emergency_contact_relationship = nullif(btrim(_ec_relationship), ''),
-         emergency_contact_phone = nullif(btrim(_ec_phone), ''),
+         emergency_contact_name = case when v_keep_contact then emergency_contact_name else nullif(btrim(_ec_name), '') end,
+         emergency_contact_relationship = case when v_keep_contact then emergency_contact_relationship else nullif(btrim(_ec_relationship), '') end,
+         emergency_contact_phone = case when v_keep_contact then emergency_contact_phone else nullif(btrim(_ec_phone), '') end,
          updated_at = now()
    where id = _session.employee_id;
 end $$;
 revoke all on function public.worker_mobile_update_contact(text, text, text, text, text) from public;
 grant execute on function public.worker_mobile_update_contact(text, text, text, text, text) to anon, authenticated;
+
+-- Personal details the readiness checklist asks for (mobile, email, a missing date of birth). The
+-- phone had no way to add them after the invite, so 'Personal details' could never be ticked off
+-- when the invite skipped the mobile number. A date of birth already on file changes only through a
+-- manager (it's identity), so this fills it in only when it's missing.
+create or replace function public._worker_set_details(_employee uuid, _phone text, _email text, _date_of_birth date)
+returns void language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
+declare e record; v_today date;
+begin
+  select * into e from public.employees where id = _employee and deleted_at is null for update;
+  if e.id is null then raise exception 'not_found'; end if;
+  v_today := (now() at time zone public.tenant_tz(e.tenant_id))::date;
+  if _phone is not null and regexp_replace(_phone, '\D', '', 'g') !~ '^(0|61)?4\d{8}$' then raise exception 'invalid_phone'; end if;
+  if _email is not null then
+    if btrim(_email) !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' or length(_email) > 254 then raise exception 'invalid_email'; end if;
+    if exists (select 1 from public.employees x where lower(x.email) = lower(btrim(_email)) and x.id <> e.id
+                 and x.tenant_id = e.tenant_id and x.deleted_at is null) then
+      raise exception 'email_in_use';
+    end if;
+  end if;
+  if _date_of_birth is not null then
+    if e.date_of_birth is not null and e.date_of_birth <> _date_of_birth then raise exception 'dob_on_file'; end if;
+    if _date_of_birth > v_today - interval '15 years' or _date_of_birth < date '1900-01-01' then raise exception 'invalid_dob'; end if;
+  end if;
+  if _phone is null and _email is null and _date_of_birth is null then raise exception 'nothing_to_change'; end if;
+  perform set_config('app.worker_onboarding_rpc', 'on', true);
+  update public.employees
+     set phone = coalesce(btrim(_phone), phone), email = coalesce(btrim(_email), email),
+         date_of_birth = coalesce(date_of_birth, _date_of_birth), updated_at = now()
+   where id = e.id;
+  perform set_config('app.worker_onboarding_rpc', 'off', true);
+  if _date_of_birth is not null and e.date_of_birth is null then
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
+    values (e.tenant_id, e.user_id, 'worker_date_of_birth_added', 'employee', e.id, jsonb_build_object('date_of_birth', _date_of_birth));
+  end if;
+end $$;
+revoke all on function public._worker_set_details(uuid, text, text, date) from public, anon, authenticated;
+
+create or replace function public.worker_mobile_update_details(_session_token text, _phone text, _email text, _date_of_birth date)
+returns void language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
+declare _session record;
+begin
+  select * into _session from public.worker_mobile_validate_session(_session_token) limit 1;
+  if _session.session_id is null then raise exception 'Invalid or expired session'; end if;
+  perform public._worker_set_details(_session.employee_id, nullif(btrim(_phone), ''), nullif(btrim(_email), ''), _date_of_birth);
+end $$;
+revoke all on function public.worker_mobile_update_details(text, text, text, date) from public;
+grant execute on function public.worker_mobile_update_details(text, text, text, date) to anon, authenticated;
+
+-- Web portal: phone and email are already self-editable there; this fills a missing date of birth.
+create or replace function public.set_my_date_of_birth(_date_of_birth date)
+returns void language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
+declare v_emp uuid := public.my_employee_id();
+begin
+  if v_emp is null then raise exception 'not_a_worker'; end if;
+  if public.current_user_is_auditor() then raise exception 'read_only'; end if;
+  if _date_of_birth is null then raise exception 'invalid_dob'; end if;
+  perform public._worker_set_details(v_emp, null, null, _date_of_birth);
+end $$;
+revoke all on function public.set_my_date_of_birth(date) from public, anon;
+grant execute on function public.set_my_date_of_birth(date) to authenticated;
+
+-- The certificate-upload notification pointed managers at /staff-compliance, which isn't a page.
+-- Same function (20260927200000), link fixed to the worker's employee file, where the tick-off is.
+create or replace function public.worker_mobile_set_qualification_ai_read(_session_token text, _qualification_id uuid, _read jsonb)
+returns void language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
+declare _session record; q record; v_exp date; v_iss date;
+begin
+  select * into _session from public.worker_mobile_validate_session(_session_token) limit 1;
+  if _session.session_id is null then raise exception 'Invalid or expired session'; end if;
+  select * into q from public.employee_qualifications where id = _qualification_id and deleted_at is null;
+  if q.id is null or q.employee_id <> _session.employee_id then raise exception 'Qualification not found or not yours'; end if;
+  begin v_exp := nullif(_read->>'expiry_date', '')::date; exception when others then v_exp := null; end;
+  begin v_iss := nullif(_read->>'issue_date', '')::date; exception when others then v_iss := null; end;
+  update public.employee_qualifications
+     set ai_read = _read, ai_read_at = now(), verified_by = null, verified_at = null,
+         expiry_date = case when v_exp is not null and (expiry_date is null or v_exp > expiry_date) then v_exp else expiry_date end,
+         issue_date = coalesce(v_iss, issue_date),
+         qualification_number = coalesce(qualification_number, nullif(btrim(_read->>'number'), '')),
+         updated_at = now()
+   where id = q.id;
+  perform public._notify_tenant_managers(_session.tenant_id, 'Certificate uploaded',
+    (select full_name from public.employees where id = q.employee_id) || ' uploaded a ' || replace(q.qualification_type::text, '_', ' ')
+      || coalesce(' (AI read: expires ' || to_char(v_exp, 'DD Mon YYYY') || ')', '') || ' — tick it off when checked.',
+    'info', '/hr/employees/' || q.employee_id);
+end; $$;
+revoke all on function public.worker_mobile_set_qualification_ai_read(text, uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.worker_mobile_set_qualification_ai_read(text, uuid, jsonb) to service_role;
 
 -- A certificate the manager hasn't put on file yet: the worker adds it, then uploads the file with
 -- the existing upload function. It waits for a manager tick like any upload.
@@ -425,7 +551,7 @@ begin
   perform public._notify_tenant_managers(_session.tenant_id, 'Qualification added',
     (select full_name from public.employees where id = _session.employee_id) || ' added ' || replace(_type, '_', ' ')
       || ' (expires ' || to_char(_expiry_date, 'DD Mon YYYY') || ') — tick it off when checked.',
-    'info', '/staff-compliance');
+    'info', '/hr/employees/' || _session.employee_id);
   return v_id;
 end $$;
 revoke all on function public.worker_mobile_add_qualification(text, text, date, text) from public;

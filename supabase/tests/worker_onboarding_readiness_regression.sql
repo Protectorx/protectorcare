@@ -8,7 +8,7 @@ begin;
 do $$
 declare
   v_t uuid; v_emp uuid; v_wu uuid; v_mgr uuid; v_tok text; v_j jsonb; v_s text; v_n int; v_n2 int; v_q uuid;
-  v_app uuid; v_app2 uuid; v_other uuid; v_bytes bytea;
+  v_app uuid; v_app2 uuid; v_other uuid; v_bytes bytea; v_cu uuid; v_ce uuid; v_ctok text; v_ts timestamptz;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('Harbour Care', 'wo-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
@@ -172,6 +172,86 @@ begin
   v_j := public.staff_record_tax_declaration(v_other, '876543210', 'provided', 'working_holiday', false, false, 'Ben Carter');
   if v_j->>'source' is distinct from 'staff_paper' or v_j->>'residency' is distinct from 'working_holiday' then fails := fails || '[S1 ' || v_j::text || '] '; end if;
   perform set_config('request.jwt.claims', '', true);
+
+  -- ── Adversarial review additions ──────────────────────────────────────────────────────────
+  -- A worker signed in on the web (JWT present) must be able to submit their onboarding and fill in a
+  -- missing date of birth — the field guard used to refuse both — but still not approve themselves.
+  v_cu := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_cu, 'woc-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, tenant_id, full_name) values (v_cu, v_t, 'Chloe Tran')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role) values (v_cu, 'employee') on conflict do nothing;
+  insert into public.employees (tenant_id, full_name, email, is_active, user_id)
+  values (v_t, 'Chloe Tran', 'chloe-wo@example.test', true, v_cu) returning id into v_ce;
+  select session_token into v_ctok from public.worker_mobile_issue_session(v_ce, '{}'::jsonb);
+
+  perform set_config('request.jwt.claims', json_build_object('sub', v_cu, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  begin update public.employees set onboarding_status = 'approved' where id = v_ce; exception when others then null; end;
+  begin update public.employees set date_of_birth = '1990-01-01' where id = v_ce; exception when others then null; end;
+  perform set_config('role', 'postgres', true); reset role;
+  if exists (select 1 from public.employees where id = v_ce and (onboarding_status = 'approved' or date_of_birth is not null)) then
+    fails := fails || '[G1 worker changed approval/DOB by direct update] ';
+  end if;
+  perform set_config('role', 'authenticated', true);
+  begin
+    v_j := public.submit_my_onboarding();
+    if v_j->>'status' is distinct from 'submitted' then fails := fails || '[W1 ' || v_j::text || '] '; end if;
+  exception when others then fails := fails || '[W1 web submit failed: ' || sqlerrm || '] '; end;
+  begin
+    perform public.set_my_date_of_birth('1991-05-02');
+  exception when others then fails := fails || '[W2 web DOB failed: ' || sqlerrm || '] '; end;
+  begin
+    perform public.set_my_date_of_birth('1980-01-01');
+    fails := fails || '[W3 DOB on file overwritten] ';
+  exception when others then if sqlerrm not like '%dob_on_file%' then fails := fails || '[W3 ' || sqlerrm || '] '; end if; end;
+  -- The phone RPCs work with the worker's JWT present too.
+  begin
+    perform public.worker_mobile_update_details(v_ctok, '0412 000 111', null, null);
+  exception when others then fails := fails || '[W4 phone details with JWT: ' || sqlerrm || '] '; end;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if not exists (select 1 from public.employees where id = v_ce and onboarding_status = 'submitted'
+                  and date_of_birth = '1991-05-02' and phone = '0412 000 111') then
+    fails := fails || '[W5 web/phone changes not saved] ';
+  end if;
+
+  -- D1: phone details — a missing DOB can be added, an email clash is refused, bad mobile refused
+  update public.employees set date_of_birth = null where id = v_ce;
+  perform public.worker_mobile_update_details(v_ctok, null, 'chloe.t@example.test', '1991-05-02');
+  if not exists (select 1 from public.employees where id = v_ce and email = 'chloe.t@example.test' and date_of_birth = '1991-05-02') then
+    fails := fails || '[D1 details not saved] ';
+  end if;
+  begin
+    perform public.worker_mobile_update_details(v_ctok, null, 'ALICE-wo@example.test', null);
+    fails := fails || '[D2 email clash accepted] ';
+  exception when others then if sqlerrm not like '%email_in_use%' then fails := fails || '[D2 ' || sqlerrm || '] '; end if; end;
+  begin
+    perform public.worker_mobile_update_details(v_ctok, '123', null, null);
+    fails := fails || '[D3 bad mobile accepted] ';
+  exception when others then null; end;
+
+  -- C3: an address-only change leaves the emergency contact alone
+  perform public.worker_mobile_update_contact(v_tok, 'Unit 2, 9 Station St, Parramatta NSW 2150', null, null, null);
+  select emergency_contact_name || '|' || emergency_contact_phone || '|' || address into v_s from public.employees where id = v_emp;
+  if v_s is distinct from 'Maya Johnson|0401 882 145|Unit 2, 9 Station St, Parramatta NSW 2150' then fails := fails || '[C3 ' || coalesce(v_s, 'null') || '] '; end if;
+
+  -- T13: re-declaring 'applied' doesn't restart the 28-day window
+  perform public.worker_mobile_submit_tax_declaration(v_ctok, '', 'applied', 'resident', true, false, 'Chloe Tran');
+  update public.employee_tax_declarations set tfn_applied_at = now() - interval '20 days', declared_at = now() - interval '20 days'
+   where employee_id = v_ce and superseded_at is null;
+  v_j := public.worker_mobile_submit_tax_declaration(v_ctok, '', 'applied', 'resident', true, true, 'Chloe Tran');
+  select tfn_applied_at into v_ts from public.employee_tax_declarations where employee_id = v_ce and superseded_at is null;
+  if v_ts is null or v_ts > now() - interval '19 days' or (v_j->>'tfn_applied_at') is null then fails := fails || '[T13 applied window restarted ' || coalesce(v_ts::text, 'null') || '] '; end if;
+  perform public.worker_mobile_submit_tax_declaration(v_ctok, '123 456 782', 'provided', 'resident', true, false, 'Chloe Tran');
+  if exists (select 1 from public.employee_tax_declarations where employee_id = v_ce and superseded_at is null and tfn_applied_at is not null) then
+    fails := fails || '[T14 applied date kept after TFN provided] ';
+  end if;
+
+  -- L1: manager notifications link to a real page (the employee file), not /staff-compliance
+  if exists (select 1 from public.notifications where user_id = v_mgr and link = '/staff-compliance') then fails := fails || '[L1 dead link] '; end if;
+  if not exists (select 1 from public.notifications where user_id = v_mgr and link = '/hr/employees/' || v_emp) then fails := fails || '[L2 qualification link] '; end if;
 
   if fails <> '' then raise exception 'worker onboarding readiness regression failed: %', fails; end if;
   raise notice 'worker onboarding readiness regression: all checks passed';

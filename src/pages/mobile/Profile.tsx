@@ -16,7 +16,7 @@ import { SUPER_OPTIONS } from "@/lib/worker-mobile";
 import { BankForm, SuperForm } from "@/components/mobile/BankSuperForms";
 import { smallCaps, LoadError } from "@/components/mobile/ds";
 import { TaxDeclarationForm } from "@/components/worker/TaxDeclarationForm";
-import { useMobileAddQualification, useMobileSubmitTax, useMobileTaxDeclaration, useMobileUpdateContact } from "@/hooks/use-worker-readiness";
+import { useMobileAddQualification, useMobileSubmitTax, useMobileTaxDeclaration, useMobileUpdateContact, useMobileUpdateDetails } from "@/hooks/use-worker-readiness";
 import { RESIDENCY_LABEL, TFN_STATUS_LABEL } from "@/lib/worker-readiness";
 import { QUALIFICATION_LABELS } from "@/hooks/use-employee-qualifications";
 
@@ -51,10 +51,12 @@ export default function Profile() {
   const setSuper = useSetVoluntarySuper();
   const [watchOpen, setWatchOpen] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [editing, setEditing] = useState<"bank" | "super" | "tax" | "contact" | "address" | "addqual" | null>(null);
+  const [editing, setEditing] = useState<"bank" | "super" | "tax" | "contact" | "address" | "personal" | "addqual" | null>(null);
   const tax = useMobileTaxDeclaration();
   const submitTax = useMobileSubmitTax();
   const contact = useMobileUpdateContact();
+  const details = useMobileUpdateDetails();
+  const [pd, setPd] = useState({ phone: "", email: "", dob: "" });
   const addQual = useMobileAddQualification();
   const [ec, setEc] = useState({ name: "", relationship: "", phone: "", address: "" });
   const [nq, setNq] = useState<{ type: string; expiry: string; number: string; file: File | null }>({ type: "", expiry: "", number: "", file: null });
@@ -231,15 +233,40 @@ export default function Profile() {
         {sec === "details" && (
           <div style={{ marginTop: 14 }}>
             {editing === "address" ? (
-              <form style={{ display: "flex", flexDirection: "column", gap: 10 }} onSubmit={(e) => { e.preventDefault(); contact.mutate({ address: ec.address, name: p.emergency.name ?? "", relationship: p.emergency.relationship ?? "", phone: p.emergency.phone ?? "" }, { onSuccess: () => setEditing(null) }); }}>
+              <form style={{ display: "flex", flexDirection: "column", gap: 10 }} onSubmit={(e) => { e.preventDefault(); contact.mutate({ address: ec.address, name: null, relationship: null, phone: null }, { onSuccess: () => setEditing(null) }); }}>
                 <div className="field"><label htmlFor="addr">Home address</label><input id="addr" className="input" value={ec.address} onChange={(e) => setEc({ ...ec, address: e.target.value })} autoComplete="street-address" /></div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button type="submit" className="btn btn-primary" disabled={contact.isPending || ec.address.trim().length < 5} style={{ flex: 1, minHeight: 44 }}>{contact.isPending ? "Saving…" : "Save address"}</button>
                   <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)} style={{ minHeight: 44 }}>Cancel</button>
                 </div>
               </form>
+            ) : editing === "personal" ? (
+              <form style={{ display: "flex", flexDirection: "column", gap: 10 }} onSubmit={(e) => {
+                e.preventDefault();
+                const phone = pd.phone.trim() && pd.phone.trim() !== (p.phone ?? "") ? pd.phone.trim() : null;
+                const email = pd.email.trim() && pd.email.trim().toLowerCase() !== (p.email ?? "").toLowerCase() ? pd.email.trim() : null;
+                const dob = !p.date_of_birth && pd.dob ? pd.dob : null;
+                if (!phone && !email && !dob) { setEditing(null); return; }
+                details.mutate({ phone, email, dob }, { onSuccess: () => setEditing(null) });
+              }}>
+                <div className="field"><label htmlFor="pd-phone">Mobile</label><input id="pd-phone" className="input" value={pd.phone} onChange={(e) => setPd({ ...pd, phone: e.target.value })} inputMode="tel" autoComplete="tel" /></div>
+                <div className="field"><label htmlFor="pd-email">Email</label><input id="pd-email" type="email" className="input" value={pd.email} onChange={(e) => setPd({ ...pd, email: e.target.value })} autoComplete="email" /></div>
+                {!p.date_of_birth && (
+                  <div className="field"><label htmlFor="pd-dob">Date of birth</label><input id="pd-dob" type="date" className="input" value={pd.dob} onChange={(e) => setPd({ ...pd, dob: e.target.value })} autoComplete="bday" /></div>
+                )}
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="submit" className="btn btn-primary" disabled={details.isPending} style={{ flex: 1, minHeight: 44 }}>{details.isPending ? "Saving…" : "Save details"}</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)} style={{ minHeight: 44 }}>Cancel</button>
+                </div>
+                {p.date_of_birth && <div style={{ fontSize: 12, color: "var(--color-neutral-600)" }}>Your date of birth is on file — ask your manager if it’s wrong.</div>}
+              </form>
             ) : (
-              <button type="button" className="btn btn-secondary btn-block" onClick={() => { setEc({ ...ec, address: p.address ?? "" }); setEditing("address"); }} style={{ minHeight: 44 }}>Change address</button>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <button type="button" className="btn btn-secondary btn-block" onClick={() => { setPd({ phone: p.phone ?? "", email: p.email ?? "", dob: "" }); setEditing("personal"); }} style={{ minHeight: 44 }}>
+                  {p.date_of_birth && p.phone && p.email ? "Change mobile or email" : "Add missing details"}
+                </button>
+                <button type="button" className="btn btn-secondary btn-block" onClick={() => { setEc({ ...ec, address: p.address ?? "" }); setEditing("address"); }} style={{ minHeight: 44 }}>Change address</button>
+              </div>
             )}
           </div>
         )}

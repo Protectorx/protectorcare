@@ -45,8 +45,18 @@ export function useMobileUpdateContact() {
   const token = useToken();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { address: string | null; name: string; relationship: string; phone: string }) =>
+    mutationFn: (v: { address: string | null; name: string | null; relationship: string | null; phone: string | null }) =>
       call<void>("worker_mobile_update_contact", { _session_token: token, _address: v.address, _ec_name: v.name, _ec_relationship: v.relationship, _ec_phone: v.phone }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-profile"] }); qc.invalidateQueries({ queryKey: ["wm-readiness"] }); toast.success("Saved"); },
+    onError: (e) => toast.error(readinessError(e)),
+  });
+}
+export function useMobileUpdateDetails() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { phone: string | null; email: string | null; dob: string | null }) =>
+      call<void>("worker_mobile_update_details", { _session_token: token, _phone: v.phone, _email: v.email, _date_of_birth: v.dob }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-profile"] }); qc.invalidateQueries({ queryKey: ["wm-readiness"] }); toast.success("Saved"); },
     onError: (e) => toast.error(readinessError(e)),
   });
@@ -68,6 +78,14 @@ export function useMyReadiness(enabled = true) {
 }
 export function useMyTaxDeclaration(enabled = true) {
   return useQuery({ queryKey: ["my-tax"], enabled, meta: { errorInline: true }, queryFn: () => call<TaxDeclarationView | null>("get_my_tax_declaration") });
+}
+export function useSetMyDateOfBirth() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (dob: string) => call<void>("set_my_date_of_birth", { _date_of_birth: dob }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["my-readiness"] }); qc.invalidateQueries({ queryKey: ["my_employee_record"] }); toast.success("Date of birth saved"); },
+    onError: (e) => toast.error(readinessError(e)),
+  });
 }
 export function useSubmitMyTax() {
   const qc = useQueryClient();

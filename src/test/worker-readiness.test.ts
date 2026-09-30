@@ -79,6 +79,14 @@ describe("withholding from the TFN declaration", () => {
     expect(late.tax).toBe(470);
     expect(late.warning).toMatch(/more than 28 days/);
   });
+  it("re-declaring 'applied' doesn't restart the 28 days (tfn_applied_at wins over declared_at)", () => {
+    const redeclared = decl({ tfn_status: "applied", declared_at: "2026-10-10T00:00:00Z", tfn_applied_at: "2026-09-01T00:00:00Z" });
+    expect(calculateWithholding(1000, 26, redeclared, new Date("2026-10-15T00:00:00Z")).tax).toBe(470);
+  });
+  it("words the new details refusals", () => {
+    expect(readinessError(new Error("dob_on_file"))).toMatch(/ask your manager/);
+    expect(readinessError(new Error("email_in_use"))).toMatch(/already uses/);
+  });
   it("foreign residents and working holiday makers use their own rates", () => {
     expect(calculateWithholding(1000, 26, decl({ residency: "foreign", claims_tax_free_threshold: false }), asOf).tax).toBe(300);
     expect(calculateWithholding(1000, 26, decl({ residency: "working_holiday", claims_tax_free_threshold: false }), asOf).tax).toBe(150);

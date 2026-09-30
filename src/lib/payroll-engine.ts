@@ -398,7 +398,7 @@ export async function generateSchadsPayrollRun(
   const taxDecl = new Map<string, TaxDeclaration>();
   if (byEmployee.size) {
     const { data: decls, error: declErr } = await dbUntyped.from("employee_tax_declarations")
-      .select("employee_id, tfn_status, residency, claims_tax_free_threshold, has_study_loan, declared_at")
+      .select("employee_id, tfn_status, residency, claims_tax_free_threshold, has_study_loan, declared_at, tfn_applied_at")
       .in("employee_id", [...byEmployee.keys()]).is("superseded_at", null);
     if (declErr) throw new Error(`Couldn't read TFN declarations: ${declErr.message}`);
     for (const d of (decls ?? []) as Array<TaxDeclaration & { employee_id: string }>) taxDecl.set(d.employee_id, d);
