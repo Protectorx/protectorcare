@@ -338,8 +338,10 @@ create table if not exists public.pm_intake_mailboxes (
 );
 alter table public.pm_intake_mailboxes enable row level security;
 drop policy if exists pim_member_read on public.pm_intake_mailboxes;
+-- Membership is inlined: _pm_is_member is not executable by authenticated (it takes any uid).
 create policy pim_member_read on public.pm_intake_mailboxes for select to authenticated
-  using (public._pm_is_member(entity_id, auth.uid()));
+  using (exists (select 1 from public.business_entity_members m join public.business_entities b on b.id = m.entity_id
+                 where m.entity_id = pm_intake_mailboxes.entity_id and m.user_id = auth.uid() and m.active and b.entity_type = 'plan_management'));
 revoke insert, update, delete on public.pm_intake_mailboxes from anon, authenticated;
 revoke all on public.pm_intake_mailboxes from anon;
 
@@ -474,7 +476,8 @@ create index if not exists pss_entity_participant_idx on public.pm_statement_sen
 alter table public.pm_statement_sends enable row level security;
 drop policy if exists pss_read on public.pm_statement_sends;
 create policy pss_read on public.pm_statement_sends for select to authenticated
-  using (public._pm_is_member(entity_id, auth.uid())
+  using (exists (select 1 from public.business_entity_members m join public.business_entities b on b.id = m.entity_id
+                 where m.entity_id = pm_statement_sends.entity_id and m.user_id = auth.uid() and m.active and b.entity_type = 'plan_management')
          or (tenant_id = public.get_user_tenant_id(auth.uid())
              and (public.has_role(auth.uid(), 'manager'::app_role) or public.has_role(auth.uid(), 'company_admin'::app_role)
                   or public.has_role(auth.uid(), 'platform_admin'::app_role) or public.has_role(auth.uid(), 'auditor'::app_role))));

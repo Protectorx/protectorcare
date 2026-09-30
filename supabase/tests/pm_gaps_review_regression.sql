@@ -116,6 +116,18 @@ begin
     fails := fails || '[T1 same statement emailed twice within minutes] ';
   exception when others then if sqlerrm <> 'recently_sent' then fails := fails || '[T1 unexpected: ' || sqlerrm || '] '; end if; end;
 
+  -- ---- V1: the sending firm reads its own sends and intake address directly (RLS, not only RPCs) ----
+  select count(*) into v_n from public.pm_statement_sends where participant_id = v_p;
+  if v_n <> 1 then fails := fails || '[V1a firm could not read its statement sends: ' || v_n || '] '; end if;
+  perform public.pm_intake_mailbox(v_e2);
+  select count(*) into v_n from public.pm_intake_mailboxes where entity_id = v_e2;
+  if v_n <> 1 then fails := fails || '[V1b firm could not read its intake address] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.pm_statement_sends;
+  if v_n <> 0 then fails := fails || '[V1c another firm read statement sends] '; end if;
+  select count(*) into v_n from public.pm_intake_mailboxes where entity_id = v_e2;
+  if v_n <> 0 then fails := fails || '[V1d another firm read an intake address] '; end if;
+
   -- ---- R1: the participant themself cannot use the plan manager's tools -----------------------------
   perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.get_pm_intake_queue(v_e2);
