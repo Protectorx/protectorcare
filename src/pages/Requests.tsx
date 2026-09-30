@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/EmptyState";
+import { QueryError } from "@/components/QueryError";
 import { Inbox, Check, X, Loader2, Clock, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { REQUEST_TYPE_LABELS, REQUEST_STATUS_LABELS } from "@/lib/portal-requests";
@@ -72,7 +73,7 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
   const [linking, setLinking] = useState<WorkerAccessRequest | null>(null);
   const [linkEmployeeId, setLinkEmployeeId] = useState<string>("");
 
-  const { data: requests = [], isLoading } = useQuery({
+  const { data: requests = [], isLoading, error: requestsError, refetch: refetchRequests } = useQuery({
     queryKey: ["portal_requests", tenant?.id],
     queryFn: async () => {
       const { data, error } = await dbUntyped
@@ -89,7 +90,7 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
 
   // Worker-portal access requests live in approval_requests, not portal_requests — which is why
   // they surfaced in no admin queue at all. Pull them in alongside the portal requests.
-  const { data: workerRequests = [], isLoading: loadingWorker } = useQuery({
+  const { data: workerRequests = [], isLoading: loadingWorker, error: workerError, refetch: refetchWorker } = useQuery({
     queryKey: ["worker_access_requests", tenant?.id],
     queryFn: async () => {
       const { data, error } = await dbUntyped
@@ -106,7 +107,7 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
   });
 
   // Candidate records to link to — an employee is "unlinked" while employees.user_id is null.
-  const { data: unlinkedEmployees = [], isLoading: loadingEmployees } = useQuery({
+  const { data: unlinkedEmployees = [], isLoading: loadingEmployees, error: employeesError } = useQuery({
     queryKey: ["unlinked_employees", tenant?.id],
     queryFn: async () => {
       const { data, error } = await dbUntyped
@@ -285,6 +286,8 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
 
       {isLoading || loadingWorker ? (
         <div className="flex items-center justify-center h-40"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
+      ) : requestsError || workerError ? (
+        <QueryError what="portal requests" error={requestsError ?? workerError} onRetry={() => { void refetchRequests(); void refetchWorker(); }} />
       ) : filtered.length === 0 ? (
         <EmptyState icon={Inbox} title="No requests" description="Requests submitted from the family, client and worker portals will appear here." />
       ) : (
@@ -386,6 +389,8 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
 
           {loadingEmployees ? (
             <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-primary" /></div>
+          ) : employeesError ? (
+            <QueryError compact what="employee records" error={employeesError} />
           ) : unlinkedEmployees.length === 0 ? (
             <p className="text-sm text-muted-foreground py-2">
               No unlinked employee records available. Create the employee in HR first, then approve this request.

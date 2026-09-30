@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
@@ -82,7 +83,7 @@ export default function ProviderPortal() {
     enabled: !!user?.id,
   });
 
-  const { data: claims = [] } = useQuery({
+  const { data: claims = [], error: claimsError, refetch: refetchClaims } = useQuery({
     queryKey: ["my_subcontractor_claims", user?.id],
     queryFn: async (): Promise<Array<{ id: string; participant_name: string; shift_date: string | null; hours: number | null; service_type: string | null; status: string; remittance_amount: number | null; remittance_status: string | null }>> => {
       const { data, error } = await dbRpc<any[]>("get_my_subcontractor_claims");
@@ -214,7 +215,9 @@ export default function ProviderPortal() {
               <CardTitle className="text-base font-semibold flex items-center gap-2"><HandCoins className="h-4 w-4" /> Delivery claims</CardTitle>
             </CardHeader>
             <CardContent>
-              {claims.length === 0 ? (
+              {claimsError ? (
+                <QueryError compact what="your delivery claims" error={claimsError} onRetry={() => refetchClaims()} />
+              ) : claims.length === 0 ? (
                 <p className="text-center text-sm text-muted-foreground py-8">No delivery claims yet. Complete a shift for an engaged participant and it's staged for ProtectorCare to review and remit.</p>
               ) : (
                 <div className="overflow-x-auto">

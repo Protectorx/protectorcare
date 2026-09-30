@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import {
   COMPANY_OVERVIEW,
   JOB_LISTINGS,
+  jobListingsData,
   formatJobPostedDate,
   getJobDepartments,
 } from "@/content/jobListings";
@@ -78,7 +79,7 @@ export default function JobListings() {
         </div>
 
         <p className="mt-4 text-sm text-muted-foreground">
-          {filtered.length} {filtered.length === 1 ? "role" : "roles"} available
+          {filtered.length} {filtered.length === 1 ? "role" : "roles"} listed as of {formatJobPostedDate(jobListingsData.fetchedAt)}. A role may have been filled since — apply and we'll tell you.
         </p>
 
         <ul className="mt-6 space-y-4" aria-label="Job listings">

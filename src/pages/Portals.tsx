@@ -2,6 +2,7 @@
 // runs and who can reach it: Portal Requests plus the Worker, Client, Family, Support Coordinator,
 // Plan Manager and Subcontractor portals. Tabs are query-driven (?tab=) so they deep-link.
 import { Link, useSearchParams } from "react-router-dom";
+import { QueryError } from "@/components/QueryError";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Helmet } from "react-helmet-async";
@@ -241,7 +242,7 @@ function RowAction({ portal, row }: { portal: PortalKey; row: PortalUserRow }) {
 function InviteDialog({ portal }: { portal: "worker" | "client" }) {
   const { hasRole, isReadOnly } = useAuth();
   const isManager = hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin");
-  const { data: rows = [], isLoading } = usePortalUsers(portal);
+  const { data: rows = [], isLoading, error } = usePortalUsers(portal);
   const invitable = rows.filter((r) => r.status === "No access" || r.status === "Invited");
   if (!isManager || isReadOnly) return null;
   const label = META[portal].title.toLowerCase();
@@ -258,6 +259,7 @@ function InviteDialog({ portal }: { portal: "worker" | "client" }) {
           </DialogDescription>
         </DialogHeader>
         {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p>
+          : error ? <QueryError compact what="who can be invited" error={error} />
           : invitable.length === 0 ? <p className="text-sm text-muted-foreground">Everyone here already has access.</p>
           : (
             <div className="max-h-[50vh] overflow-y-auto border-2 border-border">

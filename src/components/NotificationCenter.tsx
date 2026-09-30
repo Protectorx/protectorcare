@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { toast } from "sonner";
 import { Bell, Check, CheckCheck, Trash2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -35,28 +36,35 @@ export function NotificationCenter() {
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [open, setOpen] = useState(false);
+  // A failed read is shown as a failure, never as "No notifications yet".
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  const fetchNotifications = useCallback(async () => {
+    if (!user) return;
+    const { data, error } = await supabase
+      .from("notifications")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error) {
+      // Keep whatever we already have, and say the refresh failed.
+      console.error("Failed to load notifications:", error);
+      setLoadError(error.message);
+      return;
+    }
+    setLoadError(null);
+    setLoaded(true);
+    if (data) setNotifications(data as Notification[]);
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
 
-    const fetchNotifications = async () => {
-      const { data, error } = await supabase
-        .from("notifications")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(50);
-      if (error) {
-        // Keep whatever we already have rather than rendering a false empty state.
-        console.error("Failed to load notifications:", error);
-        return;
-      }
-      if (data) setNotifications(data as Notification[]);
-    };
-
-    fetchNotifications();
+    void fetchNotifications();
 
     // Realtime subscription
     const channel = supabase
@@ -78,7 +86,10 @@ export function NotificationCenter() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user, fetchNotifications]);
+
+  // Re-read when the panel opens, so a failed first load can recover.
+  useEffect(() => { if (open) void fetchNotifications(); }, [open, fetchNotifications]);
 
   const markAsRead = async (id: string) => {
     // Called fire-and-forget from handleClick; swallow failures so a read-marker
@@ -107,6 +118,7 @@ export function NotificationCenter() {
       .in("id", unreadIds);
     if (error) {
       console.error("markAllRead failed:", error);
+      toast.error("Couldn't mark your notifications as read. Please try again.");
       return;
     }
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
@@ -124,6 +136,7 @@ export function NotificationCenter() {
       .in("id", ids);
     if (error) {
       console.error("clearAll failed:", error);
+      toast.error("Couldn't clear your notifications. Please try again.");
       return;
     }
     setNotifications([]);
@@ -165,10 +178,18 @@ export function NotificationCenter() {
           </div>
         </div>
         <ScrollArea className="max-h-[400px]">
-          {notifications.length === 0 ? (
-            <div className="py-12 text-center text-sm text-muted-foreground">
-              No notifications yet
+          {loadError && (
+            <div role="alert" className="border-b px-4 py-3 text-xs text-destructive">
+              Couldn't load notifications{notifications.length > 0 ? " — showing what was loaded earlier" : ""}.{" "}
+              <button type="button" className="underline" onClick={() => void fetchNotifications()}>Try again</button>
             </div>
+          )}
+          {notifications.length === 0 ? (
+            loadError ? null : (
+              <div className="py-12 text-center text-sm text-muted-foreground">
+                {loaded ? "No notifications yet" : "Loading…"}
+              </div>
+            )
           ) : (
             <div className="divide-y">
               {notifications.map((n) => (
