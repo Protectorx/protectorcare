@@ -57,6 +57,7 @@ const PortalClientNotes = lazy(() => import("./pages/mobile/portal/ClientNotes")
 const PortalClientBudget = lazy(() => import("./pages/mobile/portal/ClientBudget"));
 const PortalClientMessages = lazy(() => import("./pages/mobile/portal/ClientMessages"));
 const PortalSettings = lazy(() => import("./pages/mobile/portal/Settings"));
+const PortalHelp = lazy(() => import("./pages/mobile/portal/Help"));
 const PortalCoordHome = lazy(() => import("./pages/mobile/portal/CoordHome"));
 const PortalCoordCaseload = lazy(() => import("./pages/mobile/portal/CoordCaseload"));
 const PortalCoordCase = lazy(() => import("./pages/mobile/portal/CoordCase"));
@@ -95,7 +96,9 @@ const DataMigration = lazy(() => import("./pages/DataMigration"));
 const DataExchange = lazy(() => import("./pages/DataExchange"));
 const Maintenance = lazy(() => import("./pages/Maintenance"));
 const DataRecycle = lazy(() => import("./pages/DataRecycle"));
-const ModulePlaceholder = lazy(() => import("./pages/ModulePlaceholder"));
+const Helpdesk = lazy(() => import("./pages/Helpdesk"));
+const TeamChat = lazy(() => import("./pages/TeamChat"));
+const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
 const Install = lazy(() => import("./pages/Install"));
 
 // ── Care Operations ──
@@ -485,10 +488,12 @@ const App = () => (
                     <Route path="/m/p/notes" element={<LP><PortalClientNotes /></LP>} />
                     <Route path="/m/p/budget" element={<LP><PortalClientBudget /></LP>} />
                     <Route path="/m/p/messages" element={<LP><PortalClientMessages /></LP>} />
+                    <Route path="/m/p/help" element={<LP><PortalHelp /></LP>} />
                     <Route path="/m/f" element={<LP><PortalClientHome /></LP>} />
                     <Route path="/m/f/notes" element={<LP><PortalClientNotes /></LP>} />
                     <Route path="/m/f/budget" element={<LP><PortalClientBudget /></LP>} />
                     <Route path="/m/f/messages" element={<LP><PortalClientMessages /></LP>} />
+                    <Route path="/m/f/help" element={<LP><PortalHelp /></LP>} />
                     <Route path="/m/c" element={<LP><PortalCoordHome /></LP>} />
                     <Route path="/m/c/caseload" element={<LP><PortalCoordCaseload /></LP>} />
                     <Route path="/m/c/case/:id" element={<LP><PortalCoordCase /></LP>} />
@@ -725,10 +730,11 @@ const App = () => (
                   <Route path="/data-exchange" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><DataExchange /></ModuleRoute>} />
                   <Route path="/data-recycle" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><DataRecycle /></ModuleRoute>} />
                   <Route path="/maintenance" element={<ModuleRoute roles={MANAGER_ROLES}><Maintenance /></ModuleRoute>} />
-                  {/* Coming-soon modules appear in the sidebar but had no route → 404. Route to the placeholder. */}
-                  <Route path="/discuss" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
-                  <Route path="/knowledge-base" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
-                  <Route path="/helpdesk" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
+                  {/* Team Chat and the Knowledge Base are for staff and workers; the Helpdesk desk is managers'. Each
+                      RPC re-checks role, tenant and module server-side. */}
+                  <Route path="/discuss" element={<ModuleRoute moduleId="discuss" roles={["platform_admin", "company_admin", "manager", "employee"]}><TeamChat /></ModuleRoute>} />
+                  <Route path="/knowledge-base" element={<ModuleRoute moduleId="knowledge" roles={["platform_admin", "company_admin", "manager", "employee", "viewer"]}><KnowledgeBase /></ModuleRoute>} />
+                  <Route path="/helpdesk" element={<ModuleRoute moduleId="helpdesk" roles={MANAGER_ROLES}><Helpdesk /></ModuleRoute>} />
                   <Route path="/install" element={<ProtectedRoute requiredRoles={["company_admin", "platform_admin"]}><LP><Install /></LP></ProtectedRoute>} />
 
                   <Route path="*" element={<NotFound />} />

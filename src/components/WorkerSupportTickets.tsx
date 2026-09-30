@@ -1,135 +1,103 @@
+// Worker portal → Support: raise a request with the helpdesk and follow the replies. Goes through the
+// helpdesk RPCs (helpdesk_raise / helpdesk_my_tickets / helpdesk_reply). The previous version wrote
+// worker_support_tickets directly without an employee id, which RLS refused for every real worker,
+// and promised "admin has been notified" when nothing notified anyone.
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { format, parseISO } from "date-fns";
+import { Ticket, Plus } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { toast } from "sonner";
-import { Ticket, Plus, CheckCircle2, Clock, AlertTriangle } from "lucide-react";
-import { format, parseISO } from "date-fns";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { QueryError } from "@/components/QueryError";
+import { Tag } from "@/components/workspace/primitives";
+import { useMyTickets, useRaiseTicket, useReplyTicket } from "@/hooks/use-helpdesk";
+import {
+  CATEGORY_LABEL, PRIORITY_LABEL, REQUESTER_CATEGORIES, REQUESTER_STATUS_LABEL,
+  type HelpdeskCategory, type HelpdeskPriority, type HelpdeskTicket,
+} from "@/lib/helpdesk";
 
 interface Props {
+  /** Kept for the WorkerPortal call site; the server works out who the worker is. */
   tenantId?: string | null;
   userId?: string;
   employeeId?: string;
+  onMessageManager?: () => void;
 }
 
-export default function WorkerSupportTickets({ tenantId, userId, employeeId }: Props) {
-  const qc = useQueryClient();
+export default function WorkerSupportTickets({ onMessageManager }: Props) {
+  const mine = useMyTickets();
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ title: "", description: "", category: "general", priority: "medium" });
-
-  const { data: tickets = [], isLoading } = useQuery({
-    queryKey: ["worker_tickets", userId],
-    queryFn: async () => {
-      const { data, error } = await dbUntyped
-        .from("worker_support_tickets")
-        .select("*")
-        .eq("submitted_by", userId!)
-        .order("created_at", { ascending: false })
-        .limit(50);
-      if (error) throw error;
-      return data || [];
-    },
-    enabled: !!userId,
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [form, setForm] = useState<{ subject: string; description: string; category: HelpdeskCategory; priority: HelpdeskPriority }>({
+    subject: "", description: "", category: "general", priority: "medium",
   });
+  const raise = useRaiseTicket(() => { setForm({ subject: "", description: "", category: "general", priority: "medium" }); setShowForm(false); });
 
-  const submitTicket = useMutation({
-    mutationFn: async () => {
-      if (!tenantId || !userId) throw new Error("Missing data");
-      if (!form.title.trim()) throw new Error("Title is required");
-      const { error } = await dbUntyped.from("worker_support_tickets").insert({
-        tenant_id: tenantId,
-        subject: form.title.trim(),
-        description: form.description.trim() || null,
-        category: form.category,
-        priority: form.priority,
-        status: "open",
-        submitted_by: userId,
-      });
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["worker_tickets"] });
-      setForm({ title: "", description: "", category: "general", priority: "medium" });
-      setShowForm(false);
-      toast.success("Support ticket submitted — admin has been notified");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
+  if (mine.isLoading) return <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>;
+  if (mine.error || !mine.data) return <QueryError what="your support requests" error={mine.error} onRetry={() => mine.refetch()} />;
+  const data = mine.data;
 
-  const statusIcon = (status: string) => {
-    switch (status) {
-      case "open": return <AlertTriangle className="h-3.5 w-3.5 text-warning-emphasis" />;
-      case "in_progress": return <Clock className="h-3.5 w-3.5 text-info" />;
-      case "resolved": case "closed": return <CheckCircle2 className="h-3.5 w-3.5 text-success" />;
-      default: return <Ticket className="h-3.5 w-3.5" />;
-    }
-  };
+  if (!data.enabled) {
+    return (
+      <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Ticket className="h-5 w-5" /> Support</CardTitle></CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p>Your organisation hasn’t switched on the Helpdesk, so support requests can’t be raised here.</p>
+          <p className="text-muted-foreground">Message your manager instead.</p>
+          {onMessageManager && <Button variant="outline" onClick={onMessageManager}>Open messages</Button>}
+          {data.tickets.length > 0 && <TicketList tickets={data.tickets} openId={openId} onOpen={setOpenId} canReply={false} />}
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold flex items-center gap-2">
-          <Ticket className="h-5 w-5" /> Support Tickets
-        </h3>
-        <Button size="sm" onClick={() => setShowForm(!showForm)}>
-          <Plus className="h-3.5 w-3.5 mr-1" /> New Ticket
-        </Button>
+        <h3 className="flex items-center gap-2 font-semibold"><Ticket className="h-5 w-5" /> Support requests</h3>
+        {data.can_raise && (
+          <Button size="sm" onClick={() => setShowForm((s) => !s)}><Plus className="mr-1 h-3.5 w-3.5" /> New request</Button>
+        )}
       </div>
 
       {showForm && (
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Submit a Support Ticket</CardTitle>
-            <CardDescription>Describe your issue and an admin will respond.</CardDescription>
+            <CardTitle className="text-sm">Ask for help</CardTitle>
+            <CardDescription>Your managers are notified and reply here.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div>
-              <Label className="text-xs">Subject *</Label>
-              <Input value={form.title} onChange={e => setForm(p => ({ ...p, title: e.target.value }))} placeholder="Brief summary of the issue" />
+              <Label className="text-xs" htmlFor="wst-subject">Subject *</Label>
+              <Input id="wst-subject" value={form.subject} maxLength={200} onChange={(e) => setForm((p) => ({ ...p, subject: e.target.value }))} placeholder="Brief summary" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label className="text-xs">Category</Label>
-                <Select value={form.category} onValueChange={v => setForm(p => ({ ...p, category: v }))}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="general">General</SelectItem>
-                    <SelectItem value="shift_issue">Shift Issue</SelectItem>
-                    <SelectItem value="payroll">Payroll</SelectItem>
-                    <SelectItem value="leave">Leave</SelectItem>
-                    <SelectItem value="technical">Technical</SelectItem>
-                    <SelectItem value="compliance">Compliance</SelectItem>
-                  </SelectContent>
+                <Select value={form.category} onValueChange={(v) => setForm((p) => ({ ...p, category: v as HelpdeskCategory }))}>
+                  <SelectTrigger aria-label="Category"><SelectValue /></SelectTrigger>
+                  <SelectContent>{REQUESTER_CATEGORIES.worker.map((c) => <SelectItem key={c} value={c}>{CATEGORY_LABEL[c]}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div>
-                <Label className="text-xs">Priority</Label>
-                <Select value={form.priority} onValueChange={v => setForm(p => ({ ...p, priority: v }))}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="low">Low</SelectItem>
-                    <SelectItem value="medium">Medium</SelectItem>
-                    <SelectItem value="high">High</SelectItem>
-                    <SelectItem value="urgent">Urgent</SelectItem>
-                  </SelectContent>
+                <Label className="text-xs">How urgent?</Label>
+                <Select value={form.priority} onValueChange={(v) => setForm((p) => ({ ...p, priority: v as HelpdeskPriority }))}>
+                  <SelectTrigger aria-label="Priority"><SelectValue /></SelectTrigger>
+                  <SelectContent>{(Object.keys(PRIORITY_LABEL) as HelpdeskPriority[]).map((p) => <SelectItem key={p} value={p}>{PRIORITY_LABEL[p]}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
             <div>
-              <Label className="text-xs">Description</Label>
-              <Textarea value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} placeholder="Provide details about the issue..." rows={4} />
+              <Label className="text-xs" htmlFor="wst-desc">Details</Label>
+              <Textarea id="wst-desc" rows={4} maxLength={5000} value={form.description} onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))} />
             </div>
+            <p className="text-[11px] text-muted-foreground">For an incident or a safety concern, use incident reporting instead — this is for questions and problems.</p>
             <div className="flex gap-2">
-              <Button onClick={() => submitTicket.mutate()} disabled={!form.title.trim() || submitTicket.isPending}>
-                {submitTicket.isPending ? "Submitting…" : "Submit Ticket"}
+              <Button onClick={() => raise.mutate(form)} disabled={form.subject.trim().length < 3 || raise.isPending}>
+                {raise.isPending ? "Sending…" : "Send request"}
               </Button>
               <Button variant="outline" onClick={() => setShowForm(false)}>Cancel</Button>
             </div>
@@ -137,45 +105,53 @@ export default function WorkerSupportTickets({ tenantId, userId, employeeId }: P
         </Card>
       )}
 
-      <Card>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Status</TableHead>
-              <TableHead>Subject</TableHead>
-              <TableHead>Category</TableHead>
-              <TableHead>Priority</TableHead>
-              <TableHead>Submitted</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? (
-              <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
-            ) : tickets.length === 0 ? (
-              <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">No tickets yet</TableCell></TableRow>
-            ) : tickets.map((t: any) => (
-              <TableRow key={t.id}>
-                <TableCell>
-                  <div className="flex items-center gap-1.5">
-                    {statusIcon(t.status)}
-                    <span className="text-xs capitalize">{t.status?.replace("_", " ")}</span>
-                  </div>
-                </TableCell>
-                <TableCell className="font-medium text-sm">{t.subject}</TableCell>
-                <TableCell><Badge variant="outline" className="text-[10px] capitalize">{t.category}</Badge></TableCell>
-                <TableCell>
-                  <Badge variant={t.priority === "urgent" ? "destructive" : t.priority === "high" ? "default" : "secondary"} className="text-[10px]">
-                    {t.priority}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">
-                  {t.created_at ? format(parseISO(t.created_at), "dd MMM, HH:mm") : "—"}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </Card>
+      {data.tickets.length === 0
+        ? <p className="border-2 border-dashed border-border p-6 text-center text-sm text-muted-foreground">You haven’t raised any support requests.</p>
+        : <TicketList tickets={data.tickets} openId={openId} onOpen={setOpenId} canReply />}
+    </div>
+  );
+}
+
+function TicketList({ tickets, openId, onOpen, canReply }: { tickets: HelpdeskTicket[]; openId: string | null; onOpen: (id: string | null) => void; canReply: boolean }) {
+  return (
+    <div className="divide-y border-2 border-border bg-card">
+      {tickets.map((t) => (
+        <div key={t.id}>
+          <button type="button" onClick={() => onOpen(openId === t.id ? null : t.id)} className="flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left hover:bg-sidebar-active">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-[0.1em] text-primary">{t.ref} · {CATEGORY_LABEL[t.category]}</div>
+              <div className="truncate text-sm font-semibold">{t.subject}</div>
+              <div className="text-[11px] text-muted-foreground">Raised {format(parseISO(t.created_at), "d MMM, h:mm a")}</div>
+            </div>
+            <Tag tone={t.status === "waiting" ? "accent" : t.status === "resolved" || t.status === "closed" ? "neutral" : "outline"}>{REQUESTER_STATUS_LABEL[t.status]}</Tag>
+          </button>
+          {openId === t.id && <Conversation ticket={t} canReply={canReply} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Conversation({ ticket, canReply }: { ticket: HelpdeskTicket; canReply: boolean }) {
+  const reply = useReplyTicket();
+  const [body, setBody] = useState("");
+  const messages = (ticket.messages ?? []).filter((m) => m.author_kind !== "system");
+  return (
+    <div className="space-y-2 border-t border-border bg-background px-3 py-3">
+      {ticket.description && <p className="whitespace-pre-wrap text-[13px]">{ticket.description}</p>}
+      {messages.map((m) => (
+        <div key={m.id} className={m.mine ? "ml-6 border-l-2 border-border pl-2" : "mr-6 border-l-2 border-primary pl-2"}>
+          <div className="text-[11px] text-muted-foreground">{m.mine ? "You" : m.author_name ?? "Your manager"} · {format(parseISO(m.created_at), "d MMM, h:mm a")}</div>
+          <p className="whitespace-pre-wrap text-[13px]">{m.body}</p>
+        </div>
+      ))}
+      {messages.length === 0 && <p className="text-[12px] text-muted-foreground">No reply yet.</p>}
+      {canReply && ticket.status !== "closed" && (
+        <div className="flex gap-2 pt-1">
+          <Textarea rows={2} maxLength={5000} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Add a reply" aria-label="Reply" />
+          <Button disabled={!body.trim() || reply.isPending} onClick={() => reply.mutate({ ticketId: ticket.id, body: body.trim() }, { onSuccess: () => setBody("") })}>Send</Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -736,7 +736,8 @@ function formatCacheAge(iso: string): string {
 export default function WorkerPortal() {
   const { tenantId, user, profile, roles, signOut } = useAuth();
   const qc = useQueryClient();
-  const [tab, setTab] = useState("today");
+  // ?tab= deep links (e.g. a helpdesk reply notification → /worker?tab=tickets).
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get("tab") || "today");
   const [completionShiftId, setCompletionShiftId] = useState<string | null>(null);
   const [preShiftDialog, setPreShiftDialog] = useState<{ open: boolean; shift: any } | null>(null);
   // Support coordinators reach their Coordination workspace from here; a coordinator with no
@@ -1453,7 +1454,7 @@ export default function WorkerPortal() {
 
         {/* Support Tickets Tab */}
         <TabsContent value="tickets">
-          <WorkerSupportTickets tenantId={tenantId} userId={user?.id} employeeId={currentEmployee?.id} />
+          <WorkerSupportTickets tenantId={tenantId} userId={user?.id} employeeId={currentEmployee?.id} onMessageManager={() => setTab("messages")} />
         </TabsContent>
 
         {/* Help Centre Tab */}

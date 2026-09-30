@@ -48,6 +48,13 @@ export default function Settings() {
           </div>
         </div>
       )}
+      {(ctx.role === "participant" || ctx.role === "family") && (
+        <div style={ruled}>
+          <div style={{ ...caps, marginBottom: 6 }}>Help</div>
+          <button type="button" className="btn btn-secondary btn-block" style={{ minHeight: 48 }}
+            onClick={() => navigate(ctx.role === "family" ? "/m/f/help" : "/m/p/help")}>Get help from your care team</button>
+        </div>
+      )}
       <button type="button" className="btn btn-secondary btn-block" onClick={out} style={{ marginTop: 24, minHeight: 48 }}>Sign out</button>
     </div>
   );

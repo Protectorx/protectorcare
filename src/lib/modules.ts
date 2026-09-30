@@ -117,7 +117,7 @@ export const MODULE_REGISTRY: ERPModule[] = [
 
   // ── Operations ──
   { id: "projects", name: "Projects", description: "Organise and plan care delivery projects with Kanban boards and timelines", icon: FolderKanban, route: "/projects", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_projects", "edit_projects"] },
-  { id: "helpdesk", name: "Helpdesk", description: "Track, prioritise, and resolve participant and family support requests", icon: Headphones, route: "/helpdesk", category: "operations", status: "coming_soon", version: "1.0.0", permissions: ["view_helpdesk"] },
+  { id: "helpdesk", name: "Helpdesk", description: "Track, prioritise, and resolve support requests from workers, participants and families", icon: Headphones, route: "/helpdesk", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_helpdesk"] },
   { id: "appointments", name: "Appointments", description: "Allow participants and families to book consultations and reviews", icon: CalendarDays, route: "/appointments", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_appointments"] },
   { id: "inventory", name: "Supplies & Inventory", description: "Track consumables, equipment, and participant aids across locations", icon: Package, route: "/inventory", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_inventory", "edit_inventory"] },
   { id: "purchase", name: "Purchase Orders", description: "Purchase orders, vendor management, and supply procurement", icon: ShoppingCart, route: "/purchase", category: "operations", status: "installed", version: "1.0.0", permissions: ["view_purchase", "edit_purchase"], dependencies: ["contacts"] },
@@ -125,8 +125,8 @@ export const MODULE_REGISTRY: ERPModule[] = [
 
   // ── Communications ──
   { id: "communications", name: "Communications", description: "Send, receive, and track emails linked to participants, shifts, and workflows", icon: Mail, route: "/communications", category: "communications", status: "installed", version: "1.0.0", permissions: ["view_communications"] },
-  { id: "discuss", name: "Team Chat", description: "Internal chat, direct messages, and private team channels", icon: MessageCircle, route: "/discuss", category: "communications", status: "coming_soon", version: "1.0.0", permissions: ["view_discuss"] },
-  { id: "knowledge", name: "Knowledge Base", description: "SOPs, training resources, compliance documentation, and policy wiki", icon: BookOpen, route: "/knowledge-base", category: "communications", status: "coming_soon", version: "1.0.0", permissions: ["view_knowledge"] },
+  { id: "discuss", name: "Team Chat", description: "Internal chat, direct messages, and private team channels", icon: MessageCircle, route: "/discuss", category: "communications", status: "installed", version: "1.0.0", permissions: ["view_discuss"] },
+  { id: "knowledge", name: "Knowledge Base", description: "SOPs, training resources, compliance documentation, and policy wiki", icon: BookOpen, route: "/knowledge-base", category: "communications", status: "installed", version: "1.0.0", permissions: ["view_knowledge"] },
   { id: "elearning", name: "Worker Training", description: "Assign compliance courses to support workers, track completion, and manage mandatory training", icon: Award, route: "/elearning", category: "communications", status: "installed", version: "1.0.0", permissions: ["view_elearning"], isPaid: true },
   { id: "live-chat", name: "Live Chat", description: "Real-time support chat for participants, families, and referral partners", icon: MessageCircle, route: "/live-chat", category: "communications", status: "installed", version: "1.0.0", permissions: ["view_livechat"], isPaid: true },
 

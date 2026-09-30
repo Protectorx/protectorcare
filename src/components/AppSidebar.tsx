@@ -290,8 +290,8 @@ export function AppSidebar() {
     !roles.includes("company_admin") &&
     !roles.includes("platform_admin");
 
-  // 'discuss' (Team Chat) is coming_soon — don't show workers a dead-end link.
-  const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings"]);
+  // Workers also get their team's chat and the knowledge base (procedures they must read and confirm).
+  const WORKER_ALLOWED_IDS = new Set(["worker-portal", "settings", "discuss", "knowledge"]);
 
   const isManagerPlus =
     devBypass ||
