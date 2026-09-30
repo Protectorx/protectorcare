@@ -54,7 +54,7 @@ export default function ClientBudget() {
       const st = await fetchStatement(m);
       w.document.write(statementHtml({
         rows: st.rows, withAmounts: f !== "plan_managed", monthLabel: monthName(m), provider,
-        person: ctx.client?.name ?? "", kindLabel: aged ? "Itemised services" : f === "plan_managed" ? "Services by date" : "Services and charges by date",
+        person: ctx.client?.name ?? "", kindLabel: aged ? "Itemised services" : f === "plan_managed" ? "Services by date" : "Services and charges by date", agedCare: aged,
       }));
       w.document.close();
       setTimeout(() => { try { w.focus(); w.print(); } catch { /* the statement stays open to save */ } }, 300);

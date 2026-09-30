@@ -43,6 +43,9 @@ describe("portal-plan rules", () => {
     const pm = statementHtml({ rows, withAmounts: false, monthLabel: "July 2026", provider: "Harbour Care", person: "Sarah Mitchell", kindLabel: "Services by date" });
     expect(pm).not.toContain("$");
     expect(pm).toContain("go to your plan manager");
+    const aged = statementHtml({ rows, withAmounts: true, monthLabel: "July 2026", provider: "Harbour Care", person: "Sarah Mitchell", kindLabel: "Itemised services", agedCare: true });
+    expect(aged).not.toMatch(/invoice/i);
+    expect(aged).toContain("Total charged");
   });
   it("unread count", () => {
     expect(unreadCount([{ is_read: false }, { is_read: true }, { is_read: false }])).toBe(2);
