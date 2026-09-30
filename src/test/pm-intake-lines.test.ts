@@ -55,6 +55,10 @@ describe("claim lines from the invoice", () => {
       { support_item_number: "04_104_0125_6_1", delivered_from: "2026-08-12", delivered_to: "2026-08-12", hours: 3, quantity: null, unit_price: 67.56, geography: "national", gst_code: "P2" },
       { support_item_number: "04_590_0125_6_1", delivered_from: "2026-09-29", delivered_to: "2026-09-29", hours: null, quantity: 6.4, unit_price: 0.99, geography: "national", gst_code: "P2" },
     ]);
+    // A line the provider charged GST on is not claimed as GST-free.
+    expect(claimLinesFromInvoice([
+      { line_id: "c", description: null, support_item_number: "05_221_0103_1_1", service_date: "2026-08-12", quantity: 1, unit_price: 100, unit: "E", tax_rate: 10 },
+    ], "2026-09-29")[0].gst_code).toBe("P1");
   });
 });
 

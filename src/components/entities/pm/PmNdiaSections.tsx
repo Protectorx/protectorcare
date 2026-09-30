@@ -80,13 +80,18 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
   const invoiceLines = useInvoiceLines(review?.invoice_id ?? null);
   const [seededFor, setSeededFor] = useState<string | null>(null);
   useEffect(() => {
-    if (!review || seededFor === review.invoice_id || !invoiceLines.data) return;
+    if (!review || seededFor === review.invoice_id) return;
+    // A different invoice whose lines couldn't be read must not keep the previous invoice's lines.
+    if (invoiceLines.error) { setSeededFor(review.invoice_id); setLines([blankLine()]); setUnitMode(["hours"]); return; }
+    if (!invoiceLines.data) return;
     setSeededFor(review.invoice_id);
     if (invoiceLines.data.length === 0) { setLines([blankLine()]); setUnitMode(["hours"]); return; }
     const seeded = claimLinesFromInvoice(invoiceLines.data, today());
     setLines(seeded);
     setUnitMode(seeded.map((l) => (l.hours != null ? "hours" : "quantity")));
-  }, [review, seededFor, invoiceLines.data]);
+  }, [review, seededFor, invoiceLines.data, invoiceLines.error]);
+  // Lines on screen belong to this invoice (never the previous one's while this one's load).
+  const ready = !!review && seededFor === review.invoice_id;
   const set = (i: number, patch: Partial<ClaimLineInput>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const lineTotal = (l: ClaimLineInput) => Math.round((l.hours ?? l.quantity ?? 0) * l.unit_price * 100) / 100;
   const sum = lines.reduce((s, l) => s + lineTotal(l), 0);
@@ -112,10 +117,13 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
         ) : invoiceLines.isLoading ? (
           <p className="text-xs text-muted-foreground">Loading the invoice’s lines…</p>
         ) : (invoiceLines.data?.length ?? 0) > 0 ? (
-          <p className="text-xs text-muted-foreground">Started from the invoice’s {invoiceLines.data!.length} line{invoiceLines.data!.length === 1 ? "" : "s"} — check each one before drafting.</p>
+          <p className="text-xs text-muted-foreground">
+            Started from the invoice’s {invoiceLines.data!.length} line{invoiceLines.data!.length === 1 ? "" : "s"} — check each one before drafting.
+            {invoiceLines.data!.some((l) => Number(l.tax_rate ?? 0) > 0) && " The provider charged GST on some lines: they start as P1 at the provider’s GST-exclusive rate — check the GST code and price for each."}
+          </p>
         ) : null}
         <div className="max-h-[55vh] space-y-3 overflow-y-auto pr-1">
-          {lines.map((l, i) => (
+          {ready && lines.map((l, i) => (
             <div key={i} className="space-y-2 bg-card p-3">
               <div className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
                 <div className="space-y-1">
@@ -191,7 +199,7 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
         </p>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={!complete || sum > limit + 0.01 || draft.isPending} onClick={submit}>{draft.isPending ? "Drafting…" : "Draft claim lines"}</Button>
+          <Button disabled={!ready || !complete || sum > limit + 0.01 || draft.isPending} onClick={submit}>{draft.isPending ? "Drafting…" : "Draft claim lines"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

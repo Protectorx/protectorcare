@@ -58,6 +58,8 @@ type IntakeRow = {
   scan_status: string | null;
   sender_email: string | null;
   email_subject: string | null;
+  /** SES: the From domain passed DMARC. False/null = the sender could be spoofed. */
+  sender_verified: boolean | null;
   extracted_lines: ExtractedLine[] | null;
 };
 
@@ -357,7 +359,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
           return (
             <PmCard
               key={row.id}
-              kicker={`${row.source === "email" ? `Email${row.sender_email ? ` from ${row.sender_email}` : ""}` : "Upload"} · ${format(received, isToday(received) ? "HH:mm" : "d MMM")}`}
+              kicker={`${row.source === "email" ? `Email${row.sender_email ? ` from ${row.sender_email}` : ""}${row.sender_verified ? " ✓ verified sender" : " · sender not verified"}` : "Upload"} · ${format(received, isToday(received) ? "HH:mm" : "d MMM")}`}
               title={`${row.provider_name || "Unidentified provider"} — ${row.invoice_number || "no number"}${num(row.total) != null ? ` · ${money(row.total)}` : ""}`}
               meta={`${row.participant_name || "Participant not yet set"}${row.invoice_date ? ` · dated ${format(parseISO(row.invoice_date), "d MMM yyyy")}` : ""}${row.email_subject ? ` · “${row.email_subject}”` : ""}`}
               body={intakeBody(row)}
@@ -396,6 +398,13 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
           <DialogHeader>
             <DialogTitle>Check the invoice before entering it</DialogTitle>
           </DialogHeader>
+          {confirmRow?.source === "email" && !confirmRow.sender_verified && (
+            <p role="alert" className="border-2 border-sidebar-primary/60 px-3 py-2 text-xs">
+              <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
+              The sender{confirmRow.sender_email ? ` (${confirmRow.sender_email})` : ""} couldn’t be verified — anyone can put a provider’s address on an email.
+              Check the invoice and the provider’s bank details with the provider directly before it is paid.
+            </p>
+          )}
 
           {readerIssues.length > 0 && (
             <div className="rounded-md border border-warning/15 bg-warning/15 p-3 space-y-1">

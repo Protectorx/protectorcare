@@ -49,7 +49,10 @@ grant execute on function public._pm_try_numeric(text) to authenticated, service
 alter table public.pm_invoice_intake
   add column if not exists email_subject text check (email_subject is null or length(email_subject) <= 500),
   add column if not exists email_message_id text check (email_message_id is null or length(email_message_id) <= 500),
-  add column if not exists email_attachment_index integer;
+  add column if not exists email_attachment_index integer,
+  -- SES receipt verdict: true only when the From domain passed DMARC. An unverified sender can be spoofed,
+  -- so the card says so before anyone pays against it (bank-detail / invoice fraud).
+  add column if not exists sender_verified boolean;
 create unique index if not exists pm_invoice_intake_email_dedupe_idx
   on public.pm_invoice_intake (entity_id, email_message_id, email_attachment_index)
   where email_message_id is not null;
@@ -68,7 +71,7 @@ returns table (
   participant_id uuid, participant_name text,
   matched_provider_id uuid, invoice_id uuid, rejected_reason text,
   scan_status text,
-  sender_email text, email_subject text,
+  sender_email text, email_subject text, sender_verified boolean,
   extracted_lines jsonb
 )
 language sql
@@ -85,7 +88,7 @@ as $$
          pi.participant_id, c.name,
          pi.matched_provider_id, pi.invoice_id, pi.rejected_reason,
          us.scan_status,
-         pi.sender_email, pi.email_subject,
+         pi.sender_email, pi.email_subject, pi.sender_verified,
          coalesce((
            select jsonb_agg(jsonb_build_object(
                     'description', nullif(btrim(x.l->>'description'), ''),
@@ -250,14 +253,15 @@ grant execute on function public.pm_enter_intake_invoice(uuid, uuid, text, text,
 
 -- ═══ 3. an invoice's lines, for drafting the NDIA claim ══════════════════════════════════════════
 create or replace function public.get_pm_invoice_lines(_invoice_id uuid)
-returns table(line_id uuid, description text, support_item_number text, service_date date, quantity numeric, unit_price numeric, unit text)
+returns table(line_id uuid, description text, support_item_number text, service_date date, quantity numeric, unit_price numeric, unit text, tax_rate numeric)
 language sql stable security definer set search_path to 'public', 'ndis', 'pg_catalog' as $$
   select li.id, li.description, nullif(btrim(li.support_item_number), ''), coalesce(li.service_date, i.issued_date), li.quantity, li.unit_price,
          coalesce(li.unit, (select k.unit from ndis.papl_catalogue k
                              where k.item_number = nullif(btrim(li.support_item_number), '')
                                and k.effective_from <= coalesce(li.service_date, i.issued_date)
                                and (k.effective_to is null or k.effective_to >= coalesce(li.service_date, i.issued_date))
-                             order by k.effective_from desc limit 1))
+                             order by k.effective_from desc limit 1)),
+         coalesce(li.tax_rate, 0)
     from public.invoice_line_items li
     join public.invoices i on i.id = li.invoice_id
     join public.pm_invoice_reviews r on r.invoice_id = li.invoice_id
@@ -398,7 +402,7 @@ grant execute on function public.pm_email_intake_mailbox(text) to service_role;
 -- uploaded to pm-invoices at {entity_id}/{intake_id}/{name}. No attachment → one row without a document
 -- so the plan manager still sees that something arrived. Idempotent per (message id, attachment).
 create or replace function public.pm_record_email_intake(
-  _entity_id uuid, _sender text, _subject text, _message_id text, _files jsonb
+  _entity_id uuid, _sender text, _subject text, _message_id text, _files jsonb, _sender_verified boolean default false
 ) returns integer
 language plpgsql volatile security definer set search_path to 'public', 'pg_catalog' as $$
 declare v_tenant uuid; f jsonb; v_id uuid; v_path text; v_n integer := 0; v_new uuid;
@@ -413,9 +417,9 @@ begin
 
   if jsonb_typeof(_files) is distinct from 'array' or jsonb_array_length(_files) = 0 then
     insert into public.pm_invoice_intake (tenant_id, entity_id, source, status, sender_email, email_subject, email_message_id,
-                                          email_attachment_index, extraction_status, notes)
+                                          email_attachment_index, extraction_status, notes, sender_verified)
     values (v_tenant, _entity_id, 'email', 'needs_info', v_sender, v_subject, v_msg, 0, 'failed',
-            'The email had no PDF or image attached — ask the sender to attach the invoice.')
+            'The email had no PDF or image attached — ask the sender to attach the invoice.', coalesce(_sender_verified, false))
     on conflict (entity_id, email_message_id, email_attachment_index) where email_message_id is not null do nothing
     returning id into v_new;
     if v_new is not null then v_n := 1; end if;
@@ -427,9 +431,9 @@ begin
         raise exception 'invalid_file_path';
       end if;
       insert into public.pm_invoice_intake (id, tenant_id, entity_id, source, status, file_bucket, file_path, file_mime,
-                                            file_size_bytes, sender_email, email_subject, email_message_id, email_attachment_index)
+                                            file_size_bytes, sender_email, email_subject, email_message_id, email_attachment_index, sender_verified)
       values (v_id, v_tenant, _entity_id, 'email', 'received', 'pm-invoices', v_path, left(f->>'mime', 100),
-              (f->>'size')::integer, v_sender, v_subject, v_msg, coalesce((f->>'index')::integer, 0))
+              (f->>'size')::integer, v_sender, v_subject, v_msg, coalesce((f->>'index')::integer, 0), coalesce(_sender_verified, false))
       on conflict (entity_id, email_message_id, email_attachment_index) where email_message_id is not null do nothing
       returning id into v_new;
       if v_new is not null then
@@ -448,8 +452,8 @@ begin
   end if;
   return v_n;
 end; $$;
-revoke all on function public.pm_record_email_intake(uuid, text, text, text, jsonb) from public, anon, authenticated;
-grant execute on function public.pm_record_email_intake(uuid, text, text, text, jsonb) to service_role;
+revoke all on function public.pm_record_email_intake(uuid, text, text, text, jsonb, boolean) from public, anon, authenticated;
+grant execute on function public.pm_record_email_intake(uuid, text, text, text, jsonb, boolean) to service_role;
 
 -- ═══ 7. statements sent to participants ═══════════════════════════════════════════════════════════
 create table if not exists public.pm_statement_sends (
@@ -513,6 +517,11 @@ begin
   v_email := nullif(lower(btrim(coalesce(v_client.email, ''))), '');
   if v_email is null or v_email !~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' then raise exception 'no_email_on_file'; end if;
   if exists (select 1 from public.suppressed_emails se where lower(se.email) = v_email) then raise exception 'email_suppressed'; end if;
+  -- A double click (or a second admin) must not email the participant the same statement twice.
+  if exists (select 1 from public.pm_statement_sends ss where ss.entity_id = _entity_id and ss.participant_id = _participant_id
+              and ss.period_from = _from and ss.period_to = _to and ss.sent_at > now() - interval '10 minutes') then
+    raise exception 'recently_sent';
+  end if;
 
   select coalesce(b.trading_name, b.legal_name) into v_firm from public.business_entities b where b.id = _entity_id;
   v_s := public.get_participant_plan_statement(_participant_id, _from, _to);

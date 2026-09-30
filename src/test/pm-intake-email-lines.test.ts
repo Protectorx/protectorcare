@@ -58,6 +58,14 @@ describe("SES inbound notification (pm-invoice-email-inbound)", () => {
     expect(parseSesInbound("not json")).toBeNull();
   });
 
+  it("treats the sender as verified only when the From domain passed DMARC", () => {
+    expect(parseSesInbound(JSON.stringify(base))!.senderVerified).toBe(false);
+    for (const status of ["FAIL", "GRAY", "PROCESSING_FAILED"]) {
+      expect(parseSesInbound(JSON.stringify({ ...base, receipt: { ...base.receipt, dmarcVerdict: { status } } }))!.senderVerified).toBe(false);
+    }
+    expect(parseSesInbound(JSON.stringify({ ...base, receipt: { ...base.receipt, dmarcVerdict: { status: "PASS" } } }))!.senderVerified).toBe(true);
+  });
+
   it("files PDFs and photos only, up to five, 15 MB each", () => {
     const atts = [
       { filename: "invoice.pdf", mimeType: "application/pdf", size: 1000 },

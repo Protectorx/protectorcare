@@ -52,6 +52,10 @@ export interface PmOnboardingRequest {
   date_of_birth: string | null; plan_start: string | null; plan_end: string | null; plan_file_path: string | null;
   notes: string | null; status: OnboardingStatus; client_id: string | null; decision_notes: string | null;
   decided_at: string | null; created_at: string;
+  /** Budgets the plan manager staged from the plan; loaded on confirmation (see budgets_loaded_at / budgets_note). */
+  staged_budgets?: Array<{ support_category: string; allocated: number }> | null;
+  budgets_loaded_at?: string | null;
+  budgets_note?: string | null;
 }
 
 export const ONBOARDING_STATUS: Record<OnboardingStatus, { label: string; tone: TagTone }> = {
@@ -61,8 +65,51 @@ export const ONBOARDING_STATUS: Record<OnboardingStatus, { label: string; tone: 
   withdrawn: { label: "Withdrawn", tone: "outline" },
 };
 
+export interface BudgetDraft { category: string; amount: string }
+
 export interface OnboardingDraft {
   name: string; email: string; phone: string; dob: string; planStart: string; planEnd: string; notes: string;
+  /** Support-category budgets read off the NDIS plan (optional). */
+  budgets?: BudgetDraft[];
+}
+
+/** NDIS support categories (enum public.ndis_support_category) with the plan's names. */
+export const SUPPORT_CATEGORIES: Array<{ value: string; label: string; group: "Core" | "Capacity Building" | "Capital" }> = [
+  { value: "core_daily_activities", label: "Assistance with Daily Life", group: "Core" },
+  { value: "core_consumables", label: "Consumables", group: "Core" },
+  { value: "core_social_community", label: "Assistance with Social, Economic and Community Participation", group: "Core" },
+  { value: "core_transport", label: "Transport", group: "Core" },
+  { value: "cb_support_coordination", label: "Support Coordination", group: "Capacity Building" },
+  { value: "cb_improved_daily_living", label: "Improved Daily Living", group: "Capacity Building" },
+  { value: "cb_improved_living_arrangements", label: "Improved Living Arrangements", group: "Capacity Building" },
+  { value: "cb_increased_social_community", label: "Increased Social and Community Participation", group: "Capacity Building" },
+  { value: "cb_finding_keeping_job", label: "Finding and Keeping a Job", group: "Capacity Building" },
+  { value: "cb_improved_relationships", label: "Improved Relationships", group: "Capacity Building" },
+  { value: "cb_improved_health_wellbeing", label: "Improved Health and Wellbeing", group: "Capacity Building" },
+  { value: "cb_improved_learning", label: "Improved Learning", group: "Capacity Building" },
+  { value: "cb_improved_life_choices", label: "Improved Life Choices", group: "Capacity Building" },
+  { value: "capital_assistive_technology", label: "Assistive Technology", group: "Capital" },
+  { value: "capital_home_modifications", label: "Home Modifications", group: "Capital" },
+  { value: "capital_sda", label: "Specialist Disability Accommodation", group: "Capital" },
+];
+export const supportCategoryLabel = (v: string) => SUPPORT_CATEGORIES.find((c) => c.value === v)?.label ?? v;
+
+/** Budgets as submit_pm_onboarding takes them; rows with nothing entered are dropped. */
+export function budgetPayload(budgets: BudgetDraft[] | undefined): Array<{ support_category: string; allocated: number }> | null {
+  const rows = (budgets ?? []).filter((b) => b.category || b.amount.trim());
+  return rows.length ? rows.map((b) => ({ support_category: b.category, allocated: Math.round(Number(b.amount) * 100) / 100 })) : null;
+}
+
+/** What the plan manager's request list says about the staged budgets. */
+export function budgetsStatus(r: Pick<PmOnboardingRequest, "status" | "staged_budgets" | "budgets_loaded_at" | "budgets_note">): string | null {
+  const n = r.staged_budgets?.length ?? 0;
+  if (!n) return null;
+  const total = r.staged_budgets!.reduce((s, b) => s + Number(b.allocated), 0);
+  const what = `${n} budget${n === 1 ? "" : "s"} (${total.toLocaleString("en-AU", { style: "currency", currency: "AUD" })})`;
+  if (r.budgets_loaded_at) return `${what} live`;
+  if (r.budgets_note) return `${what} not loaded — ${r.budgets_note}`;
+  if (r.status === "submitted") return `${what} staged — loaded when the provider confirms`;
+  return `${what} not loaded`;
 }
 
 export function onboardingProblems(d: OnboardingDraft, file: { size: number; type: string } | null): string[] {
@@ -72,6 +119,14 @@ export function onboardingProblems(d: OnboardingDraft, file: { size: number; typ
   if (d.planStart && d.planEnd && d.planEnd < d.planStart) out.push("The plan end is before its start.");
   if (file && file.size > 15 * 1024 * 1024) out.push("The plan file is larger than 15 MB.");
   if (file && !/^(application\/pdf|image\/)/.test(file.type)) out.push("Attach the plan as a PDF or an image.");
+  const budgets = (d.budgets ?? []).filter((b) => b.category || b.amount.trim());
+  if (budgets.length) {
+    if (!d.planStart || !d.planEnd) out.push("Enter the plan start and end — budgets are loaded for the plan period.");
+    if (budgets.some((b) => !b.category)) out.push("Choose the support category for every budget.");
+    if (budgets.some((b) => !(Number(b.amount) > 0) || Number(b.amount) > 5_000_000)) out.push("Every budget needs an amount above zero.");
+    const cats = budgets.map((b) => b.category).filter(Boolean);
+    if (new Set(cats).size !== cats.length) out.push("Each support category can only be entered once.");
+  }
   return out;
 }
 
@@ -84,6 +139,11 @@ const ERRORS: Record<string, string> = {
   reason_required: "Give a reason — it is sent back to the plan manager.",
   client_not_found: "That client isn’t in your records.",
   read_only: "Your account is read-only.",
+  plan_dates_required: "Enter the plan start and end — budgets are loaded for the plan period.",
+  invalid_budget_category: "One of the budgets has no valid support category.",
+  duplicate_budget_category: "Each support category can only be entered once.",
+  invalid_budget_amount: "Every budget needs an amount above zero.",
+  invalid_budgets: "The budgets couldn’t be read — check each row.",
 };
 
 export function pmWorkspaceError(e: unknown): string {

@@ -9,6 +9,9 @@ export interface SesInbound {
   subject: string | null;
   spamFailed: boolean;
   virusFailed: boolean;
+  /** The From domain passed DMARC. Anything else (FAIL, GRAY = no policy, PROCESSING_FAILED) can be spoofed,
+   *  and the plan manager is told so before paying against the invoice. */
+  senderVerified: boolean;
   /** Where the raw message is: inline (SNS action, ≤150 KB) or in S3 (S3 action + SNS topic). */
   source:
     | { kind: "inline"; content: string; encoding: "BASE64" | "UTF8" }
@@ -49,6 +52,7 @@ export function parseSesInbound(message: string): SesInbound | null {
     subject: s(headers.subject),
     spamFailed: receipt.spamVerdict?.status === "FAIL",
     virusFailed: receipt.virusVerdict?.status === "FAIL",
+    senderVerified: receipt.dmarcVerdict?.status === "PASS",
     source,
   };
 }

@@ -96,9 +96,13 @@ export function extractedSummary(lines: ExtractedLine[]): string | null {
 export interface InvoiceLine {
   line_id: string; description: string | null; support_item_number: string | null; service_date: string | null;
   quantity: number | null; unit_price: number | null; unit: string | null;
+  /** GST rate on the line (10 = taxable, 0 = GST-free). Older rows may not carry it. */
+  tax_rate?: number | null;
 }
 
-/** Draft-claim lines from the invoice's own lines: hourly items (unit H) claim hours, the rest quantity. */
+/** Draft-claim lines from the invoice's own lines: hourly items (unit H) claim hours, the rest quantity.
+ *  A line the provider charged GST on starts as P1 (taxable), everything else P2 (GST-free); the unit price
+ *  is the provider's GST-exclusive rate, and the dialog asks the plan manager to check taxable lines. */
 export function claimLinesFromInvoice(lines: InvoiceLine[], today: string): ClaimLineInput[] {
   return lines.map((l) => {
     const date = l.service_date ?? today;
@@ -108,7 +112,7 @@ export function claimLinesFromInvoice(lines: InvoiceLine[], today: string): Clai
       support_item_number: l.support_item_number ?? "",
       delivered_from: date, delivered_to: date,
       hours: hourly ? qty : null, quantity: hourly ? null : qty,
-      unit_price: Number(l.unit_price ?? 0), geography: "national", gst_code: "P2",
+      unit_price: Number(l.unit_price ?? 0), geography: "national", gst_code: Number(l.tax_rate ?? 0) > 0 ? "P1" : "P2",
     };
   });
 }

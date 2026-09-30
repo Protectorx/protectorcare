@@ -33,6 +33,7 @@ const ERRORS: Array<[RegExp, string]> = [
   [/^no_email_on_file$/, "There’s no email address on file for this participant. Ask the provider to add it to their record."],
   [/^email_suppressed$/, "Email to this participant’s address has bounced or been unsubscribed, so nothing was sent."],
   [/^period_in_future$/, "The statement period can’t end in the future."],
+  [/^recently_sent$/, "This statement was emailed to the participant in the last 10 minutes — check “Sent to” before sending it again."],
   [/^invalid_period$/, "The statement period isn’t valid."],
   [/^not_paid$/, "This invoice hasn’t been paid in a payment run yet."],
   [/^read_only$/, "Your access is read-only."],

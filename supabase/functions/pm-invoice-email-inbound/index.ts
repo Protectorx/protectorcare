@@ -148,6 +148,8 @@ serveWithSentry("pm-invoice-email-inbound", async (req) => {
     }
     const { data: count, error } = await db.rpc("pm_record_email_intake", {
       _entity_id: entityId, _sender: sender, _subject: subject, _message_id: messageId, _files: files,
+      // Only the envelope/From checked by SES counts — a From header parsed out of the body proves nothing.
+      _sender_verified: n.senderVerified && !!n.sender,
     });
     if (error) {
       console.error("pm-invoice-email-inbound: filing failed", error.message);
