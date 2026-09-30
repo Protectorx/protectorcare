@@ -15,6 +15,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { WorkerReadinessPanel } from "@/components/worker/WorkerReadinessPanel";
+import { WorkerTaxCard } from "@/components/worker/WorkerTaxCard";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
@@ -762,21 +764,6 @@ export default function WorkerPortal() {
     enabled: !!user?.id && !!tenantId,
   });
 
-  // Submit onboarding for approval
-  const submitOnboarding = useMutation({
-    mutationFn: async () => {
-      if (!currentEmployee?.id || !tenantId) throw new Error("No employee record");
-      await updateMutation("employees", currentEmployee.id, {
-        onboarding_status: "submitted",
-        onboarding_submitted_at: new Date().toISOString(),
-      }, { tenantId });
-    },
-    onSuccess: () => {
-      toast.success("Submitted for approval — your manager will review shortly");
-      refetchEmployee();
-    },
-    onError: (e: any) => toast.error(e.message ?? "Submit failed"),
-  });
 
   // Fetch assigned shifts — online-first, falling back to the worker-scoped offline cache.
   const { data: myShifts = [] } = useQuery({
@@ -1084,36 +1071,8 @@ export default function WorkerPortal() {
         </Card>
       )}
 
-      {/* Onboarding submission banner */}
-      {currentEmployee && currentEmployee.onboarding_status !== "approved" && currentEmployee.onboarding_status !== "submitted" && (
-        <Card className="border-primary/30 bg-primary/5">
-          <CardContent className="py-4 flex items-start gap-3">
-            <Send className="h-5 w-5 text-primary mt-0.5 shrink-0" />
-            <div className="flex-1 space-y-1">
-              <p className="font-medium text-sm">Finish your onboarding</p>
-              <p className="text-xs text-muted-foreground">
-                Once your bank, super, and emergency contact details are filled in, submit them to your manager for approval.
-              </p>
-              {currentEmployee.onboarding_status === "rejected" && currentEmployee.onboarding_rejection_reason && (
-                <p className="text-xs text-destructive mt-1">
-                  Manager feedback: {currentEmployee.onboarding_rejection_reason}
-                </p>
-              )}
-            </div>
-            <Button size="sm" onClick={() => submitOnboarding.mutate()} disabled={submitOnboarding.isPending}>
-              <Send className="h-3.5 w-3.5 mr-1" /> Submit for approval
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-      {currentEmployee?.onboarding_status === "submitted" && (
-        <Card className="border-warning/15 bg-warning/15">
-          <CardContent className="py-3 flex items-center gap-3">
-            <Timer className="h-4 w-4 text-warning-emphasis" />
-            <p className="text-sm">Your onboarding is awaiting manager approval.</p>
-          </CardContent>
-        </Card>
-      )}
+      {/* Before your first shift: readiness checklist, manager feedback, submit for approval */}
+      {currentEmployee && <WorkerReadinessPanel onOpenTab={setTab} />}
 
       {/* Stats Row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -1410,7 +1369,10 @@ export default function WorkerPortal() {
 
         {/* Profile Tab */}
         <TabsContent value="profile">
-          <WorkerProfileTab employee={currentEmployee} tenantId={tenantId} userId={user?.id} />
+          <div className="space-y-4">
+            <WorkerProfileTab employee={currentEmployee} tenantId={tenantId} userId={user?.id} />
+            {currentEmployee && <WorkerTaxCard defaultName={currentEmployee.full_name} />}
+          </div>
         </TabsContent>
 
         {/* Payslips Tab */}

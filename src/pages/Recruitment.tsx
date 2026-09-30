@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Plus, Loader2, UserPlus, Download, Pencil, Trash2 } from "lucide-react";
-import { onApplicantHired } from "@/lib/automations/recruitment-hr";
+import { onApplicantHired, type HireResult } from "@/lib/automations/recruitment-hr";
+import { WorkerMobileInviteButton } from "@/components/employees/WorkerMobileInviteButton";
+import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -39,14 +41,14 @@ export default function Recruitment() {
   const posForm = useForm<PositionForm>({ resolver: zodResolver(positionSchema) });
   const appForm = useForm<ApplicantForm>({ resolver: zodResolver(applicantSchema) });
 
-  const { data: positions = [], isLoading: posLoading } = useQuery({
+  const { data: positions = [], isLoading: posLoading, isError: posError, refetch: refetchPos } = useQuery({
     queryKey: ["job_positions"],
     queryFn: async () => { const { data, error } = await supabase.from("job_positions").select("*").order("created_at", { ascending: false });
     if (error) throw error; return data || []; },
     enabled: !!tenant,
   });
 
-  const { data: applicants = [], isLoading: appLoading } = useQuery({
+  const { data: applicants = [], isLoading: appLoading, isError: appError, refetch: refetchApp } = useQuery({
     queryKey: ["applicants"],
     queryFn: async () => { const { data, error } = await supabase.from("applicants").select("*, job_positions(title)").order("created_at", { ascending: false });
     if (error) throw error; return data || []; },
@@ -71,31 +73,27 @@ export default function Recruitment() {
     onError: (e) => toast.error(e.message),
   });
 
+  const [hired, setHired] = useState<HireResult | null>(null);
   const updateStageMut = useMutation({
     mutationFn: async ({ id, stage }: { id: string; stage: string }) => {
+      // Hiring runs on the server in one step: stage, employee record, link — then the app invite.
+      if (stage === "hired") {
+        if (!tenant || !user) throw new Error("Not signed in");
+        return { id, stage, hire: await onApplicantHired(tenant.id, user.id, { id }) };
+      }
       await updateMutation("applicants", id, { stage });
-      return { id, stage };
+      return { id, stage, hire: null };
     },
-    onSuccess: async (result) => {
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["applicants"] });
-      toast.success("Stage updated");
-
-      // Recruitment → HR: auto-create employee when hired
-      if (result.stage === "hired" && tenant && user) {
-        const applicant = applicants.find((a: any) => a.id === result.id);
-        if (applicant) {
-          await onApplicantHired(tenant.id, user.id, {
-            id: applicant.id,
-            name: applicant.name,
-            email: applicant.email,
-            phone: applicant.phone,
-            job_position_id: applicant.job_position_id,
-          });
-          qc.invalidateQueries({ queryKey: ["employees"] });
-        }
+      if (result.hire) {
+        qc.invalidateQueries({ queryKey: ["employees"] });
+        setHired(result.hire);
+      } else {
+        toast.success("Stage updated");
       }
     },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => toast.error(`Couldn't update the applicant: ${(e as Error).message}`),
   });
 
   const isLoading = posLoading || appLoading;
@@ -167,10 +165,27 @@ export default function Recruitment() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!hired} onOpenChange={(o) => { if (!o) setHired(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{hired?.full_name} is hired</DialogTitle></DialogHeader>
+          {hired && (
+            <div className="space-y-3 text-sm">
+              <p>{hired.created ? "An employee record was created." : "They were already on staff, so the applicant was linked to their existing employee record."}
+                {hired.has_login ? " Their existing login is linked." : ""}</p>
+              <p>Next: send the worker app invite. They set up their PIN, confirm their details, add bank, super and their tax file number declaration, and their onboarding comes back to you in Onboarding approvals.</p>
+              <div className="flex flex-wrap gap-2">
+                {hired.email ? <WorkerMobileInviteButton employeeId={hired.employee_id} employeeEmail={hired.email} size="default" />
+                  : <p className="text-destructive">No email on the applicant — add one to the employee record before sending the invite.</p>}
+                <Button variant="outline" asChild><Link to="/hr/onboarding-approvals">Onboarding approvals</Link></Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
       <Tabs defaultValue="applicants">
         <TabsList><TabsTrigger value="applicants">Applicants</TabsTrigger><TabsTrigger value="positions">Positions</TabsTrigger></TabsList>
         <TabsContent value="applicants">
-          {applicants.length === 0 ? <EmptyState icon={UserPlus} title="No applicants yet" description="Add candidates to track them through the pipeline." actionLabel="Add Applicant" onAction={() => setAppOpen(true)} /> : (
+          {appError ? <Card><CardContent className="py-6 flex items-center justify-between gap-3 text-sm"><span>Couldn’t load applicants.</span><Button size="sm" variant="outline" onClick={() => refetchApp()}>Try again</Button></CardContent></Card> : applicants.length === 0 ? <EmptyState icon={UserPlus} title="No applicants yet" description="Add candidates to track them through the pipeline." actionLabel="Add Applicant" onAction={() => setAppOpen(true)} /> : (
             <Card className="overflow-x-auto">
               <Table>
                 <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Position</TableHead><TableHead className="hidden sm:table-cell">Source</TableHead><TableHead>Stage</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
@@ -181,13 +196,16 @@ export default function Recruitment() {
                       <TableCell>{(a as any).job_positions?.title || "—"}</TableCell>
                       <TableCell className="hidden sm:table-cell">{a.source || "—"}</TableCell>
                       <TableCell><Badge className={stageColors[a.stage] || ""}>{a.stage}</Badge></TableCell>
-                      <TableCell>
+                      <TableCell className="flex items-center gap-2">
                         <Select value={a.stage} onValueChange={(v) => updateStageMut.mutate({ id: a.id, stage: v })}>
                           <SelectTrigger className="h-7 w-28"><SelectValue /></SelectTrigger>
                           <SelectContent>
                             {["new","screening","interview","offer","hired","rejected"].map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
                           </SelectContent>
                         </Select>
+                        {a.stage === "hired" && a.employee_id && (
+                          <WorkerMobileInviteButton employeeId={a.employee_id} employeeEmail={a.email ?? null} />
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -197,7 +215,7 @@ export default function Recruitment() {
           )}
         </TabsContent>
         <TabsContent value="positions">
-          {positions.length === 0 ? <EmptyState icon={UserPlus} title="No positions yet" description="Create job positions to start recruiting." actionLabel="New Position" onAction={() => setPosOpen(true)} /> : (
+          {posError ? <Card><CardContent className="py-6 flex items-center justify-between gap-3 text-sm"><span>Couldn’t load positions.</span><Button size="sm" variant="outline" onClick={() => refetchPos()}>Try again</Button></CardContent></Card> : positions.length === 0 ? <EmptyState icon={UserPlus} title="No positions yet" description="Create job positions to start recruiting." actionLabel="New Position" onAction={() => setPosOpen(true)} /> : (
             <Card className="overflow-x-auto">
               <Table>
                 <TableHeader><TableRow><TableHead>Title</TableHead><TableHead>Department</TableHead><TableHead>Type</TableHead><TableHead>Published</TableHead><TableHead>Applicants</TableHead></TableRow></TableHeader>
