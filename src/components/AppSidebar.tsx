@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp, LifeBuoy } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp, LifeBuoy, Mail } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCoordinationAccess } from "@/hooks/use-coordination";
 import { showsCoordinationNav } from "@/lib/coordination";
@@ -52,12 +52,13 @@ const TENANT_QUICK_LINKS = [
   { id: "settings", label: "Settings & Admin", icon: Settings, route: "/settings" },
   { id: "care-services", label: "Care Services", icon: Layers, route: "/settings/care-services" },
   { id: "integrations", label: "Integrations", icon: Plug, route: "/settings/integrations" },
+  { id: "email-domain", label: "Email domain", icon: Mail, route: "/settings/email-domain" },
   { id: "app-store", label: "App Store", icon: Store, route: "/app-store" },
 ];
 
 // Quick links whose routes are gated to company_admin/platform_admin. Hidden
 // from non-admins so they don't dead-end with a redirect to '/'.
-const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations"]);
+const ADMIN_ONLY_QUICK_LINKS = new Set(["care-services", "integrations", "email-domain"]);
 
 // Quick links only the PRTCAS umbrella tenant (is_platform) may use. The App Store used to be
 // here, which left every customer with no way to switch on a module their plan includes (QA
@@ -150,6 +151,7 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "access-roles", label: "Access & roles", icon: KeyRound, route: "/admin/access", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
   { id: "audit-log", label: "Audit log", icon: ScrollText, route: "/admin/audit-log", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
   { id: "audit-reports", label: "Audit Reports", icon: FileSearch, route: "/admin/audit-reports", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
+  { id: "tenant-email-domains", label: "Tenant email domains", icon: Mail, route: "/admin/email-domains", group: "platform", lead: true, prtcasOnly: true, show: (c) => c.isPlatformAdmin },
   { id: "regulatory-notices", label: "Regulatory Notices", icon: Landmark, route: "/admin/regulatory-notices", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin, badge: "regulatory_notices" },
   { id: "ndis-providers", label: "NDIS Providers", icon: Building2, route: "/admin/ndis-providers", group: "platform", lead: true, prtcasOnly: true, show: (c) => c.isPlatformRole },
   { id: "white-label", label: "White-label", icon: Palette, route: "/admin/white-label", group: "platform", lead: true, show: (c) => umbrella(c) && c.isAdmin },

@@ -111,6 +111,8 @@ const Esign = lazy(() => import("./pages/Esign"));
 const ShiftProfitability = lazy(() => import("./pages/ShiftProfitability"));
 const LocationsPage = lazy(() => import("./pages/Locations"));
 const AiConnectionPage = lazy(() => import("./pages/AiConnection"));
+const EmailDomainPage = lazy(() => import("./pages/EmailDomain"));
+const TenantEmailDomainsPage = lazy(() => import("./pages/admin/TenantEmailDomains"));
 const FundingPeriodsPage = lazy(() => import("./pages/FundingPeriods"));
 const SilHousesPage = lazy(() => import("./pages/SilHouses"));
 const OpsInboxPage = lazy(() => import("./pages/OpsInbox"));
@@ -630,6 +632,9 @@ const App = () => (
                   <Route path="/api-integrations" element={<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><ApiIntegrationsPage /></ModuleRoute>} />
                   {/* Connect your API/MCP is free on every plan (pricing page) — admin-gated, not module-gated. */}
                   <Route path="/settings/ai-connection" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><AiConnectionPage /></ModuleRoute>} />
+                  {/* Own sending domain on Amazon SES (feat/tenant-email-domains) — admin-gated; the RPCs re-check. */}
+                  <Route path="/settings/email-domain" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><EmailDomainPage /></ModuleRoute>} />
+                  <Route path="/admin/email-domains" element={<ModuleRoute roles={["platform_admin"]}><TenantEmailDomainsPage /></ModuleRoute>} />
                   <Route path="/locations" element={<ModuleRoute moduleId="locations" roles={["platform_admin", "company_admin", "manager"]}><LocationsPage /></ModuleRoute>} />
                   <Route path="/finance/profitability" element={<ModuleRoute moduleId="reporting" roles={["platform_admin", "company_admin", "manager"]}><ShiftProfitability /></ModuleRoute>} />
                   <Route path="/esign" element={<ModuleRoute moduleId="usign" roles={["platform_admin", "company_admin", "manager"]}><Esign /></ModuleRoute>} />
