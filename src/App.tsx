@@ -408,7 +408,7 @@ function AppStoreRoute() {
 // sends a tenant-less partner to /entity and a tenant-less provider to /provider-portal, so wrapping
 // them in it would be an infinite redirect. The side effect was that they also skipped the MFA
 // step-up — and an APPROVED plan manager / support coordinator / provider owner holds company_admin,
-// which is in MFA_REQUIRED_ROLES. So a privileged account could work at AAL1 simply by navigating
+// which WAS in MFA_REQUIRED_ROLES (now optional — src/lib/mfa.ts). So an account due a step-up could work at AAL1 simply by navigating
 // straight to its portal URL instead of the dashboard.
 //
 // This applies the MFA check ALONE and leaves portal routing to the portals themselves. mfaRequired

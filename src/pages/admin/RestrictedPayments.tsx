@@ -104,7 +104,7 @@ export default function RestrictedPayments() {
       />
       {needsMfa && (
         <p className="border-l-2 border-primary pl-3 text-xs text-foreground/70">
-          Releasing a payment needs your second factor. <Link to="/mfa" className="underline">Verify with MFA</Link> before you request or approve a release.
+          Releasing a payment needs a session verified with two-factor authentication. <Link to="/settings?tab=security" className="underline">Turn MFA on in Settings → Security</Link> (or sign in again with your code) before you request or approve a release.
         </p>
       )}
 

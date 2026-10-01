@@ -6,7 +6,7 @@ import { setSentryUser } from "@/lib/sentry";
 import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
-import { rolesRequireMfa } from "@/lib/mfa";
+import { mfaReason, mfaStepRequired, normaliseTenantMfaPolicy } from "@/lib/mfa";
 import { AuthBootstrapError, isNoProfileRow, startsNewSession, withRetry } from "@/lib/auth-bootstrap";
 
 // Routes where a "session_expired" redirect would loop or be wrong.
@@ -39,6 +39,8 @@ interface Tenant {
   // True only for the PRTCAS umbrella tenant. Gates platform-operator-only surfaces
   // (e.g. the App Store / module marketplace) that onboarded Professional-plan tenants don't get.
   is_platform?: boolean;
+  // Organisation MFA policy chosen by a company admin (Settings → Security). Default 'off'.
+  mfa_policy?: string | null;
 }
 
 interface AuthContextType {
@@ -56,6 +58,8 @@ interface AuthContextType {
   // Session Authenticator Assurance Level + whether the current user must step up to AAL2 (MFA).
   aal: { current: string | null; next: string | null } | null;
   mfaRequired: boolean;
+  /** Why mfaRequired is set: the user enabled MFA ("challenge"), platform admin, or the org policy. */
+  mfaReason: "challenge" | "platform" | "tenant" | "none";
   refreshMfa: () => Promise<void>;
   signOut: () => Promise<void>;
   hasRole: (role: AppRole) => boolean;
@@ -342,9 +346,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return roles.includes(role);
   };
 
-  // Privileged roles must reach AAL2. Fail-open when AAL is unknown (null) so a broken MFA subsystem
-  // never locks an admin out — enforcement applies only when we can positively read AAL1.
-  const mfaRequired = rolesRequireMfa(roles) && !!aal && aal.current !== "aal2";
+  // MFA is optional (src/lib/mfa.ts): a step-up is needed when the user enabled MFA, for platform
+  // admins, or when the organisation's own policy requires it. Fail-open when AAL is unknown (null).
+  const mfaInput = { roles, aal, tenantPolicy: normaliseTenantMfaPolicy(tenant?.mfa_policy) };
+  const mfaRequired = mfaStepRequired(mfaInput);
+  const mfaWhy = mfaReason(mfaInput);
 
   return (
     <AuthContext.Provider
@@ -361,6 +367,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isReadOnly,
         aal,
         mfaRequired,
+        mfaReason: mfaWhy,
         refreshMfa,
         signOut,
         hasRole,

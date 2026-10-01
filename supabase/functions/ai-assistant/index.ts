@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { chatFor } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { HELP_AI_MODEL, buildHelpAiMessages, parseHelpAiReply, redactForAi, sanitiseCatalogue } from "../_shared/help-guide-ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -72,6 +73,36 @@ serveWithSentry("ai-assistant", async (req) => {
     }
 
     const body = await req.json();
+
+    // Help assistant AI mode: the model only PICKS guide ids from the caller's curated guide index;
+    // the browser renders the library's own verified steps. Only for tenants with the AI Assistant
+    // module switched on (the tenant's AI setting), and only guide metadata + a redacted question
+    // ever reach the model.
+    if (body?.mode === "help_guide") {
+      const json = (status: number, payload: Record<string, unknown>) =>
+        new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const { data: aiModule, error: modErr } = await adminClient
+        .from("tenant_modules").select("is_enabled")
+        .eq("tenant_id", tenantId).eq("module_id", "ai").maybeSingle();
+      if (modErr) return json(503, { error: "Couldn't check whether AI is switched on for your organisation.", code: "ai_setting_unreadable" });
+      if (!aiModule?.is_enabled) return json(403, { error: "AI answers are switched off for your organisation.", code: "ai_disabled" });
+      const catalogue = sanitiseCatalogue(body?.catalogue);
+      const question = typeof body?.question === "string" ? redactForAi(body.question) : "";
+      if (!catalogue || question.length < 2) return json(400, { error: "invalid_help_request" });
+      const res = await chatFor(adminClient, tenantId, {
+        model: HELP_AI_MODEL,
+        max_tokens: 4000,
+        response_format: { type: "json_object" },
+        messages: buildHelpAiMessages(question, catalogue),
+        stream: false,
+      });
+      if (!res.ok) {
+        console.error("help_guide AI error:", res.status, (await res.text()).slice(0, 300));
+        return json(503, { error: "AI answers are unavailable right now — the guide search still works.", code: "ai_provider_error", provider_status: res.status });
+      }
+      const out = await res.json();
+      return json(200, { guide_ids: parseHelpAiReply(out?.choices?.[0]?.message?.content, catalogue) });
+    }
 
     // Input validation & length caps.
     // Without these, a malicious or buggy caller can submit a 10MB
