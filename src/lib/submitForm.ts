@@ -43,6 +43,9 @@ export function submitErrorMessage(code?: string): string {
     case "invalid_email": return "That email address doesn't look right. Please check it and try again.";
     case "empty_submission": return "Please add a few details before sending.";
     case "payload_too_large": return "That's a bit too long — please shorten your message.";
+    case "position_closed": return "This role has just closed or been filled, so the application wasn't sent. See the other open roles.";
+    case "invalid_position": return "We couldn't tell which role this is for. Go back to the role and try again.";
+    case "name_and_email_required": return "Add your name and email so the hiring team can reach you.";
     default: return "Sorry, something went wrong sending your message. Please try again, or email hello@prtcas.com.au.";
   }
 }

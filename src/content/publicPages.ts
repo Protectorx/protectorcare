@@ -209,7 +209,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     sections: [
       {
         heading: "Open roles",
-        body: ["Browse our current job listings across care coordination, clinical, finance, digital and operations teams."],
+        body: ["Browse the roles we have open right now — the list comes straight from our recruitment team, so a filled or closed role comes off it straight away."],
       },
       {
         heading: "Don't see a fit?",
