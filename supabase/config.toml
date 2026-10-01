@@ -87,6 +87,10 @@ project_id = "vdvjthiuabourrnhmgjr"
   # SES bounce/complaint feedback over SNS: SNS message signature + topic ARN verified in-function.
   [functions.ses-sns-events]
     verify_jwt = false
+  # Pinned true: tenant-email-domain trusts gateway-verified JWT claims (isServiceRoleAuth) for its
+  # pg_cron refresh_pending mode; user actions re-check the caller with auth.getUser. (feat/tenant-email-domains)
+  [functions.tenant-email-domain]
+    verify_jwt = true
   # Public forms behind Cloudflare Turnstile (verified in-function with TURNSTILE_SECRET_KEY, fail
   # closed) + per-IP rate limit: anonymous by design. (feat/resend-sms-trial)
   [functions.submit-demo-request]

@@ -63,8 +63,10 @@ serveWithSentry("send-transactional-email", async (req) => {
   let messageId: string
   let templateData: Record<string, any> = {}
   let demoRequestId = ''
+  let bodyTenantId = ''
   try {
     const body = await req.json()
+    bodyTenantId = String(body.tenantId || body.tenant_id || '')
     demoRequestId = String(body.demoRequestId || body.demo_request_id || '')
     templateName = body.templateName || body.template_name
     recipientEmail = body.recipientEmail || body.recipient_email
@@ -484,6 +486,26 @@ serveWithSentry("send-transactional-email", async (req) => {
       ? template.subject(templateData)
       : template.subject
 
+  // Tenant sending domain (20261001030000). Templates a tenant sends to its own contacts carry the
+  // tenant_id, so process-email-queue sends them from the tenant's verified domain (or the platform
+  // sender when it has none / is not verified / is paused). The tenant is the signed-in caller's own —
+  // never one named in the request — except for trusted internal service callers. Every other
+  // template (sign-up, invites, compliance purchase, trial) is platform mail.
+  const TENANT_TEMPLATE_CATEGORY: Record<string, 'crm' | 'transactional'> = {
+    'staff-message': 'crm',
+    'invoice-notification': 'transactional',
+  }
+  let senderTenantId: string | null = null
+  const tenantCategory = TENANT_TEMPLATE_CATEGORY[templateName]
+  if (tenantCategory) {
+    if (staffCallerId) {
+      const { data: callerProfile } = await supabase.from('profiles').select('tenant_id').eq('id', staffCallerId).maybeSingle()
+      senderTenantId = (callerProfile?.tenant_id as string | null) ?? null
+    } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bodyTenantId)) {
+      senderTenantId = bodyTenantId
+    }
+  }
+
   // 5. Enqueue the pre-rendered email for async processing by the dispatcher.
   // The dispatcher (process-email-queue) handles sending, retries, and rate-limit backoff.
 
@@ -511,6 +533,9 @@ serveWithSentry("send-transactional-email", async (req) => {
       idempotency_key: idempotencyKey,
       unsubscribe_token: unsubscribeToken,
       queued_at: new Date().toISOString(),
+      ...(senderTenantId
+        ? { tenant_id: senderTenantId, email_category: tenantCategory }
+        : { email_category: 'platform' }),
     },
   })
 

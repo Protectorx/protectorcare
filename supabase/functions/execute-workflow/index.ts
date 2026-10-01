@@ -246,6 +246,9 @@ serveWithSentry("execute-workflow", async (req: Request) => {
                   purpose: "transactional",
                   label: "workflow_email",
                   tenant_id,
+                  // Automated tenant messaging: held, not re-routed, while the tenant's sending domain
+                  // is paused for a deliverability review (resolve_email_sender, 20261001030000).
+                  email_category: "crm",
                 },
               });
               if (enqErr) actionErrors.push(`send_email failed (${to}): ${enqErr.message}`);
