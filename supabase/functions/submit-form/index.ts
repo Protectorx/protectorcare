@@ -241,7 +241,19 @@ Deno.serve(async (req) => {
 
     if (subErr) {
       // Duplicate idempotency key → treat as already-received (double submit).
-      if ((subErr as { code?: string }).code === "23505") return json({ ok: true, deduped: true });
+      if ((subErr as { code?: string }).code === "23505") {
+        // A job application is only "received" if the first attempt reached the pipeline. If its key
+        // could not be released after a failed apply, don't confirm a duplicate of a failure.
+        if (formType === "job_application" && idempotencyKey) {
+          const { data: prior } = await supabase.from("form_submissions").select("id").eq("idempotency_key", idempotencyKey).maybeSingle();
+          const { count: failed, error: evErr } = prior?.id
+            ? await supabase.from("submission_events").select("id", { count: "exact", head: true })
+                .eq("submission_id", prior.id).eq("event_type", "apply_failed")
+            : { count: 1, error: null };
+          if (evErr || (failed ?? 0) > 0) return json({ error: "server_error" }, 500);
+        }
+        return json({ ok: true, deduped: true });
+      }
       console.error("[submit-form] form_submissions insert", (subErr as { code?: string }).code);
       return json({ error: "server_error" }, 500);
     }
@@ -267,6 +279,12 @@ Deno.serve(async (req) => {
           tenant_id: tenantId, submission_id: submissionId, event_type: "apply_failed", actor: "system",
           detail: { error: appErr.message },
         });
+        // Release the idempotency key: the form keeps the same key across retries, so leaving it on
+        // this row would send the applicant's "Try again" down the duplicate path and tell them
+        // "sent" although no applicant was created.
+        const { error: relErr } = await supabase.from("form_submissions")
+          .update({ idempotency_key: null }).eq("id", submissionId);
+        if (relErr) console.error("[submit-form] release idempotency key", relErr.code);
         return json({ error: (appErr.message || "").includes("position_closed") ? "position_closed" : "server_error" },
                     (appErr.message || "").includes("position_closed") ? 410 : 500);
       }

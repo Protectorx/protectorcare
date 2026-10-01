@@ -6,15 +6,16 @@
 --      /jobs/listings?org=<slug>     any other organisation's published positions, by tenant slug —
 --                                    the link a tenant's Recruitment screen shows once it publishes
 --    A position is listed only while: is_published, status = 'open', not deleted, closes_at not past,
---    and its organisation is active and not archived. Applications from the page land as applicants
+--    its organisation is active and not archived, and it has the Recruitment (+ HR) module on. Applications from the page land as applicants
 --    on that position, in that organisation's Recruitment pipeline (submit-form `job_application`,
 --    service-role svc_careers_apply), and the organisation's admins and managers are notified.
 --
 -- 2. Job positions: each tenant publishes, edits and deletes ITS OWN positions — only its
 --    company_admin / manager (and platform_admin), never workers, viewers, auditors or portal users.
 --    Before, "Tenant isolation" FOR ALL let every profile in the tenant (workers, viewers, participant
---    and family logins) create, edit and delete positions. Reads stay tenant-wide (workers can see
---    internal openings, e.g. for referrals); writes go through recruitment_save_position /
+--    and family logins) create, edit and delete positions. Workers and viewers read only advertised
+--    (published, open) positions — internal openings, e.g. for referrals — never drafts; portal
+--    logins read none; writes go through recruitment_save_position /
 --    recruitment_delete_position. Delete is a soft delete so applicants keep the role they applied for.
 --    Applicants hold candidate PII and get the same restriction (read and write: admins and managers).
 --
@@ -64,9 +65,29 @@ grant execute on function public._recruit_can_manage(uuid) to authenticated;
 
 drop policy if exists "Tenant isolation" on public.job_positions;
 drop policy if exists job_positions_read on public.job_positions;
+-- Reads: admins/managers see everything of their own tenant (drafts, closed, deleted — for the
+-- applicants that still point at them); auditors see the non-deleted positions (read-only contract);
+-- the rest of the tenant's staff (workers, viewers) see only what is actually advertised — published,
+-- open, not past its closing date, not deleted — never drafts. Portal logins (participant, family, partner, provider) see none.
+create or replace function public._job_position_staff_reader()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_catalog
+as $$
+  select exists (select 1 from public.user_roles ur where ur.user_id = auth.uid() and ur.role in ('employee','viewer'))
+$$;
+revoke all on function public._job_position_staff_reader() from public, anon;
+grant execute on function public._job_position_staff_reader() to authenticated;
+
 create policy job_positions_read on public.job_positions for select to authenticated
   using (tenant_id = public.get_user_tenant_id(auth.uid())
-         and (deleted_at is null or public._recruit_can_manage(tenant_id)));
+         and (public._recruit_can_manage(tenant_id)
+              or (deleted_at is null and public.current_user_is_auditor())
+              or (deleted_at is null and is_published and status = 'open'
+                  and (closes_at is null or closes_at >= (now() at time zone 'Australia/Sydney')::date)
+                  and public._job_position_staff_reader())));
 revoke insert, update, delete on public.job_positions from anon, authenticated;
 grant select on public.job_positions to authenticated;
 
@@ -189,6 +210,10 @@ as $$
   select p.is_published and p.status = 'open' and p.deleted_at is null
      and (p.closes_at is null or p.closes_at >= (now() at time zone 'Australia/Sydney')::date)
      and exists (select 1 from public.tenants t where t.id = p.tenant_id and t.is_active and t.archived_at is null)
+     -- the organisation must have Recruitment (and the HR module it depends on) switched on: without
+     -- it nobody there can see the applicants, so the role is not advertised and takes no applications
+     and (select count(distinct m.module_id) from public.tenant_modules m
+           where m.tenant_id = p.tenant_id and m.module_id in ('recruitment','hr') and m.is_enabled) = 2
 $$;
 revoke all on function public._careers_listed(public.job_positions) from public, anon, authenticated;
 

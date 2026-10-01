@@ -38,6 +38,10 @@ begin
     returning id into v_plat;
   end if;
   delete from public.tenant_modules where tenant_id in (v_a, v_b, v_c) and module_id in ('helpdesk','discuss');
+  -- careers list only organisations that run Recruitment (+ HR, its dependency)
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  select t, m, true from unnest(array[v_a, v_b, v_plat]) t, unnest(array['recruitment','hr']) m
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
 
   v_mgr := gen_random_uuid(); v_adm := gen_random_uuid(); v_w1 := gen_random_uuid(); v_w2 := gen_random_uuid();
   v_viewer := gen_random_uuid(); v_aud := gen_random_uuid(); v_part := gen_random_uuid(); v_mgr_b := gen_random_uuid();
@@ -111,10 +115,21 @@ begin
   if v_n <> 0 then fails := fails || '[R3c other tenant reads A positions] '; end if;
   v_pb := (public.recruitment_save_position(null, 'B Coordinator', null, 'Coordinate supports for participants of B.', null, 'full_time', null, null, true, 'open')->>'id')::uuid;
 
-  -- R4 a worker reads A's positions (internal openings) but not applicants, and can't edit
+  -- R4 a worker reads only A's advertised positions (published + open; never drafts / closed), not
+  --    applicants, and can't edit. Viewers likewise; portal logins see none; auditors read all live ones.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_viewer, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.job_positions where tenant_id = v_a;
+  if v_n <> 1 then fails := fails || '[R4v viewer sees ' || v_n || ' positions, expected 1 (published, open, unexpired)] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.job_positions;
+  if v_n <> 0 then fails := fails || '[R4p participant login sees ' || v_n || ' positions] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_aud, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.job_positions where tenant_id = v_a;
+  if v_n <> 4 then fails := fails || '[R4a auditor sees ' || v_n || ' positions, expected 4] '; end if;
   perform set_config('request.jwt.claims', json_build_object('sub', v_w1, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.job_positions where tenant_id = v_a;
-  if v_n <> 4 then fails := fails || '[R4 worker sees ' || v_n || ' positions, expected 4] '; end if;
+  if v_n <> 1 then fails := fails || '[R4 worker sees ' || v_n || ' positions, expected 1 (published, open, unexpired)] '; end if;
+  if exists (select 1 from public.job_positions where id in (v_p2, v_p3, v_p4)) then fails := fails || '[R4w worker sees a draft, closed or expired position] '; end if;
   begin
     update public.job_positions set title = 'Worker edit' where id = v_p1;
     fails := fails || '[R4b worker direct update allowed] ';
@@ -188,6 +203,14 @@ begin
   if public.public_career_position(v_pb) is not null then fails := fails || '[R6 inactive org role served] '; end if;
   perform set_config('role', 'postgres', true); reset role;
   update public.tenants set is_active = true where id = v_b;
+
+  -- R6b an organisation that switched Recruitment off advertises nothing and takes no applications
+  update public.tenant_modules set is_enabled = false where tenant_id = v_b and module_id = 'recruitment';
+  perform set_config('role', 'anon', true);
+  if public.public_career_position(v_pb) is not null then fails := fails || '[R6b role served with Recruitment off] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  if public.svc_careers_position_tenant(v_pb) is not null then fails := fails || '[R6c apply target with Recruitment off] '; end if;
+  update public.tenant_modules set is_enabled = true where tenant_id = v_b and module_id = 'recruitment';
 
   -- R7 applying (service role, as submit-form does): applicant lands on the position in A; A's managers notified
   perform set_config('role', 'service_role', true);
@@ -402,7 +425,7 @@ begin
    where n.nspname = 'public' and p.prosecdef
      and p.proname in ('_recruit_can_manage','recruitment_save_position','recruitment_delete_position','_careers_listed','public_careers',
                        'public_career_position','svc_careers_position_tenant','svc_careers_apply','_support_contacts','_support_staff_tenant',
-                       'support_requests','support_request_respond','helpdesk_raise','helpdesk_reply','helpdesk_my_tickets','_chat_is_team')
+                       'support_requests','support_request_respond','helpdesk_raise','helpdesk_reply','helpdesk_my_tickets','_chat_is_team','_job_position_staff_reader')
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
   if v_s is not null then fails := fails || '[V1 search_path not pinned: ' || v_s || '] '; end if;
   select string_agg(p.proname, ', ') into v_s from pg_proc p join pg_namespace n on n.oid = p.pronamespace
