@@ -14,9 +14,16 @@ export type HelpCatalogueEntry = { id: string; title: string; summary: string; k
 
 export const HELP_AI_MAX_CATALOGUE = 80;
 export const HELP_AI_MAX_QUESTION = 300;
-/** A current Claude model. Used when the platform AI runs on Anthropic; an Ollama platform key or a
- *  tenant's own AI connection substitutes its own model (see _shared/ai.ts). */
-export const HELP_AI_MODEL = "claude-opus-5-5";
+/** Default model for help answers (owner decision, PR #47): Claude Haiku 4.5 — picking up to three guide
+ *  ids from a short catalogue is a small, high-volume routing task. Mirrored in src/lib/help/ai-model.ts
+ *  (Settings shows it). When the organisation has connected its own AI (Settings → AI connection), the
+ *  call runs on THEIR provider instead: their configured model wins; with none configured, an
+ *  Anthropic connection uses this model, OpenAI uses gpt-4o and a self-hosted endpoint its own default
+ *  (see tenantChatCompletions in _shared/ai.ts). The redacted, guide-id-only flow is the same either way. */
+export const HELP_AI_MODEL = "claude-haiku-4-5-20251001";
+/** The reply is only {"guide_ids": [...]}, but a tenant's own reasoning model (e.g. a self-hosted
+ *  gpt-oss) spends tokens thinking first, so the cap stays generous; billing is on tokens used. */
+export const HELP_AI_MAX_TOKENS = 4000;
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,79}$/;
 

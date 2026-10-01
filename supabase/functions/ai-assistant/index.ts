@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { chatFor } from "../_shared/tenant-ai.ts";
+import { chatFor, platformAnthropic } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
-import { HELP_AI_MODEL, buildHelpAiMessages, parseHelpAiReply, redactForAi, sanitiseCatalogue } from "../_shared/help-guide-ai.ts";
+import { HELP_AI_MAX_TOKENS, HELP_AI_MODEL, buildHelpAiMessages, parseHelpAiReply, redactForAi, sanitiseCatalogue } from "../_shared/help-guide-ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -94,13 +94,16 @@ serveWithSentry("ai-assistant", async (req) => {
       const catalogue = sanitiseCatalogue(body?.catalogue);
       const question = typeof body?.question === "string" ? redactForAi(body.question) : "";
       if (!catalogue || question.length < 2) return json(400, { error: "invalid_help_request" });
+      // The tenant's own AI connection (if any) is used as-is; otherwise ProtectorCare's Anthropic key
+      // runs Claude Haiku 4.5 (falling back to the platform's default provider only when no Anthropic
+      // key is configured).
       const res = await chatFor(adminClient, tenantId, {
         model: HELP_AI_MODEL,
-        max_tokens: 4000,
+        max_tokens: HELP_AI_MAX_TOKENS,
         response_format: { type: "json_object" },
         messages: buildHelpAiMessages(question, catalogue),
         stream: false,
-      });
+      }, { platformProvider: platformAnthropic() ? "anthropic" : undefined });
       if (!res.ok) {
         console.error("help_guide AI error:", res.status, (await res.text()).slice(0, 300));
         return json(503, { error: "AI answers are unavailable right now — the guide search still works.", code: "ai_provider_error", provider_status: res.status });

@@ -8,8 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Loader2, ShieldCheck, AlertCircle } from "lucide-react";
 
 // MFA step-up page (A.8.5). ProtectedRoute routes a session here only when a step is due (see
-// src/lib/mfa.ts): the user turned MFA on (→ enter the current code), they are a platform admin, or
-// their organisation's policy requires MFA (→ set it up). MFA is otherwise optional and managed in
+// src/lib/mfa.ts): the user turned MFA on (→ enter the current code), or their organisation's policy
+// requires MFA (→ enter the code, or set it up). Nobody is forced by role. MFA is otherwise optional and managed in
 // Settings → Security. If a verified TOTP factor exists → challenge; otherwise → enrol (scan QR,
 // confirm a code). On success the session upgrades to AAL2 and the gate clears.
 export default function Mfa() {
@@ -88,9 +88,7 @@ export default function Mfa() {
         {mode === "enroll" && (
           <div className="mt-4 space-y-4">
             <p className="text-sm text-muted-foreground">
-              {mfaReason === "tenant"
-                ? "Your organisation requires two-factor authentication for your account. "
-                : "Platform administrator accounts must be protected with an authenticator app. "}
+              Your organisation requires two-factor authentication for your account.{" "}
               Use an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy, …): scan this
               code, then enter the 6-digit code it shows to confirm.
             </p>

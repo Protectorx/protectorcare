@@ -3,6 +3,7 @@ import { useTenantSubscription } from "@/hooks/use-plan-switch";
 import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationWizard";
 import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
 import { MfaSettingsCard, TenantMfaPolicyCard } from "@/components/security/MfaSettingsCard";
+import { HelpAssistantAiCard } from "@/components/help/HelpAssistantAiCard";
 import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
@@ -240,6 +241,7 @@ export default function SettingsPage() {
               </Button>
             </CardContent>
           </Card>
+          {tenant && <HelpAssistantAiCard canManageAi={hasRole("company_admin") || hasRole("platform_admin")} />}
         </TabsContent>
 
         {/* Security Tab */}

@@ -54,7 +54,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   // ── Account & security (everyone) ────────────────────────────────────────────────────────────
   {
     id: "turn-on-mfa",
-    version: 1,
+    version: 2,
     title: "Turn on two-factor authentication (MFA)",
     summary: "Protect your login with a 6-digit code from an authenticator app. It's optional — you choose.",
     keywords: ["mfa", "2fa", "two factor", "two-factor", "authenticator", "totp", "security", "code", "activate", "enable", "secure"],
@@ -68,9 +68,11 @@ export const HELP_GUIDES: HelpGuide[] = [
       { text: "In the Two-factor authentication (MFA) card, click Turn on two-factor authentication." },
       { text: "Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password, Authy…) and scan the QR code. If you can't scan, type in the setup key shown under it." },
       { text: "Type the 6-digit code the app shows into the box and click Verify and turn on." },
-      { text: "From now on you'll be asked for a code from the app each time you sign in." },
+      { text: "From now on you'll be asked for a code from the app each time you sign in. You can turn it off again in the same card." },
     ],
     notes: [
+      "MFA is optional: nobody is made to use it because of their role. It is only required if your organisation's MFA policy says so.",
+      "If the card already lists an authenticator but says MFA is off (one set up earlier), you are not asked for a code at sign-in. To start using it, click Turn on two-factor authentication, type the current code from that app into Current authenticator code and click Turn on MFA.",
       "Add a second phone with Add a backup authenticator, or keep the setup key in a password manager, in case you lose your phone. There are no SMS or printed backup codes.",
     ],
     checks: [
@@ -80,11 +82,14 @@ export const HELP_GUIDES: HelpGuide[] = [
       { file: "src/components/security/MfaSettingsCard.tsx", text: "Turn on two-factor authentication" },
       { file: "src/components/security/MfaSettingsCard.tsx", text: "Verify and turn on" },
       { file: "src/components/security/MfaSettingsCard.tsx", text: "Add a backup authenticator" },
+      { file: "src/components/security/MfaSettingsCard.tsx", text: "An authenticator is set up on your account, but MFA is off" },
+      { file: "src/components/security/MfaSettingsCard.tsx", text: "Current authenticator code" },
+      { file: "src/components/security/MfaSettingsCard.tsx", text: "Turn on MFA" },
     ],
   },
   {
     id: "turn-off-mfa",
-    version: 1,
+    version: 2,
     title: "Turn off two-factor authentication (MFA)",
     summary: "Stop being asked for an authenticator code when you sign in.",
     keywords: ["mfa", "2fa", "two factor", "disable", "remove", "turn off", "deactivate", "authenticator", "lost phone"],
@@ -99,13 +104,16 @@ export const HELP_GUIDES: HelpGuide[] = [
       { text: "Type the current 6-digit code from your authenticator app into Current authenticator code and click Turn off MFA. The code proves it's really you." },
     ],
     notes: [
-      "The Turn off button isn't shown if your organisation requires MFA for your account, or if you are a platform administrator.",
+      "Turning MFA off also removes the authenticators from your account. You can turn it on again any time.",
+      "The Turn off button isn't shown if your organisation's MFA policy requires MFA for your account.",
+      "If an authenticator is listed but MFA is already off, the button is called Remove authenticator instead.",
       "If you lost every phone with your authenticator, ask your organisation's administrator to contact ProtectorCare support.",
     ],
     checks: [
       { file: "src/components/security/MfaSettingsCard.tsx", text: "Turn off two-factor authentication?" },
       { file: "src/components/security/MfaSettingsCard.tsx", text: "Current authenticator code" },
       { file: "src/components/security/MfaSettingsCard.tsx", text: "Turn off MFA" },
+      { file: "src/components/security/MfaSettingsCard.tsx", text: "Remove authenticator" },
     ],
   },
   {

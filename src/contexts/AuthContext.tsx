@@ -6,7 +6,7 @@ import { setSentryUser } from "@/lib/sentry";
 import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
-import { mfaReason, mfaStepRequired, normaliseTenantMfaPolicy } from "@/lib/mfa";
+import { mfaReason, mfaStepRequired, normaliseMfaOptIn, normaliseTenantMfaPolicy, type Aal, type MfaOptIn } from "@/lib/mfa";
 import { AuthBootstrapError, isNoProfileRow, startsNewSession, withRetry } from "@/lib/auth-bootstrap";
 
 // Routes where a "session_expired" redirect would loop or be wrong.
@@ -57,9 +57,12 @@ interface AuthContextType {
   isReadOnly: boolean;
   // Session Authenticator Assurance Level + whether the current user must step up to AAL2 (MFA).
   aal: { current: string | null; next: string | null } | null;
+  /** The user's own MFA choice + whether the organisation requires it (my_mfa_status()); null = unknown. */
+  mfaOptIn: MfaOptIn;
   mfaRequired: boolean;
-  /** Why mfaRequired is set: the user enabled MFA ("challenge"), platform admin, or the org policy. */
-  mfaReason: "challenge" | "platform" | "tenant" | "none";
+  /** Why mfaRequired is set: a code is due ("challenge": MFA turned on or org policy, authenticator
+   *  enrolled) or the org policy requires set-up ("tenant"). */
+  mfaReason: "challenge" | "tenant" | "none";
   refreshMfa: () => Promise<void>;
   signOut: () => Promise<void>;
   hasRole: (role: AppRole) => boolean;
@@ -84,6 +87,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isReadOnly, setIsReadOnly] = useState(false);
   // Session Authenticator Assurance Level ('aal1' = password only, 'aal2' = password + MFA).
   const [aal, setAal] = useState<{ current: string | null; next: string | null } | null>(null);
+  // The user's explicit MFA opt-in (user_mfa_settings) — an enrolled authenticator alone is not "MFA on".
+  const [mfaOptIn, setMfaOptIn] = useState<MfaOptIn>(null);
 
   // Remember whether we previously had an authenticated session so a
   // null-session event can be distinguished from "never had one".
@@ -149,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setTenant(null);
           setRoles([]);
           setAal(null);
+          setMfaOptIn(null);
           setSentryUser(null);
           setIsLoading(false);
 
@@ -257,14 +263,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const userRoles = rolesData.map((r) => r.role as AppRole);
       setRoles(userRoles);
 
-      // Authenticator Assurance Level — drives MFA enforcement for privileged roles (A.8.5).
-      try {
-        const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-        setAal(aalData ? { current: aalData.currentLevel, next: aalData.nextLevel } : null);
-      } catch (e) {
-        console.warn("[auth] AAL check failed", e);
-        setAal(null);
-      }
+      // Authenticator Assurance Level + the user's MFA opt-in — drive the MFA step-up (A.8.5).
+      await loadMfaState();
+      if (stale()) return;
 
       // Auditors run in global read-only mode. Detect via their own active
       // assignment (RLS-scoped self-read — returns empty for non-auditors), NOT by
@@ -326,12 +327,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void fetchUserData(uid);
   };
 
-  const refreshMfa = async () => {
-    try {
-      const { data } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      setAal(data ? { current: data.currentLevel, next: data.nextLevel } : null);
-    } catch { setAal(null); }
+  const loadMfaState = async () => {
+    // Read both, then set both in the same tick: rendering a fresh AAL next to a stale opt-in for even
+    // one frame would send someone with a legacy (not opted-in) authenticator to /mfa and back.
+    const [aalRes, optRes] = await Promise.allSettled([
+      supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+      dbUntyped.rpc("my_mfa_status"),
+    ]);
+    let nextAal: Aal = null;
+    if (aalRes.status === "fulfilled" && aalRes.value.data) {
+      nextAal = { current: aalRes.value.data.currentLevel, next: aalRes.value.data.nextLevel };
+    } else {
+      console.warn("[auth] AAL check failed", aalRes.status === "rejected" ? aalRes.reason : aalRes.value.error);
+    }
+    // Unreadable → null, and mfaStepRequired then challenges any enrolled authenticator (fail closed
+    // for people who chose MFA) instead of silently skipping it.
+    let nextOptIn: MfaOptIn = null;
+    if (optRes.status === "fulfilled" && !optRes.value.error) {
+      nextOptIn = normaliseMfaOptIn(optRes.value.data);
+    } else {
+      console.warn("[auth] MFA status check failed", optRes.status === "rejected" ? optRes.reason : optRes.value.error);
+    }
+    setAal(nextAal);
+    setMfaOptIn(nextOptIn);
   };
+
+  const refreshMfa = loadMfaState;
 
   const signOut = async () => {
     await supabase.auth.signOut();
@@ -346,9 +367,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return roles.includes(role);
   };
 
-  // MFA is optional (src/lib/mfa.ts): a step-up is needed when the user enabled MFA, for platform
-  // admins, or when the organisation's own policy requires it. Fail-open when AAL is unknown (null).
-  const mfaInput = { roles, aal, tenantPolicy: normaliseTenantMfaPolicy(tenant?.mfa_policy) };
+  // MFA is the user's choice (src/lib/mfa.ts): a step-up is needed when the user turned MFA on, or
+  // when the organisation's own policy requires it. Fail-open when AAL is unknown (null).
+  const mfaInput = { roles, aal, tenantPolicy: normaliseTenantMfaPolicy(tenant?.mfa_policy), optIn: mfaOptIn };
   const mfaRequired = mfaStepRequired(mfaInput);
   const mfaWhy = mfaReason(mfaInput);
 
@@ -366,6 +387,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         retryUserData,
         isReadOnly,
         aal,
+        mfaOptIn,
         mfaRequired,
         mfaReason: mfaWhy,
         refreshMfa,

@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { QueryError } from "@/components/QueryError";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  TENANT_MFA_POLICIES, TENANT_MFA_POLICY_LABELS, normaliseTenantMfaPolicy, rolesRequireMfa, tenantPolicyCovers,
+  TENANT_MFA_POLICIES, TENANT_MFA_POLICY_LABELS, mfaToggleErrorText, normaliseTenantMfaPolicy, orgRequiresMfa,
   type TenantMfaPolicy,
 } from "@/lib/mfa";
 
@@ -23,15 +23,18 @@ type Factor = { id: string; friendly_name?: string | null; status: string; creat
 const qrSrcFor = (qr: string) => (qr.startsWith("data:") ? qr : `data:image/svg+xml;utf8,${encodeURIComponent(qr)}`);
 
 /**
- * Settings → Security → Two-factor authentication. MFA is optional: each person turns it on (TOTP
- * authenticator app) or off for themselves here. Turning it off is blocked only when the person is a
- * platform admin or their organisation's policy requires MFA — the gate would just send them back.
+ * Settings → Security → Two-factor authentication. MFA is the person's own choice: they turn it on
+ * (TOTP authenticator app) or off here, and that choice is stored server-side (user_mfa_settings via
+ * set_my_mfa_enabled). An enrolled authenticator alone does NOT mean "on" — people who were made to
+ * enrol before MFA became optional see "An authenticator is set up but MFA is off" and are not asked
+ * for a code at sign-in until they turn it on. Turning it off is blocked only when the organisation's
+ * policy requires MFA of them.
  */
 export function MfaSettingsCard() {
-  const { user, roles, tenant, refreshMfa } = useAuth();
+  const { user, roles, tenant, refreshMfa, mfaOptIn } = useAuth();
   const qc = useQueryClient();
   const policy = normaliseTenantMfaPolicy(tenant?.mfa_policy);
-  const mustKeep = rolesRequireMfa(roles) || tenantPolicyCovers(policy, roles);
+  const mustKeep = orgRequiresMfa({ roles, tenantPolicy: policy, optIn: mfaOptIn });
 
   const factors = useQuery({
     queryKey: ["mfa-factors", user?.id],
@@ -43,17 +46,26 @@ export function MfaSettingsCard() {
     },
   });
   const verified = (factors.data ?? []).filter((f) => f.status === "verified");
-  const isOn = verified.length > 0;
+  const hasFactor = verified.length > 0;
+  // The person's explicit choice; when it can't be read, fall back to "an authenticator exists".
+  const isOn = (mfaOptIn ? mfaOptIn.enabled : hasFactor) && hasFactor;
+  const dormant = hasFactor && !isOn; // set up earlier (e.g. when MFA was forced) but not chosen
 
   const [enrol, setEnrol] = useState<{ id: string; qr: string; secret: string } | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirmOff, setConfirmOff] = useState(false);
+  // Re-authentication dialog: turn ON with an existing authenticator, or turn OFF / remove.
+  const [confirmMode, setConfirmMode] = useState<"on" | "off" | null>(null);
 
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ["mfa-factors", user?.id] });
     await refreshMfa();
+  };
+
+  const setOptIn = async (enabled: boolean) => {
+    const { error: e } = await dbRpc("set_my_mfa_enabled", { _enabled: enabled });
+    if (e) throw new Error(mfaToggleErrorText(e.message));
   };
 
   const start = async () => {
@@ -90,36 +102,77 @@ export function MfaSettingsCard() {
   const confirm = async () => {
     if (!enrol || code.length < 6) return;
     setBusy(true); setError(null);
-    const { error: ve } = await supabase.auth.mfa.challengeAndVerify({ factorId: enrol.id, code: code.trim() });
-    setBusy(false);
-    if (ve) { setError("That code didn't match. Check the time on your phone and enter the newest 6-digit code."); return; }
-    setEnrol(null); setCode("");
-    await refresh();
-    toast.success(isOn ? "Backup authenticator added." : "Two-factor authentication is on. You'll be asked for a code when you sign in.");
+    try {
+      const { error: ve } = await supabase.auth.mfa.challengeAndVerify({ factorId: enrol.id, code: code.trim() });
+      if (ve) { setError("That code didn't match. Check the time on your phone and enter the newest 6-digit code."); return; }
+      const wasOn = isOn;
+      setEnrol(null); setCode("");
+      // The session is AAL2 now, so the opt-in can be recorded. A backup device doesn't change it.
+      if (!wasOn) {
+        try { await setOptIn(true); } catch (e) {
+          setError(`The authenticator was added, but MFA could not be switched on: ${(e as Error).message}`);
+          await refresh();
+          return;
+        }
+      }
+      await refresh();
+      toast.success(wasOn ? "Backup authenticator added." : "Two-factor authentication is on. You'll be asked for a code when you sign in.");
+    } finally {
+      setBusy(false);
+    }
   };
 
-  // Turning MFA off is re-authenticated: the person must enter a CURRENT code from one of their
-  // authenticators, even on a session that is already AAL2. An unattended, signed-in browser is then
-  // not enough to strip the second factor off the account.
-  const [offCode, setOffCode] = useState("");
-  const [offError, setOffError] = useState<string | null>(null);
+  // Both directions are re-authenticated with a CURRENT code from one of the person's authenticators,
+  // even on a session that is already AAL2: turning on proves the (older) authenticator still works;
+  // turning off means an unattended, signed-in browser is not enough to strip the second factor.
+  const [confirmCode, setConfirmCode] = useState("");
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const closeConfirm = () => { setConfirmMode(null); setConfirmCode(""); setConfirmError(null); };
 
-  const turnOff = async () => {
-    const entered = offCode.trim();
+  const proveWithCode = async (entered: string): Promise<string | null> => {
+    // The code may come from any of the person's verified authenticators (a backup device has its
+    // own secret), so try each until one accepts it.
+    for (const f of verified) {
+      const { error: ve } = await supabase.auth.mfa.challengeAndVerify({ factorId: f.id, code: entered });
+      if (!ve) return f.id;
+    }
+    return null;
+  };
+
+  const turnOnExisting = async () => {
+    const entered = confirmCode.trim();
     if (entered.length < 6 || busy) return;
-    setBusy(true); setOffError(null); setError(null);
+    setBusy(true); setConfirmError(null); setError(null);
     try {
-      // The code may come from any of the person's verified authenticators (a backup device has its
-      // own secret), so try each until one accepts it.
-      let provedWith: string | null = null;
-      for (const f of verified) {
-        const { error: ve } = await supabase.auth.mfa.challengeAndVerify({ factorId: f.id, code: entered });
-        if (!ve) { provedWith = f.id; break; }
-      }
-      if (!provedWith) {
-        setOffError("That code didn't match any of your authenticators. Enter the newest 6-digit code from your app.");
+      if (!(await proveWithCode(entered))) {
+        setConfirmError("That code didn't match any of your authenticators. Enter the newest 6-digit code from your app.");
         return;
       }
+      await setOptIn(true);
+      closeConfirm();
+      await refresh();
+      toast.success("Two-factor authentication is on. You'll be asked for a code when you sign in.");
+    } catch (e) {
+      closeConfirm();
+      setError(`Couldn't turn two-factor authentication on: ${(e as Error)?.message || "unknown error"}`);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const turnOff = async () => {
+    const entered = confirmCode.trim();
+    if (entered.length < 6 || busy) return;
+    setBusy(true); setConfirmError(null); setError(null);
+    try {
+      const provedWith = await proveWithCode(entered);
+      if (!provedWith) {
+        setConfirmError("That code didn't match any of your authenticators. Enter the newest 6-digit code from your app.");
+        return;
+      }
+      // Record the choice first (needs this AAL2 session); if it is refused nothing is removed.
+      if (isOn) await setOptIn(false);
       // Remove unverified set-ups and other devices first, the factor just used last.
       const all = factors.data ?? [];
       const ordered = [...all.filter((f) => f.id !== provedWith), ...all.filter((f) => f.id === provedWith)];
@@ -127,12 +180,12 @@ export function MfaSettingsCard() {
         const { error: ue } = await supabase.auth.mfa.unenroll({ factorId: f.id });
         if (ue) throw ue;
       }
-      setConfirmOff(false); setOffCode("");
+      closeConfirm();
       await refresh();
-      toast.success("Two-factor authentication is off.");
+      toast.success(isOn ? "Two-factor authentication is off." : "Authenticator removed.");
     } catch (e) {
       const msg = (e as Error)?.message || "";
-      setConfirmOff(false); setOffCode("");
+      closeConfirm();
       // Supabase only lets an AAL2 session remove a verified factor.
       setError(/aal2|AAL2|assurance/i.test(msg)
         ? "To turn MFA off, sign out and sign back in with your authenticator code first, then try again."
@@ -143,12 +196,17 @@ export function MfaSettingsCard() {
     }
   };
 
+  const badge = !factors.isSuccess ? null
+    : mustKeep ? <Badge className="ml-1">Required by your organisation</Badge>
+    : isOn ? <Badge className="ml-1">On</Badge>
+    : <Badge variant="outline" className="ml-1">Off</Badge>;
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base flex items-center gap-2">
           <ShieldCheck className="h-4 w-4" /> Two-factor authentication (MFA)
-          {factors.isSuccess && (isOn ? <Badge className="ml-1">On</Badge> : <Badge variant="outline" className="ml-1">Off</Badge>)}
+          {badge}
         </CardTitle>
         <CardDescription>
           Optional extra protection: after your password, you also enter a 6-digit code from an authenticator app on your phone.
@@ -161,7 +219,7 @@ export function MfaSettingsCard() {
           <QueryError what="your two-factor settings" error={factors.error} onRetry={() => factors.refetch()} retrying={factors.isFetching} />
         ) : (
           <>
-            {isOn && (
+            {hasFactor && (
               <ul className="space-y-1.5" aria-label="Your authenticators">
                 {verified.map((f) => (
                   <li key={f.id} className="flex items-center gap-2 text-sm">
@@ -172,11 +230,15 @@ export function MfaSettingsCard() {
                 ))}
               </ul>
             )}
+            {dormant && !mustKeep && (
+              <p className="text-sm text-muted-foreground">
+                An authenticator is set up on your account, but MFA is off: you are not asked for a code when you sign in. Turn it on to use
+                it, or remove it.
+              </p>
+            )}
             {mustKeep && (
               <p className="text-xs text-muted-foreground">
-                {rolesRequireMfa(roles)
-                  ? "Platform administrator accounts must keep two-factor authentication on."
-                  : "Your organisation requires two-factor authentication for your account, so it can't be turned off here."}
+                Your organisation requires two-factor authentication for your account, so it can't be turned off here.
               </p>
             )}
 
@@ -196,18 +258,21 @@ export function MfaSettingsCard() {
                   <Input id="mfa-enrol-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6}
                     placeholder="123456" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
                   <div className="flex gap-2">
-                    <Button type="submit" disabled={busy || code.length < 6}>{busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Verify and turn on</Button>
+                    <Button type="submit" disabled={busy || code.length < 6}>{busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}{isOn ? "Verify and add" : "Verify and turn on"}</Button>
                     <Button type="button" variant="outline" disabled={busy} onClick={() => void cancel()}>Cancel</Button>
                   </div>
                 </form>
               </div>
             ) : (
               <div className="flex flex-wrap gap-2">
-                {!isOn && <Button onClick={() => void start()} disabled={busy}>{busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ShieldCheck className="h-4 w-4 mr-2" />}Turn on two-factor authentication</Button>}
-                {isOn && <Button variant="outline" onClick={() => void start()} disabled={busy}><Smartphone className="h-4 w-4 mr-2" />Add a backup authenticator</Button>}
-                {isOn && !mustKeep && (
-                  <Button variant="outline" className="text-destructive" onClick={() => setConfirmOff(true)} disabled={busy}>
-                    <ShieldOff className="h-4 w-4 mr-2" />Turn off
+                {!hasFactor && <Button onClick={() => void start()} disabled={busy}>{busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ShieldCheck className="h-4 w-4 mr-2" />}Turn on two-factor authentication</Button>}
+                {dormant && (
+                  <Button onClick={() => setConfirmMode("on")} disabled={busy}><ShieldCheck className="h-4 w-4 mr-2" />Turn on two-factor authentication</Button>
+                )}
+                {(isOn || mustKeep) && hasFactor && <Button variant="outline" onClick={() => void start()} disabled={busy}><Smartphone className="h-4 w-4 mr-2" />Add a backup authenticator</Button>}
+                {hasFactor && !mustKeep && (
+                  <Button variant="outline" className="text-destructive" onClick={() => setConfirmMode("off")} disabled={busy}>
+                    <ShieldOff className="h-4 w-4 mr-2" />{isOn ? "Turn off" : "Remove authenticator"}
                   </Button>
                 )}
               </div>
@@ -227,25 +292,34 @@ export function MfaSettingsCard() {
           </>
         )}
       </CardContent>
-      <Dialog open={confirmOff} onOpenChange={(o) => { if (busy) return; setConfirmOff(o); if (!o) { setOffCode(""); setOffError(null); } }}>
+      <Dialog open={confirmMode !== null} onOpenChange={(o) => { if (busy) return; if (!o) closeConfirm(); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Turn off two-factor authentication?</DialogTitle>
+            <DialogTitle>
+              {confirmMode === "on" ? "Turn on two-factor authentication?" : isOn ? "Turn off two-factor authentication?" : "Remove your authenticator?"}
+            </DialogTitle>
             <DialogDescription>
-              You'll sign in with just your password. Every authenticator on your account is removed. To confirm it's you, enter the
-              current 6-digit code from your authenticator app.
+              {confirmMode === "on"
+                ? "You'll be asked for a code from your authenticator app each time you sign in. To confirm the authenticator still works, enter its current 6-digit code."
+                : "You'll sign in with just your password. Every authenticator on your account is removed. To confirm it's you, enter the current 6-digit code from your authenticator app."}
             </DialogDescription>
           </DialogHeader>
-          <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void turnOff(); }}>
-            <Label htmlFor="mfa-off-code">Current authenticator code</Label>
-            <Input id="mfa-off-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} placeholder="123456"
-              value={offCode} onChange={(e) => setOffCode(e.target.value.replace(/\D/g, ""))} autoFocus />
-            {offError && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{offError}</p>}
+          <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void (confirmMode === "on" ? turnOnExisting() : turnOff()); }}>
+            <Label htmlFor="mfa-confirm-code">Current authenticator code</Label>
+            <Input id="mfa-confirm-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} placeholder="123456"
+              value={confirmCode} onChange={(e) => setConfirmCode(e.target.value.replace(/\D/g, ""))} autoFocus />
+            {confirmError && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{confirmError}</p>}
             <DialogFooter className="pt-2">
-              <Button type="button" variant="outline" disabled={busy} onClick={() => { setConfirmOff(false); setOffCode(""); setOffError(null); }}>Cancel</Button>
-              <Button type="submit" variant="destructive" disabled={busy || offCode.length < 6}>
-                {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Turn off MFA
-              </Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={closeConfirm}>Cancel</Button>
+              {confirmMode === "on" ? (
+                <Button type="submit" disabled={busy || confirmCode.length < 6}>
+                  {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Turn on MFA
+                </Button>
+              ) : (
+                <Button type="submit" variant="destructive" disabled={busy || confirmCode.length < 6}>
+                  {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}{isOn ? "Turn off MFA" : "Remove authenticator"}
+                </Button>
+              )}
             </DialogFooter>
           </form>
         </DialogContent>

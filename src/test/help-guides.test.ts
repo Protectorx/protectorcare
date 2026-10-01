@@ -223,8 +223,8 @@ describe("help assistant visibility", () => {
 describe("AI answer mode (ai-assistant help_guide)", () => {
   const cat = sanitiseCatalogue(HELP_GUIDES.map((g) => ({ id: g.id, title: g.title, summary: g.summary, keywords: g.keywords })))!;
 
-  it("uses a current Claude model id", () => {
-    expect(HELP_AI_MODEL).toBe("claude-opus-5-5");
+  it("defaults to Claude Haiku 4.5 (owner decision, PR #47)", () => {
+    expect(HELP_AI_MODEL).toBe("claude-haiku-4-5-20251001");
   });
 
   it("accepts the real catalogue and rejects malformed ones", () => {
