@@ -33,7 +33,8 @@ const SYNONYMS: Record<string, string[]> = {
   details: ["profile", "name", "info", "information"],
   edit: ["update", "change", "modify"],
   add: ["create", "new", "make"],
-  turn: ["enable", "activate", "switch"],
+  on: ["enable", "activate", "activated", "enabled"],
+  off: ["disable", "deactivate", "disabled"],
   employee: ["worker", "staff", "carer"],
   leave: ["holiday", "vacation"],
   password: ["passcode"],
@@ -41,7 +42,7 @@ const SYNONYMS: Record<string, string[]> = {
 const CANON = new Map<string, string>();
 for (const [k, vs] of Object.entries(SYNONYMS)) { CANON.set(k, k); for (const v of vs) CANON.set(v, k); }
 
-const STOP = new Set(["how", "do", "i", "to", "a", "an", "the", "my", "can", "where", "is", "what", "in", "on", "of", "for", "and", "or", "me", "we", "our", "you", "it", "with", "set", "up"]);
+const STOP = new Set(["how", "do", "i", "to", "a", "an", "the", "my", "can", "where", "is", "what", "in", "of", "for", "and", "or", "me", "we", "our", "you", "it", "with", "set", "up"]);
 
 /** Lower-cases, strips punctuation, drops filler words, stems simple plurals and maps synonyms. */
 export function tokenize(text: string): string[] {
@@ -54,6 +55,9 @@ export function tokenize(text: string): string[] {
     .map((w) => (w.length > 4 && w.endsWith("ies") ? w.slice(0, -3) + "y" : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
     .map((w) => CANON.get(w) ?? w);
 }
+
+// Verbs that say what to do but not what to do it to — a guide matching only these is not a match.
+const GENERIC = new Set(["add", "edit", "on", "off", "turn", "see", "find", "get", "use", "help"]);
 
 export type HelpMatch = { guide: HelpGuide; score: number };
 
@@ -68,16 +72,17 @@ export function searchGuides(query: string, guides: HelpGuide[], limit = 5): Hel
     const summary = new Set(tokenize(g.summary));
     let score = 0;
     let hits = 0;
+    let topical = false;
     for (const w of q) {
       let s = 0;
       if (title.has(w)) s = Math.max(s, 3);
       if (keys.has(w)) s = Math.max(s, 2);
       if (summary.has(w)) s = Math.max(s, 1);
-      if (s > 0) hits += 1;
+      if (s > 0) { hits += 1; if (!GENERIC.has(w)) topical = true; }
       score += s;
     }
     // Most of the question's meaningful words should land somewhere in the guide.
-    if (score > 0 && hits / q.length >= 0.34) out.push({ guide: g, score: score + hits / q.length });
+    if (topical && hits / q.length >= 0.34) out.push({ guide: g, score: score + hits / q.length });
   }
   return out.sort((a, b) => b.score - a.score || a.guide.title.localeCompare(b.guide.title)).slice(0, limit);
 }

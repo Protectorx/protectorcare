@@ -45,12 +45,14 @@ const MobileMessages = lazy(() => import("./pages/mobile/Messages"));
 const MobileOnboarding = lazy(() => import("./pages/mobile/Onboarding"));
 const MobileBiometric = lazy(() => import("./pages/mobile/Biometric"));
 const MobileProfile = lazy(() => import("./pages/mobile/Profile"));
+const MobileHelp = lazy(() => import("./pages/mobile/Help"));
 const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
 const MobileOnShift = lazy(() => import("./pages/mobile/OnShift"));
 const MobileCompleteShift = lazy(() => import("./pages/mobile/CompleteShift"));
 const MobileShiftDone = lazy(() => import("./pages/mobile/ShiftDone"));
 // Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs).
 import { PortalLayout } from "@/components/mobile/PortalLayout";
+import { HelpAssistant } from "@/components/help/HelpAssistant";
 const PortalConsent = lazy(() => import("./pages/mobile/portal/Consent"));
 const PortalClientHome = lazy(() => import("./pages/mobile/portal/ClientHome"));
 const PortalClientNotes = lazy(() => import("./pages/mobile/portal/ClientNotes"));
@@ -459,6 +461,8 @@ const App = () => (
               <AuthProvider>
                 <WorkerSessionProvider>
                 <MobileRedirector />
+                {/* Floating "how do I…?" help assistant on signed-in desktop pages (src/lib/help). */}
+                <HelpAssistant />
                 <ScrollToTop />
                 <Routes>
                   {/* ── Mobile worker app ── */}
@@ -475,6 +479,7 @@ const App = () => (
                     <Route path="messages" element={<LP><MobileMessages /></LP>} />
                     <Route path="setup-details" element={<Navigate to="/m/profile" replace />} />
                     <Route path="profile" element={<LP><MobileProfile /></LP>} />
+                    <Route path="help" element={<LP><MobileHelp /></LP>} />
                     <Route path="qualifications" element={<Navigate to="/m/profile?sec=quals" replace />} />
                     <Route path="shift/:id/checkin" element={<LP><MobileCheckIn /></LP>} />
                     <Route path="shift/:id/on" element={<LP><MobileOnShift /></LP>} />
