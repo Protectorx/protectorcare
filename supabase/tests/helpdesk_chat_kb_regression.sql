@@ -59,13 +59,15 @@ begin
   -- H: helpdesk
   -- ============================================================================================
   perform set_config('role', 'authenticated', true);
-  perform set_config('request.jwt.claims', json_build_object('sub', v_w1, 'role', 'authenticated')::text, true);
+  -- (A worker's request with the module off goes to the admins/managers instead — owner decision
+  -- 1 Oct, pinned in owner_decisions_regression.sql. A participant still needs the module.)
+  perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
   begin
-    perform public.helpdesk_raise('Payslip missing', null, 'pay', 'medium');
-    fails := fails || '[H1 raised with the module off] ';
+    perform public.helpdesk_raise('Invoice question', null, 'billing', 'medium');
+    fails := fails || '[H1 participant raised with the module off] ';
   exception when others then if sqlerrm <> 'helpdesk_not_enabled' then fails := fails || '[H1 unexpected: ' || sqlerrm || '] '; end if; end;
   v_j := public.helpdesk_my_tickets();
-  if (v_j->>'enabled')::boolean then fails := fails || '[H1b my_tickets says enabled while off] '; end if;
+  if (v_j->>'enabled')::boolean or (v_j->>'can_raise')::boolean then fails := fails || '[H1b participant my_tickets says enabled / can raise while off] '; end if;
   perform set_config('role', 'postgres', true); reset role;
   insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_a, 'helpdesk', true), (v_b, 'helpdesk', true)
     on conflict (tenant_id, module_id) do update set is_enabled = true;
