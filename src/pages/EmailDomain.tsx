@@ -41,8 +41,12 @@ function SenderLine({ title, sender, platformFrom }: { title: string; sender: Re
   );
 }
 
-function StatsCard({ stats, heldCount }: { stats: EmailStats; heldCount: number }) {
-  const lowVolume = stats.sent < stats.min_sends;
+function StatsCard({ stats, guard, guardSince, heldCount }: {
+  stats: EmailStats; guard?: EmailStats; guardSince?: string | null; heldCount: number;
+}) {
+  // The guard judges activity since the last review when one falls in the window.
+  const judged = guardSince && guard ? guard : stats;
+  const lowVolume = judged.sent < judged.min_sends;
   return (
     <Card>
       <CardHeader>
@@ -66,8 +70,9 @@ function StatsCard({ stats, heldCount }: { stats: EmailStats; heldCount: number 
           </div>
         </dl>
         <p className="text-xs text-muted-foreground">
+          {guardSince && `Since the review on ${new Date(guardSince).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}, only email sent after it counts towards automatic pausing. `}
           {lowVolume
-            ? `Automatic pausing applies from ${stats.min_sends} emails in the window (${stats.sent} so far).`
+            ? `Automatic pausing applies from ${judged.min_sends} emails (${judged.sent} so far).`
             : "Above either limit, campaign / CRM email from your domain pauses automatically for a review."}
           {heldCount > 0 && ` ${heldCount} email${heldCount === 1 ? " is" : "s are"} held until the review finishes.`}
         </p>
@@ -406,7 +411,7 @@ export default function EmailDomain() {
             </Card>
           )}
 
-          <StatsCard stats={state.data.stats} heldCount={state.data.held_count} />
+          <StatsCard stats={state.data.stats} guard={state.data.guard_stats} guardSince={state.data.guard_since} heldCount={state.data.held_count} />
 
           {state.data.history.length > 0 && (
             <Card>

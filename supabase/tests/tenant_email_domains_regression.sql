@@ -12,6 +12,11 @@
 --      does; complaint rate above 0.1% pauses; tenant admins + platform admins are notified; SES
 --      feedback is attributed by the stored SES MessageId (else the tenant tag) and a redelivery is
 --      not double counted; only a platform admin resumes, with a note and a held-mail decision.
+--   X  adversarial: public suffixes refused; a domain another tenant verified (or its parent /
+--      subdomain) cannot be claimed or verified by anyone else until a platform admin releases it;
+--      pending claims do not lock others out; a resumed domain is judged only on mail sent after the
+--      review (not re-paused within the hour on the bounces just reviewed) yet pauses again on new
+--      bad mail; a held message is held once; a platform admin with no organisation is notified.
 --   V  hygiene: SECURITY DEFINER search_path pinned, writers VOLATILE, service-only RPCs closed to
 --      anon/authenticated, auditor write block attached.
 
@@ -23,7 +28,9 @@ declare
   fails text := '';
   v_a uuid; v_b uuid; v_c uuid; v_p uuid;
   v_admin_a uuid := gen_random_uuid(); v_emp_a uuid := gen_random_uuid(); v_admin_b uuid := gen_random_uuid();
-  v_plat uuid := gen_random_uuid();
+  v_plat uuid := gen_random_uuid(); v_plat2 uuid := gen_random_uuid();
+  v_admin_c uuid := gen_random_uuid(); v_admin_d uuid := gen_random_uuid(); v_admin_e uuid := gen_random_uuid();
+  v_d uuid; v_e uuid; v_dom_c uuid; v_dom_d uuid; v_dom_e uuid; v_held2 uuid; v_msg text;
   v_dom_a uuid; v_dom_b uuid; v_dom_a2 uuid; v_held uuid;
   v_j jsonb; v_n int; v_s text; v_raised boolean; v_state text;
 begin
@@ -32,15 +39,21 @@ begin
   insert into public.tenants (name, slug, plan) values ('TED B', 'ted-b-' || substr(md5(random()::text),1,8), 'starter') returning id into v_b;
   insert into public.tenants (name, slug, plan) values ('TED C', 'ted-c-' || substr(md5(random()::text),1,8), 'starter') returning id into v_c;
   insert into public.tenants (name, slug, plan) values ('TED Platform', 'ted-p-' || substr(md5(random()::text),1,8), 'starter') returning id into v_p;
+  insert into public.tenants (name, slug, plan) values ('TED D', 'ted-d-' || substr(md5(random()::text),1,8), 'starter') returning id into v_d;
+  insert into public.tenants (name, slug, plan) values ('TED E', 'ted-e-' || substr(md5(random()::text),1,8), 'starter') returning id into v_e;
   insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
   select u, 'ted-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'
-    from unnest(array[v_admin_a, v_emp_a, v_admin_b, v_plat]) u;
+    from unnest(array[v_admin_a, v_emp_a, v_admin_b, v_plat, v_plat2, v_admin_c, v_admin_d, v_admin_e]) u;
   insert into public.profiles (id, tenant_id, full_name)
-  values (v_admin_a, v_a, 'TED Admin A'), (v_emp_a, v_a, 'TED Worker A'), (v_admin_b, v_b, 'TED Admin B'), (v_plat, v_p, 'TED Platform')
+  values (v_admin_a, v_a, 'TED Admin A'), (v_emp_a, v_a, 'TED Worker A'), (v_admin_b, v_b, 'TED Admin B'), (v_plat, v_p, 'TED Platform'),
+         (v_admin_c, v_c, 'TED Admin C'), (v_admin_d, v_d, 'TED Admin D'), (v_admin_e, v_e, 'TED Admin E')
     on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
   insert into public.user_roles (user_id, role)
-  values (v_admin_a, 'company_admin'), (v_emp_a, 'employee'), (v_admin_b, 'company_admin'), (v_plat, 'platform_admin')
+  values (v_admin_a, 'company_admin'), (v_emp_a, 'employee'), (v_admin_b, 'company_admin'), (v_plat, 'platform_admin'),
+         (v_plat2, 'platform_admin'), (v_admin_c, 'company_admin'), (v_admin_d, 'company_admin'), (v_admin_e, 'company_admin')
   on conflict do nothing;
+  -- v_plat2: a platform admin with no organisation of their own (no tenant on the profile).
+  update public.profiles set tenant_id = null where id = v_plat2;
   -- Deterministic thresholds for the test (the shipped defaults).
   update public.email_reputation_settings set window_days = 7, min_sends = 200, bounce_rate_threshold = 0.05, complaint_rate_threshold = 0.001 where id = 1;
 
@@ -198,6 +211,8 @@ begin
   if v_n <> 2 then fails := fails || format('[P5 expected tenant admin + platform admin notified, got %s] ', v_n); end if;
   select count(*) into v_n from public.notifications where user_id in (v_emp_a, v_admin_b) and title like 'Email domain paused:%';
   if v_n <> 0 then fails := fails || '[P6 an employee / other tenant was notified] '; end if;
+  select count(*) into v_n from public.notifications where user_id = v_plat2 and tenant_id = v_a and title like 'Email domain paused:%sunrise-care%';
+  if v_n <> 1 then fails := fails || format('[X16 platform admin without an organisation not notified (%s)] ', v_n); end if;
 
   -- Paused: CRM held, transactional from the platform.
   v_j := public.resolve_email_sender(v_a, 'crm');
@@ -279,6 +294,91 @@ begin
   if v_n <> 2 then fails := fails || '[P30 history not kept on re-add] '; end if;
 
   -- ============================================================================================
+  -- X: adversarial
+  -- ============================================================================================
+  if public.email_domain_rejection('com.au') is null then fails := fails || '[X1 public suffix com.au accepted] '; end if;
+  if public.email_domain_rejection('co.uk') is null then fails := fails || '[X1b public suffix co.uk accepted] '; end if;
+
+  -- Resume is judged on mail after the review: C is auto-paused on old mail, resumed, and the hourly
+  -- sweep must not pause it again on the same bounces; new bad mail after the resume does pause it.
+  v_dom_c := public.begin_tenant_email_domain(v_c, 'wattle-care.com.au', v_admin_c);
+  perform public.record_tenant_email_domain_status(v_dom_c, 'SUCCESS', 'SUCCESS', true, array['c1','c2','c3'], null);
+  insert into public.email_send_log (message_id, template_name, recipient_email, status, tenant_id, provider_message_id)
+  select 'ted-c-' || g, 'staff-message', 'c' || g || '@example.test', 'sent', v_c, 'ses-c-' || g from generate_series(1, 200) g;
+  for v_n in 1..11 loop
+    perform public.record_email_feedback('ses-c-' || v_n, 'bounce', array['c' || v_n || '@example.test'], '{}'::jsonb, null);
+  end loop;
+  select paused_at is not null into v_raised from public.tenant_email_domains where id = v_dom_c;
+  if not coalesce(v_raised, false) then fails := fails || '[X2 C (11/200 bounces) not auto-paused] '; end if;
+  -- Everything so far happened two hours ago (a transaction has one now()).
+  update public.email_send_log set created_at = now() - interval '2 hours' where tenant_id = v_c;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  perform public.resume_tenant_email_domain(v_dom_c, 'List cleaned; reviewed', false);
+  perform set_config('request.jwt.claims', '', true);
+  perform public.evaluate_all_tenant_email_reputation();
+  select paused_at is not null into v_raised from public.tenant_email_domains where id = v_dom_c;
+  if v_raised then fails := fails || '[X3 resumed domain re-paused on the bounces that were just reviewed] '; end if;
+  insert into public.email_send_log (message_id, template_name, recipient_email, status, tenant_id, provider_message_id)
+  select 'ted-c2-' || g, 'staff-message', 'cc' || g || '@example.test', 'sent', v_c, 'ses-c2-' || g from generate_series(1, 200) g;
+  for v_n in 1..11 loop
+    perform public.record_email_feedback('ses-c2-' || v_n, 'bounce', array['cc' || v_n || '@example.test'], '{}'::jsonb, null);
+  end loop;
+  select paused_at is not null into v_raised from public.tenant_email_domains where id = v_dom_c;
+  if not coalesce(v_raised, false) then fails := fails || '[X4 bad mail after a resume did not pause again] '; end if;
+
+  -- A's sunrise-care.com.au was verified (then removed and re-claimed by A): nobody else may claim it,
+  -- nor a subdomain of it. C's wattle-care.com.au is verified: its subdomain is refused.
+  v_msg := null;
+  begin perform public.begin_tenant_email_domain(v_d, 'mail.sunrise-care.com.au', v_admin_d);
+  exception when unique_violation then v_msg := sqlerrm; end;
+  if v_msg is null then fails := fails || '[X5 subdomain of another tenant''s verified domain claimed] '; end if;
+  v_msg := null;
+  begin perform public.begin_tenant_email_domain(v_d, 'shop.wattle-care.com.au', v_admin_d);
+  exception when unique_violation then v_msg := sqlerrm; end;
+  if v_msg is null or v_msg not like '%overlaps%' then fails := fails || format('[X6 subdomain of an active verified domain: %s] ', v_msg); end if;
+  -- A pending (unverifiable) claim does not lock others out of its subdomains ...
+  v_dom_e := public.begin_tenant_email_domain(v_e, 'pending-parent.com.au', v_admin_e);
+  v_dom_d := public.begin_tenant_email_domain(v_d, 'shop.pending-parent.com.au', v_admin_d);
+  if v_dom_d is null then fails := fails || '[X7 pending parent claim blocked a subdomain claim] '; end if;
+  -- ... but once one side verifies, the other cannot verify off it.
+  perform public.record_tenant_email_domain_status(v_dom_e, 'SUCCESS', 'SUCCESS', true, null, null);
+  v_j := public.record_tenant_email_domain_status(v_dom_d, 'SUCCESS', 'SUCCESS', true, null, null);
+  if v_j->>'status' <> 'failed' then fails := fails || format('[X8 subdomain verified off another tenant''s domain: %s] ', v_j); end if;
+  if public.resolve_email_sender(v_d, 'crm')->>'mode' <> 'platform' then fails := fails || '[X9 overlapping domain used for sending] '; end if;
+  select ever_verified into v_raised from public.tenant_email_domains where id = v_dom_d;
+  if v_raised then fails := fails || '[X10 overlapping domain marked ever verified] '; end if;
+
+  -- Transfer: B's verified bluegum-care.com.au is removed; D cannot take it until a platform admin releases it.
+  perform public.mark_tenant_email_domain_removed(v_dom_b, v_admin_b);
+  perform public.mark_tenant_email_domain_removed(v_dom_d, v_admin_d);
+  v_msg := null;
+  begin perform public.begin_tenant_email_domain(v_d, 'bluegum-care.com.au', v_admin_d);
+  exception when unique_violation then v_msg := sqlerrm; end;
+  if v_msg is null or v_msg not like 'domain_previously_verified%' then fails := fails || format('[X11 previously verified domain taken over: %s] ', v_msg); end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin_d, 'role', 'authenticated')::text, true);
+  v_raised := false;
+  begin perform public.release_email_domain_for_transfer('bluegum-care.com.au', 'mine now'); exception when insufficient_privilege then v_raised := true; end;
+  if not v_raised then fails := fails || '[X12 a tenant admin released a domain for transfer] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  v_raised := false;
+  begin perform public.release_email_domain_for_transfer('sunrise-care.com.au', 'x'); exception when unique_violation then v_raised := true; end;
+  if not v_raised then fails := fails || '[X13 released a domain that is still active] '; end if;
+  v_raised := false;
+  begin perform public.release_email_domain_for_transfer('bluegum-care.com.au', ' '); exception when invalid_parameter_value then v_raised := true; end;
+  if not v_raised then fails := fails || '[X14 released without a note] '; end if;
+  v_n := public.release_email_domain_for_transfer('BlueGum-Care.com.au', 'New owner confirmed by DNS TXT and ABN');
+  if v_n <> 1 then fails := fails || format('[X15 release touched %s rows] ', v_n); end if;
+  perform set_config('request.jwt.claims', '', true);
+  v_dom_d := public.begin_tenant_email_domain(v_d, 'bluegum-care.com.au', v_admin_d);
+  if v_dom_d is null then fails := fails || '[X17 released domain could not be claimed] '; end if;
+
+  -- A queue message re-read after its delete failed is held once.
+  v_held := public.hold_tenant_email(v_c, 'transactional_emails', jsonb_build_object('message_id', 'ted-held-dup', 'to', 'd@example.test'), v_dom_c);
+  v_held2 := public.hold_tenant_email(v_c, 'transactional_emails', jsonb_build_object('message_id', 'ted-held-dup', 'to', 'd@example.test'), v_dom_c);
+  select count(*) into v_n from public.email_held_messages where message_id = 'ted-held-dup';
+  if v_held2 is distinct from v_held or v_n <> 1 then fails := fails || format('[X18 message held twice (%s rows)] ', v_n); end if;
+
+  -- ============================================================================================
   -- V: hygiene
   -- ============================================================================================
   select string_agg(p.proname, ', ') into v_s
@@ -288,7 +388,7 @@ begin
                        'mark_tenant_email_domain_removed', '_decide_held_email', 'set_tenant_email_sender', 'get_tenant_email_domain',
                        'evaluate_tenant_email_reputation', 'evaluate_all_tenant_email_reputation', 'record_email_feedback',
                        'platform_tenant_email_domains', 'pause_tenant_email_domain', 'resume_tenant_email_domain',
-                       '_tenant_email_rates', '_is_tenant_email_admin')
+                       '_tenant_email_rates', '_is_tenant_email_admin', 'release_email_domain_for_transfer')
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) c where c like 'search_path=%');
   if v_s is not null then fails := fails || '[V1 search_path not pinned: ' || v_s || '] '; end if;
   select string_agg(p.proname, ', ') into v_s
@@ -297,7 +397,7 @@ begin
      and p.proname in ('hold_tenant_email', 'begin_tenant_email_domain', 'record_tenant_email_domain_status',
                        'mark_tenant_email_domain_removed', '_decide_held_email', 'set_tenant_email_sender',
                        'evaluate_tenant_email_reputation', 'evaluate_all_tenant_email_reputation', 'record_email_feedback',
-                       'pause_tenant_email_domain', 'resume_tenant_email_domain');
+                       'pause_tenant_email_domain', 'resume_tenant_email_domain', 'release_email_domain_for_transfer');
   if v_s is not null then fails := fails || '[V2 writer not VOLATILE: ' || v_s || '] '; end if;
   select string_agg(p.oid::regprocedure::text, ', ') into v_s
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -311,7 +411,7 @@ begin
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public'
      and p.proname in ('set_tenant_email_sender', 'get_tenant_email_domain', 'platform_tenant_email_domains',
-                       'pause_tenant_email_domain', 'resume_tenant_email_domain')
+                       'pause_tenant_email_domain', 'resume_tenant_email_domain', 'release_email_domain_for_transfer')
      and has_function_privilege('anon', p.oid, 'execute');
   if v_s is not null then fails := fails || '[V4 anon can execute: ' || v_s || '] '; end if;
   select string_agg(t, ', ') into v_s

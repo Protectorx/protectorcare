@@ -7,11 +7,45 @@ import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import {
   describeSender, dnsRecordsFor, domainRejection, formatFromHeader, fromNameRejection, localPartRejection,
-  normaliseDomain, parseSesIdentity, relativeRecordName, replyToRejection, tenantConfigurationSetName,
+  normaliseDomain, parseSesIdentity, platformFromHeader, relativeRecordName, replyToRejection, tenantConfigurationSetName,
+  FREE_MAIL_DOMAINS, PLATFORM_DOMAINS, PLATFORM_SENDER_ADDRESS, PUBLIC_SUFFIXES,
 } from "@/lib/email-domain";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { SesApiError, sesIdentityApi } from "../../supabase/functions/_shared/ses-identity";
 import { parseSesFeedback } from "../../supabase/functions/_shared/sns";
 import DnsRecordsTable from "@/components/email-domain/DnsRecordsTable";
+
+describe("adversarial sender rules", () => {
+  it("refuses registry suffixes, which would block every domain under them", () => {
+    for (const d of ["com.au", "net.au", "org.au", "co.uk", "co.nz"]) expect(domainRejection(d)).toMatch(/domain ending/);
+    expect(domainRejection("yourcare.org.au")).toBeNull();
+  });
+  it("platform mail can never go out from another organisation's domain", () => {
+    // SES sends from any identity verified in the account, so a non-platform From is replaced.
+    const other = platformFromHeader('"Sunrise Care" <hello@sunrise-care.com.au>');
+    expect(other.rewritten).toBe(true);
+    expect(other.from).toBe(`"Sunrise Care" <${PLATFORM_SENDER_ADDRESS}>`);
+    expect(platformFromHeader("billing@evil.example.com").from).toBe(PLATFORM_SENDER_ADDRESS);
+    expect(platformFromHeader(undefined).from).toBe(PLATFORM_SENDER_ADDRESS);
+    // Look-alike of the platform domain is not the platform's.
+    expect(platformFromHeader("Care <noreply@notprtcas.com.au>").rewritten).toBe(true);
+    // A display name that itself contains an address does not fool the check.
+    expect(platformFromHeader('"x@notify.prtcas.com.au" <hello@sunrise-care.com.au>').rewritten).toBe(true);
+    // The platform's own senders pass through unchanged.
+    const ok = platformFromHeader("Sunrise Care <noreply@notify.prtcas.com.au>");
+    expect(ok).toEqual({ from: "Sunrise Care <noreply@notify.prtcas.com.au>", rewritten: false });
+  });
+  it("process-email-queue's inline guard and the database list stay in step with the shared rules", () => {
+    const root = resolve(__dirname, "../..");
+    const queue = readFileSync(resolve(root, "supabase/functions/process-email-queue/index.ts"), "utf8");
+    expect(queue).toContain(`const PLATFORM_SENDER_ADDRESS = '${PLATFORM_SENDER_ADDRESS}'`);
+    expect(queue).toContain("const PLATFORM_FROM_DOMAINS = ['prtcas.com.au', 'protectorcare.com.au']");
+    expect(queue).toMatch(/if \(senderKind === 'platform'\) \{\s+const guarded = platformFromHeader\(fromHeader\)/);
+    const sql = readFileSync(resolve(root, "supabase/migrations/20261001030000_tenant_email_domains.sql"), "utf8");
+    for (const d of [...FREE_MAIL_DOMAINS, ...PLATFORM_DOMAINS, ...PUBLIC_SUFFIXES]) expect(sql).toContain(`'${d}'`);
+  });
+});
 
 describe("domain validation", () => {
   it("accepts an organisation's own domain, normalised", () => {
@@ -179,7 +213,7 @@ describe("SES v2 identity client", () => {
     const { api } = make([new Response(JSON.stringify({ message: "User is not authorized to perform ses:CreateEmailIdentity" }), {
       status: 403, headers: { "x-amzn-ErrorType": "AccessDeniedException" },
     })]);
-    const err = await api.createEmailIdentity("yourcare.com.au", null).catch((e) => e);
+    const err = (await api.createEmailIdentity("yourcare.com.au", null).catch((e: unknown) => e)) as SesApiError;
     expect(err).toBeInstanceOf(SesApiError);
     expect(err.status).toBe(403);
     expect(err.type).toBe("AccessDeniedException");

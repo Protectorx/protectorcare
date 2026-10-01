@@ -10,8 +10,12 @@
 //   check            GetEmailIdentity for the tenant's domain and record DKIM / MAIL FROM status
 //                    (re-applies the MAIL FROM setting if SES does not have it).
 //   remove           DeleteEmailIdentity + DeleteConfigurationSet, then mark the row removed (history
-//                    kept). Requires confirm_domain to equal the domain.
-//   refresh_pending  service role only (pg_cron, every 30 min): check every pending domain.
+//                    kept). Requires confirm_domain to equal the domain. A platform admin may pass
+//                    domain_id to remove ANOTHER organisation's domain (e.g. a domain claimed by an
+//                    organisation that does not own it, which blocks the real owner).
+//   refresh_pending  service role only (pg_cron, every 30 min): check every pending domain, and every
+//                    verified domain not checked for 24 hours (so a domain whose DKIM records were
+//                    taken down falls back to the platform sender instead of failing every send).
 //
 // When SES credentials are not configured, add / check / remove answer 503 and change nothing — the
 // page says so plainly. AWS credentials are read from Supabase secrets only; nothing secret is stored.
@@ -120,9 +124,13 @@ serveWithSentry("tenant-email-domain", async (req) => {
   if (action === "refresh_pending") {
     if (!isServiceRoleAuth(req)) return json({ error: "Forbidden" }, 403);
     if (!sesConfigured()) return json({ skipped: true, reason: "ses_not_configured" });
+    const staleBefore = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
     const { data: rows, error } = await db.from("tenant_email_domains")
       .select("id, tenant_id, domain, mail_from_domain, configuration_set, status, dkim_tokens")
-      .is("removed_at", null).eq("status", "pending").limit(200);
+      .is("removed_at", null)
+      .or(`status.eq.pending,and(status.eq.verified,last_checked_at.lt."${staleBefore}")`)
+      .order("last_checked_at", { ascending: true, nullsFirst: true })
+      .limit(200);
     if (error) return json({ error: error.message }, 500);
     const api = ses();
     let checked = 0; const failures: string[] = [];
@@ -239,7 +247,20 @@ serveWithSentry("tenant-email-domain", async (req) => {
   }
 
   let row: DomainRow | null;
-  try { row = await loadActive(); } catch (e) { return json({ error: (e as Error).message }, 500); }
+  const otherDomainId = action === "remove" && typeof body.domain_id === "string" && body.domain_id ? body.domain_id : null;
+  if (otherDomainId) {
+    // Platform admin removing any organisation's domain (from /admin/email-domains).
+    const { data: isPlatform, error: roleErr } = await db.rpc("has_role", { _user_id: user.id, _role: "platform_admin" });
+    if (roleErr) return json({ error: `Could not check your role: ${roleErr.message}` }, 500);
+    if (isPlatform !== true) return json({ error: "Only a platform admin can remove another organisation's domain" }, 403);
+    const { data, error } = await db.from("tenant_email_domains")
+      .select("id, tenant_id, domain, mail_from_domain, configuration_set, status, dkim_tokens")
+      .eq("id", otherDomainId).is("removed_at", null).maybeSingle();
+    if (error) return json({ error: error.message }, 500);
+    row = data as DomainRow | null;
+  } else {
+    try { row = await loadActive(); } catch (e) { return json({ error: (e as Error).message }, 500); }
+  }
   if (!row) return json({ error: "No email domain is set up." }, 404);
 
   if (action === "check") {

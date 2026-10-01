@@ -16,6 +16,14 @@ export const PLATFORM_DOMAINS: readonly string[] = [
   "prtcas.com.au", "protectorcare.com.au", "amazonses.com", "amazonaws.com", "supabase.co",
 ];
 
+/**
+ * Registry suffixes (a short list of the ones customers here are likely to type, not the full Public
+ * Suffix List). Claiming one is never the organisation's own domain.
+ */
+export const PUBLIC_SUFFIXES: readonly string[] = [
+  "com.au", "net.au", "org.au", "edu.au", "gov.au", "asn.au", "id.au", "csiro.au", "nsw.gov.au", "vic.gov.au", "qld.gov.au", "wa.gov.au", "sa.gov.au", "tas.gov.au", "act.gov.au", "nt.gov.au", "co.nz", "org.nz", "net.nz", "govt.nz", "ac.nz", "school.nz", "co.uk", "org.uk", "me.uk", "ltd.uk", "plc.uk", "ac.uk", "gov.uk", "nhs.uk", "com.sg", "com.my", "com.ph", "com.hk", "co.in", "co.za", "com.br", "co.jp", "com.cn",
+];
+
 const DOMAIN_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const NON_PUBLIC_RE = /\.(test|example|invalid|localhost|local|internal)$/;
 
@@ -31,6 +39,7 @@ export function domainRejection(input: string): string | null {
   if (d.length > 253) return "That domain is too long.";
   if (!DOMAIN_RE.test(d)) return "Enter a domain like example.com.au — no http://, @ or spaces.";
   if (NON_PUBLIC_RE.test(d)) return "That is not a public domain.";
+  if (PUBLIC_SUFFIXES.includes(d)) return "That is a domain ending (like com.au), not your organisation's domain.";
   if (FREE_MAIL_DOMAINS.includes(d)) {
     return "Free email providers (Gmail, Outlook, Yahoo, iCloud…) cannot be used. Use a domain your organisation owns.";
   }
@@ -204,4 +213,27 @@ export function parseSesIdentity(json: unknown): SesIdentityStatus {
 /** SES configuration-set name for a tenant (letters, numbers, dashes; ≤ 64 chars). */
 export function tenantConfigurationSetName(tenantId: string): string {
   return `pc-tenant-${tenantId.replace(/-/g, "").toLowerCase()}`;
+}
+
+/** The platform's sending address, used whenever a tenant's own domain is not. */
+export const PLATFORM_SENDER_ADDRESS = "noreply@notify.prtcas.com.au";
+const PLATFORM_FROM_DOMAINS = ["prtcas.com.au", "protectorcare.com.au"];
+
+/**
+ * Platform-sender guard (process-email-queue inlines a copy — keep in sync). SES sends from ANY
+ * identity verified in the account, including every tenant's domain, so a From that is not on the
+ * platform's own domain is only used when resolve_email_sender picked the tenant's verified domain.
+ * Any other From address is replaced with the platform sender, keeping the display name.
+ */
+export function platformFromHeader(from: unknown): { from: string; rewritten: boolean } {
+  const raw = String(from ?? "").trim();
+  const m = raw.match(/<([^<>\s@]+@[^<>\s@]+)>$/) ?? raw.match(/^([^<>\s@"]+@[^<>\s@"]+)$/);
+  const domain = m ? m[1].split("@")[1].toLowerCase() : "";
+  if (domain && PLATFORM_FROM_DOMAINS.some((p) => domain === p || domain.endsWith(`.${p}`))) {
+    return { from: raw, rewritten: false };
+  }
+  const name = raw.includes("<")
+    ? raw.slice(0, raw.lastIndexOf("<")).trim().replace(/^"(.*)"$/, "$1").replace(/\\(.)/g, "$1")
+    : "";
+  return { from: formatFromHeader(name, PLATFORM_SENDER_ADDRESS), rewritten: true };
 }

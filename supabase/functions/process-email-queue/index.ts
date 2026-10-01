@@ -90,6 +90,23 @@ function formatFromHeader(name: string | null | undefined, address: string): str
   if (/^[\x20-\x7e]*$/.test(clean)) return `"${clean.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" <${address}>`
   return `=?UTF-8?B?${utf8Base64(clean)}?= <${address}>`
 }
+// Platform-sender guard (mirrors platformFromHeader in _shared/email-domain.ts — keep in sync). SES
+// will send from ANY identity verified in the account, including every tenant's domain, so a From
+// that is not the platform's own domain is only ever used when resolve_email_sender chose the
+// tenant's verified domain for that same tenant. Otherwise the address is replaced with the
+// platform sender (display name kept), so no producer bug can send as another organisation.
+const PLATFORM_SENDER_ADDRESS = 'noreply@notify.prtcas.com.au'
+const PLATFORM_FROM_DOMAINS = ['prtcas.com.au', 'protectorcare.com.au']
+function platformFromHeader(from: unknown): { from: string; rewritten: boolean } {
+  const raw = String(from ?? '').trim()
+  const m = raw.match(/<([^<>\s@]+@[^<>\s@]+)>$/) ?? raw.match(/^([^<>\s@"]+@[^<>\s@"]+)$/)
+  const domain = m ? m[1].split('@')[1].toLowerCase() : ''
+  if (domain && PLATFORM_FROM_DOMAINS.some((p) => domain === p || domain.endsWith(`.${p}`))) {
+    return { from: raw, rewritten: false }
+  }
+  const name = raw.includes('<') ? raw.slice(0, raw.lastIndexOf('<')).trim().replace(/^"(.*)"$/, '$1').replace(/\\(.)/g, '$1') : ''
+  return { from: formatFromHeader(name, PLATFORM_SENDER_ADDRESS), rewritten: true }
+}
 interface ResolvedSender {
   mode: 'tenant' | 'platform' | 'hold'
   reason: string
@@ -511,6 +528,13 @@ Deno.serve(async (req) => {
           senderKind = 'tenant'
         }
         if (!replyTo && sender.reply_to) replyTo = sender.reply_to
+      }
+      if (senderKind === 'platform') {
+        const guarded = platformFromHeader(fromHeader)
+        if (guarded.rewritten) {
+          console.warn('From address is not on the platform domain — sending from the platform sender', { queue, msg_id: msg.msg_id, from: fromHeader })
+          fromHeader = guarded.from
+        }
       }
 
       try {

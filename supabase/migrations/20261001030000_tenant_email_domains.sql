@@ -65,6 +65,7 @@ declare
     'ymail.com', 'rocketmail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me',
     'protonmail.com', 'gmx.com', 'gmx.net', 'mail.com', 'zoho.com', 'yandex.com', 'bigpond.com',
     'bigpond.net.au', 'optusnet.com.au', 'iinet.net.au', 'tpg.com.au', 'internode.on.net', 'fastmail.com'];
+  public_suffix text[] := array['com.au', 'net.au', 'org.au', 'edu.au', 'gov.au', 'asn.au', 'id.au', 'csiro.au', 'nsw.gov.au', 'vic.gov.au', 'qld.gov.au', 'wa.gov.au', 'sa.gov.au', 'tas.gov.au', 'act.gov.au', 'nt.gov.au', 'co.nz', 'org.nz', 'net.nz', 'govt.nz', 'ac.nz', 'school.nz', 'co.uk', 'org.uk', 'me.uk', 'ltd.uk', 'plc.uk', 'ac.uk', 'gov.uk', 'nhs.uk', 'com.sg', 'com.my', 'com.ph', 'com.hk', 'co.in', 'co.za', 'com.br', 'co.jp', 'com.cn'];
   platform text[] := array['prtcas.com.au', 'protectorcare.com.au', 'amazonses.com', 'amazonaws.com', 'supabase.co'];
   x text;
 begin
@@ -74,6 +75,7 @@ begin
     return 'Enter a domain like example.com.au — no http://, @ or spaces.';
   end if;
   if d ~ '\.(test|example|invalid|localhost|local|internal)$' then return 'That is not a public domain.'; end if;
+  if d = any(public_suffix) then return 'That is a domain ending (like com.au), not your organisation''s domain.'; end if;
   foreach x in array free_mail loop
     if d = x then return 'Free email providers (Gmail, Outlook, Yahoo, iCloud…) cannot be used. Use a domain your organisation owns.'; end if;
   end loop;
@@ -102,6 +104,14 @@ create table if not exists public.tenant_email_domains (
   setup_error           text,
   last_checked_at       timestamptz,
   verified_at           timestamptz,
+  -- Set the first time SES reports the domain verified for this tenant and never cleared (not by a
+  -- later failed check, nor by removal): another organisation may not take over a domain whose DNS
+  -- may still carry this tenant's DKIM records.
+  ever_verified         boolean not null default false,
+  -- A platform admin confirmed a change of ownership (release_email_domain_for_transfer).
+  transfer_released_at  timestamptz,
+  transfer_released_by  uuid,
+  transfer_note         text,
   paused_at             timestamptz,
   paused_auto           boolean,
   paused_reason         text,
@@ -116,7 +126,7 @@ create table if not exists public.tenant_email_domains (
   removed_by            uuid,
   constraint tenant_email_domains_status_check check (status in ('pending', 'verified', 'failed', 'removed')),
   constraint tenant_email_domains_domain_check check (public.email_domain_rejection(domain) is null),
-  constraint tenant_email_domains_local_check check (from_local_part ~ '^[a-z0-9]([a-z0-9._+-]{0,62}[a-z0-9])?$'),
+  constraint tenant_email_domains_local_check check (from_local_part ~ '^[a-z0-9]([a-z0-9._+-]{0,62}[a-z0-9])?$' and position('..' in from_local_part) = 0),
   constraint tenant_email_domains_from_name_check check (from_name is null or (length(from_name) between 1 and 80 and from_name !~ '[\r\n<>"]')),
   constraint tenant_email_domains_reply_to_check check (reply_to is null or (length(reply_to) <= 254 and reply_to ~ '^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$')),
   constraint tenant_email_domains_dkim_check check (dkim_status in ('NOT_STARTED', 'PENDING', 'SUCCESS', 'FAILED', 'TEMPORARY_FAILURE')),
@@ -194,8 +204,11 @@ $$;
 revoke all on function public._is_tenant_email_admin(uuid, uuid) from public, anon, authenticated;
 grant execute on function public._is_tenant_email_admin(uuid, uuid) to service_role;
 
--- Rolling counts for one tenant (no auth: internal).
-create or replace function public._tenant_email_rates(p_tenant uuid)
+-- Rolling counts for one tenant (no auth: internal). p_since narrows the window (never widens it):
+-- the evaluator passes the domain's resumed_at, so the bounces and complaints a platform admin has
+-- just reviewed do not re-pause the domain within the hour; only activity after the resume counts
+-- (and the minimum volume applies to it afresh).
+create or replace function public._tenant_email_rates(p_tenant uuid, p_since timestamptz default null)
 returns table (window_days int, sent bigint, hard_bounces bigint, complaints bigint,
                bounce_rate numeric, complaint_rate numeric, min_sends int,
                bounce_rate_threshold numeric, complaint_rate_threshold numeric, over_threshold boolean)
@@ -206,7 +219,7 @@ declare s public.email_reputation_settings%rowtype; v_since timestamptz;
 begin
   select * into s from public.email_reputation_settings where id = 1;
   if not found then s.window_days := 7; s.min_sends := 200; s.bounce_rate_threshold := 0.05; s.complaint_rate_threshold := 0.001; end if;
-  v_since := now() - make_interval(days => s.window_days);
+  v_since := greatest(now() - make_interval(days => s.window_days), coalesce(p_since, '-infinity'::timestamptz));
   return query
   with c as (
     select count(distinct l.message_id) filter (where l.status = 'sent') as n_sent,
@@ -225,8 +238,8 @@ begin
               else false end
     from c;
 end $$;
-revoke all on function public._tenant_email_rates(uuid) from public, anon, authenticated;
-grant execute on function public._tenant_email_rates(uuid) to service_role;
+revoke all on function public._tenant_email_rates(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function public._tenant_email_rates(uuid, timestamptz) to service_role;
 
 -- ─────────────────────────────── 2. sender selection ───────────────────────────────
 -- Categories: 'platform' (auth, sign-up, platform billing), 'transactional' (tenant one-to-one mail:
@@ -278,6 +291,15 @@ as $$
 declare v_id uuid;
 begin
   if p_tenant_id is null or p_payload is null then raise exception 'hold_tenant_email: tenant and payload required' using errcode = '22023'; end if;
+  -- The queue message is deleted after this returns; if that delete fails the message is read again.
+  -- Hold it once: an open hold for the same message is returned as is.
+  if p_payload->>'message_id' is not null then
+    select h.id into v_id from public.email_held_messages h
+     where h.tenant_id = p_tenant_id and h.message_id = p_payload->>'message_id'
+       and h.released_at is null and h.discarded_at is null
+     limit 1;
+    if v_id is not null then return v_id; end if;
+  end if;
   insert into public.email_held_messages (tenant_id, domain_id, queue_name, message_id, recipient, payload)
   values (p_tenant_id, p_domain_id, coalesce(p_queue, 'transactional_emails'), p_payload->>'message_id', p_payload->>'to', p_payload)
   returning id into v_id;
@@ -306,11 +328,32 @@ begin
   end if;
   v_err := public.email_domain_rejection(v_domain);
   if v_err is not null then raise exception 'invalid_domain: %', v_err using errcode = '22023'; end if;
+  -- Claims are serialised so two organisations cannot claim a domain and its subdomain at once (the
+  -- unique index only covers the exact same domain).
+  perform pg_advisory_xact_lock(hashtext('public.begin_tenant_email_domain'));
   if exists (select 1 from public.tenant_email_domains where tenant_id = p_tenant_id and removed_at is null) then
     raise exception 'domain_exists: remove the current email domain before adding another' using errcode = '23505';
   end if;
   if exists (select 1 from public.tenant_email_domains where domain = v_domain and removed_at is null) then
     raise exception 'domain_taken: that domain is already set up by another organisation' using errcode = '23505';
+  end if;
+  -- SES treats a subdomain of a verified domain as verified, so a parent or subdomain of a domain
+  -- another organisation has VERIFIED is refused (in either direction). Pending claims do not block
+  -- overlaps — otherwise one unverifiable claim (say of a short parent) would lock everyone else out;
+  -- record_tenant_email_domain_status refuses to mark an overlapping domain verified instead.
+  if exists (select 1 from public.tenant_email_domains o
+              where o.removed_at is null and o.tenant_id <> p_tenant_id and (o.ever_verified or o.status = 'verified')
+                and (v_domain like '%.' || o.domain or o.domain like '%.' || v_domain)) then
+    raise exception 'domain_taken: that domain overlaps a domain another organisation has set up' using errcode = '23505';
+  end if;
+  -- A domain (or parent / subdomain) another organisation once verified may still carry that
+  -- organisation's DKIM records, and SES can re-issue the same Easy DKIM tokens for a re-created
+  -- identity in the same account — so the new claimant could verify without touching DNS. Refuse;
+  -- platform support resolves a genuine change of ownership.
+  if exists (select 1 from public.tenant_email_domains o
+              where o.tenant_id <> p_tenant_id and o.ever_verified and o.transfer_released_at is null
+                and (o.domain = v_domain or v_domain like '%.' || o.domain or o.domain like '%.' || v_domain)) then
+    raise exception 'domain_previously_verified: that domain was verified by another organisation on this platform. A platform admin must confirm the new owner and release it (Tenant email domains) before it can be added' using errcode = '23505';
   end if;
   insert into public.tenant_email_domains (tenant_id, domain, mail_from_domain, from_name, from_local_part, reply_to,
                                            configuration_set, created_by)
@@ -343,6 +386,17 @@ begin
   v_status := case when v_dkim = 'SUCCESS' and coalesce(p_verified_for_sending, false) then 'verified'
                    when v_dkim = 'FAILED' then 'failed'
                    else 'pending' end;
+  -- SES can report a domain verified because a PARENT domain is verified in the same account (or a
+  -- parent claimant because of a subdomain's records). Never let one organisation's domain verify
+  -- off another organisation's: if another tenant has verified an overlapping domain (and it has not
+  -- been released for transfer), this one is not usable.
+  if v_status = 'verified' and exists (
+       select 1 from public.tenant_email_domains o
+        where o.tenant_id <> d.tenant_id and (o.ever_verified or o.status = 'verified') and o.transfer_released_at is null
+          and (o.domain = d.domain or d.domain like '%.' || o.domain or o.domain like '%.' || d.domain)) then
+    v_status := 'failed';
+    p_setup_error := 'This domain overlaps a domain another organisation on this platform has verified, so it cannot be used. Contact platform support.';
+  end if;
   update public.tenant_email_domains
      set dkim_status = v_dkim, mail_from_status = v_mf,
          verified_for_sending = coalesce(p_verified_for_sending, false),
@@ -350,6 +404,7 @@ begin
          setup_error = p_setup_error,
          status = v_status,
          verified_at = case when v_status = 'verified' then coalesce(verified_at, now()) else null end,
+         ever_verified = ever_verified or v_status = 'verified',
          last_checked_at = now(), updated_at = now()
    where id = p_domain_id;
   return jsonb_build_object('status', v_status, 'dkim_status', v_dkim, 'mail_from_status', v_mf);
@@ -438,13 +493,15 @@ language plpgsql stable security definer
 set search_path to 'public', 'pg_catalog'
 as $$
 declare v_uid uuid := auth.uid(); v_tenant uuid := public.get_user_tenant_id(auth.uid());
-  d public.tenant_email_domains%rowtype; r record; v_held int;
+  d public.tenant_email_domains%rowtype; r record; g record; v_held int;
 begin
   if v_tenant is null or not public._is_tenant_email_admin(v_uid, v_tenant) then
     raise exception 'not_authorised' using errcode = '42501';
   end if;
   select * into d from public.tenant_email_domains where tenant_id = v_tenant and removed_at is null;
   select * into r from public._tenant_email_rates(v_tenant);
+  -- What the reputation guard judges: the same window, but only since the last review / resume.
+  select * into g from public._tenant_email_rates(v_tenant, d.resumed_at);
   select count(*) into v_held from public.email_held_messages
    where tenant_id = v_tenant and released_at is null and discarded_at is null;
   return jsonb_build_object(
@@ -454,6 +511,8 @@ begin
     'sender_crm', public.resolve_email_sender(v_tenant, 'crm'),
     'held_count', v_held,
     'stats', to_jsonb(r),
+    'guard_stats', to_jsonb(g),
+    'guard_since', case when d.resumed_at > now() - make_interval(days => r.window_days) then d.resumed_at end,
     'history', coalesce((select jsonb_agg(jsonb_build_object('domain', h.domain, 'created_at', h.created_at,
                                                              'removed_at', h.removed_at, 'status_at_removal', h.dkim_status)
                                           order by h.created_at desc)
@@ -470,14 +529,21 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare d public.tenant_email_domains%rowtype; r record; v_reason text; u record;
 begin
-  select * into r from public._tenant_email_rates(p_tenant_id);
   select * into d from public.tenant_email_domains where tenant_id = p_tenant_id and removed_at is null for update;
-  if not found then return jsonb_build_object('paused', false, 'reason', 'no_domain', 'stats', to_jsonb(r)); end if;
+  if not found then
+    select * into r from public._tenant_email_rates(p_tenant_id);
+    return jsonb_build_object('paused', false, 'reason', 'no_domain', 'stats', to_jsonb(r));
+  end if;
+  -- After a review and resume, judge only what was sent since (see _tenant_email_rates).
+  select * into r from public._tenant_email_rates(p_tenant_id, d.resumed_at);
   if d.paused_at is not null then return jsonb_build_object('paused', true, 'already', true, 'stats', to_jsonb(r)); end if;
   if not coalesce(r.over_threshold, false) then return jsonb_build_object('paused', false, 'stats', to_jsonb(r)); end if;
 
-  v_reason := format('Automatic pause: over the last %s days, %s sent, hard-bounce rate %s%% (limit %s%%), complaint rate %s%% (limit %s%%).',
-                     r.window_days, r.sent,
+  v_reason := format('Automatic pause: over the last %s days%s, %s sent, hard-bounce rate %s%% (limit %s%%), complaint rate %s%% (limit %s%%).',
+                     r.window_days,
+                     case when d.resumed_at > now() - make_interval(days => r.window_days)
+                          then ' (since the review on ' || to_char(d.resumed_at at time zone 'Australia/Sydney', 'DD Mon YYYY HH24:MI') || ')' else '' end,
+                     r.sent,
                      round(coalesce(r.bounce_rate, 0) * 100, 2), round(r.bounce_rate_threshold * 100, 2),
                      round(coalesce(r.complaint_rate, 0) * 100, 3), round(r.complaint_rate_threshold * 100, 3));
   update public.tenant_email_domains
@@ -485,16 +551,20 @@ begin
          resumed_at = null, resumed_by = null, resume_note = null, updated_at = now()
    where id = d.id;
 
-  for u in select distinct ur.user_id, pr.tenant_id from public.user_roles ur join public.profiles pr on pr.id = ur.user_id
+  -- notifications.tenant_id is NOT NULL and notifications are read by user_id, so a platform admin
+  -- with no organisation of their own is notified under the paused tenant.
+  for u in select distinct on (ur.user_id) ur.user_id, pr.tenant_id,
+                  (ur.role = 'platform_admin') as is_platform
+             from public.user_roles ur left join public.profiles pr on pr.id = ur.user_id
             where (ur.role = 'company_admin' and pr.tenant_id = p_tenant_id) or ur.role = 'platform_admin'
+            order by ur.user_id, (ur.role = 'platform_admin') desc
   loop
-    if u.tenant_id is null then continue; end if;
     insert into public.notifications (tenant_id, user_id, title, message, type, is_read, link)
-    values (u.tenant_id, u.user_id,
+    values (coalesce(u.tenant_id, p_tenant_id), u.user_id,
             'Email domain paused: ' || d.domain,
             v_reason || ' Campaign / CRM email is held; invoices and other one-to-one email go out from the platform address until a platform admin resumes the domain.',
             'warning', false,
-            case when u.tenant_id = p_tenant_id then '/settings/email-domain' else '/admin/email-domains' end);
+            case when u.is_platform then '/admin/email-domains' else '/settings/email-domain' end);
   end loop;
   return jsonb_build_object('paused', true, 'reason', v_reason, 'stats', to_jsonb(r));
 end $$;
@@ -626,8 +696,37 @@ end $$;
 revoke all on function public.resume_tenant_email_domain(uuid, text, boolean) from public, anon;
 grant execute on function public.resume_tenant_email_domain(uuid, text, boolean) to authenticated;
 
+-- Change of ownership: a domain another organisation once verified cannot be claimed (its DNS may
+-- still carry that organisation's DKIM records). After confirming the new owner, a platform admin
+-- releases the removed history rows for the domain (and its parent / subdomains); nothing is deleted.
+create or replace function public.release_email_domain_for_transfer(p_domain text, p_note text)
+returns int
+language plpgsql volatile security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare v_domain text := lower(trim(coalesce(p_domain, ''))); n int;
+begin
+  if not public.has_role(auth.uid(), 'platform_admin') then raise exception 'not_authorised' using errcode = '42501'; end if;
+  if coalesce(trim(p_note), '') = '' then raise exception 'note_required: record how the new owner was confirmed' using errcode = '22023'; end if;
+  if exists (select 1 from public.tenant_email_domains o
+              where o.removed_at is null
+                and (o.domain = v_domain or v_domain like '%.' || o.domain or o.domain like '%.' || v_domain)) then
+    raise exception 'domain_active: that domain (or a parent / subdomain) is still set up by an organisation — remove it first' using errcode = '23505';
+  end if;
+  update public.tenant_email_domains o
+     set transfer_released_at = now(), transfer_released_by = auth.uid(), transfer_note = trim(p_note), updated_at = now()
+   where o.removed_at is not null and o.ever_verified and o.transfer_released_at is null
+     and (o.domain = v_domain or v_domain like '%.' || o.domain or o.domain like '%.' || v_domain);
+  get diagnostics n = row_count;
+  if n = 0 then raise exception 'nothing_to_release: no removed, previously verified record of that domain' using errcode = 'P0002'; end if;
+  return n;
+end $$;
+revoke all on function public.release_email_domain_for_transfer(text, text) from public, anon;
+grant execute on function public.release_email_domain_for_transfer(text, text) to authenticated;
+
 -- ─────────────────────────────── schedules ───────────────────────────────
--- Status refresh for pending domains (SES lookups happen in the edge function, so the cron calls it
+-- Status refresh for pending domains, and a daily re-check of verified ones so a domain whose DKIM
+-- records were removed drops back to the platform sender instead of failing every send (SES lookups happen in the edge function, so the cron calls it
 -- with the vault service-role key — the same pattern as drain_email_queue / load-public-holidays),
 -- and an hourly reputation sweep (rates also fall when old sends age out of the window).
 do $$
@@ -650,7 +749,10 @@ begin
         body := '{"action":"refresh_pending"}'::jsonb,
         timeout_milliseconds := 60000
       )
-      WHERE EXISTS (SELECT 1 FROM public.tenant_email_domains WHERE removed_at IS NULL AND status = 'pending');
+      WHERE EXISTS (SELECT 1 FROM public.tenant_email_domains
+                     WHERE removed_at IS NULL
+                       AND (status = 'pending'
+                            OR (status = 'verified' AND coalesce(last_checked_at, created_at) < now() - interval '24 hours')));
     $cmd$);
     if exists (select 1 from cron.job where jobname = 'evaluate-tenant-email-reputation') then
       perform cron.unschedule('evaluate-tenant-email-reputation');

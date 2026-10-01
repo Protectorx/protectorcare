@@ -7,12 +7,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  usePauseEmailDomain, usePlatformEmailDomains, useResumeEmailDomain, type PlatformDomainRow,
+  usePauseEmailDomain, usePlatformEmailDomains, usePlatformRemoveEmailDomain, useReleaseEmailDomainForTransfer,
+  useResumeEmailDomain, type PlatformDomainRow,
 } from "@/hooks/use-email-domain";
+import { domainRejection, normaliseDomain } from "@/lib/email-domain";
 
 const pct = (v: number | null | undefined, digits = 2) => (v == null ? "—" : `${(v * 100).toFixed(digits)}%`);
 
@@ -96,11 +99,86 @@ function ResumeDialog({ row, onClose }: { row: PlatformDomainRow; onClose: () =>
   );
 }
 
+function RemoveDialog({ row, onClose }: { row: PlatformDomainRow; onClose: () => void }) {
+  const remove = usePlatformRemoveEmailDomain();
+  const [typed, setTyped] = useState("");
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Remove {row.domain} from {row.tenant_name}</DialogTitle>
+          <DialogDescription>
+            Deletes the domain from Amazon SES and frees it for another organisation (for example, one that claimed a
+            domain it does not own). {row.tenant_name}'s email goes from the platform address straight away and any
+            held email is discarded. Type the domain to confirm.
+          </DialogDescription>
+        </DialogHeader>
+        <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={row.domain} aria-label="Type the domain to confirm" />
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button
+            variant="destructive" disabled={normaliseDomain(typed) !== row.domain || remove.isPending}
+            onClick={() => remove.mutate({ domainId: row.domain_id, confirmDomain: typed }, {
+              onSuccess: (r) => {
+                toast.success(`${row.domain} removed`);
+                if (r?.warning) toast.warning(r.warning);
+                onClose();
+              },
+              onError: (e) => toast.error((e as Error).message),
+            })}
+          >
+            {remove.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Remove
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ReleaseDialog({ onClose }: { onClose: () => void }) {
+  const release = useReleaseEmailDomainForTransfer();
+  const [domain, setDomain] = useState("");
+  const [note, setNote] = useState("");
+  const invalid = domain.trim() ? domainRejection(domain) : null;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Release a domain for a new owner</DialogTitle>
+          <DialogDescription>
+            A domain another organisation once verified cannot be added by anyone else, because its DNS may still carry
+            that organisation's DKIM records. Once you have confirmed who owns it now, release it here. The history is kept.
+          </DialogDescription>
+        </DialogHeader>
+        <Label htmlFor="release-domain">Domain</Label>
+        <Input id="release-domain" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="example.com.au" />
+        {invalid && <p className="text-xs text-destructive">{invalid}</p>}
+        <Label htmlFor="release-note">How the new owner was confirmed</Label>
+        <Textarea id="release-note" value={note} onChange={(e) => setNote(e.target.value)} />
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button
+            disabled={!domain.trim() || !!invalid || !note.trim() || release.isPending}
+            onClick={() => release.mutate({ domain: normaliseDomain(domain), note }, {
+              onSuccess: () => { toast.success(`${normaliseDomain(domain)} released`); onClose(); },
+              onError: (e) => toast.error((e as Error).message),
+            })}
+          >
+            {release.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Release
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Platform admin: every tenant's active sending domain, its status, 7-day rates and pause state. */
 export default function TenantEmailDomains() {
   const list = usePlatformEmailDomains();
   const [pausing, setPausing] = useState<PlatformDomainRow | null>(null);
   const [resuming, setResuming] = useState<PlatformDomainRow | null>(null);
+  const [removing, setRemoving] = useState<PlatformDomainRow | null>(null);
+  const [releasing, setReleasing] = useState(false);
 
   return (
     <div className="space-y-4">
@@ -111,6 +189,7 @@ export default function TenantEmailDomains() {
           Sending domains tenants have connected, with 7-day hard-bounce and complaint rates. A domain over the limits
           pauses automatically; only a platform admin resumes it.
         </p>
+        <Button size="sm" variant="outline" className="mt-2" onClick={() => setReleasing(true)}>Release a domain for a new owner</Button>
       </div>
       {list.isLoading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
       {list.error && (
@@ -159,9 +238,12 @@ export default function TenantEmailDomains() {
                     <TableCell className="text-right">{pct(r.complaint_rate, 3)} <span className="text-xs text-muted-foreground">({r.complaints_7d})</span></TableCell>
                     <TableCell className="text-right">{r.held_count}</TableCell>
                     <TableCell className="text-right">
-                      {r.paused_at
-                        ? <Button size="sm" onClick={() => setResuming(r)}>Review &amp; resume</Button>
-                        : <Button size="sm" variant="outline" onClick={() => setPausing(r)}>Pause</Button>}
+                      <div className="flex justify-end gap-1">
+                        {r.paused_at
+                          ? <Button size="sm" onClick={() => setResuming(r)}>Review &amp; resume</Button>
+                          : <Button size="sm" variant="outline" onClick={() => setPausing(r)}>Pause</Button>}
+                        <Button size="sm" variant="ghost" onClick={() => setRemoving(r)}>Remove</Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -172,6 +254,8 @@ export default function TenantEmailDomains() {
       )}
       {pausing && <PauseDialog row={pausing} onClose={() => setPausing(null)} />}
       {resuming && <ResumeDialog row={resuming} onClose={() => setResuming(null)} />}
+      {removing && <RemoveDialog row={removing} onClose={() => setRemoving(null)} />}
+      {releasing && <ReleaseDialog onClose={() => setReleasing(false)} />}
     </div>
   );
 }

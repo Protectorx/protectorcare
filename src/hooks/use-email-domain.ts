@@ -49,6 +49,10 @@ export interface TenantEmailDomainState {
   sender_crm: ResolvedSender;
   held_count: number;
   stats: EmailStats;
+  /** What the reputation guard judges: the same window, counted only since the last review / resume. */
+  guard_stats?: EmailStats;
+  /** Set when a resume falls inside the window (the guard counts from then). */
+  guard_since?: string | null;
   history: Array<{ domain: string; created_at: string; removed_at: string; status_at_removal: string }>;
 }
 
@@ -87,6 +91,9 @@ export function emailDomainError(msg: string | null | undefined): string {
   if (/no_domain/.test(m)) return "Add an email domain first.";
   if (/note_required/.test(m)) return "Record what was reviewed before resuming.";
   if (/reason_required/.test(m)) return "Give a reason for pausing.";
+  if (/domain_previously_verified/.test(m)) return m.replace(/^[a-z_]+: /, "");
+  if (/nothing_to_release/.test(m)) return "There is no removed, previously verified record of that domain to release.";
+  if (/domain_active/.test(m)) return m.replace(/^[a-z_]+: /, "");
   if (/not_paused/.test(m)) return "That domain is not paused.";
   if (/not_pausable/.test(m)) return "That domain is already paused or no longer active.";
   return m.replace(/^[a-z_]+: /, "");
@@ -154,6 +161,17 @@ export function useRemoveEmailDomain() {
   });
 }
 
+/** Platform admin: remove any organisation's domain (deletes the SES identity first). */
+export function usePlatformRemoveEmailDomain() {
+  const done = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { domainId: string; confirmDomain: string }) =>
+      invokeDomainFn<{ ok: boolean; warning?: string | null }>(
+        { action: "remove", domain_id: v.domainId, confirm_domain: v.confirmDomain }, "The domain could not be removed"),
+    onSettled: done,
+  });
+}
+
 export function useSetEmailSender() {
   const done = useInvalidate();
   return useMutation({
@@ -196,6 +214,19 @@ export function useResumeEmailDomain() {
       const { data, error } = await dbRpc<{ held_released: number; held_discarded: number }>("resume_tenant_email_domain", {
         p_domain_id: v.domainId, p_note: v.note, p_release_held: v.releaseHeld,
       });
+      if (error) throw new Error(emailDomainError(error.message));
+      return data;
+    },
+    onSuccess: done,
+  });
+}
+
+/** Platform admin: after confirming a new owner, release a domain another organisation once verified. */
+export function useReleaseEmailDomainForTransfer() {
+  const done = useInvalidate();
+  return useMutation({
+    mutationFn: async (v: { domain: string; note: string }) => {
+      const { data, error } = await dbRpc<number>("release_email_domain_for_transfer", { p_domain: v.domain, p_note: v.note });
       if (error) throw new Error(emailDomainError(error.message));
       return data;
     },
