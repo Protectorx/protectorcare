@@ -40,34 +40,45 @@ export default function WorkerSupportTickets({ onMessageManager }: Props) {
   if (mine.error || !mine.data) return <QueryError what="your support requests" error={mine.error} onRetry={() => mine.refetch()} />;
   const data = mine.data;
 
-  if (!data.enabled) {
+  // No Helpdesk and no way to raise (shouldn't happen for a worker, but never show a dead form).
+  if (!data.can_raise) {
     return (
       <Card>
         <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Ticket className="h-5 w-5" /> Support</CardTitle></CardHeader>
         <CardContent className="space-y-3 text-sm">
-          <p>Your organisation hasn’t switched on the Helpdesk, so support requests can’t be raised here.</p>
-          <p className="text-muted-foreground">Message your manager instead.</p>
+          <p>Support requests can't be raised from your account here.</p>
           {onMessageManager && <Button variant="outline" onClick={onMessageManager}>Open messages</Button>}
           {data.tickets.length > 0 && <TicketList tickets={data.tickets} openId={openId} onOpen={setOpenId} canReply={false} />}
         </CardContent>
       </Card>
     );
   }
+  const toManagers = data.route === "managers";
+  const noContacts = toManagers && (data.support_contacts ?? 0) === 0;
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-2 font-semibold"><Ticket className="h-5 w-5" /> Support requests</h3>
-        {data.can_raise && (
+        {!noContacts && (
           <Button size="sm" onClick={() => setShowForm((s) => !s)}><Plus className="mr-1 h-3.5 w-3.5" /> New request</Button>
         )}
       </div>
+      {noContacts && (
+        <p role="alert" className="border-2 border-destructive/40 bg-destructive/5 p-3 text-sm">
+          Your organisation has no admin or manager set up to receive support requests, so a request would reach no one. Contact your organisation directly.
+        </p>
+      )}
 
       {showForm && (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm">Ask for help</CardTitle>
-            <CardDescription>Your managers are notified and reply here.</CardDescription>
+            <CardDescription>
+              {toManagers
+                ? `Your organisation doesn't use the Helpdesk, so this goes to its admins and managers (${data.support_contacts}) as a notification. They reply here.`
+                : "It goes to your organisation's helpdesk; managers are notified and reply here."}
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div>

@@ -54,8 +54,23 @@ export interface HelpdeskQueue {
 
 export interface MyTickets {
   enabled: boolean;
+  /** Where a new request goes: the Helpdesk desk, or (a worker whose organisation has no Helpdesk
+   *  module) the organisation's admins and managers as a notification. null = can't raise. */
+  route?: "helpdesk" | "managers" | null;
   can_raise: boolean;
+  /** Worker without the Helpdesk: how many admins/managers a request would notify. */
+  support_contacts?: number | null;
   tickets: HelpdeskTicket[];
+}
+
+export interface RaiseResult { id: string; ref: string; routed_to?: "helpdesk" | "managers"; notified?: number }
+
+/** What the worker is told after raising — says who was actually notified. */
+export function raisedMessage(r: RaiseResult): string {
+  const n = r.notified ?? 0;
+  const who = n === 1 ? "1 admin or manager" : `${n} admins and managers`;
+  if (r.routed_to === "managers") return `Request ${r.ref} sent — ${who} notified. Their reply will appear here.`;
+  return n > 0 ? `Request ${r.ref} sent to the helpdesk — ${who} notified.` : `Request ${r.ref} is in the helpdesk queue.`;
 }
 
 export const STATUS_LABEL: Record<HelpdeskStatus, string> = {
@@ -116,6 +131,9 @@ export function responseLine(t: Pick<HelpdeskTicket, "first_response_at" | "firs
 
 const ERRORS: Record<string, string> = {
   helpdesk_not_enabled: "Your organisation hasn't switched on the Helpdesk, so requests can't be raised here. Message your manager or care team instead.",
+  no_support_contacts: "Your organisation has no admin or manager set up to receive support requests, so it wasn't sent. Contact your organisation directly.",
+  already_resolved: "That request is already resolved.",
+  invalid_status: "Unknown filter.",
   not_authorised: "You don't have access to the helpdesk.",
   unauthenticated: "Please sign in again.",
   subject_required: "Give the request a short subject (at least 3 characters).",

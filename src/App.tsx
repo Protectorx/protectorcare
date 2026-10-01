@@ -97,6 +97,7 @@ const DataExchange = lazy(() => import("./pages/DataExchange"));
 const Maintenance = lazy(() => import("./pages/Maintenance"));
 const DataRecycle = lazy(() => import("./pages/DataRecycle"));
 const Helpdesk = lazy(() => import("./pages/Helpdesk"));
+const SupportRequests = lazy(() => import("./pages/SupportRequests"));
 const TeamChat = lazy(() => import("./pages/TeamChat"));
 const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
 const Install = lazy(() => import("./pages/Install"));
@@ -735,6 +736,8 @@ const App = () => (
                   <Route path="/discuss" element={<ModuleRoute moduleId="discuss" roles={["platform_admin", "company_admin", "manager", "employee"]}><TeamChat /></ModuleRoute>} />
                   <Route path="/knowledge-base" element={<ModuleRoute moduleId="knowledge" roles={["platform_admin", "company_admin", "manager", "employee", "viewer"]}><KnowledgeBase /></ModuleRoute>} />
                   <Route path="/helpdesk" element={<ModuleRoute moduleId="helpdesk" roles={MANAGER_ROLES}><Helpdesk /></ModuleRoute>} />
+                  {/* Worker support for organisations without the Helpdesk module: not module-gated (owner decision 1 Oct). */}
+                  <Route path="/support-requests" element={<ModuleRoute roles={MANAGER_ROLES}><SupportRequests /></ModuleRoute>} />
                   <Route path="/install" element={<ProtectedRoute requiredRoles={["company_admin", "platform_admin"]}><LP><Install /></LP></ProtectedRoute>} />
 
                   <Route path="*" element={<NotFound />} />

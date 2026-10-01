@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp, LifeBuoy } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCoordinationAccess } from "@/hooks/use-coordination";
 import { showsCoordinationNav } from "@/lib/coordination";
@@ -77,6 +77,8 @@ interface NavCtx {
   /** A PRTCAS subcontractor (provider entity) working in its own, post-approval tenant. */
   isSubcontractor: boolean;
   showOpsInbox: boolean;
+  /** Manager+ of an organisation without the Helpdesk module: worker requests land at /support-requests. */
+  showSupportRequests: boolean;
   showAiConnection: boolean;
   /** Holds at least one ACTIVE coordinator assignment (my_coordination_access), whatever the app role. */
   isCoordinator: boolean;
@@ -123,6 +125,7 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "reportable-incidents", label: "Reportable incidents", icon: Siren, route: "/admin/reportable-incidents", group: "care", lead: true, show: umbrella },
   // /ops-inbox is ModuleRoute-gated on manager-dashboard — hidden when that module is disabled.
   { id: "ops-inbox", label: "Ops Inbox", icon: AlertTriangle, route: "/ops-inbox", group: "care", lead: true, show: (c) => umbrella(c) && c.showOpsInbox },
+  { id: "support-requests", label: "Worker support", icon: LifeBuoy, route: "/support-requests", group: "communications", show: (c) => c.isManagerPlus && c.showSupportRequests },
   { id: "job-board-approvals", label: "Job board approvals", icon: ClipboardCheck, route: "/job-board-approvals", group: "care", lead: true, show: umbrella },
   // The design's "Portals" destination: portal requests plus who can reach each portal.
   { id: "portals", label: "Portals", icon: Inbox, route: "/portals", group: "care", show: umbrella, badge: "portal_requests" },
@@ -358,6 +361,7 @@ export function AppSidebar() {
     // /settings/ai-connection is ModuleRoute-gated on "mcp".
     showAiConnection: devBypass || isModuleEnabled("mcp"),
     showOpsInbox: devBypass || isReadOnly || isModuleEnabled("manager-dashboard"),
+    showSupportRequests: !isReadOnly && !isModuleEnabled("helpdesk"),
     isCoordinator: !isReadOnly && showsCoordinationNav(coordinationAccess) && isModuleEnabled("client-management"),
   };
 

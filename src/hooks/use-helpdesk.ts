@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
-import { helpdeskError, type HelpdeskQueue, type HelpdeskTicket, type MyTickets } from "@/lib/helpdesk";
+import { helpdeskError, raisedMessage, type HelpdeskQueue, type HelpdeskTicket, type MyTickets, type RaiseResult } from "@/lib/helpdesk";
 
 async function call<T>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
   const { data, error } = await dbRpc<T>(fn, args);
@@ -28,14 +28,14 @@ export function useMyTickets() {
   });
 }
 
-export function useRaiseTicket(onDone?: (r: { id: string; ref: string }) => void) {
+export function useRaiseTicket(onDone?: (r: RaiseResult) => void) {
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (a: { subject: string; description: string; category: string; priority?: string }) =>
-      call<{ id: string; ref: string }>("helpdesk_raise", {
+      call<RaiseResult>("helpdesk_raise", {
         _subject: a.subject, _description: a.description || null, _category: a.category, _priority: a.priority ?? "medium",
       }),
-    onSuccess: (r) => { invalidate(); toast.success(`Request ${r.ref} sent — your manager has been notified.`); onDone?.(r); },
+    onSuccess: (r) => { invalidate(); toast.success(raisedMessage(r)); onDone?.(r); },
     onError: (e: Error) => toast.error(helpdeskError(e.message)),
   });
 }
@@ -136,5 +136,40 @@ export function useHelpdeskRequesters(kind: string, q: string, enabled: boolean)
     queryKey: ["helpdesk_requesters", kind, q],
     enabled: enabled && kind !== "staff",
     queryFn: () => call<Array<{ id: string; name: string; client_name?: string | null; has_login: boolean }>>("helpdesk_requesters", { _kind: kind, _q: q || null }),
+  });
+}
+
+// ── worker support without the Helpdesk module (admins / managers) ───────────────────────────
+export interface SupportRequestsData {
+  helpdesk_enabled: boolean;
+  counts: { active: number; resolved: number };
+  requests: Array<HelpdeskTicket & { routed_to: "helpdesk" | "managers" }>;
+}
+
+export function useSupportRequests(status: "active" | "resolved" | "all") {
+  const { tenantId } = useAuth();
+  return useQuery({
+    queryKey: ["support_requests", tenantId, status],
+    enabled: !!tenantId,
+    meta: { errorInline: true },
+    queryFn: () => call<SupportRequestsData>("support_requests", { _status: status }),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useRespondSupportRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (a: { ticketId: string; body?: string; resolve?: boolean }) =>
+      call<{ ok: boolean; resolved: boolean; worker_notified: boolean }>("support_request_respond", {
+        _ticket_id: a.ticketId, _body: a.body?.trim() || null, _resolve: a.resolve ?? false,
+      }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["support_requests"] });
+      const done = r.resolved ? "Marked resolved" : "Reply sent";
+      if (r.worker_notified) toast.success(`${done} — the worker has been notified.`);
+      else toast.warning(`${done}, but the worker no longer has access to see it. Contact them directly.`);
+    },
+    onError: (e: Error) => toast.error(helpdeskError(e.message)),
   });
 }
