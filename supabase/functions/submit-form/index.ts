@@ -19,8 +19,9 @@ const corsHeaders = {
 const FORM_TYPES = new Set([
   "enquiry", "reimbursement", "provider_invoice", "provider_registration", "feedback",
   "privacy_complaint", "incident", "plan_review", "whistleblower",
-  "participant_referral", "ndis_intake",
+  "participant_referral", "ndis_intake", "job_application",
 ]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // NDIS-plan upload (ndis_intake only): private bucket, service-role writes, staff-only reads.
 const UPLOAD_BUCKET = "intake-uploads";
@@ -146,9 +147,21 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
 
-    // Resolve the canonical PRTCAS platform tenant.
-    const { data: tenantRow } = await supabase.from("tenants").select("id").eq("is_platform", true).maybeSingle();
-    const tenantId = tenantRow?.id as string | undefined;
+    // Tenant: a job application belongs to the organisation that published the position (careers
+    // page, owner decision 1 Oct); every other form goes to the canonical PRTCAS platform tenant.
+    let tenantId: string | undefined;
+    const positionId = formType === "job_application" ? String(fields.position_id || "") : "";
+    if (formType === "job_application") {
+      if (!UUID_RE.test(positionId)) return json({ error: "invalid_position" }, 400);
+      if (!fields.name || !email) return json({ error: "name_and_email_required" }, 400);
+      const { data: posTenant, error: posErr } = await supabase.rpc("svc_careers_position_tenant", { _position_id: positionId });
+      if (posErr) { console.error("[submit-form] position lookup", posErr.code); return json({ error: "server_error" }, 500); }
+      if (!posTenant) return json({ error: "position_closed" }, 410);
+      tenantId = posTenant as string;
+    } else {
+      const { data: tenantRow } = await supabase.from("tenants").select("id").eq("is_platform", true).maybeSingle();
+      tenantId = tenantRow?.id as string | undefined;
+    }
     if (!tenantId) { console.error("[submit-form] no platform tenant flagged"); return json({ error: "server_error" }, 500); }
 
     const ipHeader = req.headers.get("x-forwarded-for") || "";
@@ -239,6 +252,26 @@ Deno.serve(async (req) => {
       tenant_id: tenantId, submission_id: submissionId, event_type: "received", actor: "public",
       detail: { form_type: formType },
     });
+
+    // Job application → an applicant on the position in that organisation's Recruitment pipeline; its
+    // admins and managers are notified. A failure here is reported, not swallowed: the applicant must
+    // not be told "received" when the application never reached the pipeline.
+    if (formType === "job_application") {
+      const { error: appErr } = await supabase.rpc("svc_careers_apply", {
+        _position_id: positionId, _name: fields.name, _email: email, _phone: fields.phone || null,
+        _message: fields.message || null, _resume_link: fields.resume_link || null, _submission_id: submissionId,
+      });
+      if (appErr) {
+        console.error("[submit-form] svc_careers_apply", appErr.code, appErr.message);
+        await supabase.from("submission_events").insert({
+          tenant_id: tenantId, submission_id: submissionId, event_type: "apply_failed", actor: "system",
+          detail: { error: appErr.message },
+        });
+        return json({ error: (appErr.message || "").includes("position_closed") ? "position_closed" : "server_error" },
+                    (appErr.message || "").includes("position_closed") ? 410 : 500);
+      }
+      return json({ ok: true, id: submissionId });
+    }
 
     // NDIS-plan attachment: store under an unguessable per-submission path, then record the
     // storage path in the submission payload. Non-fatal — the submission stands without it.

@@ -238,6 +238,10 @@ revoke all on function public.public_career_position(uuid) from public;
 grant execute on function public.public_career_position(uuid) to anon, authenticated;
 
 -- ----- applications (service role, from submit-form) -------------------------------------------
+-- submit-form records each application in form_submissions (rate limit, idempotency, intake trail)
+-- under the position's organisation, then svc_careers_apply makes the applicant.
+alter type public.form_type add value if not exists 'job_application';
+
 -- The tenant an application belongs to, or null when the position is not listed (closed / unpublished).
 create or replace function public.svc_careers_position_tenant(_position_id uuid)
 returns uuid

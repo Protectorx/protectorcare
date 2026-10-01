@@ -194,6 +194,9 @@ begin
   perform set_config('request.jwt.claims', json_build_object('role', 'service_role')::text, true);
   if public.svc_careers_position_tenant(v_p1) <> v_a then fails := fails || '[R7 wrong tenant for position] '; end if;
   if public.svc_careers_position_tenant(v_p3) is not null then fails := fails || '[R7b closed position has a tenant to apply to] '; end if;
+  -- submit-form records the application under the position's organisation first
+  insert into public.form_submissions (tenant_id, form_type, payload, status)
+  values (v_a, 'job_application', jsonb_build_object('position_id', v_p1, 'name', 'Casey Applicant'), 'received');
   v_j := public.svc_careers_apply(v_p1, 'Casey Applicant', 'Casey@Example.test', '0400 000 000', 'Five years in disability support.', 'https://example.test/cv', null);
   if (v_j->>'notified')::int <> 2 then fails := fails || '[R7c managers notified: ' || coalesce(v_j->>'notified','null') || '] '; end if;
   begin

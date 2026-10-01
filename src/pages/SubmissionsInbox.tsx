@@ -39,6 +39,7 @@ const TYPE_LABEL: Record<string, string> = {
   plan_review: "Plan review",
   whistleblower: "Whistleblower",
   participant_referral: "Participant referral",
+  job_application: "Job application",
   ndis_intake: "NDIS intake",
 };
 
