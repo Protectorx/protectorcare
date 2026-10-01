@@ -81,6 +81,11 @@ serveWithSentry("ai-assistant", async (req) => {
     if (body?.mode === "help_guide") {
       const json = (status: number, payload: Record<string, unknown>) =>
         new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      // Read-only auditors don't get AI (the client hides it too; this is the server-side rule).
+      const { data: audRole, error: roleErr } = await adminClient
+        .from("user_roles").select("role").eq("user_id", user.id).eq("role", "auditor").maybeSingle();
+      if (roleErr) return json(503, { error: "Couldn't check your access.", code: "role_unreadable" });
+      if (audRole) return json(403, { error: "AI answers aren't available on read-only access.", code: "auditor_read_only" });
       const { data: aiModule, error: modErr } = await adminClient
         .from("tenant_modules").select("is_enabled")
         .eq("tenant_id", tenantId).eq("module_id", "ai").maybeSingle();

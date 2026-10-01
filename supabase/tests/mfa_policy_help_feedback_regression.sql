@@ -91,6 +91,12 @@ begin
   select count(*) into v_n from public.audit_logs where tenant_id = v_a and action = 'tenant_mfa_policy_changed'
     and old_data->>'mfa_policy' = 'off' and new_data->>'mfa_policy' = 'admins' and user_id = v_admin;
   if v_n <> 1 then fails := fails || '[M7 audit rows: ' || v_n || '] '; end if;
+  -- M8 a direct database session with no SET ROLE (a migration, the SQL editor) can still set it
+  begin
+    update public.tenants set mfa_policy = 'everyone' where id = v_b;
+    select mfa_policy into v_s from public.tenants where id = v_b;
+    if v_s <> 'everyone' then fails := fails || '[M8 owner update not stored] '; end if;
+  exception when others then fails := fails || '[M8 owner session blocked: ' || sqlerrm || '] '; end;
 
   -- ============================================================================================
   -- F: help guide feedback

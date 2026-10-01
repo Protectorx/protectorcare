@@ -25,10 +25,12 @@ const STARTERS = ["add-prices", "create-client", "turn-on-mfa", "update-my-detai
 
 /** Floating help assistant for signed-in desktop pages. Mounted once, app-wide (App.tsx). */
 export function HelpAssistant() {
-  const { user, roles } = useAuth();
+  const { user, roles, tenant } = useAuth();
   const location = useLocation();
   const staff = roles.some((r) => r === "platform_admin" || r === "company_admin" || r === "manager" || r === "employee" || r === "viewer");
-  if (!user || !staff || !helpAssistantVisibleOn(location.pathname)) return null;
+  // No organisation yet (mid-onboarding) or a tenant-less partner / provider account: the guides'
+  // pages would redirect them away, so the assistant would only offer dead ends.
+  if (!user || !tenant || !staff || !helpAssistantVisibleOn(location.pathname)) return null;
   return <HelpAssistantPanel />;
 }
 

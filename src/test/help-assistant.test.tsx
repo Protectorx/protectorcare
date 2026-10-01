@@ -5,7 +5,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-let auth: { user: { id: string } | null; roles: string[]; isReadOnly: boolean };
+let auth: { user: { id: string } | null; roles: string[]; isReadOnly: boolean; tenant: { id: string } | null };
 let enabled: string[];
 let modulesError: unknown = null;
 const invoke = vi.fn();
@@ -28,7 +28,7 @@ const ask = (text: string) => {
 };
 
 beforeEach(() => {
-  auth = { user: { id: "u1" }, roles: ["manager"], isReadOnly: false };
+  auth = { user: { id: "u1" }, roles: ["manager"], isReadOnly: false, tenant: { id: "t1" } };
   enabled = ["client-management"];
   modulesError = null;
   invoke.mockReset();
@@ -47,6 +47,13 @@ describe("HelpAssistant", () => {
       expect(screen.queryByRole("button", { name: "Open the help assistant" })).toBeNull();
       r.unmount();
     }
+  });
+
+  it("is not shown to a signed-in account with no organisation (onboarding, tenant-less partner)", () => {
+    auth.roles = ["company_admin"];
+    auth.tenant = null;
+    renderAt("/entity");
+    expect(screen.queryByRole("button", { name: "Open the help assistant" })).toBeNull();
   });
 
   it("opens as an accessible dialog and answers 'how do I add prices' with numbered steps and links", () => {

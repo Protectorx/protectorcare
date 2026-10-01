@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { QueryError } from "@/components/QueryError";
-import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   TENANT_MFA_POLICIES, TENANT_MFA_POLICY_LABELS, normaliseTenantMfaPolicy, rolesRequireMfa, tenantPolicyCovers,
   type TenantMfaPolicy,
@@ -98,21 +98,45 @@ export function MfaSettingsCard() {
     toast.success(isOn ? "Backup authenticator added." : "Two-factor authentication is on. You'll be asked for a code when you sign in.");
   };
 
+  // Turning MFA off is re-authenticated: the person must enter a CURRENT code from one of their
+  // authenticators, even on a session that is already AAL2. An unattended, signed-in browser is then
+  // not enough to strip the second factor off the account.
+  const [offCode, setOffCode] = useState("");
+  const [offError, setOffError] = useState<string | null>(null);
+
   const turnOff = async () => {
-    setBusy(true); setError(null);
+    const entered = offCode.trim();
+    if (entered.length < 6 || busy) return;
+    setBusy(true); setOffError(null); setError(null);
     try {
-      for (const f of factors.data ?? []) {
+      // The code may come from any of the person's verified authenticators (a backup device has its
+      // own secret), so try each until one accepts it.
+      let provedWith: string | null = null;
+      for (const f of verified) {
+        const { error: ve } = await supabase.auth.mfa.challengeAndVerify({ factorId: f.id, code: entered });
+        if (!ve) { provedWith = f.id; break; }
+      }
+      if (!provedWith) {
+        setOffError("That code didn't match any of your authenticators. Enter the newest 6-digit code from your app.");
+        return;
+      }
+      // Remove unverified set-ups and other devices first, the factor just used last.
+      const all = factors.data ?? [];
+      const ordered = [...all.filter((f) => f.id !== provedWith), ...all.filter((f) => f.id === provedWith)];
+      for (const f of ordered) {
         const { error: ue } = await supabase.auth.mfa.unenroll({ factorId: f.id });
         if (ue) throw ue;
       }
+      setConfirmOff(false); setOffCode("");
       await refresh();
       toast.success("Two-factor authentication is off.");
     } catch (e) {
       const msg = (e as Error)?.message || "";
+      setConfirmOff(false); setOffCode("");
       // Supabase only lets an AAL2 session remove a verified factor.
       setError(/aal2|AAL2|assurance/i.test(msg)
         ? "To turn MFA off, sign out and sign back in with your authenticator code first, then try again."
-        : `Couldn't turn two-factor authentication off: ${msg || "unknown error"}`);
+        : `Couldn't turn two-factor authentication off: ${msg || "unknown error"}. Some authenticators may already have been removed — check the list above.`);
       await refresh();
     } finally {
       setBusy(false);
@@ -203,15 +227,29 @@ export function MfaSettingsCard() {
           </>
         )}
       </CardContent>
-      <ConfirmActionDialog
-        open={confirmOff}
-        onOpenChange={setConfirmOff}
-        title="Turn off two-factor authentication?"
-        description={<p>You'll sign in with just your password. Every authenticator on your account is removed.</p>}
-        confirmLabel="Turn off"
-        destructive
-        onConfirm={() => { setConfirmOff(false); void turnOff(); }}
-      />
+      <Dialog open={confirmOff} onOpenChange={(o) => { if (busy) return; setConfirmOff(o); if (!o) { setOffCode(""); setOffError(null); } }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Turn off two-factor authentication?</DialogTitle>
+            <DialogDescription>
+              You'll sign in with just your password. Every authenticator on your account is removed. To confirm it's you, enter the
+              current 6-digit code from your authenticator app.
+            </DialogDescription>
+          </DialogHeader>
+          <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void turnOff(); }}>
+            <Label htmlFor="mfa-off-code">Current authenticator code</Label>
+            <Input id="mfa-off-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} placeholder="123456"
+              value={offCode} onChange={(e) => setOffCode(e.target.value.replace(/\D/g, ""))} autoFocus />
+            {offError && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{offError}</p>}
+            <DialogFooter className="pt-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={() => { setConfirmOff(false); setOffCode(""); setOffError(null); }}>Cancel</Button>
+              <Button type="submit" variant="destructive" disabled={busy || offCode.length < 6}>
+                {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Turn off MFA
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

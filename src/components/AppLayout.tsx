@@ -74,8 +74,9 @@ export function AppLayout({ children }: AppLayoutProps) {
                 Cached data is over 24 hours old — connect to refresh
               </div>
             )}
-            {/* data-scroll-reset: ScrollToTop resets this too, should a layout ever constrain it. */}
-            <main data-scroll-reset className="flex-1 overflow-auto p-4 sm:px-7 sm:py-[22px] bg-background">
+            {/* data-scroll-reset: ScrollToTop resets this too, should a layout ever constrain it.
+                pb-36: room to scroll the last row of a page clear of the floating Help and Messages buttons. */}
+            <main data-scroll-reset className="flex-1 overflow-auto p-4 pb-36 sm:px-7 sm:pt-[22px] sm:pb-36 bg-background">
               {children}
             </main>
           </div>

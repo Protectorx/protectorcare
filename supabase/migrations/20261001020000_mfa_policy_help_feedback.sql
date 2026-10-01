@@ -41,7 +41,9 @@ set search_path to 'public', 'pg_catalog'
 as $$
 begin
   if NEW.mfa_policy is not distinct from OLD.mfa_policy then return NEW; end if;
-  if coalesce(current_setting('role', true), '') in ('service_role', 'postgres') then return NEW; end if;
+  -- service_role (edge functions) and direct database sessions with no SET ROLE ('none': migrations,
+  -- the SQL editor) may write it. PostgREST always switches to anon / authenticated first.
+  if coalesce(current_setting('role', true), '') in ('service_role', 'postgres', 'none', '') then return NEW; end if;
   if coalesce(current_setting('protectorcare.mfa_policy_write', true), '') = 'on' then return NEW; end if;
   raise exception 'mfa_policy_change_forbidden: use set_tenant_mfa_policy()' using errcode = '42501';
 end;

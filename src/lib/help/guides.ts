@@ -95,7 +95,8 @@ export const HELP_GUIDES: HelpGuide[] = [
     steps: [
       { text: OPEN_SETTINGS },
       { text: "Open the Security tab.", route: "/settings?tab=security" },
-      { text: "In the Two-factor authentication (MFA) card, click Turn off, then confirm with Turn off." },
+      { text: "In the Two-factor authentication (MFA) card, click Turn off." },
+      { text: "Type the current 6-digit code from your authenticator app into Current authenticator code and click Turn off MFA. The code proves it's really you." },
     ],
     notes: [
       "The Turn off button isn't shown if your organisation requires MFA for your account, or if you are a platform administrator.",
@@ -103,7 +104,8 @@ export const HELP_GUIDES: HelpGuide[] = [
     ],
     checks: [
       { file: "src/components/security/MfaSettingsCard.tsx", text: "Turn off two-factor authentication?" },
-      { file: "src/components/security/MfaSettingsCard.tsx", text: 'confirmLabel="Turn off"' },
+      { file: "src/components/security/MfaSettingsCard.tsx", text: "Current authenticator code" },
+      { file: "src/components/security/MfaSettingsCard.tsx", text: "Turn off MFA" },
     ],
   },
   {
@@ -337,7 +339,7 @@ export const HELP_GUIDES: HelpGuide[] = [
     route: "/client-management?tab=clients&create=1",
     steps: [
       { text: "In the left sidebar, open Client Management.", route: "/client-management" },
-      { text: "In the page's own menu, under Clinical, click Clients.", route: "/client-management?tab=clients" },
+      { text: "In the page's own menu, expand Clinical and click Clients.", route: "/client-management?tab=clients" },
       { text: "Click New Client." },
       { text: "Type the client's name (required) and add what you have: email, phone, address, NDIS number (9 digits, starts with 43) or My Aged Care ID, contacts and notes." },
       { text: "Click Create." },

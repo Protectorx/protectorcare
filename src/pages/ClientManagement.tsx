@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useUrlTab } from "@/hooks/use-url-tab";
 import { useQuery } from "@tanstack/react-query";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCoordinatorSession } from "@/hooks/use-coordinator-session";
@@ -193,6 +194,14 @@ export default function ClientManagement() {
     Operations: true,
     Clinical: false,
     "Admin & Billing": false,
+  });
+
+  // Follow the URL's ?tab= on every navigation (a "Take me there" link while this page is already
+  // open doesn't remount it) and expand the menu group that holds that tab.
+  useUrlTab((t) => {
+    setActiveTab(t);
+    const group = NAV_GROUPS.find((g) => g.items.some((i) => i.id === t));
+    if (group) setOpenGroups((prev) => (prev[group.title] ? prev : { ...prev, [group.title]: true }));
   });
 
   // Track coordinator time when viewing client-specific tabs
