@@ -3,7 +3,7 @@
 // and points to Messages, and raising goes through the helpdesk RPC.
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { helpdeskError, responseLine, REQUESTER_STATUS_LABEL, type MyTickets } from "@/lib/helpdesk";
+import { helpdeskError, raisedMessage, responseLine, REQUESTER_STATUS_LABEL, type MyTickets } from "@/lib/helpdesk";
 import { channelSlug, chatError, sortPeople } from "@/lib/team-chat";
 import { groupByCategory, kbError, needsMyAck } from "@/lib/knowledge-base";
 import { applicationForm } from "@/lib/careers";
@@ -34,6 +34,12 @@ describe("helpdesk helpers", () => {
     expect(responseLine({ first_response_at: null, first_response_due: "2026-09-30T03:00:00Z", status: "open" }, now)).toBe("Reply due in 3 h");
     expect(responseLine({ first_response_at: null, first_response_due: "2026-09-29T22:00:00Z", status: "open" }, now)).toBe("Reply overdue by 2 h");
     expect(responseLine({ first_response_at: null, first_response_due: "2026-09-29T22:00:00Z", status: "closed" }, now)).toBe("No reply needed");
+  });
+  it("confirms who was actually notified", () => {
+    expect(raisedMessage({ id: "1", ref: "HD-000001", routed_to: "managers", notified: 2 })).toBe("Request HD-000001 sent — 2 admins and managers notified. Their reply will appear here.");
+    expect(raisedMessage({ id: "1", ref: "HD-000002", routed_to: "managers", notified: 1 })).toMatch(/1 admin or manager notified/);
+    expect(raisedMessage({ id: "1", ref: "HD-000003", routed_to: "helpdesk", notified: 0 })).toBe("Request HD-000003 is in the helpdesk queue.");
+    expect(helpdeskError("no_support_contacts")).toMatch(/wasn't sent/);
   });
   it("tells the requester when the team is waiting on them", () => {
     expect(REQUESTER_STATUS_LABEL.waiting).toBe("Waiting on you");
@@ -94,11 +100,27 @@ describe("worker Support tab", () => {
     expect(screen.queryByText(/haven’t raised any/)).toBeNull();
   });
 
-  it("says so when the organisation hasn't switched the Helpdesk on, and offers Messages", () => {
+  it("without the Helpdesk, a worker's request goes to the admins and managers — and says how many", () => {
+    mine = q<MyTickets>({ enabled: false, route: "managers", can_raise: true, support_contacts: 3, tickets: [] });
+    render(<WorkerSupportTickets />);
+    fireEvent.click(screen.getByRole("button", { name: /new request/i }));
+    expect(screen.getByText(/doesn't use the Helpdesk, so this goes to its admins and managers \(3\)/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Subject/), { target: { value: "Roster clash" } });
+    fireEvent.click(screen.getByRole("button", { name: /send request/i }));
+    expect(raise).toHaveBeenCalledWith(expect.objectContaining({ subject: "Roster clash" }));
+  });
+
+  it("with nobody to notify, says so and offers no form that reaches no one", () => {
+    mine = q<MyTickets>({ enabled: false, route: "managers", can_raise: true, support_contacts: 0, tickets: [] });
+    render(<WorkerSupportTickets />);
+    expect(screen.getByRole("alert").textContent).toMatch(/no admin or manager/);
+    expect(screen.queryByRole("button", { name: /new request/i })).toBeNull();
+  });
+
+  it("when the account can't raise at all, offers Messages instead", () => {
     const onMessage = vi.fn();
-    mine = q<MyTickets>({ enabled: false, can_raise: true, tickets: [] });
+    mine = q<MyTickets>({ enabled: false, route: null, can_raise: false, tickets: [] });
     render(<WorkerSupportTickets onMessageManager={onMessage} />);
-    expect(screen.getByText(/hasn’t switched on the Helpdesk/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /new request/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /open messages/i }));
     expect(onMessage).toHaveBeenCalled();
