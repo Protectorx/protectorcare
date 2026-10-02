@@ -315,12 +315,12 @@ revoke all on function public._email_campaign_check_ready(public.email_campaigns
 create or replace function public._email_unsubscribe_token(p_email text)
 returns text
 language plpgsql volatile security definer
-set search_path to 'public', 'extensions', 'pg_catalog'
+set search_path to 'public', 'pg_catalog'
 as $$
 declare v_email text := lower(trim(p_email)); t record;
 begin
   insert into public.email_unsubscribe_tokens (token, email)
-  values (encode(extensions.gen_random_bytes(32), 'hex'), v_email)
+  values (replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''), v_email)
   on conflict (email) do nothing;
   select token, used_at into t from public.email_unsubscribe_tokens where email = v_email;
   if t.used_at is not null then return null; end if;
