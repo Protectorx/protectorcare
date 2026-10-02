@@ -438,7 +438,7 @@ export const HELP_GUIDES: HelpGuide[] = [
   },
   {
     id: "create-job-position",
-    version: 1,
+    version: 2,
     title: "Create a job position",
     summary: "Add a role you're hiring for and track applicants against it.",
     keywords: ["job", "position", "vacancy", "hiring", "recruit", "recruitment", "careers", "advert", "applicant"],
@@ -449,13 +449,15 @@ export const HELP_GUIDES: HelpGuide[] = [
     steps: [
       { text: "In the left sidebar, open Recruitment.", route: "/recruitment" },
       { text: "Click New Position." },
-      { text: "Fill in Title, Department, Description and Requirements." },
+      { text: "Fill in Title, Department, Location, Employment type, Description and Requirements." },
+      { text: "Turn on Published to list it on your public careers page (a published position needs a Description), or leave it off to keep a draft." },
       { text: "Click Create. The position appears on the Positions tab." },
       { text: "To record someone who applied, click Add Applicant and choose the position." },
     ],
     checks: [
       { file: "src/pages/Recruitment.tsx", text: " New Position</Button>" },
-      { file: "src/pages/Recruitment.tsx", text: "<Label>Requirements</Label>" },
+      { file: "src/pages/Recruitment.tsx", text: ">Requirements</Label>" },
+      { file: "src/pages/Recruitment.tsx", text: "/> Published</label>" },
       { file: "src/pages/Recruitment.tsx", text: 'value="positions">Positions' },
       { file: "src/pages/Recruitment.tsx", text: " Add Applicant</Button>" },
     ],
