@@ -32,7 +32,7 @@ function totp(secretB32: string, at = Date.now()): string {
 d("Worker profile change review (cooling-off)", () => {
   const ctx: any = {};
   async function makeUser(admin: any, tenant: string) {
-    const email = `pc-${Date.now()}-${rnd()}@example.test`; const pw = `pc-${rnd()}${rnd()}`;
+    const email = `pc-${Date.now()}-${rnd()}@example.test`; const pw = `Pc-${rnd()}${rnd()}9`;
     const { data, error } = await admin.auth.admin.createUser({ email, password: pw, email_confirm: true });
     if (error) throw error;
     await admin.from("profiles").upsert({ id: data.user.id, tenant_id: tenant, full_name: "U" });
