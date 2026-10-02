@@ -23,6 +23,14 @@ export const MIGRATION_SAMPLES: Record<string, Sample> = {
       ["Priya Patel", "priya@example.com", "0433444555", "Care", "3", "EMP-002"],
     ],
   },
+  shifts: {
+    headers: ["client", "worker", "shift_date", "start_time", "end_time", "status", "programme", "notes"],
+    rows: [
+      ["EXAMPLE — DELETE BEFORE UPLOAD", "", "", "", "", "", "", ""],
+      ["Jane Smith", "alex@example.com", "15/11/2026", "09:00", "12:00", "scheduled", "ndis", "Community access"],
+      ["4307654321", "Priya Patel", "15/11/2026", "22:00", "06:00", "scheduled", "ndis", "Overnight — ends next morning"],
+    ],
+  },
   invoices: {
     headers: ["invoice_number", "client_name", "total", "due_date", "status", "notes", "external_id"],
     rows: [

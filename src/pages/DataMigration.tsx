@@ -10,7 +10,6 @@ import {
   ArrowRight,
   X,
   Wrench,
-  AlertCircle,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { logAuditAction } from "@/lib/audit-log";
@@ -34,6 +33,7 @@ import {
   validateField,
 } from "@/lib/migration-samples";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { ShiftsImport } from "@/components/data-migration/ShiftsImport";
 
 type EntityType = "clients" | "workers" | "shifts" | "invoices";
 type DuplicateAction = "skip" | "update";
@@ -113,10 +113,6 @@ export function parseCsv(text: string): { headers: string[]; rows: Record<string
   });
 
   return { headers, rows };
-}
-
-function assertShiftsImportAvailable(): never {
-  throw new Error("Shifts import is not yet available. Email hello@prtcas.com.au to migrate shifts manually.");
 }
 
 // Batch RPC calls so we don't fire 10k requests at once.
@@ -272,8 +268,8 @@ export default function DataMigration() {
   };
 
   const handleImport = async () => {
-    if (!tenant || !user || !preview) return;
-    if (entityType === "shifts") assertShiftsImportAvailable();
+    // Shifts have their own importer (ShiftsImport → migration_import_shifts).
+    if (!tenant || !user || !preview || entityType === "shifts") return;
 
     setImporting(true);
     let successful = 0;
@@ -383,7 +379,7 @@ export default function DataMigration() {
           <ul className="mt-3 list-disc space-y-1 pl-5">
             <li>Validate your data after import — open a few records to confirm fields landed correctly.</li>
             <li>Re-uploads now detect existing records — you&apos;ll be asked whether to skip or update them in the preview step.</li>
-            <li>Shifts import is not yet available — see the Shifts tab.</li>
+            <li>Shifts are checked row by row on the server (clients, workers, overlaps, screening) and imported all together or not at all.</li>
             <li>
               Need help with a complex migration? Email{" "}
               <a href="mailto:hello@prtcas.com.au" className="underline underline-offset-2">
@@ -404,36 +400,12 @@ export default function DataMigration() {
       >
         <TabsList>
           {Object.entries(ENTITY_SCHEMAS).map(([key, val]) => (
-            <TabsTrigger key={key} value={key} disabled={key === "shifts"}>
-              {val.label}
-              {key === "shifts" ? <Badge variant="outline" className="ml-2 text-xs">Coming Q3 2026</Badge> : null}
-            </TabsTrigger>
+            <TabsTrigger key={key} value={key}>{val.label}</TabsTrigger>
           ))}
         </TabsList>
 
         <TabsContent value="shifts" className="mt-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Shifts import — coming soon</CardTitle>
-              <CardDescription>
-                Bulk shift import is in development and will be available in Q3 2026. It needs proper participant and employee
-                resolution to be safe — we won&apos;t ship it before it&apos;s ready.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Alert>
-                <AlertCircle className="h-4 w-4" />
-                <AlertTitle>Need shifts imported now?</AlertTitle>
-                <AlertDescription>
-                  Email us at{" "}
-                  <a href="mailto:hello@prtcas.com.au" className="underline underline-offset-2">
-                    hello@prtcas.com.au
-                  </a>{" "}
-                  with your CSV and we&apos;ll help you migrate within 24 hours.
-                </AlertDescription>
-              </Alert>
-            </CardContent>
-          </Card>
+          <ShiftsImport parseCsv={parseCsv} />
         </TabsContent>
 
         {entityType !== "shifts" ? (
