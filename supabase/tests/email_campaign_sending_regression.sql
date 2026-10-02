@@ -119,8 +119,10 @@ begin
   v_raised := false;
   begin perform public.email_campaign_send_now(v_empty); exception when invalid_parameter_value then v_raised := true; end;
   if not v_raised then fails := fails || '[S1 a campaign with no subject was sent] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
   select count(*) into v_n from public.email_campaign_recipients where campaign_id = v_empty;
   if v_n <> 0 then fails := fails || '[S2 a refused send left recipients] '; end if;
+  perform set_config('role', 'authenticated', true);
 
   v_j := public.email_campaign_send_now(v_c1);
   if (v_j->>'queued')::int <> 5 or (v_j->>'suppressed')::int <> 2 then fails := fails || format('[S3 send result %s] ', v_j); end if;
