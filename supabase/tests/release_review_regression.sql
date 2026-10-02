@@ -17,6 +17,9 @@
 
 \set ON_ERROR_STOP on
 begin;
+-- These pins exercise the single-approver path; the Tier 2 dual-approval path (MFA + a second
+-- approver, 20261002050000) is pinned in tier2_dual_approval_regression.sql. Rolled back below.
+update public.platform_policies set value = 'false'::jsonb where key = 'dual_factor_override';
 
 do $$
 declare

@@ -19,6 +19,9 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 import { Tag } from "@/components/workspace/primitives";
 import { DesignTable, TableEmpty } from "@/components/admin/design";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { Link } from "react-router-dom";
+import { useTier2Policy } from "@/components/admin/Tier2StepUp";
+import { rpcMessage } from "@/lib/admin-design";
 
 // Flat shape returned by the get_subcontractor_review_claims RPC (the PostgREST embed it
 // replaced 400'd — subcontractor_shift_claims has no FKs to clients/business_entities).
@@ -142,8 +145,9 @@ export default function SubcontractorClaims() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const tier2 = useTier2Policy();
   const markPaid = useMutation({
-    mutationFn: async (id: string) => { const { error } = await dbRpc("mark_remittance_paid", { _remittance_id: id }); if (error) throw new Error(error.message); },
+    mutationFn: async (id: string) => { const { error } = await dbRpc("mark_remittance_paid", { _remittance_id: id }); if (error) throw new Error(rpcMessage(error.message)); },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["pending_remittances"] }); qc.invalidateQueries({ queryKey: ["subcontractor_claims"] }); toast.success("Remittance marked as paid."); },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -277,7 +281,14 @@ export default function SubcontractorClaims() {
                 <p className="text-sm font-medium truncate">{r.subcontractor_name || "Subcontractor"} <span className="text-muted-foreground font-normal">· {r.participant_name || "participant"}</span></p>
                 <p className="text-[11px] text-muted-foreground">Gross {AUD(r.gross_amount)} · fee {AUD(r.platform_fee_amount)}{r.fee_tier ? ` (${r.fee_tier})` : ""} · remit <span className="font-medium">{AUD(r.remittance_amount)}</span></p>
               </div>
-              <Button size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setPayConfirm({ id: r.id, name: r.subcontractor_name || "the subcontractor", amount: r.remittance_amount })}><Check className="h-4 w-4 mr-1" /> Mark paid</Button>
+              {tier2.isError ? <span className="text-xs text-destructive">Approval policy unavailable</span>
+                : tier2.isLoading ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                : tier2.data?.dual_factor ? (
+                  // Tier 2 dual approval: request + second approver, both with MFA — handled in Billing Ops.
+                  <Button size="sm" variant="outline" asChild><Link to="/admin/billing-ops">Pay in Billing Ops (2 approvers)</Link></Button>
+                ) : (
+                  <Button size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setPayConfirm({ id: r.id, name: r.subcontractor_name || "the subcontractor", amount: r.remittance_amount })}><Check className="h-4 w-4 mr-1" /> Mark paid</Button>
+                )}
             </div>
           ))}
         </CardContent>

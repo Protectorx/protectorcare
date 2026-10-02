@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { approveCoordinationBilling } from "@/lib/coordination-billing";
 import { Button } from "@/components/ui/button";
@@ -10,11 +10,15 @@ import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import BillingRuns from "@/components/finance/BillingOps";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
+import { Tier2StepUp, useTier2Policy } from "@/components/admin/Tier2StepUp";
+import { remittancePayStep, rpcMessage } from "@/lib/admin-design";
 
 /**
  * Staff billing operations (manager+):
  *  - F3.2: approve DRAFT coordination (0106) billing entries → invoice + Coordination-bucket debit.
- *  - F7.2: mark subcontractor remittances (82/18 — flat 18% platform fee) as paid.
+ *  - F7.2: mark subcontractor remittances (82/18 — flat 18% platform fee) as paid. With the Tier 2
+ *    dual-factor override on (20261002050000) that is two steps: one Tier 2 user requests the payment
+ *    at MFA level, a DIFFERENT Tier 2 user at MFA level pays it. The RPCs enforce it; this mirrors it.
  */
 interface CoordEntry {
   id: string; client_id: string; duration_minutes: number | null; unit_price: number | null;
@@ -26,6 +30,7 @@ interface Remittance {
   remittance_amount: number; platform_fee_pct: number; status: string; created_at: string;
   /** original | reversal (negative: recover or net off) | rebill — see migration 20260929090200. */
   entry_kind?: string | null; adjustment_reason?: string | null; shift_id?: string | null;
+  payment_requested_by?: string | null; payment_requested_by_name?: string | null; payment_requested_at?: string | null;
   clients?: { name: string } | null;
 }
 
@@ -42,6 +47,7 @@ export default function BillingOps() {
     | { kind: "bill"; entry: CoordEntry }
     | { kind: "release"; remit: Remittance }
     | { kind: "paid"; remit: Remittance }
+    | { kind: "request"; remit: Remittance }
     | null
   >(null);
 
@@ -66,7 +72,7 @@ export default function BillingOps() {
     queryFn: async (): Promise<Remittance[]> => {
       const { data, error } = await dbUntyped
         .from("provider_remittances")
-        .select("id, provider_id, shift_id, gross_amount, platform_fee_amount, remittance_amount, platform_fee_pct, status, created_at, entry_kind, adjustment_reason, clients(name)")
+        .select("id, provider_id, shift_id, gross_amount, platform_fee_amount, remittance_amount, platform_fee_pct, status, created_at, entry_kind, adjustment_reason, payment_requested_by, payment_requested_by_name, payment_requested_at, clients(name)")
         .order("created_at", { ascending: false })
         .limit(200);
       if (error) throw error;
@@ -84,14 +90,43 @@ export default function BillingOps() {
     onError: (e: unknown) => toast.error(`Couldn't bill: ${(e as Error)?.message === "unpriced" ? "no rate on entry" : (e as Error)?.message}`),
   });
 
+  const policy = useTier2Policy();
+  const dual = policy.data?.dual_factor === true;
+
   const markPaid = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await (supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => Promise<{ error: unknown }>)(
-        "mark_remittance_paid", { _remittance_id: id });
-      if (error) throw error;
+      const { data, error } = await dbRpc<string>("mark_remittance_paid", { _remittance_id: id });
+      if (error) throw new Error(rpcMessage(error.message));
+      if (data !== "paid") throw new Error(`unexpected result: ${data ?? "none"}`);
     },
     onSuccess: () => { toast.success("Remittance marked paid"); qc.invalidateQueries({ queryKey: ["provider-remittances"] }); },
     onError: (e: unknown) => toast.error(`Couldn't mark paid: ${(e as { message?: string })?.message ?? "unknown error"}`),
+  });
+
+  const requestPay = useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await dbRpc<string>("request_remittance_payment", { _remittance_id: id });
+      if (error) throw new Error(rpcMessage(error.message));
+      return data;
+    },
+    onSuccess: (st) => {
+      toast.success(st === "paid" ? "Already paid." : "Payment requested — a second Tier 2 approver with MFA must now pay it.");
+      qc.invalidateQueries({ queryKey: ["provider-remittances"] });
+    },
+    onError: (e: unknown) => toast.error(`Couldn't request payment: ${(e as { message?: string })?.message ?? "unknown error"}`),
+  });
+
+  const withdraw = useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await dbRpc<string>("cancel_remittance_payment_request", { _remittance_id: id });
+      if (error) throw new Error(rpcMessage(error.message));
+      return data;
+    },
+    onSuccess: (st) => {
+      toast.success(st === "cancelled" ? "Payment request withdrawn." : "There was no open request to withdraw.");
+      qc.invalidateQueries({ queryKey: ["provider-remittances"] });
+    },
+    onError: (e: unknown) => toast.error(`Couldn't withdraw: ${(e as { message?: string })?.message ?? "unknown error"}`),
   });
 
   const release = useMutation({
@@ -173,10 +208,22 @@ export default function BillingOps() {
         </div>
         {remit.isLoading ? <div className="mt-8 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
           : remit.isError ? <p className="mt-6 rounded-lg border border-destructive/30 bg-destructive/10 p-6 text-center text-sm text-destructive">Couldn't load remittances: {(remit.error as Error)?.message}</p>
+          : policy.isError ? <p className="mt-6 rounded-lg border border-destructive/30 bg-destructive/10 p-6 text-center text-sm text-destructive">Couldn't load the payment approval policy, so payments are unavailable: {(policy.error as Error)?.message}</p>
+          : policy.isLoading ? <div className="mt-8 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
           : pendingRemit.length === 0 ? <p className="mt-6 rounded-lg border border-border bg-secondary/30 p-8 text-center text-sm text-muted-foreground">No remittances awaiting payment.</p>
           : (
+            <>
+            {dual && (
+              <div className="mt-4 space-y-1">
+                <p className="text-xs text-muted-foreground">Tier 2 dual approval is on: one Tier 2 user requests each payment, a different Tier 2 user pays it — both with MFA.</p>
+                <Tier2StepUp action="Requesting or approving a remittance payment" />
+              </div>
+            )}
             <ul className="mt-6 space-y-3">
-              {pendingRemit.map((r) => (
+              {pendingRemit.map((r) => {
+                const step = remittancePayStep({ dual, requestedBy: r.payment_requested_by, me: userId });
+                const verb = r.entry_kind === "reversal" ? "recovery" : "payment";
+                return (
                 <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card p-4">
                   <span className="font-medium">Provider {shortId(r.provider_id)}</span>
                   <span className="text-sm text-muted-foreground">{r.clients?.name ?? ""}</span>
@@ -191,26 +238,51 @@ export default function BillingOps() {
                     </span>
                   )}
                   {r.status === "held" && <span className="rounded bg-destructive/15 px-2 py-0.5 text-xs font-medium text-destructive">on hold</span>}
+                  {r.status !== "held" && r.payment_requested_by && (
+                    <span className="rounded bg-secondary px-2 py-0.5 text-xs">
+                      {verb} requested by {step === "awaiting_other" ? "you" : (r.payment_requested_by_name ?? "a Tier 2 user")}
+                      {r.payment_requested_at ? ` · ${new Date(r.payment_requested_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
+                      {" · awaiting second approver"}
+                    </span>
+                  )}
                   {r.status === "held" ? (
                     <Button className="ml-auto" size="sm" variant="outline" disabled={release.isPending} onClick={() => setConfirm({ kind: "release", remit: r })}>Release holds</Button>
+                  ) : step === "request" ? (
+                    <Button className="ml-auto" size="sm" variant="outline" disabled={requestPay.isPending} onClick={() => setConfirm({ kind: "request", remit: r })}>{r.entry_kind === "reversal" ? "Request recovery sign-off" : "Request payment"}</Button>
+                  ) : step === "awaiting_other" ? (
+                    <div className="ml-auto flex items-center gap-2">
+                      <Button size="sm" variant="outline" disabled title="A different Tier 2 approver must pay it">Waiting for a second approver</Button>
+                      <Button size="sm" variant="ghost" disabled={withdraw.isPending} onClick={() => withdraw.mutate(r.id)}>Withdraw</Button>
+                    </div>
                   ) : (
-                    <Button className="ml-auto" size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setConfirm({ kind: "paid", remit: r })}>{r.entry_kind === "reversal" ? "Mark recovered" : "Mark paid"}</Button>
+                    <Button className="ml-auto" size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setConfirm({ kind: "paid", remit: r })}>
+                      {step === "approve" ? (r.entry_kind === "reversal" ? "Approve & mark recovered" : "Approve & mark paid") : (r.entry_kind === "reversal" ? "Mark recovered" : "Mark paid")}
+                    </Button>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
+            </>
           )}
       </section>
 
       <ConfirmActionDialog
         open={!!confirm}
         onOpenChange={(o) => { if (!o) setConfirm(null); }}
-        title={confirm?.kind === "bill" ? "Bill this coordination time?" : confirm?.kind === "release" ? "Release this provider's compliance holds?" : "Mark this remittance as paid?"}
+        title={confirm?.kind === "bill" ? "Bill this coordination time?" : confirm?.kind === "release" ? "Release this provider's compliance holds?" : confirm?.kind === "request" ? "Request this payment?" : "Mark this remittance as paid?"}
         description={
           confirm?.kind === "bill" ? (
             <p>{confirm.entry.clients?.name ?? "Participant"}: {confirm.entry.duration_minutes ?? 0} min of {confirm.entry.support_item_number} for <strong>{money(confirm.entry.total_amount)}</strong>. This creates an invoice and debits the participant's Coordination budget.</p>
           ) : confirm?.kind === "release" ? (
             <p>Provider {shortId(confirm.remit.provider_id)}: all open compliance faults are marked resolved and every held remittance returns to pending, where it can be paid. Only do this once the faults have genuinely been dealt with.</p>
+          ) : confirm?.kind === "request" ? (
+            <p>
+              {adjustedNet(confirm.remit) !== null
+                ? <>This shift&apos;s remittance was adjusted; the request covers its net <strong>{money(adjustedNet(confirm.remit) ?? 0)}</strong> across all open rows.</>
+                : <>Request {confirm.remit.entry_kind === "reversal" ? "sign-off of the recovery of" : "payment of"} <strong>{money(Math.abs(Number(confirm.remit.remittance_amount)))}</strong> to provider {shortId(confirm.remit.provider_id)}.</>}
+              {" "}A different Tier 2 approver must then approve it with MFA before it is recorded as paid. If the shift is adjusted again, the request lapses and has to be made again.
+            </p>
           ) : confirm?.kind === "paid" ? (
             adjustedNet(confirm.remit) !== null ? (
               (adjustedNet(confirm.remit) ?? 0) >= 0 ? (
@@ -225,11 +297,12 @@ export default function BillingOps() {
             )
           ) : null
         }
-        confirmLabel={confirm?.kind === "bill" ? "Yes, bill it" : confirm?.kind === "release" ? "Yes, release holds" : "Yes, mark paid"}
+        confirmLabel={confirm?.kind === "bill" ? "Yes, bill it" : confirm?.kind === "release" ? "Yes, release holds" : confirm?.kind === "request" ? "Yes, request it" : "Yes, mark paid"}
         onConfirm={() => {
           if (!confirm) return;
           if (confirm.kind === "bill") approve.mutate(confirm.entry.id);
           else if (confirm.kind === "release") release.mutate(confirm.remit.provider_id);
+          else if (confirm.kind === "request") requestPay.mutate(confirm.remit.id);
           else markPaid.mutate(confirm.remit.id);
           setConfirm(null);
         }}

@@ -27,7 +27,9 @@ const RPC_ERRORS: Record<string, string> = {
   not_authorised: "You don't have permission to do that.",
   prtcas_only: "Only PRTCAS platform admins can do that.",
   mfa_required: "Verify with your second factor (MFA) first, then try again.",
-  second_approver_required: "A second Tier 2 approver must approve the release — not the person who requested it.",
+  second_approver_required: "A second Tier 2 approver must approve this — not the person who requested or first approved it.",
+  payment_request_required: "Request the payment first — a second Tier 2 approver then pays it.",
+  dual_factor_off: "Dual approval is off — mark it paid directly.",
   already_restricted: "That ABN is already under restriction.",
   invalid_abn: "An ABN has 11 digits.",
   missing_fields: "Fill in every field.",
@@ -79,6 +81,24 @@ export function matchingExportRequest(
 export function rpcMessage(msg?: string | null): string {
   const m = (msg ?? "").trim();
   return RPC_ERRORS[m] ?? (m || "Something went wrong.");
+}
+
+// ── Tier 2 dual approval (20261002050000) ────────────────────────────────────────────────────
+/** What the current user can do with an unpaid remittance under the Tier 2 rule. */
+export type RemittancePayStep = "pay" | "request" | "approve" | "awaiting_other";
+export function remittancePayStep(o: { dual: boolean; requestedBy: string | null | undefined; me: string | null | undefined }): RemittancePayStep {
+  if (!o.dual) return "pay";
+  if (!o.requestedBy) return "request";
+  return o.requestedBy === o.me ? "awaiting_other" : "approve";
+}
+
+/** What the current user can do with a pending profile change under the Tier 2 rule. */
+export type ProfileChangeStep = "approve" | "first_approval" | "second_approval" | "awaiting_other";
+export function profileChangeStep(o: { section: string; dual: boolean; firstApprovedBy: string | null | undefined; me: string | null | undefined }): ProfileChangeStep {
+  const sensitive = o.section === "bank" || o.section === "super";
+  if (!sensitive || !o.dual) return "approve";
+  if (!o.firstApprovedBy) return "first_approval";
+  return o.firstApprovedBy === o.me ? "awaiting_other" : "second_approval";
 }
 
 // ── AI & automations register ────────────────────────────────────────────────────────────────

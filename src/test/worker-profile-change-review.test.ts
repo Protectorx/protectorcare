@@ -45,6 +45,9 @@ d("Worker profile change review (cooling-off)", () => {
 
   afterAll(async () => {
     if (!ctx.admin) return;
+    if (ctx.policyBefore !== undefined && ctx.policyBefore !== false) {
+      await ctx.admin.from("platform_policies").update({ value: ctx.policyBefore ?? true }).eq("key", "dual_factor_override");
+    }
     await ctx.admin.from("user_roles").delete().eq("user_id", ctx.adminU?.id);
     for (const u of [ctx.adminU, ctx.worker]) { if (u?.id) { try { await ctx.admin.auth.admin.deleteUser(u.id); } catch { /* ignore */ } } }
     if (ctx.tenant) await ctx.admin.from("tenants").delete().eq("id", ctx.tenant);
@@ -63,8 +66,19 @@ d("Worker profile change review (cooling-off)", () => {
     const { error: selfErr } = await W.rpc("review_profile_change", { p_id: reqId, p_approve: true, p_note: null });
     expect(selfErr, "worker was allowed to review a change request").not.toBeNull();
 
-    // admin approves → queued, bank NOT yet changed
+    // Tier 2 rule (20261002050000): with the dual-factor override on, a password-only (aal1) approval of
+    // a bank change is refused. The two-approver MFA path is pinned in tier2_dual_approval_regression.sql;
+    // the rest of this test runs the single-approver path with the override off, then restores it.
     const A = await signIn(ctx.adminU.email, ctx.adminU.pw);
+    const { data: pol } = await ctx.admin.from("platform_policies").select("value").eq("key", "dual_factor_override").maybeSingle();
+    ctx.policyBefore = pol ? (pol as any).value : null;
+    if (ctx.policyBefore !== false) {
+      const { error: aal1Err } = await A.rpc("review_profile_change", { p_id: reqId, p_approve: true, p_note: null });
+      expect(aal1Err?.message, "aal1 approval of a bank change was accepted with dual-factor on").toBe("mfa_required");
+      await ctx.admin.from("platform_policies").update({ value: false }).eq("key", "dual_factor_override");
+    }
+
+    // admin approves → queued, bank NOT yet changed
     const { error: apprErr } = await A.rpc("review_profile_change", { p_id: reqId, p_approve: true, p_note: "ok" });
     expect(apprErr, "admin could not approve the change request").toBeNull();
 

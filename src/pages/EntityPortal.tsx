@@ -227,7 +227,7 @@ export default function EntityPortal() {
       )}
 
       {section.id === "statements" && (
-        <PmStatementsSection participants={pmPicker} selected={pmPid} onSelect={setSelectedPid} firmName={pmMemberEntity ? (pmMemberEntity.trading_name || pmMemberEntity.legal_name) : brandName} />
+        <PmStatementsSection participants={pmPicker} selected={pmPid} onSelect={setSelectedPid} firmName={pmMemberEntity ? (pmMemberEntity.trading_name || pmMemberEntity.legal_name) : brandName} entityId={(pmMemberEntity ?? primary)?.entity_id ?? null} />
       )}
 
       {section.id === "submissions" && <PmSubmissionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}
