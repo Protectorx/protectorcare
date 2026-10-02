@@ -69,6 +69,7 @@ vi.mock("@/hooks/use-mobile-portal", () => ({
     { id: "n2", title: "Your request was approved", message: null, type: "success", is_read: true, created_at: "2026-08-10T01:00:00Z" },
   ]),
   useMarkNotificationsRead: () => markRead,
+  useFamilyNominations: () => ok([]),
   usePortalAction: (fn: string) => (actions[fn] ??= { mutate: vi.fn(), isPending: false }),
 }));
 

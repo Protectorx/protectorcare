@@ -65,7 +65,7 @@ export default function FamilyPortalTab() {
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("family_portal_users")
         // Explicit columns: token material is not selectable (hashed, column-revoked).
-        .select("id, tenant_id, client_id, user_id, name, email, relationship, is_active, last_login, approval_status, verified_at, revoked_at, expires_at, created_at, access_scope, access_scope_set_at, clients(name)")
+        .select("id, tenant_id, client_id, user_id, name, email, relationship, is_active, last_login, approval_status, verified_at, revoked_at, expires_at, created_at, access_scope, access_scope_set_at, nominated_by, nominated_at, nomination_note, clients(name)")
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data || [];
@@ -301,6 +301,33 @@ export default function FamilyPortalTab() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // A contact the participant nominated in their app: approve (they then choose what to share, and
+  // you send the login invite as usual) or decline with a reason the participant sees.
+  const [declining, setDeclining] = useState<{ id: string; name: string } | null>(null);
+  const [declineNote, setDeclineNote] = useState("");
+  const decideNomination = useMutation({
+    mutationFn: async ({ id, approve, note }: { id: string; approve: boolean; note?: string }) => {
+      const { data, error } = await dbRpc<{ invite_ready?: boolean }>("staff_decide_family_nomination", { _family_id: id, _approve: approve, _note: note ?? null });
+      if (error) {
+        const map: Record<string, string> = {
+          not_authorised: "Only managers and admins can approve a nominated contact.",
+          request_closed: "This nomination has already been decided.",
+          note_required: "Add a reason — the participant sees it.",
+        };
+        throw new Error(map[error.message] ?? error.message);
+      }
+      return data;
+    },
+    onSuccess: (d, v) => {
+      qc.invalidateQueries({ queryKey: ["family-portal-users"] });
+      setDeclining(null); setDeclineNote("");
+      toast.success(v.approve
+        ? `Approved. The participant chooses what to share next time they open the app.${d?.invite_ready ? " Send the login invite when you're ready." : ""}`
+        : "Declined — the participant has been told why");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   // Send a login invite: creates the auth account (admin API), grants the family
   // role, links the record, and activates it. Works for staff-created records and
   // for approving self-requested (pending) ones.
@@ -485,6 +512,15 @@ export default function FamilyPortalTab() {
                           <SelectItem value="full">Full access</SelectItem>
                         </SelectContent>
                       </Select>
+                      {u.nominated_by && u.approval_status === "pending" && !u.revoked_at && (
+                        <>
+                          <Badge variant="outline" className="text-[10px]" title={u.nomination_note || undefined}>Nominated in the app — needs approval</Badge>
+                          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={decideNomination.isPending}
+                            onClick={() => decideNomination.mutate({ id: u.id, approve: true })}>Approve</Button>
+                          <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" disabled={decideNomination.isPending}
+                            onClick={() => { setDeclining({ id: u.id, name: u.name }); setDeclineNote(""); }}>Decline</Button>
+                        </>
+                      )}
                       <Badge variant={u.is_active ? "default" : "secondary"}>{u.is_active ? "Active" : "Disabled"}</Badge>
                       <Switch checked={u.is_active} onCheckedChange={v => toggleActive.mutate({ id: u.id, active: v })} />
                     </div>
@@ -493,6 +529,18 @@ export default function FamilyPortalTab() {
               ))}
             </div>
           )}
+
+          <Dialog open={!!declining} onOpenChange={(o) => { if (!o) { setDeclining(null); setDeclineNote(""); } }}>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Decline {declining?.name}?</DialogTitle></DialogHeader>
+              <div className="space-y-2">
+                <Label htmlFor="decline-note">Reason (the participant sees this)</Label>
+                <Textarea id="decline-note" maxLength={500} value={declineNote} onChange={(e) => setDeclineNote(e.target.value)} />
+                <Button className="w-full" variant="destructive" disabled={!declineNote.trim() || decideNomination.isPending}
+                  onClick={() => declining && decideNomination.mutate({ id: declining.id, approve: false, note: declineNote.trim() })}>Decline</Button>
+              </div>
+            </DialogContent>
+          </Dialog>
         </TabsContent>
 
         <TabsContent value="self-service">

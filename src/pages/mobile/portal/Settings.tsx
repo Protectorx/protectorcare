@@ -1,8 +1,9 @@
 // Settings (the role tag in the header). Not a screen in the design — the design has no way to
 // sign out of these portals — but the consent screen promises "you can change this anytime in
 // Settings", so it carries:
-//   · family sharing for participants: full / care updates only, and stopping sharing altogether
-//   · plan & goals, and updates (the notifications inbox)
+//   · family sharing for participants: full / care updates only, stopping sharing altogether, and
+//     nominating someone new (a pending contact staff approve; then the usual sharing choice)
+//   · plan & goals, documents (participant and full-access family), and updates (the inbox)
 //   · asking for a change (details or extra hours) and where those requests are up to
 //   · feedback, complaints and incident reporting, filed with the participant's own provider
 //     (mportal_speak_up; anonymous if wanted)
@@ -12,9 +13,10 @@ import { toast } from "sonner";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePortal } from "@/components/mobile/PortalLayout";
-import { useChangeRequests, usePortalAction } from "@/hooks/use-mobile-portal";
+import { useChangeRequests, useFamilyNominations, usePortalAction } from "@/hooks/use-mobile-portal";
 import { firstName, shortDate } from "@/lib/mobile-portal";
 import { changeRequestTag, changeRequestTitle, validateChange, type ChangeRequest } from "@/lib/portal-plan";
+import { nominationTag, validateNomination } from "@/lib/portal-docs";
 import { LoadFail, caps, h1, muted, rowBtn, ruled, segStyle, smallBtn, sub } from "./ui";
 
 export default function Settings() {
@@ -44,6 +46,7 @@ export default function Settings() {
       {clientSide && (
         <div style={ruled}>
           <Link to={`${base}/plan`} style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>Plan &amp; goals</span><span aria-hidden>›</span></Link>
+          {canChange && <Link to={`${base}/docs`} style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>Documents</span><span aria-hidden>›</span></Link>}
           <Link to="/m/inbox" style={{ ...rowBtn, textDecoration: "none" }}><span style={{ fontSize: 14, fontWeight: 600 }}>Updates</span><span aria-hidden>›</span></Link>
         </div>
       )}
@@ -51,7 +54,7 @@ export default function Settings() {
       {ctx.role === "participant" && (
         <div style={ruled}>
           <div style={{ ...caps, marginBottom: 6 }}>Sharing with your family</div>
-          {(ctx.family ?? []).length === 0 && <div style={muted}>No family contacts are nominated. Ask your coordinator to add one.</div>}
+          {(ctx.family ?? []).length === 0 && <div style={muted}>No family contacts are nominated yet. You can nominate someone below.</div>}
           {(ctx.family ?? []).map((f) => (
             <div key={f.id} style={{ padding: "12px 0", borderBottom: "1px solid var(--color-neutral-300)" }}>
               <div style={{ fontSize: 14, fontWeight: 600 }}>{f.name}</div>
@@ -65,7 +68,7 @@ export default function Settings() {
                 <div style={{ border: "2px solid var(--color-accent)", padding: "10px 12px", marginTop: 10 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: "var(--color-accent-700)" }}>Stop sharing with {f.name}?</div>
                   <div style={{ fontSize: 12, color: "var(--color-neutral-700)", marginTop: 2, lineHeight: 1.5 }}>
-                    They lose access to your care in the app straight away — visits, notes, budget and messages. They aren’t sent a message about it. To share again later, ask your coordinator to add them back.
+                    They lose access to your care in the app straight away — visits, notes, budget and messages. They aren’t sent a message about it. To share again later, nominate them again below.
                   </div>
                   <div className="field" style={{ marginTop: 8 }}>
                     <label htmlFor={`stop-${f.id}`}>Reason (optional, kept on your record)</label>
@@ -79,6 +82,7 @@ export default function Settings() {
               )}
             </div>
           ))}
+          <Nominate />
         </div>
       )}
       {ctx.role === "family" && (
@@ -170,6 +174,64 @@ function ChangeRequests({ family, clientFirst }: { family: boolean; clientFirst:
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function Nominate() {
+  const q = useFamilyNominations();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [rel, setRel] = useState("");
+  const send = usePortalAction<{ _name: string; _email: string; _relationship: string | null; _note: string | null }>("mportal_nominate_family", {
+    keys: ["mp-nominations"],
+    onDone: () => { toast("Sent — your provider will check and approve them"); setOpen(false); setName(""); setEmail(""); setRel(""); },
+  });
+  const submit = () => {
+    const err = validateNomination(name, email, rel);
+    if (err) { toast.error(err); return; }
+    send.mutate({ _name: name.trim(), _email: email.trim(), _relationship: rel.trim() || null, _note: null });
+  };
+  return (
+    <div style={{ marginTop: 12 }}>
+      {q.isError && <LoadFail what="your nominations" retry={() => q.refetch()} />}
+      {(q.data ?? []).map((n) => {
+        const t = nominationTag(n);
+        return (
+          <div key={n.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--color-neutral-300)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+              <span style={{ fontSize: 14, fontWeight: 600 }}>{n.name}</span>
+              <span className={`tag ${t.cls}`} style={{ flex: "0 0 auto" }}>{t.tag}</span>
+            </div>
+            <div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>{[n.relationship, n.email].filter(Boolean).join(" · ")}</div>
+          </div>
+        );
+      })}
+      {!open && <button type="button" onClick={() => setOpen(true)} style={smallBtn}>Nominate a family member or carer</button>}
+      {open && (
+        <div className="card" style={{ padding: 14, marginTop: 10 }}>
+          <div style={{ fontSize: 12, color: "var(--color-neutral-700)", lineHeight: 1.5 }}>
+            Your provider checks every new contact first. Once they’re approved you choose what to share with them — nothing is shared before that.
+          </div>
+          <div className="field" style={{ marginTop: 10 }}>
+            <label htmlFor="nom-name">Their full name</label>
+            <input id="nom-name" className="input" autoComplete="off" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="field" style={{ marginTop: 10 }}>
+            <label htmlFor="nom-email">Their email (they sign in with it)</label>
+            <input id="nom-email" className="input" type="email" inputMode="email" autoComplete="off" maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} />
+          </div>
+          <div className="field" style={{ marginTop: 10 }}>
+            <label htmlFor="nom-rel">How they’re related to you (optional)</label>
+            <input id="nom-rel" className="input" maxLength={60} placeholder="e.g. Mother, carer, friend" value={rel} onChange={(e) => setRel(e.target.value)} />
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <button type="button" className="btn btn-primary" disabled={send.isPending} onClick={submit} style={{ flex: 1, minHeight: 44 }}>{send.isPending ? "Sending…" : "Nominate"}</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)} style={{ minHeight: 44 }}>Close</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

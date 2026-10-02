@@ -8,10 +8,11 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Navigate } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
-import { mcall, usePortalAction, usePortalBudget, usePortalHome } from "@/hooks/use-mobile-portal";
+import { mcall, portalFn, usePortalAction, usePortalBudget, usePortalHome } from "@/hooks/use-mobile-portal";
 import { budgetSub, dayLabel, downloadText, firstName, groupNote, money, monthName, monthOnly, paceNote, planGroups, portalError, shortDate, statementCsv, type Funding } from "@/lib/mobile-portal";
 import { Bar, LoadFail, Spinner, caps, h1, muted, ruled, rowBtn, smallBtn, sub } from "./ui";
 import { statementHtml, type StatementRow } from "@/lib/portal-plan";
+import { statementResendMessage } from "@/lib/portal-docs";
 
 export default function ClientBudget() {
   const ctx = usePortal();
@@ -59,6 +60,17 @@ export default function ClientBudget() {
       w.document.close();
       setTimeout(() => { try { w.focus(); w.print(); } catch { /* the statement stays open to save */ } }, 300);
     } catch (e) { w.close(); toast.error(portalError(e)); } finally { setBusyMonth(null); }
+  };
+
+  // Desktop design → Portal Requests "Statement re-send — July": emailed to the login's address by
+  // mportal-statement-resend, which files the request and auto-completes it once queued.
+  const emailStatement = async (m: string) => {
+    setBusyMonth(m);
+    try {
+      const r = await portalFn<{ ok?: boolean; delivery_configured?: boolean; emailed_to?: string; request_status?: string }>("mportal-statement-resend", { month: m });
+      const said = statementResendMessage(r);
+      if (said.ok) toast(said.text); else toast.error(said.text);
+    } catch (e) { toast.error(portalError(e)); } finally { setBusyMonth(null); }
   };
 
   const awaiting = b.invoices.filter((i) => (i.status === "sent" || i.status === "overdue") && !i.approved_at);
@@ -171,6 +183,7 @@ export default function ClientBudget() {
             <div style={{ display: "flex", gap: 6, flex: "0 0 auto" }}>
               <button type="button" onClick={() => openPdf(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`${monthName(m)} statement as PDF`}>PDF</button>
               <button type="button" onClick={() => download(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`${monthName(m)} statement as CSV`}>CSV</button>
+              <button type="button" onClick={() => emailStatement(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`Email me the ${monthName(m)} statement`}>Email</button>
             </div>
           </div>
         ))}

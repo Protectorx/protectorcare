@@ -48,7 +48,7 @@ export function agreementCopy(a: PlanAgreement | null | undefined, provider: str
   if (a.status === "signed") {
     return { head: `Service agreement · version ${a.version}${period}`, body: `${a.signed_at ? `Signed ${shortDate(a.signed_at.slice(0, 10))}` : "Signed"}. This is what ${provider} has agreed to deliver.` };
   }
-  return { head: `Service agreement · version ${a.version}${period}`, body: `${a.sent_at ? `Sent ${shortDate(a.sent_at.slice(0, 10))}` : "Sent"} and waiting for a signature. Ask ${provider} if you haven’t received it.` };
+  return { head: `Service agreement · version ${a.version}${period}`, body: `${a.sent_at ? `Sent ${shortDate(a.sent_at.slice(0, 10))}` : "Sent"} and waiting for a signature. Read it in the app before signing, and ask ${provider} about anything that looks wrong.` };
 }
 
 export function changeRequestTag(r: Pick<ChangeRequest, "status">): { tag: string; cls: string } {

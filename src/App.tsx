@@ -60,6 +60,8 @@ const PortalSettings = lazy(() => import("./pages/mobile/portal/Settings"));
 const PortalPlan = lazy(() => import("./pages/mobile/portal/Plan"));
 const PortalInbox = lazy(() => import("./pages/mobile/portal/Inbox"));
 const PortalSpeakUp = lazy(() => import("./pages/mobile/portal/SpeakUp"));
+const PortalDocuments = lazy(() => import("./pages/mobile/portal/Documents"));
+const PortalAgreement = lazy(() => import("./pages/mobile/portal/Agreement"));
 const PortalCoordHome = lazy(() => import("./pages/mobile/portal/CoordHome"));
 const PortalCoordCaseload = lazy(() => import("./pages/mobile/portal/CoordCaseload"));
 const PortalCoordCase = lazy(() => import("./pages/mobile/portal/CoordCase"));
@@ -489,6 +491,10 @@ const App = () => (
                     <Route path="/m/f/plan" element={<LP><PortalPlan /></LP>} />
                     <Route path="/m/p/speak" element={<LP><PortalSpeakUp /></LP>} />
                     <Route path="/m/f/speak" element={<LP><PortalSpeakUp /></LP>} />
+                    <Route path="/m/p/docs" element={<LP><PortalDocuments /></LP>} />
+                    <Route path="/m/f/docs" element={<LP><PortalDocuments /></LP>} />
+                    <Route path="/m/p/agreement" element={<LP><PortalAgreement /></LP>} />
+                    <Route path="/m/f/agreement" element={<LP><PortalAgreement /></LP>} />
                     <Route path="/m/p" element={<LP><PortalClientHome /></LP>} />
                     <Route path="/m/p/notes" element={<LP><PortalClientNotes /></LP>} />
                     <Route path="/m/p/budget" element={<LP><PortalClientBudget /></LP>} />

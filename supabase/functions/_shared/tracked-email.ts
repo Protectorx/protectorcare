@@ -9,7 +9,7 @@
 // cannot deliver twice. A manual Resend is a deliberate new email: its key carries a fresh nonce, so
 // the queue's "already sent" guard does not swallow it.
 
-export type TrackedRefType = "payroll_entry" | "family_portal_user";
+export type TrackedRefType = "payroll_entry" | "family_portal_user" | "portal_request";
 
 /** The idempotency key for one email: the base key, plus a resend nonce for a deliberate re-send. */
 export function trackedEmailKey(baseKey: string, resendNonce?: string | null): string {

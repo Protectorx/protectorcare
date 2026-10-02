@@ -1,20 +1,21 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { updateMutation } from "@/lib/migrate-mutation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/EmptyState";
-import { Inbox, Check, X, Loader2, Clock, UserPlus } from "lucide-react";
+import { Inbox, Check, X, Loader2, Clock, UserPlus, FileText, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
-import { REQUEST_TYPE_LABELS, REQUEST_STATUS_LABELS } from "@/lib/portal-requests";
+import { REQUEST_TYPE_LABELS, REQUEST_STATUS_LABELS, isDocumentRequest, requestStatusLabel, statementProblem } from "@/lib/portal-requests";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { SendToJobBoardDialog, type ConvertibleRequest } from "@/components/job-board/SendToJobBoardDialog";
 
@@ -72,7 +73,9 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
   const [linking, setLinking] = useState<WorkerAccessRequest | null>(null);
   const [linkEmployeeId, setLinkEmployeeId] = useState<string>("");
 
-  const { data: requests = [], isLoading } = useQuery({
+  const [shareFor, setShareFor] = useState<any | null>(null);
+  const [closing, setClosing] = useState<{ request: any; outcome: "actioned" | "rejected" } | null>(null);
+  const { data: requests = [], isLoading, isError: requestsFailed, refetch: refetchRequests } = useQuery({
     queryKey: ["portal_requests", tenant?.id],
     queryFn: async () => {
       const { data, error } = await dbUntyped
@@ -89,7 +92,7 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
 
   // Worker-portal access requests live in approval_requests, not portal_requests — which is why
   // they surfaced in no admin queue at all. Pull them in alongside the portal requests.
-  const { data: workerRequests = [], isLoading: loadingWorker } = useQuery({
+  const { data: workerRequests = [], isLoading: loadingWorker, isError: workerFailed, refetch: refetchWorker } = useQuery({
     queryKey: ["worker_access_requests", tenant?.id],
     queryFn: async () => {
       const { data, error } = await dbUntyped
@@ -213,6 +216,8 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
     if (r.request_type === "additional_hours" && p.hours) return `${p.hours} hrs/week`;
     if (r.request_type === "service" && p.service) return String(p.service);
     if (r.request_type === "update_details" && p.fields) return `Fields: ${Object.keys(p.fields).join(", ")}`;
+    if (r.request_type === "document_copy") return [documentKindLabel(p.document_kind), p.note].filter(Boolean).join(" — ");
+    if (r.request_type === "statement_resend") return statementProblem(p) ?? (p.month ? `Month of ${String(p.month).slice(0, 7)}` : "—");
     return r.message ? "" : "—";
   };
 
@@ -267,8 +272,8 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
         icon={Inbox}
         title="Portal Requests"
         description={<>
-          Detail updates, service and additional-hours requests from families and clients, plus
-          worker-portal access requests.
+          Detail updates, service and additional-hours requests, document copies and statement
+          re-sends from families and clients, plus worker-portal access requests.
           {pendingCount > 0 && <span className="ml-1 font-medium text-warning-emphasis">{pendingCount} pending.</span>}
         </>}
       />}
@@ -283,7 +288,13 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
         </TabsList>
       </Tabs>
 
-      {isLoading || loadingWorker ? (
+      {requestsFailed || workerFailed ? (
+        <Card><CardContent className="py-8 flex flex-col items-center gap-3 text-center">
+          <AlertTriangle className="h-5 w-5 text-destructive" />
+          <p className="text-sm">Couldn’t load the requests. Nothing is lost — try again.</p>
+          <Button size="sm" variant="outline" onClick={() => { void refetchRequests(); void refetchWorker(); }}>Try again</Button>
+        </CardContent></Card>
+      ) : isLoading || loadingWorker ? (
         <div className="flex items-center justify-center h-40"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
       ) : filtered.length === 0 ? (
         <EmptyState icon={Inbox} title="No requests" description="Requests submitted from the family, client and worker portals will appear here." />
@@ -311,7 +322,7 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
                     <TableCell>{r.type}</TableCell>
                     <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">{r.detail}</TableCell>
                     <TableCell className="text-sm text-muted-foreground max-w-[220px] truncate">{r.message}</TableCell>
-                    <TableCell><Badge className={statusColors[r.status] || ""}>{REQUEST_STATUS_LABELS[r.status] || r.status}</Badge></TableCell>
+                    <TableCell><Badge className={statusColors[r.status] || ""}>{r.portal ? requestStatusLabel(r.portal) : (REQUEST_STATUS_LABELS[r.status] || r.status)}</Badge></TableCell>
                     <TableCell className="text-muted-foreground text-sm whitespace-nowrap">
                       <Clock className="h-3 w-3 inline mr-1" />{new Date(r.created_at).toLocaleDateString()}
                     </TableCell>
@@ -330,6 +341,25 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
                           </div>
                         ) : (
                           <span className="text-muted-foreground text-xs">—</span>
+                        )
+                      ) : isDocumentRequest(r.portal?.request_type) ? (
+                        r.status === "pending" ? (
+                          <div className="flex items-center justify-end gap-1">
+                            {r.portal.request_type === "document_copy" ? (
+                              <Button size="sm" variant="ghost" className="h-7 text-xs text-success" onClick={() => setShareFor(r.portal)}>
+                                <FileText className="h-3 w-3 mr-1" /> Share a document
+                              </Button>
+                            ) : (
+                              <Button size="sm" variant="ghost" className="h-7 text-xs text-success" onClick={() => setClosing({ request: r.portal, outcome: "actioned" })}>
+                                <Check className="h-3 w-3 mr-1" /> Mark sent
+                              </Button>
+                            )}
+                            <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" onClick={() => setClosing({ request: r.portal, outcome: "rejected" })}>
+                              <X className="h-3 w-3 mr-1" /> Decline
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground text-xs">{r.portal.review_notes || "—"}</span>
                         )
                       ) : r.status === "pending" ? (
                         <div className="flex items-center justify-end gap-1">
@@ -421,6 +451,8 @@ export default function Requests({ embedded = false }: { embedded?: boolean } = 
         </DialogContent>
       </Dialog>
       {toJobBoard && <SendToJobBoardDialog request={toJobBoard} onClose={() => setToJobBoard(null)} />}
+      {shareFor && <ShareDocumentDialog request={shareFor} onClose={() => setShareFor(null)} />}
+      {closing && <CloseRequestDialog request={closing.request} outcome={closing.outcome} onClose={() => setClosing(null)} />}
     </div>
   );
 }
@@ -434,4 +466,136 @@ function isServiceRequest(p: unknown): boolean {
 function toConvertible(r: { id: string; client: string; portal?: unknown }): ConvertibleRequest {
   const p = (r.portal ?? {}) as { request_type: string; payload: Record<string, unknown> | null; message: string | null };
   return { id: r.id, request_type: p.request_type, payload: p.payload, message: p.message, clientName: r.client };
+}
+
+const DOCUMENT_KIND_LABELS: Record<string, string> = {
+  ndis_plan: "NDIS plan copy", service_agreement: "Service agreement copy", care_plan: "Care plan copy", other: "Other document",
+};
+function documentKindLabel(k: unknown): string | null {
+  return typeof k === "string" ? DOCUMENT_KIND_LABELS[k] ?? k : null;
+}
+
+interface ClientDoc { id: string; file_name: string; status: string | null; file_path: string | null; document_type: string | null; created_at: string; shared_with_client: boolean }
+
+/** Fulfil "request a copy": share one of the participant's filed documents with them. */
+function ShareDocumentDialog({ request, onClose }: { request: any; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [docId, setDocId] = useState("");
+  const [note, setNote] = useState("");
+  const docs = useQuery({
+    queryKey: ["request-share-docs", request.client_id],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("client_documents")
+        .select("id, file_name, status, file_path, document_type, created_at, shared_with_client")
+        .eq("client_id", request.client_id).order("created_at", { ascending: false }).limit(100);
+      if (error) throw error;
+      // Placeholders ("please upload") have no file to give.
+      return ((data ?? []) as ClientDoc[]).filter((d) => d.status !== "requested" && !!d.file_path);
+    },
+  });
+  const share = useMutation({
+    mutationFn: async () => {
+      const { error } = await dbRpc("staff_fulfil_document_request", { _request_id: request.id, _document_id: docId, _note: note.trim() || null });
+      if (error) throw new Error(shareError(error.message));
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["portal_requests"] });
+      qc.invalidateQueries({ queryKey: ["client_documents"] });
+      toast.success("Shared — the requester has been told it’s in their app");
+      onClose();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Share a document</DialogTitle>
+          <DialogDescription>{request.message} · {request.clients?.name ?? "participant"}. The document appears in their app under Documents.</DialogDescription>
+        </DialogHeader>
+        {docs.isLoading ? (
+          <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-primary" /></div>
+        ) : docs.isError ? (
+          <div className="text-sm text-destructive py-2">Couldn’t load this participant’s documents. <Button size="sm" variant="link" onClick={() => docs.refetch()}>Try again</Button></div>
+        ) : (docs.data ?? []).length === 0 ? (
+          <p className="text-sm text-muted-foreground py-2">No documents are filed for this participant. Upload it under Client Management → Documents first, then share it here.</p>
+        ) : (
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <Label>Document</Label>
+              <Select value={docId} onValueChange={setDocId}>
+                <SelectTrigger><SelectValue placeholder="Choose a document" /></SelectTrigger>
+                <SelectContent>
+                  {(docs.data ?? []).map((d) => (
+                    <SelectItem key={d.id} value={d.id}>{d.file_name} · {new Date(d.created_at).toLocaleDateString()}{d.shared_with_client ? " · already shared" : ""}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="share-note">Note to the requester (optional)</Label>
+              <Textarea id="share-note" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button disabled={!docId || share.isPending} onClick={() => share.mutate()}>
+            {share.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Share
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Decline a document/statement request, or mark a statement as sent another way. A note is required. */
+function CloseRequestDialog({ request, outcome, onClose }: { request: any; outcome: "actioned" | "rejected"; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [note, setNote] = useState("");
+  const close = useMutation({
+    mutationFn: async () => {
+      const { error } = await dbRpc("staff_close_portal_request", { _request_id: request.id, _outcome: outcome, _note: note.trim() });
+      if (error) throw new Error(shareError(error.message));
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["portal_requests"] });
+      toast.success(outcome === "rejected" ? "Declined — the requester has been told why" : "Marked sent — the requester has been told");
+      onClose();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{outcome === "rejected" ? "Decline request" : "Mark as sent"}</DialogTitle>
+          <DialogDescription>{request.message} · {request.clients?.name ?? "participant"}. The requester sees this note in their app.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2">
+          <Label htmlFor="close-note">{outcome === "rejected" ? "Reason" : "How it was sent"}</Label>
+          <Textarea id="close-note" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)}
+            placeholder={outcome === "rejected" ? "e.g. We don’t hold a copy — the NDIA can send one" : "e.g. Posted a printed copy on 3 Oct"} />
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button disabled={!note.trim() || close.isPending} onClick={() => close.mutate()}>
+            {close.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} {outcome === "rejected" ? "Decline" : "Mark sent"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function shareError(code: string): string {
+  const map: Record<string, string> = {
+    not_authorised: "Only managers, admins and the participant’s coordinator can share documents.",
+    request_closed: "This request has already been dealt with.",
+    document_not_shareable: "That document has no file to share yet.",
+    document_not_found: "That document isn’t on this participant’s record.",
+    note_required: "Add a note so the requester knows what happened.",
+    request_not_found: "That request no longer exists.",
+  };
+  return map[code] ?? code;
 }

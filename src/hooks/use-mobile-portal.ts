@@ -6,6 +6,7 @@ import { rpc } from "@/hooks/use-worker-mobile";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import type { ChangeRequest, PortalNotification, PortalPlan } from "@/lib/portal-plan";
+import type { FamilyNomination, PortalAgreement, PortalDocuments } from "@/lib/portal-docs";
 import { portalError, type Funding, type PortalContext, type PortalHome, type PortalRequest, type Bucket } from "@/lib/mobile-portal";
 
 export async function mcall<T>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -53,6 +54,24 @@ export const usePortalMessages = () => useQuery({
 export const usePortalPlan = () => useQuery({ queryKey: ["mp-plan", useUid()], queryFn: () => mcall<PortalPlan>("mportal_plan") });
 export const useChangeRequests = (enabled = true) => useQuery({ queryKey: ["mp-changes", useUid()], enabled, queryFn: () => mcall<ChangeRequest[]>("mportal_change_requests") });
 
+export const usePortalDocuments = () => useQuery({ queryKey: ["mp-docs", useUid()], queryFn: () => mcall<PortalDocuments>("mportal_documents") });
+export const usePortalAgreement = () => useQuery({ queryKey: ["mp-agreement", useUid()], queryFn: () => mcall<PortalAgreement>("mportal_agreement") });
+export const useFamilyNominations = (enabled = true) => useQuery({ queryKey: ["mp-nominations", useUid()], enabled, queryFn: () => mcall<FamilyNomination[]>("mportal_family_nominations") });
+
+/**
+ * Call a portal edge function and return its JSON. A non-2xx answer throws with the function's own
+ * error code (so portalError can word it) — never a silent empty result.
+ */
+export async function portalFn<T>(name: string, body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke(name, { body });
+  if (error) {
+    let code = "";
+    try { code = String((await (error as { context?: Response }).context?.clone().json())?.error ?? ""); } catch { /* no JSON body */ }
+    throw new Error(code || error.message || "Something went wrong — try again.");
+  }
+  return data as T;
+}
+
 /** The signed-in person's own notifications (RLS: user_id = auth.uid()). */
 export function usePortalNotifications() {
   const uid = useUid();
@@ -88,7 +107,7 @@ export function usePortalAction<A extends Record<string, unknown>, R = unknown>(
   return useMutation({
     mutationFn: (args: A) => mcall<R>(fn, args),
     onSuccess: (r, a) => {
-      (opts?.keys ?? ["mp-home", "mp-budget", "mp-context", "mp-plan", "mp-changes", "mc-home", "mc-approvals", "mc-caseload", "mc-case", "mp-messages", "mc-threads", "mc-thread"])
+      (opts?.keys ?? ["mp-home", "mp-budget", "mp-context", "mp-plan", "mp-changes", "mp-docs", "mp-agreement", "mp-nominations", "mc-home", "mc-approvals", "mc-caseload", "mc-case", "mp-messages", "mc-threads", "mc-thread"])
         .forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       opts?.onDone?.(r, a);
     },

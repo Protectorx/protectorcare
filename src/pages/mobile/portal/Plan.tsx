@@ -1,7 +1,8 @@
 // "Plan & goals" — the active, approved care plan the requests are drawn from: its dates, the goals
 // the care team works towards with the participant, and the service agreement's status. Not a
 // screen in the Worker design (see the PR's deviations); reached from Home and Settings. Staged
-// "suggested updates" never show here until a person on the care team has approved them.
+// "suggested updates" never show here until a person on the care team has approved them. A sent
+// agreement links to the Agreement screen, where the participant reads and signs it.
 import { Link } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { usePortalHome, usePortalPlan } from "@/hooks/use-mobile-portal";
@@ -80,6 +81,14 @@ export default function Plan() {
                   )}
                   {q.data.agreement?.value != null && (
                     <div style={{ fontSize: 12, color: "var(--color-neutral-700)", marginTop: 4 }}>Agreed value {money(q.data.agreement.value)}</div>
+                  )}
+                  {(!family || ctx.scope === "full") && (
+                    <Link to={family ? "/m/f/agreement" : "/m/p/agreement"} className={!family && q.data.agreement?.status === "sent" ? "btn btn-primary btn-block" : undefined}
+                      style={!family && q.data.agreement?.status === "sent"
+                        ? { marginTop: 10, minHeight: 44, textDecoration: "none", display: "flex", alignItems: "center", justifyContent: "center" }
+                        : { display: "inline-block", marginTop: 8, fontSize: 13, fontWeight: 600, color: "var(--color-accent-700)" }}>
+                      {!family && q.data.agreement?.status === "sent" ? "Read and sign the agreement" : "Read the agreement ›"}
+                    </Link>
                   )}
                 </div>
               );
