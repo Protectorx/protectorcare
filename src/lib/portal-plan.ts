@@ -107,6 +107,19 @@ ${withAmounts ? "" : "<p style=\"margin-top:16px\">Invoices for these services g
 </body></html>`;
 }
 
+/** What a month's statement is called, by funding route (aged care: charges, never invoices). */
+export function statementKindLabel(funding: string): string {
+  return funding === "aged_care" ? "Itemised services" : funding === "plan_managed" ? "Services by date" : "Services and charges by date";
+}
+
+/** A statement month from a route parameter ("2026-08" or "2026-08-01") → "2026-08-01", or null. */
+export function statementMonthParam(raw: string | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(raw ?? "");
+  if (!m) return null;
+  const mm = Number(m[2]);
+  return mm >= 1 && mm <= 12 ? `${m[1]}-${m[2]}-01` : null;
+}
+
 /** Feedback, complaints and incident reports from the care app (mportal_speak_up). */
 export type SpeakUpKind = "compliment" | "feedback" | "complaint" | "incident";
 export const SPEAK_UP_KINDS: Array<{ kind: SpeakUpKind; label: string; lead: string }> = [

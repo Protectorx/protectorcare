@@ -17,6 +17,8 @@ import { toast } from "sonner";
 import { Plus, Users, Mail, ShieldCheck, CalendarDays, Clock, FileText, MessageSquare, Receipt, KeyRound, Loader2, Send, AlertTriangle } from "lucide-react";
 import { format, addDays } from "date-fns";
 import FamilyVerificationForm from "./FamilyVerificationForm";
+import LegalNomineeControl from "./LegalNomineeControl";
+import type { LegalNominee } from "@/lib/legal-nominee";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { errorId, reportSaveError } from "@/lib/form-feedback";
@@ -42,7 +44,8 @@ const CONSENT_REQUIRED_MESSAGE =
   "nominee\", with at least one information category ticked and no expiry in the past.";
 
 export default function FamilyPortalTab() {
-  const { tenantId, user } = useAuth();
+  const { tenantId, user, hasRole } = useAuth();
+  const canManageNominees = hasRole("manager") || hasRole("company_admin");
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ client_id: "", name: "", email: "", relationship: "" });
@@ -69,6 +72,17 @@ export default function FamilyPortalTab() {
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data || [];
+    },
+  });
+
+  // Contacts recorded as the participant's legal nominee (they may sign the agreement in the app).
+  const { data: nominees, isError: nomineesFailed } = useQuery({
+    queryKey: ["legal-nominees"],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("participant_legal_nominees")
+        .select("id, family_id, client_id, nominee_type, legal_name, evidence_note, marked_at").is("ended_at", null);
+      if (error) throw new Error(error.message);
+      return new Map(((data ?? []) as LegalNominee[]).map((n) => [n.family_id, n]));
     },
   });
 
@@ -521,6 +535,9 @@ export default function FamilyPortalTab() {
                             onClick={() => { setDeclining({ id: u.id, name: u.name }); setDeclineNote(""); }}>Decline</Button>
                         </>
                       )}
+                      {nomineesFailed
+                        ? <span className="text-xs text-destructive">Couldn’t load nominee status</span>
+                        : <LegalNomineeControl contact={u} nominee={nominees?.get(u.id)} canManage={canManageNominees} />}
                       <Badge variant={u.is_active ? "default" : "secondary"}>{u.is_active ? "Active" : "Disabled"}</Badge>
                       <Switch checked={u.is_active} onCheckedChange={v => toggleActive.mutate({ id: u.id, active: v })} />
                     </div>

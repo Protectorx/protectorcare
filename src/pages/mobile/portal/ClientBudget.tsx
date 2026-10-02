@@ -6,12 +6,13 @@
 //   aged care     → "Statements": itemised service charges, never invoices
 import { useState } from "react";
 import { toast } from "sonner";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { mcall, portalFn, usePortalAction, usePortalBudget, usePortalHome } from "@/hooks/use-mobile-portal";
 import { budgetSub, dayLabel, downloadText, firstName, groupNote, money, monthName, monthOnly, paceNote, planGroups, portalError, shortDate, statementCsv, type Funding } from "@/lib/mobile-portal";
 import { Bar, LoadFail, Spinner, caps, h1, muted, ruled, rowBtn, smallBtn, sub } from "./ui";
-import { statementHtml, type StatementRow } from "@/lib/portal-plan";
+import { statementHtml, statementKindLabel, type StatementRow } from "@/lib/portal-plan";
+import { printHtml } from "@/lib/print-html";
 import { statementResendMessage } from "@/lib/portal-docs";
 
 export default function ClientBudget() {
@@ -47,19 +48,16 @@ export default function ClientBudget() {
       toast(`${monthName(m)} statement downloaded`);
     } catch (e) { toast.error(portalError(e)); } finally { setBusyMonth(null); }
   };
+  // Printed from a hidden frame (no pop-up for blockers to refuse); the print sheet saves the PDF.
   const openPdf = async (m: string) => {
-    const w = window.open("", "_blank");
-    if (!w) { toast.error("Allow pop-ups to save the statement as a PDF."); return; }
     setBusyMonth(m);
     try {
       const st = await fetchStatement(m);
-      w.document.write(statementHtml({
+      await printHtml(statementHtml({
         rows: st.rows, withAmounts: f !== "plan_managed", monthLabel: monthName(m), provider,
-        person: ctx.client?.name ?? "", kindLabel: aged ? "Itemised services" : f === "plan_managed" ? "Services by date" : "Services and charges by date", agedCare: aged,
+        person: ctx.client?.name ?? "", kindLabel: statementKindLabel(f), agedCare: aged,
       }));
-      w.document.close();
-      setTimeout(() => { try { w.focus(); w.print(); } catch { /* the statement stays open to save */ } }, 300);
-    } catch (e) { w.close(); toast.error(portalError(e)); } finally { setBusyMonth(null); }
+    } catch (e) { toast.error(portalError(e)); } finally { setBusyMonth(null); }
   };
 
   // Desktop design → Portal Requests "Statement re-send — July": emailed to the login's address by
@@ -179,8 +177,9 @@ export default function ClientBudget() {
         {b.statement_months.length === 0 && <div style={muted}>Monthly statements appear here after the first month of services.</div>}
         {b.statement_months.map((m) => (
           <div key={m} style={{ ...rowBtn, cursor: "default" }}>
-            <div><div style={{ fontSize: 13, fontWeight: 600 }}>{monthName(m)} statement</div><div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 2 }}>{aged ? "Itemised services" : f === "plan_managed" ? "Services by date" : "Services and charges by date"}</div></div>
+            <div><div style={{ fontSize: 13, fontWeight: 600 }}>{monthName(m)} statement</div><div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 2 }}>{statementKindLabel(f)}</div></div>
             <div style={{ display: "flex", gap: 6, flex: "0 0 auto" }}>
+              <Link to={`${family ? "/m/f" : "/m/p"}/statement/${m.slice(0, 7)}`} style={{ ...smallBtn, marginTop: 0, textDecoration: "none", display: "inline-flex", alignItems: "center" }} aria-label={`View the ${monthName(m)} statement`}>View</Link>
               <button type="button" onClick={() => openPdf(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`${monthName(m)} statement as PDF`}>PDF</button>
               <button type="button" onClick={() => download(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`${monthName(m)} statement as CSV`}>CSV</button>
               <button type="button" onClick={() => emailStatement(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`Email me the ${monthName(m)} statement`}>Email</button>

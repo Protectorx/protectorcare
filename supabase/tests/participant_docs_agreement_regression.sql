@@ -1,6 +1,7 @@
--- Participant & family round 3 (20261002030000): documents shared with the participant and the
+-- Participant & family round 3 (20261002030000, 20261002030100): documents shared with the participant and the
 -- signed-link gate, "request a copy" and statement re-send requests, accepting the service agreement
--- in the app, and the participant nominating a family contact for staff approval.
+-- in the app (prices shown for every funding route; a recorded legal nominee may sign; legal name only),
+-- and the participant nominating a family contact for staff approval.
 
 \set ON_ERROR_STOP on
 begin;
@@ -10,7 +11,7 @@ declare
   v_t uuid; v_t2 uuid; v_part uuid; v_mgr uuid; v_coord uuid; v_full uuid; v_care uuid; v_other uuid;
   v_c uuid; v_c2 uuid; f_full uuid; f_care uuid;
   d1 uuid; d2 uuid; d3 uuid; d4 uuid; d5 uuid;
-  a1 uuid; a2 uuid; r1 uuid; n1 uuid; n2 uuid; f_staff uuid;
+  a1 uuid; a2 uuid; a3 uuid; ln1 uuid; r1 uuid; n1 uuid; n2 uuid; f_staff uuid;
   v_j jsonb; v_n int; v_s text; v_month date; fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('Harbour Care', 'pda-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
@@ -230,6 +231,105 @@ begin
   -- AG2: plan-managed participants see no dollar figures on the agreement.
   v_j := public._mportal_agreement_view(a2, false);
   if v_j->'lines'->0 ? 'unit_price' and v_j->'lines'->0->>'unit_price' is not null or v_j->>'value' is not null then fails := fails || '[AG2 money shown] '; end if;
+
+  -- AG3 (20261002030100): prices are shown on the agreement to plan-managed participants too, and
+  -- the stored snapshot (and so its hash) includes them.
+  perform set_config('request.jwt.claims', '', true);
+  update public.clients set plan_management_type = 'plan_managed', preferred_name = 'Sally' where id = v_c;
+  insert into public.service_agreements (tenant_id, client_id, parent_id, version, status, start_date, end_date, total_value, lines, sent_at)
+  values (v_t, v_c, a2, 3, 'sent', '2026-06-01', '2027-05-31', 14000,
+          '[{"description":"Community access","item_code":"04_104_0125_6_1","hours":120,"unit_price":70.23,"amount":8427.6}]', now())
+  returning id into a3;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
+  v_j := public.mportal_agreement();
+  if v_j->'agreement'->>'id' <> a3::text or not (v_j->>'money_shown')::boolean
+     or (v_j->'agreement'->'lines'->0->>'unit_price')::numeric <> 70.23
+     or (v_j->'agreement'->'lines'->0->>'amount')::numeric <> 8427.6 or (v_j->'agreement'->>'value')::numeric <> 14000 then
+    fails := fails || '[AG3 plan-managed prices hidden ' || v_j::text || '] ';
+  end if;
+  if v_j->'signer'->>'role' <> 'participant' or v_j->'signer'->>'legal_name' <> 'Sarah Mitchell' then fails := fails || '[AG3 signer ' || coalesce(v_j->>'signer', 'null') || '] '; end if;
+  -- AG4: legal name only — the participant's preferred name is refused, alone or with the surname.
+  begin perform public.mportal_accept_agreement(a3, 'Sally Mitchell', true); fails := fails || '[AG4 preferred name accepted] ';
+  exception when others then if sqlerrm <> 'name_mismatch' then fails := fails || '[AG4 ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_accept_agreement(a3, 'Sally', true); fails := fails || '[AG4 preferred name alone accepted] ';
+  exception when others then if sqlerrm <> 'name_mismatch' then fails := fails || '[AG4b ' || sqlerrm || '] '; end if; end;
+
+  -- LN1: only managers/admins record a legal nominee; it needs a full-access contact, a type, the
+  -- nominee's legal name and an evidence note.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_coord, 'role', 'authenticated')::text, true);
+  begin perform public.staff_set_legal_nominee(f_full, 'ndis_plan_nominee', 'Karen Anne Mitchell', 'NDIA nominee letter'); fails := fails || '[LN1 coordinator marked] ';
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[LN1a ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);
+  begin perform public.staff_set_legal_nominee(f_full, 'ndis_plan_nominee', 'Karen Anne Mitchell', 'x'); fails := fails || '[LN1 participant marked] ';
+  exception when others then null; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_other, 'role', 'authenticated')::text, true);
+  begin perform public.staff_set_legal_nominee(f_full, 'ndis_plan_nominee', 'Karen Anne Mitchell', 'x'); fails := fails || '[LN1 other tenant marked] ';
+  exception when others then null; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  begin perform public.staff_set_legal_nominee(f_care, 'guardian', 'Ben Mitchell', 'Guardianship order'); fails := fails || '[LN1 care-only marked] ';
+  exception when others then if sqlerrm <> 'contact_not_full_access' then fails := fails || '[LN1c ' || sqlerrm || '] '; end if; end;
+  begin perform public.staff_set_legal_nominee(f_full, 'ndis_plan_nominee', 'Karen Anne Mitchell', '  '); fails := fails || '[LN1 no evidence] ';
+  exception when others then if sqlerrm <> 'evidence_required' then fails := fails || '[LN1e ' || sqlerrm || '] '; end if; end;
+  begin perform public.staff_set_legal_nominee(f_full, 'best_friend', 'Karen Anne Mitchell', 'x'); fails := fails || '[LN1 bad type] ';
+  exception when others then if sqlerrm <> 'invalid_nominee_type' then fails := fails || '[LN1t ' || sqlerrm || '] '; end if; end;
+  v_j := public.staff_set_legal_nominee(f_full, 'ndis_plan_nominee', '  Karen   Anne Mitchell ', 'NDIA plan nominee letter dated 1 Sep 2026, on file');
+  ln1 := (v_j->>'id')::uuid;
+  if not exists (select 1 from public.participant_legal_nominees where id = ln1 and family_id = f_full and client_id = v_c
+                   and legal_name = 'Karen Anne Mitchell' and nominee_type = 'ndis_plan_nominee' and marked_by = v_mgr and ended_at is null) then
+    fails := fails || '[LN1 row ' || v_j::text || '] ';
+  end if;
+  select count(*) into v_n from public.audit_logs where entity_id = f_full and action = 'legal_nominee_marked' and user_id = v_mgr;
+  if v_n <> 1 then fails := fails || '[LN1 audit ' || v_n || '] '; end if;
+  select count(*) into v_n from public.notifications where user_id = v_part and title like 'Karen Mitchell is recorded as your NDIS plan nominee%';
+  if v_n <> 1 then fails := fails || '[LN1 participant not told ' || v_n || '] '; end if;
+  perform set_config('request.jwt.claims', '', true);
+  begin update public.participant_legal_nominees set legal_name = 'Someone Else' where id = ln1; fails := fails || '[LN1 record edited] ';
+  exception when others then null; end;
+
+  -- LN2: the nominee signs on /m/f/agreement with their OWN legal name; non-nominee family stay read-only.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_full, 'role', 'authenticated')::text, true);
+  v_j := public.mportal_agreement();
+  if not (v_j->>'can_sign')::boolean or v_j->'signer'->>'role' <> 'nominee' or v_j->'signer'->>'legal_name' <> 'Karen Anne Mitchell'
+     or v_j->'signer'->>'on_behalf_of' <> 'Sarah Mitchell' or (v_j->'agreement'->'lines'->0->>'unit_price')::numeric <> 70.23 then
+    fails := fails || '[LN2 nominee view ' || v_j::text || '] ';
+  end if;
+  begin perform public.mportal_accept_agreement(a3, 'Karen Mitchell', true); fails := fails || '[LN2 display name accepted] ';
+  exception when others then if sqlerrm <> 'name_mismatch' then fails := fails || '[LN2d ' || sqlerrm || '] '; end if; end;
+  begin perform public.mportal_accept_agreement(a3, 'Sarah Mitchell', true); fails := fails || '[LN2 participant name accepted from nominee] ';
+  exception when others then if sqlerrm <> 'name_mismatch' then fails := fails || '[LN2p ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_care, 'role', 'authenticated')::text, true);
+  begin perform public.mportal_accept_agreement(a3, 'Ben Mitchell', true); fails := fails || '[LN2 care-only signed] ';
+  exception when others then if sqlerrm <> 'participant_only' then fails := fails || '[LN2c ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_full, 'role', 'authenticated')::text, true);
+  v_j := public.mportal_accept_agreement(a3, 'karen anne  MITCHELL', true);
+  if v_j->>'signed_by_role' <> 'nominee' then fails := fails || '[LN2 result ' || v_j::text || '] '; end if;
+  select count(*) into v_n from public.service_agreement_acceptances
+   where agreement_id = a3 and accepted_by = v_full and accepted_role = 'nominee' and signed_by_contact_id = f_full and nominee_id = ln1
+     and nominee_type = 'ndis_plan_nominee' and signer_legal_name = 'Karen Anne Mitchell' and on_behalf_of_client_id = v_c
+     and on_behalf_of_name = 'Sarah Mitchell' and typed_name = 'karen anne MITCHELL'
+     and (snapshot->'lines'->0->>'unit_price')::numeric = 70.23 and (snapshot->>'value')::numeric = 14000
+     and snapshot_sha256 = encode(pg_catalog.sha256(convert_to(snapshot::text, 'UTF8')), 'hex');
+  if v_n <> 1 then fails := fails || '[LN2 acceptance record] '; end if;
+  if not exists (select 1 from public.service_agreements where id = a3 and status = 'signed') then fails := fails || '[LN2 not signed] '; end if;
+  select count(*) into v_n from public.notifications where user_id = v_part and title = 'Your service agreement was signed';
+  if v_n <> 1 then fails := fails || '[LN2 participant not told ' || v_n || '] '; end if;
+  select count(*) into v_n from public.audit_logs where entity_id = a3 and action = 'service_agreement_accepted_in_app'
+     and new_data->>'signed_by_role' = 'nominee' and new_data->>'signed_by_contact_id' = f_full::text;
+  if v_n <> 1 then fails := fails || '[LN2 audit ' || v_n || '] '; end if;
+  v_j := public.mportal_agreement();
+  if v_j->'acceptance'->>'role' <> 'nominee' or v_j->'acceptance'->>'on_behalf_of' <> 'Sarah Mitchell' then fails := fails || '[LN2 acceptance view ' || v_j::text || '] '; end if;
+
+  -- LN3: ending the record (managers/admins, reason required, audited) takes the signing right away.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  begin perform public.staff_end_legal_nominee(f_full, ' '); fails := fails || '[LN3 no reason] ';
+  exception when others then if sqlerrm <> 'note_required' then fails := fails || '[LN3n ' || sqlerrm || '] '; end if; end;
+  perform public.staff_end_legal_nominee(f_full, 'Plan nominee arrangement ended');
+  if not exists (select 1 from public.participant_legal_nominees where id = ln1 and ended_at is not null and ended_by = v_mgr) then fails := fails || '[LN3 not ended] '; end if;
+  select count(*) into v_n from public.audit_logs where entity_id = f_full and action = 'legal_nominee_ended';
+  if v_n <> 1 then fails := fails || '[LN3 audit ' || v_n || '] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_full, 'role', 'authenticated')::text, true);
+  v_j := public.mportal_agreement();
+  if (v_j->>'can_sign')::boolean or v_j ? 'signer' and jsonb_typeof(v_j->'signer') <> 'null' then fails := fails || '[LN3 still signs ' || v_j::text || '] '; end if;
 
   -- NM1: the participant nominates a contact; it is pending, inactive and opens nothing.
   perform set_config('request.jwt.claims', json_build_object('sub', v_part, 'role', 'authenticated')::text, true);

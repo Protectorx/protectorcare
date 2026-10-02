@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { rpc } from "@/hooks/use-worker-mobile";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import type { ChangeRequest, PortalNotification, PortalPlan } from "@/lib/portal-plan";
+import type { ChangeRequest, PortalNotification, PortalPlan, StatementRow } from "@/lib/portal-plan";
 import type { FamilyNomination, PortalAgreement, PortalDocuments } from "@/lib/portal-docs";
 import { portalError, type Funding, type PortalContext, type PortalHome, type PortalRequest, type Bucket } from "@/lib/mobile-portal";
 
@@ -53,6 +53,12 @@ export const usePortalMessages = () => useQuery({
 
 export const usePortalPlan = () => useQuery({ queryKey: ["mp-plan", useUid()], queryFn: () => mcall<PortalPlan>("mportal_plan") });
 export const useChangeRequests = (enabled = true) => useQuery({ queryKey: ["mp-changes", useUid()], enabled, queryFn: () => mcall<ChangeRequest[]>("mportal_change_requests") });
+
+export interface PortalStatement { month: string; funding: Funding; rows: StatementRow[] }
+export const usePortalStatement = (month: string | null, enabled = true) => useQuery({
+  queryKey: ["mp-statement", useUid(), month], enabled: enabled && !!month,
+  queryFn: () => mcall<PortalStatement>("mportal_statement", { _month: month }),
+});
 
 export const usePortalDocuments = () => useQuery({ queryKey: ["mp-docs", useUid()], queryFn: () => mcall<PortalDocuments>("mportal_documents") });
 export const usePortalAgreement = () => useQuery({ queryKey: ["mp-agreement", useUid()], queryFn: () => mcall<PortalAgreement>("mportal_agreement") });

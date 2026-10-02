@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Loader2, FileSignature, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { formatDate } from "@/lib/display-format";
+import { nomineeTypeLabel } from "@/lib/legal-nominee";
 import {
   agreementActions, agreementError, lineAmount, linesTotal, STATUS_LABEL, THRESHOLD_LABEL,
   type AgreementLine, type RegisterRow,
@@ -51,9 +52,9 @@ export default function ServiceAgreementsRegister() {
     queryKey: ["service_agreement_acceptances", tenantId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("service_agreement_acceptances")
-        .select("agreement_id, typed_name, accepted_at, ip, snapshot_sha256").limit(1000);
+        .select("agreement_id, typed_name, accepted_at, ip, snapshot_sha256, accepted_role, nominee_type, on_behalf_of_name").limit(1000);
       if (error) throw new Error(error.message);
-      return new Map(((data ?? []) as Array<{ agreement_id: string; typed_name: string; accepted_at: string; ip: string | null; snapshot_sha256: string }>).map((x) => [x.agreement_id, x]));
+      return new Map(((data ?? []) as Array<{ agreement_id: string; typed_name: string; accepted_at: string; ip: string | null; snapshot_sha256: string; accepted_role: string; nominee_type: string | null; on_behalf_of_name: string | null }>).map((x) => [x.agreement_id, x]));
     },
     enabled: !!tenantId,
   });
@@ -152,7 +153,7 @@ export default function ServiceAgreementsRegister() {
                             const acc = acceptances?.get(r.id);
                             if (acc) return (
                               <div className="mt-1 text-xs text-muted-foreground" title={`Record hash ${acc.snapshot_sha256}`}>
-                                Accepted in the app by {acc.typed_name} · {new Date(acc.accepted_at).toLocaleString()}{acc.ip ? ` · IP ${acc.ip}` : ""}
+                                Accepted in the app by {acc.typed_name}{acc.accepted_role === "nominee" ? ` (${nomineeTypeLabel(acc.nominee_type)}, on behalf of ${acc.on_behalf_of_name ?? "the participant"})` : ""} · {new Date(acc.accepted_at).toLocaleString()}{acc.ip ? ` · IP ${acc.ip}` : ""}
                               </div>
                             );
                             if (acceptancesFailed && r.status === "signed" && !r.signed_document_id) return <div className="mt-1 text-xs text-destructive">Couldn’t load the acceptance record.</div>;

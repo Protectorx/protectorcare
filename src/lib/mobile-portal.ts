@@ -322,9 +322,9 @@ export function portalError(e: unknown): string {
     invalid_month: "Pick a month from the last two years.",
     no_statement_for_month: "There were no completed services that month, so there’s no statement.",
     no_email_on_login: "Your login has no email address to send it to — ask your provider.",
-    participant_only: "Only the participant can do this.",
+    participant_only: "Only the participant (or, for an agreement, their recorded legal nominee) can do this.",
     confirm_required: "Tick the box to confirm you agree.",
-    name_mismatch: "Type your full name exactly as it is on the agreement.",
+    name_mismatch: "Type your full legal name exactly as it is on the agreement — not a preferred name.",
     name_required: "Enter the full name.",
     not_signable: "This agreement isn’t waiting for a signature any more.",
     agreement_not_found: "That agreement isn’t on your record.",
@@ -332,6 +332,7 @@ export function portalError(e: unknown): string {
     contact_exists: "That person is already a contact, or waiting for approval.",
     too_many_pending: "You have five contacts waiting for approval — wait for those first.",
     relationship_too_long: "Keep the relationship short.",
+    print_unavailable: "Printing isn’t available on this device — download the statement instead.",
   };
   return map[msg] ?? (msg || "Something went wrong — try again.");
 }

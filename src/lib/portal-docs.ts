@@ -57,19 +57,37 @@ export interface PortalAgreementDoc {
   id: string; status: "sent" | "signed" | string; version: number; start: string | null; end: string | null;
   sent_at: string | null; signed_at: string | null; notes: string | null; is_variation: boolean; value: number | null; lines: AgreementLine[];
 }
+/** Who may sign: the participant, or a full-access contact staff recorded as their legal nominee. */
+export interface AgreementSigner { role: "participant" | "nominee"; legal_name: string; nominee_type?: string; nominee_label?: string; on_behalf_of?: string }
+export interface AgreementAcceptance { typed_name: string; accepted_at: string; role?: "participant" | "nominee"; nominee_label?: string | null; on_behalf_of?: string | null }
 export interface PortalAgreement {
   allowed: boolean; can_sign?: boolean; client_name?: string; provider?: string; money_shown?: boolean;
-  agreement?: PortalAgreementDoc | null; acceptance?: { typed_name: string; accepted_at: string } | null;
+  signer?: AgreementSigner | null;
+  agreement?: PortalAgreementDoc | null; acceptance?: AgreementAcceptance | null;
 }
 
 export const normaliseName = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
-/** Client-side check before mportal_accept_agreement (the RPC enforces the same rules). */
-export function validateAcceptance(typed: string, fullName: string, confirmed: boolean): string | null {
-  if (normaliseName(typed).length < 2) return "Type your full name.";
-  if (normaliseName(typed) !== normaliseName(fullName)) return `Type your full name as it is on the agreement: ${fullName}.`;
+/**
+ * Client-side check before mportal_accept_agreement (the RPC enforces the same rules). The typed
+ * name must be the signer's LEGAL name — the participant's name on record (never their preferred
+ * name), or a nominee's own legal name as staff recorded it.
+ */
+export function validateAcceptance(typed: string, legalName: string, confirmed: boolean, asNominee = false): string | null {
+  if (normaliseName(typed).length < 2) return asNominee ? "Type your own full legal name." : "Type your full legal name.";
+  if (normaliseName(typed) !== normaliseName(legalName)) {
+    return asNominee ? `Type your own full legal name as your provider recorded it: ${legalName}.` : `Type your full legal name as it is on the agreement: ${legalName}.`;
+  }
   if (!confirmed) return "Tick the box to confirm you agree.";
   return null;
+}
+
+/** The "Signed" line under an agreement accepted in the app. */
+export function acceptanceLine(acc: AgreementAcceptance, date: string): string {
+  if (acc.role === "nominee") {
+    return `Signed in the app by ${acc.typed_name}${acc.nominee_label ? ` (${acc.nominee_label})` : ""} on behalf of ${acc.on_behalf_of ?? "the participant"} on ${date}.`;
+  }
+  return `Signed in the app by ${acc.typed_name} on ${date}.`;
 }
 
 export function agreementTerm(a: Pick<PortalAgreementDoc, "start" | "end">): string {
