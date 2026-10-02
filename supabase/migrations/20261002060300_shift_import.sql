@@ -47,7 +47,7 @@ declare
   v_client text; v_worker text; v_errs text[];
   v_client_id uuid; v_client_name text; v_employee_id uuid; v_worker_name text; v_cnt int;
   v_date date; v_start time; v_end time; v_status text; v_segment text; v_notes text; v_row_no int;
-  x record; v_ids uuid[] := '{}'; v_id uuid; v_bad int;
+  x record; v_ids uuid[] := '{}'; v_id uuid; v_bad int; v_ndis_lookups int := 0;
 begin
   if v_uid is null or v_tenant is null or not public.is_tenant_staff(v_uid) or public.current_user_is_auditor() then
     raise exception 'not_authorised: only your organisation''s admins and managers can import shifts' using errcode = '42501';
@@ -79,7 +79,15 @@ begin
       select count(*), min(c.id::text)::uuid, min(c.name) into v_cnt, v_client_id, v_client_name
         from public.clients c
        where c.tenant_id = v_tenant and c.deleted_at is null
-         and (c.external_id = v_client or c.ndis_number = regexp_replace(v_client, '\s', '', 'g'));
+         and c.external_id = v_client;
+      -- NDIS numbers are stored encrypted: the shared resolver decrypts within this tenant.
+      if v_cnt = 0 and public.normalize_ndis(v_client) is not null then
+        v_client_id := public._resolve_client_by_ndis(v_tenant, v_client);
+        if v_client_id is not null then
+          v_cnt := 1; v_ndis_lookups := v_ndis_lookups + 1;
+          select c.name into v_client_name from public.clients c where c.id = v_client_id;
+        end if;
+      end if;
       if v_cnt = 0 then
         select count(*), min(c.id::text)::uuid, min(c.name) into v_cnt, v_client_id, v_client_name
           from public.clients c
@@ -208,7 +216,8 @@ begin
     insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
     values (v_tenant, v_uid, 'data_import', 'client_shifts', null,
             jsonb_build_object('entity_type', 'shifts', 'total', v_total, 'created', cardinality(v_ids),
-                               'shift_ids', to_jsonb(v_ids[1:500]), 'ids_truncated', cardinality(v_ids) > 500));
+                               'shift_ids', to_jsonb(v_ids[1:500]), 'ids_truncated', cardinality(v_ids) > 500,
+                               'ndis_lookups', v_ndis_lookups));
   end if;
 
   return jsonb_build_object(

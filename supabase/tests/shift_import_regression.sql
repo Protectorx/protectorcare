@@ -91,7 +91,7 @@ begin
   if v_s is not null then fails := fails || '[V0 rows passed that should fail: ' || v_s || '] '; end if;
   select string_agg(e->>'row' || '=' || (e->'errors')::text, ' | ') into function_errors from jsonb_array_elements(v_j->'rows') e;
   if function_errors not like '%2=["2 clients match%' then fails := fails || '[R1 ambiguous client] '; end if;
-  if function_errors not like '%3=["Client "Other Tenant Client" not found%' and function_errors not like '%3=["Client \"Other Tenant Client\" not found%' then fails := fails || '[R2 other tenant client resolved] '; end if;
+  if function_errors not like '%3=["Client %Other Tenant Client%not found%' then fails := fails || '[R2 other tenant client resolved] '; end if;
   if function_errors not like '%4=[%Worker%bworker@shi.test%not found%' then fails := fails || '[R3 other tenant worker resolved] '; end if;
   if function_errors not like '%5=[%is inactive%' then fails := fails || '[R4 inactive worker] '; end if;
   if function_errors not like '%6=[%Date%isn''t valid%Start time%' then fails := fails || '[V1 unnormalised date/time accepted] '; end if;
