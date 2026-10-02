@@ -49,7 +49,7 @@ export function statusTag(st: Status): [string, string] {
 interface ShiftLine { dayType?: string; hours?: number; total?: number; amount?: number; overtime?: number; kind?: string; breakdown?: string; annual_leave_hours?: number }
 export interface PayslipDetail {
   gross: number; tax: number; super: number; net: number; hours: number | null;
-  breakdown: { schadsLevel?: number | string; payPoint?: number | string; superRate?: number; salarySacrificePct?: number; salarySacrificeSuper?: number; shifts?: ShiftLine[]; reimbursements?: { km_travel?: number };
+  breakdown: { taxBasis?: string; schadsLevel?: number | string; payPoint?: number | string; superRate?: number; salarySacrificePct?: number; salarySacrificeSuper?: number; shifts?: ShiftLine[]; reimbursements?: { km_travel?: number };
     corrections?: Array<{ reason?: string; before?: { gross_pay?: number }; after?: { gross_pay?: number } }>;
     adjustments?: Array<{ source_run_number?: string; reason?: string; delta_gross?: number }> };
 }

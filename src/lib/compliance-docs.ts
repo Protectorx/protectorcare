@@ -212,7 +212,8 @@ export function requiredDocCodesForWorker(ctx: WorkerComplianceContext, override
   return [...codes];
 }
 
-export type DocState = "missing" | "valid" | "expiring" | "expired";
+/** awaiting_check: the worker uploaded it from the phone and no manager has ticked it off yet. */
+export type DocState = "missing" | "awaiting_check" | "valid" | "expiring" | "expired";
 
 export interface DocStatus {
   code: string;
@@ -258,9 +259,13 @@ export function workerComplianceStatus(
   const window = opts.expiringWithinDays ?? 90;
   const alternatives = opts.segment ? SEGMENT_DOC_ALTERNATIVES[opts.segment] ?? {} : {};
 
-  // Latest-expiry doc per type (a worker may have re-uploaded a renewed cert).
+  // Latest-expiry doc per type (a worker may have re-uploaded a renewed cert). A worker's phone upload
+  // that no manager has checked yet ('pending_review') never stands in for a checked document; it
+  // only shows as "awaiting check" when nothing checked is on file.
   const byType = new Map<string, UploadedDoc>();
+  const pendingTypes = new Set<string>();
   for (const d of uploaded) {
+    if (d.status === "pending_review") { pendingTypes.add(d.document_type); continue; }
     const prev = byType.get(d.document_type);
     if (!prev) { byType.set(d.document_type, d); continue; }
     const a = d.expiry_date ? Date.parse(d.expiry_date) : -Infinity;
@@ -276,7 +281,8 @@ export function workerComplianceStatus(
     const rec = byType.get(code)
       ?? (alternatives[code] ?? []).map((alt) => byType.get(alt)).find(Boolean);
     if (!rec) {
-      return { code, label: label(code), state: "missing", expiryDate: null, daysUntil: null, blocksShifts: true };
+      const pending = pendingTypes.has(code) || (alternatives[code] ?? []).some((alt) => pendingTypes.has(alt));
+      return { code, label: label(code), state: pending ? "awaiting_check" : "missing", expiryDate: null, daysUntil: null, blocksShifts: true };
     }
     const blocksShifts = rec.blocks_shifts !== false; // default to blocking unless explicitly false
     if (!rec.expiry_date) {
@@ -290,7 +296,8 @@ export function workerComplianceStatus(
     return { code, label: label(code), state, expiryDate: rec.expiry_date, daysUntil, blocksShifts };
   });
 
-  const missing = docs.filter((d) => d.state === "missing").length;
+  // Awaiting a manager's check is still not on file as far as compliance goes.
+  const missing = docs.filter((d) => d.state === "missing" || d.state === "awaiting_check").length;
   const expired = docs.filter((d) => d.state === "expired").length;
   const expiring = docs.filter((d) => d.state === "expiring").length;
   return { docs, missing, expired, expiring, compliant: missing === 0 && expired === 0 };

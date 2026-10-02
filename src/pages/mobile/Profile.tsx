@@ -10,12 +10,13 @@ import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { usePaySettings, useSetVoluntarySuper } from "@/hooks/use-worker-mobile";
 import { usePaymentSummaries, useWorkerProfile, type ProfileQual } from "@/hooks/use-worker-profile";
 import { biometricEnrolled, disableBiometric, enrolBiometric, platformAuthenticatorAvailable } from "@/lib/biometric-unlock";
-import { complianceSummary, employmentLabel, fyLabel, qualLabel, qualRow, suburbOf } from "@/lib/worker-profile";
+import { complianceSummary, docRow, employmentLabel, fyLabel, qualLabel, qualRow, suburbOf } from "@/lib/worker-profile";
 import { money } from "@/lib/worker-work";
 import { SUPER_OPTIONS } from "@/lib/worker-mobile";
 import { BankForm, SuperForm } from "@/components/mobile/BankSuperForms";
 import { smallCaps, LoadError } from "@/components/mobile/ds";
 import { TaxDeclarationForm } from "@/components/worker/TaxDeclarationForm";
+import { OtherDocumentUpload } from "@/components/mobile/OtherDocumentUpload";
 import { useMobileAddQualification, useMobileSubmitTax, useMobileTaxDeclaration, useMobileUpdateContact, useMobileUpdateDetails } from "@/hooks/use-worker-readiness";
 import { RESIDENCY_LABEL, TFN_STATUS_LABEL } from "@/lib/worker-readiness";
 import { QUALIFICATION_LABELS } from "@/hooks/use-employee-qualifications";
@@ -28,10 +29,11 @@ const NOTES: Partial<Record<Section, string>> = {
   summaries: "Income statements are finalised through the ATO — this is a read-only summary.",
   bank: "Changes to bank or super details go to your manager for approval and take effect from the next pay run.",
   quals: "Upload renewals from your phone — your coordinator is notified automatically.",
+  docs: "Upload a licence, insurance, rego, visa or signed contract — your manager is notified and ticks it off.",
   tax: "Your tax file number declaration decides how much tax comes out of your pay. A new declaration replaces the old one from your next pay run.",
 };
 const QUAL_OPTIONS = (Object.entries(QUALIFICATION_LABELS) as Array<[string, string]>).sort((a, b) => a[1].localeCompare(b[1]));
-const ALLOWED = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
+const ALLOWED = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif"];
 
 const rowBtn: React.CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, width: "100%", padding: "13px 0", background: "none", border: 0, borderBottom: "1px solid var(--color-neutral-300)", cursor: "pointer", minHeight: 44, fontFamily: "var(--font-body)", color: "var(--color-text)" };
 const Chevron = ({ style }: { style?: React.CSSProperties }) => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={style}><path d="m9 18 6-6-6-6" /></svg>;
@@ -51,7 +53,7 @@ export default function Profile() {
   const setSuper = useSetVoluntarySuper();
   const [watchOpen, setWatchOpen] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [editing, setEditing] = useState<"bank" | "super" | "tax" | "contact" | "address" | "personal" | "addqual" | null>(null);
+  const [editing, setEditing] = useState<"bank" | "super" | "tax" | "contact" | "address" | "personal" | "addqual" | "adddoc" | null>(null);
   const tax = useMobileTaxDeclaration();
   const submitTax = useMobileSubmitTax();
   const contact = useMobileUpdateContact();
@@ -141,24 +143,27 @@ export default function Profile() {
       { k: "Study loan", v: tax.data.has_study_loan ? "Yes" : "No" },
       { k: "Signed", v: `${tax.data.signed_name} · ${dmy(tax.data.declared_at)}` },
     ] : [])
-    : sec === "docs" ? p.documents.map((d) => ({ k: d.name, v: d.expiry_date ? `to ${dmy(d.expiry_date)}` : d.issued_date ? `issued ${dmy(d.issued_date)}` : d.status ?? "On file" }))
+    : sec === "docs" ? p.documents.map((d) => ({ k: d.name, ...docRow(d, p.today) }))
     : [];
 
   if (sec) {
-    const canUpload = sec === "quals";
+    const canUpload = sec === "quals" || sec === "docs";
     return (
       <div data-screen-label="Profile">
         <button type="button" className="btn btn-ghost" onClick={() => { setSec(null); setEditing(null); setPicking(false); }} style={{ minHeight: 40, marginBottom: 10 }}>← Employee file</button>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <div style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700 }}>{TITLES[sec]}</div>
           {canUpload && (
-            <button type="button" className="btn btn-secondary" disabled={upload.isPending} onClick={() => startUpload()} style={{ minHeight: 40, flex: "0 0 auto", display: "inline-flex", gap: 6, alignItems: "center" }}>
-              {upload.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>}Upload
+            <button type="button" className="btn btn-secondary" disabled={sec === "quals" ? upload.isPending : editing === "adddoc"} onClick={() => (sec === "docs" ? setEditing("adddoc") : startUpload())} style={{ minHeight: 40, flex: "0 0 auto", display: "inline-flex", gap: 6, alignItems: "center" }}>
+              {sec === "quals" && upload.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>}Upload
             </button>
           )}
         </div>
         <input ref={file} type="file" accept={ALLOWED.join(",")} onChange={onFile} style={{ display: "none" }} />
-        {canUpload && (
+        {sec === "docs" && editing === "adddoc" && session && (
+          <div style={{ marginTop: 12 }}><OtherDocumentUpload token={session.token} onDone={() => setEditing(null)} /></div>
+        )}
+        {sec === "quals" && (
           <>
             <div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 4 }}>Upload renewals for expiring or expired documents — AI reads the dates and files them to your employee record. Your manager ticks off the details.</div>
             <div style={{ border: "2px solid var(--color-divider)", background: "var(--color-neutral-100)", marginTop: 10 }}>

@@ -15,7 +15,12 @@ export interface ProfileQual {
   has_file: boolean; days: number | null; verified: boolean;
   ai_read: { expiry_date?: string | null; issue_date?: string | null; number?: string | null; document?: string | null } | null;
 }
-export interface ProfileDoc { name: string; type: string; expiry_date: string | null; issued_date: string | null; status: string | null; verified: boolean }
+export interface ProfileDoc {
+  id: string; name: string; type: string; expiry_date: string | null; issued_date: string | null; status: string | null; verified: boolean;
+  has_file: boolean; source: string | null; uploaded_at: string | null;
+  /** upload_scans.scan_status for the file: pending / clean / infected / error, or null when untracked. */
+  scan: string | null;
+}
 export interface WorkerProfile {
   full_name: string | null; job_position: string | null; address: string | null; date_of_birth: string | null;
   phone: string | null; email: string | null; employment_type: string | null; schads: string | null; programs: string[];

@@ -84,7 +84,10 @@ serveWithSentry("generate-payslip", async (req: Request) => {
     }
 
     const { data: tenantData } = await supabase.from("tenants").select("name, legal_name, abn").eq("id", entry.tenant_id).single();
-    const data = payslipDataFromEntry({ entry, run: entry.payroll_runs, tenant: tenantData, employee: entry.employees });
+    // The logo is decoration: if branding can't be read the slip prints without it (and says nothing false).
+    const { data: branding, error: brandErr } = await supabase.rpc("_tenant_branding", { _tenant: entry.tenant_id });
+    if (brandErr) console.error("payslip branding unavailable", brandErr.message);
+    const data = payslipDataFromEntry({ entry, run: entry.payroll_runs, tenant: tenantData, employee: entry.employees, branding: brandErr ? null : branding });
     const html = buildPayslipHtml(data);
     const empName = data.empName;
     const run = (entry.payroll_runs as { run_number?: string } | null) || {};
