@@ -125,6 +125,13 @@ Events:
                                                                             └─► dlq-processor retries (backoff)
 ```
 
+## Business rules
+
+Owner-set rules live in [`docs/business-rules.md`](./docs/business-rules.md), each with the places it
+is enforced. Read it before changing anything a rule covers. Key rule (BR-1): **subcontractors sign up
+and operate only under PRTCAS, as providers that are not NDIS- or aged-care-registered. No exceptions.**
+A registered provider signs up for its own tenancy instead.
+
 ## Operations
 
 - Runbook: [`RUNBOOK.md`](./RUNBOOK.md) — event-bus reset, DLQ drain, service-role key rotation, incident playbooks

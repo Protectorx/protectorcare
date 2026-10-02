@@ -1,6 +1,6 @@
 -- Plan-manager NDIA claiming regression. Runs in CI against a database built from migrations.
 --
--- The PM firm is independent and claims under its own registration. The assertions are refusals:
+-- The PM firm is a PRTCAS subcontractor and claims under PRTCAS's NDIS registration (BR-1). The assertions are refusals:
 -- only the firm's admins act; nothing is claimed before approval, above the price cap, beyond the
 -- invoice, or twice; NDIS numbers leave the database only through export; PRTCAS staff can't see
 -- the firm's claims.
@@ -17,6 +17,10 @@ declare
 begin
   -- ---- fixtures ----------------------------------------------------------------------------------
   insert into public.tenants (name, slug, plan) values ('PMC Umbrella', 'pmc-' || substr(md5(random()::text),1,8), 'starter') returning id into v_t;
+  -- BR-1 (20261002020600): only the PRTCAS platform tenant may hold subcontractors — this scratch
+  -- umbrella plays PRTCAS for the length of the (rolled-back) transaction.
+  update public.tenants set is_platform = false where is_platform and id <> v_t;
+  update public.tenants set is_platform = true where id = v_t;
   insert into public.tenants (name, slug, plan) values ('PMC Other', 'pmo-' || substr(md5(random()::text),1,8), 'starter') returning id into v_other_t;
 
   v_admin := gen_random_uuid(); v_member := gen_random_uuid(); v_x := gen_random_uuid(); v_staff := gen_random_uuid();
@@ -33,10 +37,10 @@ begin
   -- Encrypted-at-rest trigger may already have moved the number; make sure the ciphertext exists either way.
   update public.clients set ndis_number_enc = coalesce(ndis_number_enc, pgp_sym_encrypt('431234567', public._pii_key())), ndis_number = null where id = v_p;
 
-  insert into public.business_entities (tenant_id, entity_type, legal_name, status, ndis_registration_id)
-  values (v_t, 'plan_management', 'Precision PM Pty Ltd', 'active', null) returning id into v_e;
-  insert into public.business_entities (tenant_id, entity_type, legal_name, status, ndis_registration_id)
-  values (v_t, 'plan_management', 'Other PM Pty Ltd', 'active', '4050099999') returning id into v_e2;
+  insert into public.business_entities (tenant_id, entity_type, legal_name, status)
+  values (v_t, 'plan_management', 'Precision PM Pty Ltd', 'active') returning id into v_e;
+  insert into public.business_entities (tenant_id, entity_type, legal_name, status)
+  values (v_t, 'plan_management', 'Other PM Pty Ltd', 'active') returning id into v_e2;
   insert into public.business_entity_members (entity_id, user_id, role, active) values
     (v_e, v_admin, 'owner', true), (v_e, v_member, 'member', true), (v_e2, v_x, 'owner', true);
   insert into public.participant_engagements (tenant_id, participant_id, entity_id, service_kind, status) values (v_t, v_p, v_e, 'pm', 'active');
@@ -111,13 +115,15 @@ begin
     fails := fails || '[P8 double claim accepted] ';
   exception when others then if sqlerrm <> 'already_claimed' then fails := fails || '[P8 unexpected: ' || sqlerrm || '] '; end if; end;
 
-  -- ---- P9: export needs the firm's own NDIS registration ------------------------------------------
+  -- ---- P9: export needs PRTCAS's NDIS registration (the firm holds none — BR-1) -------------------
   begin
     perform * from public.pm_export_ndia_claims(v_e, v_ids);
     fails := fails || '[P9 exported without a registration number] ';
   exception when others then if sqlerrm <> 'registration_number_missing' then fails := fails || '[P9 unexpected: ' || sqlerrm || '] '; end if; end;
   perform set_config('role', 'postgres', true);
-  update public.business_entities set ndis_registration_id = '4050012345' where id = v_e;
+  insert into public.tenant_registrations (tenant_id, program, status, registration_number, verified_at)
+  values (v_t, 'ndis', 'registered', '4050012345', now())
+  on conflict (tenant_id, program) do update set status = 'registered', registration_number = excluded.registration_number, verified_at = now();
   perform set_config('role', 'authenticated', true);
 
   -- ---- P10: export marks lines exported and returns the decrypted NDIS number ---------------------

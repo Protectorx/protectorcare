@@ -37,6 +37,10 @@ declare
 begin
   -- ---- fixtures -----------------------------------------------------------------------------
   insert into public.tenants (name, slug, timezone) values ('CHW A', 'chw-a-' || substr(md5(random()::text),1,8), 'Australia/Sydney') returning id into v_a;
+  -- BR-1 (20261002020600): only the PRTCAS platform tenant may hold subcontractors — this scratch
+  -- umbrella plays PRTCAS for the length of the (rolled-back) transaction.
+  update public.tenants set is_platform = false where is_platform and id <> v_a;
+  update public.tenants set is_platform = true where id = v_a;
   insert into public.tenants (name, slug, timezone) values ('CHW B', 'chw-b-' || substr(md5(random()::text),1,8), 'Australia/Sydney') returning id into v_b;
   insert into public.tenants (name, slug, timezone) values ('CHW N', 'chw-n-' || substr(md5(random()::text),1,8), 'UTC') returning id into v_nostate;
 

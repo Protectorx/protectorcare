@@ -1,5 +1,7 @@
-// Public self-registration for Plan Management / Support Coordination businesses joining under the
-// umbrella. Creates a business_entities row in status 'pending' — it does NOT go live until PRTCAS
+// Public self-registration for subcontractors (provider / Plan Management / Support Coordination) joining
+// under the PRTCAS umbrella. BR-1 (docs/business-rules.md): only businesses that are NOT NDIS- or
+// aged-care-registered may join, and only under PRTCAS — a registered applicant is refused here, and the
+// database refuses a registered subcontractor regardless. Creates a business_entities row in status 'pending' — it does NOT go live until PRTCAS
 // (the platform owner/operator) approves it in the PM/SC Providers admin. No auth required (public
 // signup), rate-limited by the shared check_public_rate_limit, attached to the platform tenant.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -52,6 +54,24 @@ function abnProblem(digits: string): string | null {
   return null;
 }
 
+// ── BR-1: non-registered providers only ──────────────────────────────
+// Same rule and wording as src/lib/subcontractor-eligibility.ts (edge functions cannot import from src/).
+// The applicant must state registration_status = "unregistered"; "registered", or any registration
+// number in the payload, is refused before anything is written.
+const REGISTRATION_FIELDS = ["ndis_registration_id", "ndis_registration_number", "aged_care_registration_id", "aged_care_provider_number", "registration_number"];
+const REGISTERED_PROVIDER_REFUSAL =
+  "Registered NDIS and aged care providers can't join as PRTCAS subcontractors. Sign up for your own tenancy instead, " +
+  "where you work under your own registration.";
+const DECLARATION_REQUIRED = "Tell us whether your business is registered with the NDIS Commission or as an aged care provider.";
+
+function registrationProblem(body: Record<string, unknown>): { code: string; detail: string } | null {
+  const status = String(body.registration_status ?? "").trim().toLowerCase();
+  const carriesNumber = REGISTRATION_FIELDS.some((k) => body[k] !== null && body[k] !== undefined && String(body[k]).trim() !== "");
+  if (status === "registered" || carriesNumber) return { code: "registered_provider_not_eligible", detail: REGISTERED_PROVIDER_REFUSAL };
+  if (status !== "unregistered") return { code: "registration_declaration_required", detail: DECLARATION_REQUIRED };
+  return null;
+}
+
 serveWithSentry("register-business-entity", async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
@@ -66,6 +86,8 @@ serveWithSentry("register-business-entity", async (req) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact_email)) return json(400, { error: "valid contact_email required" });
     const abnFault = abnProblem(abnDigits);
     if (abnFault) return json(400, { error: "invalid_abn", detail: abnFault });
+    const regFault = registrationProblem(body);
+    if (regFault) return json(422, { error: regFault.code, detail: regFault.detail });
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
@@ -90,7 +112,8 @@ serveWithSentry("register-business-entity", async (req) => {
     }
     if (allowed !== true) return json(429, { error: "too_many_requests", detail: "Too many registrations from your network. Please try again later." });
 
-    // Attach to the platform/umbrella tenant (the owner/operator that approves onboardings).
+    // Attach to the PRTCAS platform tenant — the only tenant that may hold a subcontractor (BR-1; the
+    // business_entities_prtcas_only trigger refuses any other).
     const { data: t } = await admin.from("tenants").select("id").eq("is_platform", true).order("created_at", { ascending: true }).limit(1).maybeSingle();
     const tenantId = (t?.id as string | undefined);
     if (!tenantId) return json(503, { error: "platform_not_configured" });
@@ -102,7 +125,7 @@ serveWithSentry("register-business-entity", async (req) => {
       trading_name: (body.trading_name ? String(body.trading_name).trim() : null),
       abn: (abnDigits || null),   // stored as the 11 digits, never as the spaces/hyphens people paste
       contact_email,
-      ndis_registration_id: (body.ndis_registration_id ? String(body.ndis_registration_id).trim() : null),
+      // BR-1: never a registration — PRTCAS is the registered provider of record.
       status: "invited",
       onboarding_status: "invited",   // completes the compliance pack, then auto-submits for PRTCAS review
     }).select("id").single();
@@ -113,6 +136,7 @@ serveWithSentry("register-business-entity", async (req) => {
     // send a set-password email that returns them to the portal. Best-effort — the entity still exists
     // for a PRTCAS admin to invite a member manually if the email step fails.
     let contactInvited = false;
+    let registeredContact = false;
     try {
       const redirectTo = (Deno.env.get("APP_URL") ?? "https://prtcas.com.au") + "/reset-password";
       const { data: inv } = await admin.auth.admin.inviteUserByEmail(contact_email, { redirectTo });
@@ -128,11 +152,19 @@ serveWithSentry("register-business-entity", async (req) => {
         }
       }
       if (uid) {
-        await admin.from("business_entity_members").upsert(
+        const { error: memberErr } = await admin.from("business_entity_members").upsert(
           { entity_id: created.id, user_id: uid, role: "owner", active: true }, { onConflict: "entity_id,user_id" });
-        await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+        // BR-1: the database refuses to make a login from a registered provider's tenancy the owner of a
+        // subcontractor. That applicant is a registered provider — withdraw the record and say why.
+        if (memberErr?.message?.includes("subcontractor_registered_provider")) registeredContact = true;
+        else await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
       }
     } catch (e) { console.error("[register-business-entity] contact invite", (e as Error).message); }
+
+    if (registeredContact) {
+      await admin.from("business_entities").delete().eq("id", created.id);
+      return json(422, { error: "registered_provider_not_eligible", detail: REGISTERED_PROVIDER_REFUSAL });
+    }
 
     return json(200, { ok: true, status: "invited", entity_id: created.id, contact_invited: contactInvited });
   } catch (err) {

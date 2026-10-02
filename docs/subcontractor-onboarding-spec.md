@@ -7,6 +7,10 @@
 
 - **"Subcontractor"** = any business operating under the PRTCAS umbrella: **Provider** (delivers
   supports), **Plan Manager (PM)**, **Support Coordinator (SC)**.
+- **BR-1 (owner, 2026-10-02, no exceptions):** a subcontractor is **not** NDIS- or aged-care-registered
+  and operates **only under PRTCAS**. A registered provider can't be a subcontractor; it signs up for its
+  own tenancy. See [`business-rules.md`](./business-rules.md). This replaces the "NDIS registration"
+  row below, which used to ask providers for a registration ID.
 - **PRTCAS approves the BUSINESS once**, after it completes a compliance **doc pack** — PRTCAS does
   **not** approve each worker.
 - After approval, the subcontractor **manages its own workers/employees in-portal**. Adding a worker
@@ -38,7 +42,7 @@ active ─▶ suspended (compliance lapse / expiry / manual)
 | Item | Fields | Provider | PM | SC |
 |---|---|:--:|:--:|:--:|
 | Business details | legal name, trading name, ABN, registered address, contact | ✅ | ✅ | ✅ |
-| NDIS registration | registration ID + status (if registered) | ✅ | ○ | ○ |
+| ~~NDIS registration~~ | **Not collected — BR-1: subcontractors are never registered; signup asks the applicant to confirm they're not registered** | — | — | — |
 | Public liability insurance | insurer, policy #, expiry, **upload** | ✅ | ✅ | ✅ |
 | Professional indemnity insurance | insurer, policy #, expiry, **upload** | ○ | ✅ | ✅ |
 | Police check | issue date, **upload** (principal + key personnel) | ✅ | ✅ | ✅ |

@@ -162,7 +162,8 @@ export default function EntityOrganisationPanel() {
             note="Contact Protector & Care to change your legal name"
           />
           <ReadOnlyField label="ABN" value={p.abn} note="Matched against the provider register" />
-          <ReadOnlyField label="NDIS registration ID" value={p.ndis_registration_id} />
+          {/* BR-1: a PRTCAS subcontractor is never NDIS / aged-care registered. */}
+          <ReadOnlyField label="Registration" value="Not registered — operates under PRTCAS" note="Subcontractors work under PRTCAS's NDIS and aged care registration" />
           <div>
             <p className="text-xs text-muted-foreground">Status</p>
             <div className="mt-1 flex flex-wrap gap-1.5">

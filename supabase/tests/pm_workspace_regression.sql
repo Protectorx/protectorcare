@@ -11,6 +11,10 @@ declare
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('PMW tenant', 'pmw-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
+  -- BR-1 (20261002020600): only the PRTCAS platform tenant may hold subcontractors — this scratch
+  -- umbrella plays PRTCAS for the length of the (rolled-back) transaction.
+  update public.tenants set is_platform = false where is_platform and id <> v_t;
+  update public.tenants set is_platform = true where id = v_t;
   v_admin := gen_random_uuid(); v_x := gen_random_uuid(); v_mgr := gen_random_uuid(); v_scm := gen_random_uuid();
   insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
   select u, 'pmw-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'

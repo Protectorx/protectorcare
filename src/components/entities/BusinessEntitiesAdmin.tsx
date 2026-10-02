@@ -15,45 +15,32 @@ import { toast } from "sonner";
 import { describeAbnProblem, isValidAbn, normalizeAbn, formatAbn } from "@/lib/abn";
 import { errorId, reportFieldErrors, reportSaveError } from "@/lib/form-feedback";
 import { edgeFunctionFailed, edgeFunctionMessage } from "@/lib/edge-function-error";
+import { SUBCONTRACTOR_RULE_TITLE } from "@/lib/subcontractor-eligibility";
 
 const TYPE_LABEL: Record<string, string> = { provider: "Provider", plan_management: "Plan Management", support_coordination: "Support Coordination" };
 const statusColor: Record<string, string> = { invited: "bg-muted text-muted-foreground", pending: "bg-warning/15 text-warning-emphasis", active: "bg-success/15 text-success", suspended: "bg-destructive/10 text-destructive" };
 
-interface Entity { id: string; entity_type: string; legal_name: string; trading_name: string | null; abn: string | null; contact_email: string | null; ndis_registration_id: string | null; status: string; }
+interface Entity { id: string; entity_type: string; legal_name: string; trading_name: string | null; abn: string | null; contact_email: string | null; status: string; }
 
-/**
- * Which entity types are claiming to be on the NDIS register, and therefore must carry the
- * registration id that claim refers to.
- *
- *   provider        — the repo's own onboarding-completeness rule already says so:
- *                     recompute_entity_onboarding() requires
- *                     `entity_type <> 'provider' OR ndis_registration_id IS NOT NULL`
- *                     (supabase/migrations/20260721030000_subcontractor_onboarding_phase_a.sql).
- *   plan_management — plan management is a registration group; it can only be delivered by a
- *                     registered provider, so a plan manager without a registration id is either
- *                     mis-recorded or not allowed to hold the money.
- *
- * Support coordination may legitimately be unregistered, so the id stays optional there — but a
- * value typed into the box still has to be a real one, not whitespace.
+/*
+ * BR-1 (docs/business-rules.md): every business on this list is a PRTCAS subcontractor, and a
+ * subcontractor is NEVER registered with the NDIS Commission or as an aged-care provider — it operates
+ * under PRTCAS's registration. There is no registration field here; the database refuses one
+ * (business_entities_never_registered) and refuses any tenant but PRTCAS as the holder.
  */
-const NDIS_REGISTRATION_REQUIRED = new Set(["provider", "plan_management"]);
-const claimsNdisRegistration = (entityType: string) => NDIS_REGISTRATION_REQUIRED.has(entityType);
 
 /**
  * Why an entity cannot be made ACTIVE, or null when nothing stands in the way. Active is the status
  * that puts a business in front of participants and starts money moving to it, so it is the point
  * where "we never checked who this is" stops being recoverable.
  */
-function approvalBlocker(e: Pick<Entity, "entity_type" | "legal_name" | "trading_name" | "abn" | "ndis_registration_id">): string | null {
+function approvalBlocker(e: Pick<Entity, "legal_name" | "trading_name" | "abn">): string | null {
   const who = e.trading_name || e.legal_name || "This provider";
   if (!normalizeAbn(e.abn)) {
     return `${who} has no ABN on file. Record a valid ABN before approving — it is the only check that the business exists.`;
   }
   if (!isValidAbn(e.abn)) {
     return `${who}'s ABN (${e.abn}) fails the ATO checksum, so it is not an issued ABN. Correct it before approving.`;
-  }
-  if (claimsNdisRegistration(e.entity_type) && !(e.ndis_registration_id ?? "").trim()) {
-    return `${who} is recorded as ${TYPE_LABEL[e.entity_type] ?? e.entity_type}, which requires NDIS registration, but has no NDIS registration ID. Record it before approving.`;
   }
   return null;
 }
@@ -67,14 +54,14 @@ export default function BusinessEntitiesAdmin() {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ entity_type: "plan_management", legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
+  const [form, setForm] = useState({ entity_type: "plan_management", legal_name: "", trading_name: "", abn: "", contact_email: "" });
   const [memberFor, setMemberFor] = useState<Entity | null>(null);
   const [memberForm, setMemberForm] = useState({ email: "", full_name: "" });
 
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["business_entities", tenant?.id],
     queryFn: async (): Promise<Entity[]> => {
-      const { data, error } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, abn, contact_email, ndis_registration_id, status").eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
+      const { data, error } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name, abn, contact_email, status").eq("tenant_id", tenant!.id).order("created_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as Entity[];
     },
@@ -89,10 +76,6 @@ export default function BusinessEntitiesAdmin() {
     if (form.legal_name.trim().length < 2) errs.legal_name = "Legal name is required.";
     const abnProblem = describeAbnProblem(form.abn);
     if (abnProblem) errs.abn = abnProblem;
-    const ndis = form.ndis_registration_id.trim();
-    if (claimsNdisRegistration(form.entity_type) && !ndis) {
-      errs.ndis_registration_id = `${TYPE_LABEL[form.entity_type] ?? form.entity_type} requires NDIS registration — record the registration ID.`;
-    }
     return errs;
   }, [form]);
   const formValid = Object.keys(formErrors).length === 0;
@@ -107,12 +90,12 @@ export default function BusinessEntitiesAdmin() {
         // Stored as bare digits so every later comparison (and the DB's own completeness check)
         // sees one shape, not "51 824 753 556" and "51824753556" as two different businesses.
         trading_name: form.trading_name || null, abn: normalizeAbn(form.abn), contact_email: form.contact_email || null,
-        ndis_registration_id: form.ndis_registration_id.trim() || null, status: "invited", invited_by: user?.id ?? null,
+        status: "invited", invited_by: user?.id ?? null,
       });
       // The result was being discarded, so an RLS refusal still toasted "Provider invited".
       if (error) throw error;
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["business_entities"] }); setOpen(false); setForm({ entity_type: "plan_management", legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" }); toast.success("Provider invited (status: invited)"); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["business_entities"] }); setOpen(false); setForm({ entity_type: "plan_management", legal_name: "", trading_name: "", abn: "", contact_email: "" }); toast.success("Provider invited (status: invited)"); },
     onError: (e: unknown) => {
       // The field errors were already toasted individually; don't stack a second toast on top.
       if (e instanceof Error && e.message === "__reported__") return;
@@ -154,7 +137,7 @@ export default function BusinessEntitiesAdmin() {
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2"><Building2 className="h-5 w-5" /> Plan Management &amp; Support Coordination providers</h2>
-          <p className="text-sm text-muted-foreground">Independent PM/SC businesses under the umbrella. Only <strong>active</strong> providers appear in the participant's choice. The umbrella never plan-manages or coordinates its own participants.</p>
+          <p className="text-sm text-muted-foreground">Non-registered PM/SC businesses operating under the PRTCAS umbrella. Only <strong>active</strong> providers appear in the participant's choice. The umbrella never plan-manages or coordinates its own participants.</p>
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-1" /> Invite provider</Button></DialogTrigger>
@@ -198,20 +181,8 @@ export default function BusinessEntitiesAdmin() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1"><Label className="text-xs">Contact email</Label><Input type="email" value={form.contact_email} onChange={(e) => setForm((f) => ({ ...f, contact_email: e.target.value }))} /></div>
-                <div className="space-y-1">
-                  <Label className="text-xs" htmlFor="entity-ndis-reg">
-                    NDIS registration ID{claimsNdisRegistration(form.entity_type) ? " *" : " (optional)"}
-                  </Label>
-                  <Input
-                    id="entity-ndis-reg"
-                    value={form.ndis_registration_id}
-                    onChange={(e) => setForm((f) => ({ ...f, ndis_registration_id: e.target.value }))}
-                    aria-invalid={formErrors.ndis_registration_id ? true : undefined}
-                    aria-describedby={formErrors.ndis_registration_id ? errorId("entity-ndis-reg") : undefined}
-                  />
-                  {formErrors.ndis_registration_id && <p id={errorId("entity-ndis-reg")} className="text-xs text-destructive">{formErrors.ndis_registration_id}</p>}
-                </div>
               </div>
+              <p className="text-xs rounded-md border border-warning/40 bg-warning/5 p-2"><strong>{SUBCONTRACTOR_RULE_TITLE}.</strong> Only invite a business that is not registered with the NDIS Commission or as an aged care provider — it operates under PRTCAS&apos;s registration. Registered providers sign up for their own tenancy.</p>
             </div>
             <DialogFooter><Button onClick={() => invite.mutate()} disabled={invite.isPending || !formValid}>{invite.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Invite</Button></DialogFooter>
           </DialogContent>
@@ -226,7 +197,7 @@ export default function BusinessEntitiesAdmin() {
           <Card key={e.id}><CardContent className="p-3 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="font-medium text-sm truncate">{e.trading_name || e.legal_name} <Badge variant="outline" className="ml-1 text-[10px]">{TYPE_LABEL[e.entity_type] ?? e.entity_type}</Badge></div>
-              <p className="text-[11px] text-muted-foreground truncate">{e.abn ? `ABN ${formatAbn(e.abn)} · ` : ""}{e.ndis_registration_id ? `NDIS ${e.ndis_registration_id} · ` : ""}{e.contact_email || ""}</p>
+              <p className="text-[11px] text-muted-foreground truncate">{e.abn ? `ABN ${formatAbn(e.abn)} · ` : ""}Not registered — under PRTCAS · {e.contact_email || ""}</p>
               {blocker && e.status !== "suspended" && (
                 <p className="mt-1 flex items-start gap-1 text-[11px] text-destructive">
                   <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />

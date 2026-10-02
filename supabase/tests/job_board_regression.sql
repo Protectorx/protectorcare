@@ -17,6 +17,10 @@ declare
 begin
   -- ---- fixtures (as the migration owner) ---------------------------------------------------------
   insert into public.tenants (name, slug, plan) values ('JB Umbrella', 'jb-' || substr(md5(random()::text),1,8), 'starter') returning id into v_t;
+  -- BR-1 (20261002020600): only the PRTCAS platform tenant may hold subcontractors — this scratch
+  -- umbrella plays PRTCAS for the length of the (rolled-back) transaction.
+  update public.tenants set is_platform = false where is_platform and id <> v_t;
+  update public.tenants set is_platform = true where id = v_t;
   insert into public.tenants (name, slug, plan) values ('JB Sub One', 'jb1-' || substr(md5(random()::text),1,8), 'starter') returning id into v_t1;
   insert into public.tenants (name, slug, plan) values ('JB Sub Two', 'jb2-' || substr(md5(random()::text),1,8), 'starter') returning id into v_t2;
 
