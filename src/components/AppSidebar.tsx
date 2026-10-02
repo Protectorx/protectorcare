@@ -138,6 +138,8 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "sub-api", label: "API / MCP connections", icon: Plug, route: "/provider-portal/api", group: "platform", lead: true, show: (c) => c.isSubcontractor },
   { id: "timesheet-approvals", label: "Timesheet Approvals", icon: Timer, route: "/admin/timesheet-approvals", group: "hr", lead: true, show: (c) => c.isManagerPlus, badge: "timesheet_approvals" },
   { id: "profile-change-approvals", label: "Profile Change Approvals", icon: ShieldCheck, route: "/admin/profile-change-approvals", group: "hr", lead: true, show: (c) => umbrella(c) && c.isAdmin, badge: "profile_change_approvals" },
+  // PRTCAS-only: public demo requests + Contact-sales enquiries (leads in the PRTCAS CRM).
+  { id: "sales-enquiries", label: "Sales enquiries", icon: Inbox, route: "/admin/sales-enquiries", group: "operations", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin, badge: "sales_enquiries" },
   { id: "form-submissions", label: "Form Submissions", icon: ClipboardCheck, route: "/admin/submissions", group: "operations", lead: true, show: umbrella },
   // The SEO Knowledge Hub publishes to the ONE shared public website, so it belongs to the platform
   // operator (PRTCAS) alone — not to every tenant admin. Matches the route + edge-function gates.

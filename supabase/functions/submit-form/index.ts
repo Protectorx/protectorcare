@@ -35,6 +35,10 @@ const UPLOAD_CONTENT_TYPES: Record<string, string> = {
 // Form types that may carry a supporting document: the NDIS plan (ndis_intake) and claim evidence
 // (reimbursement receipt, provider invoice/bill, plan-review document) which the AI claim-check reads.
 const UPLOAD_FORM_TYPES = new Set(["ndis_intake", "reimbursement", "provider_invoice", "plan_review"]);
+// The provider invoice form is the invoice itself: the document is required (G3).
+const FILE_REQUIRED_FORM_TYPES = new Set(["provider_invoice"]);
+// Knowledge Hub referral attribution (G12): the article a visitor read before a referral/intake.
+const ARTICLE_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,159}$/;
 const FEEDBACK_TYPES = new Set(["compliment", "feedback", "complaint"]);
 const INVOLVEMENT = new Set(["participant", "family_or_carer", "provider", "worker", "member_of_public", "other"]);
 
@@ -127,6 +131,7 @@ Deno.serve(async (req) => {
 
     // File uploads are accepted for the NDIS intake form and claim forms; validate before any insert.
     if (uploadFile && !UPLOAD_FORM_TYPES.has(formType)) uploadFile = null;
+    if (!uploadFile && FILE_REQUIRED_FORM_TYPES.has(formType)) return json({ error: "file_required" }, 400);
     let uploadExt = "";
     let uploadBytes: Uint8Array | null = null;
     if (uploadFile) {
@@ -223,6 +228,16 @@ Deno.serve(async (req) => {
       } catch { /* best-effort match */ }
     }
 
+    // Knowledge Hub attribution: kept only when it names a published public article.
+    let sourceArticle: string | null = null;
+    const articleIn = clampStr(body.sourceArticle).toLowerCase();
+    if (articleIn && ARTICLE_SLUG_RE.test(articleIn)) {
+      const { data: art, error: artErr } = await supabase.from("knowledge_articles").select("id")
+        .eq("slug", articleIn).eq("is_public", true).eq("is_published", true).is("deleted_at", null).maybeSingle();
+      if (artErr) console.error("[submit-form] article attribution lookup", artErr.code);
+      else if (art?.id) sourceArticle = articleIn;
+    }
+
     // ── everything else → form_submissions (intake + approval queue) ──
     const idempotencyKey = clampStr(body.idempotencyKey) || null;
     const insertRow: Record<string, unknown> = {
@@ -233,6 +248,7 @@ Deno.serve(async (req) => {
       payload: fields,
       status: "received",
       idempotency_key: idempotencyKey,
+      source_article_slug: sourceArticle,
       ip,
       user_agent: userAgent || null,
     };
@@ -291,8 +307,10 @@ Deno.serve(async (req) => {
       return json({ ok: true, id: submissionId });
     }
 
-    // NDIS-plan attachment: store under an unguessable per-submission path, then record the
-    // storage path in the submission payload. Non-fatal — the submission stands without it.
+    // NDIS-plan / claim attachment: store under an unguessable per-submission path, then record the
+    // storage path in the submission payload. The submission stands without it, but the response says
+    // attachment: "failed" so the form tells the submitter to send the file another way.
+    let attachment: "stored" | "failed" | "none" = "none";
     if (uploadFile && uploadExt && uploadBytes) {
       const isPlan = formType === "ndis_intake";
       const path = `${isPlan ? "ndis-intake" : "claims"}/${submissionId}/${crypto.randomUUID()}.${uploadExt}`;
@@ -301,11 +319,18 @@ Deno.serve(async (req) => {
         .upload(path, uploadBytes, { contentType: UPLOAD_CONTENT_TYPES[uploadExt] });
       if (upErr) {
         console.error("[submit-form] upload failed (non-fatal)", (upErr as { message?: string }).message);
+        attachment = "failed";
+        await supabase.from("submission_events").insert({
+          tenant_id: tenantId, submission_id: submissionId, event_type: "attachment_failed", actor: "system",
+          detail: { reason: "storage_upload_failed" },
+        });
       } else {
         const key = isPlan ? "plan_file" : "claim_file";
         fields[key] = path;
         fields[`${key}_name`] = clampStr(uploadFile.name).slice(0, 120);
-        await supabase.from("form_submissions").update({ payload: fields }).eq("id", submissionId);
+        const { error: linkErr } = await supabase.from("form_submissions").update({ payload: fields }).eq("id", submissionId);
+        attachment = linkErr ? "failed" : "stored";
+        if (linkErr) console.error("[submit-form] attachment link failed", linkErr.code);
         // Quarantine record — the file is NOT servable to staff/AI until scan-upload marks it 'clean'.
         await supabase.from("upload_scans").insert({
           bucket: UPLOAD_BUCKET, path, tenant_id: tenantId, submission_id: submissionId,
@@ -344,7 +369,7 @@ Deno.serve(async (req) => {
       if (rErr) console.error("[submit-form] reimbursement insert (non-fatal)", (rErr as { code?: string }).code);
     }
 
-    return json({ ok: true, id: submissionId });
+    return json({ ok: true, id: submissionId, attachment });
   } catch (e) {
     console.error("[submit-form] unhandled", (e as Error)?.message);
     return json({ error: "server_error" }, 500);
