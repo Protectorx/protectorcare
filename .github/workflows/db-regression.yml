@@ -133,6 +133,8 @@ jobs:
             coordinator_workspace_regression.sql \
             helpdesk_chat_kb_regression.sql \
             owner_decisions_regression.sql \
+            sub_accounting_sync_regression.sql \
+            gaps_sub_sc_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then

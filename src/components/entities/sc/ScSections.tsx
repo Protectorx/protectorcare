@@ -2,6 +2,8 @@
 // Data comes only from the engagement-scoped RPCs in use-entity-participant / use-sc-workspace;
 // nothing here reads a table directly.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PlanExtractPanel } from "@/components/plan-extraction/PlanExtractPanel";
+import { managementTypeOf, supportsSummary } from "@/lib/plan-extraction";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { format } from "date-fns";
@@ -142,9 +144,21 @@ export function ScOnboardClientDialog({ entityId, open, onOpenChange }: { entity
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Onboard client</DialogTitle>
-          <DialogDescription>Enter the details from their NDIS plan or referral. They land on your Onboarding board at Referral; you move them on as consent, agreement and bookings are done.</DialogDescription>
+          <DialogDescription>Upload the NDIS plan or referral — details are extracted and staged for your confirmation — or enter them by hand. They land on your Onboarding board at Referral; you move them on as consent, agreement and bookings are done.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
+          <PlanExtractPanel
+            id="ob-plan" segmentHint="ndis" label="NDIS plan or referral (PDF or DOCX)"
+            onExtracted={({ data }) => setF((cur) => ({
+              ...cur,
+              name: data.client_name || cur.name,
+              number: data.ndis_number || cur.number,
+              funding: data.detected_segment === "aged_care" ? "aged_care" : managementTypeOf(data) ?? cur.funding,
+              planStart: data.plan_start_date || cur.planStart,
+              planEnd: data.plan_end_date || cur.planEnd,
+              details: [supportsSummary(data), data.notes].filter(Boolean).join("\n").slice(0, 4000) || cur.details,
+            }))}
+          />
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5"><Label htmlFor="ob-name">Participant name</Label><Input id="ob-name" value={f.name} onChange={set("name")} placeholder="Full name" /></div>
             <div className="grid gap-1.5"><Label htmlFor="ob-num">NDIS number / Aged care ID</Label><Input id="ob-num" value={f.number} onChange={set("number")} maxLength={40} /></div>

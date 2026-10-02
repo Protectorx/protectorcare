@@ -13,6 +13,10 @@ export interface PortalUserRow {
   status: PortalStatus;
   /** Record the row is managed from (worker/client/entity id). */
   refId: string;
+  /** Portal access suspended from the Portals page (the employee / client record is unchanged). */
+  portalSuspended?: boolean;
+  /** Worker rows: the worker app is set up (a PIN exists) — Suspend / Remove apply to it. */
+  appSetUp?: boolean;
 }
 
 export interface PortalStats { active: number; invited: number; paused: number; noAccess: number }
@@ -36,7 +40,9 @@ export interface EmployeeLike {
 }
 export interface InviteLike { employee_id: string; created_at: string; used_at: string | null; expires_at: string | null }
 
-export function workerRows(employees: EmployeeLike[], invites: InviteLike[], now = new Date()): PortalUserRow[] {
+export interface WorkerAppStatus { employee_id: string; has_pin: boolean; suspended: boolean }
+
+export function workerRows(employees: EmployeeLike[], invites: InviteLike[], now = new Date(), app?: Map<string, WorkerAppStatus>): PortalUserRow[] {
   const liveInvite = new Map<string, InviteLike>();
   for (const i of invites) {
     if (i.used_at || (i.expires_at && new Date(i.expires_at) < now)) continue;
@@ -45,14 +51,17 @@ export function workerRows(employees: EmployeeLike[], invites: InviteLike[], now
   }
   return employees.map((e) => {
     const inv = liveInvite.get(e.id);
-    const status: PortalStatus = e.is_active === false ? "Suspended" : e.user_id ? "Active" : inv ? "Invited" : "No access";
+    const a = app?.get(e.id);
+    const appSuspended = !!a?.suspended && e.is_active !== false;
+    const status: PortalStatus = e.is_active === false || appSuspended ? "Suspended" : e.user_id ? "Active" : inv ? "Invited" : "No access";
     const role = [e.position || "Support worker", e.schads_level ? `SCHADS ${e.schads_level}` : null].filter(Boolean).join(" · ");
-    const access = status === "Active" ? "Portal + mobile app"
+    const access = appSuspended ? "Worker app suspended — employee record unchanged"
+      : status === "Active" ? (a && !a.has_pin ? (inv ? `Portal login · app invite sent ${dateAu(inv.created_at)}` : "Portal login · worker app not set up") : "Portal + mobile app")
       : status === "Invited" ? `Invited ${dateAu(inv!.created_at)} — not yet accepted`
       : status === "Suspended" ? "Deactivated — no portal access"
       : e.email === null || e.email === "" ? "No email on file — add one to invite"
       : "Not invited yet";
-    return { id: e.id, refId: e.id, name: e.full_name || "Unnamed worker", role, access, status };
+    return { id: e.id, refId: e.id, name: e.full_name || "Unnamed worker", role, access, status, portalSuspended: appSuspended, appSetUp: a ? a.has_pin : undefined };
   });
 }
 
@@ -62,15 +71,17 @@ export interface ClientLike {
 }
 const MGMT: Record<string, string> = { plan_managed: "plan-managed", self_managed: "self-managed", ndia_managed: "NDIA-managed" };
 
-export function clientRows(clients: ClientLike[], familyCountByClient: Map<string, number>): PortalUserRow[] {
+export function clientRows(clients: ClientLike[], familyCountByClient: Map<string, number>, portalSuspended: Set<string> = new Set()): PortalUserRow[] {
   return clients.map((c) => {
-    const status: PortalStatus = c.status && c.status !== "active" ? "Suspended" : c.user_id ? "Active" : "No access";
+    const suspendedHere = portalSuspended.has(c.id) && !(c.status && c.status !== "active");
+    const status: PortalStatus = (c.status && c.status !== "active") || suspendedHere ? "Suspended" : c.user_id ? "Active" : "No access";
     const seg = (c.segment || "").toUpperCase() === "NDIS" ? "NDIS" : c.segment === "aged_care" ? "Aged care" : c.segment || "Client";
     const fam = familyCountByClient.get(c.id) ?? 0;
-    const access = status === "Active"
+    const access = suspendedHere ? "Portal access suspended — client record unchanged"
+      : status === "Active"
       ? `Portal login${fam ? ` · ${fam} family member${fam === 1 ? "" : "s"} with access` : ""}`
       : status === "Suspended" ? `Client ${c.status}` : c.email ? "Not invited yet" : "No email on file — add one to invite";
-    return { id: c.id, refId: c.id, name: c.name, role: [seg, c.plan_management_type ? MGMT[c.plan_management_type] ?? c.plan_management_type : null].filter(Boolean).join(" · "), access, status };
+    return { id: c.id, refId: c.id, portalSuspended: suspendedHere, name: c.name, role: [seg, c.plan_management_type ? MGMT[c.plan_management_type] ?? c.plan_management_type : null].filter(Boolean).join(" · "), access, status };
   });
 }
 

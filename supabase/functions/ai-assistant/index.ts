@@ -41,7 +41,7 @@ serveWithSentry("ai-assistant", async (req) => {
     const { data: tenantId, error: tenantErr } = await adminClient.rpc("get_user_tenant_id", {
       _user_id: user.id,
     });
-    if (tenantErr || !tenantId) {
+    if (tenantErr) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -54,24 +54,48 @@ serveWithSentry("ai-assistant", async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
 
-    const { data: billingCheck, error: billingErr } = await adminClient.rpc("check_billing_limit", {
-      _tenant_id: tenantId,
-    });
-    if (billingErr || !billingCheck?.allowed) {
-      return rateLimited();
-    }
-
-    const { data: rateResult, error: rateErr } = await adminClient.rpc("atomic_rate_check", {
-      _key: "ai-assistant",
-      _tenant_id: tenantId,
-      _window_seconds: 60,
-      _max_count: 30,
-    });
-    if (rateErr || !rateResult?.allowed) {
-      return rateLimited();
-    }
-
     const body = await req.json();
+
+    // G9 — tenant-less ENTITY callers (a support-coordination or other entity firm's member, whose
+    // login deliberately has no profile tenant) may use ONLY plan extraction for their "Onboard
+    // client" form. Their requests run on the platform AI connection (never a tenant's own key),
+    // are not counted against any tenant's AI allowance, and are rate limited per entity (10/min).
+    let entityId: string | null = null;
+    if (!tenantId) {
+      const { data: membership } = await adminClient.from("business_entity_members")
+        .select("entity_id, business_entities!inner(tenant_id, status)")
+        .eq("user_id", user.id).eq("active", true).limit(1).maybeSingle();
+      const ent = membership as { entity_id: string; business_entities: { tenant_id: string; status: string } } | null;
+      if (!ent || ent.business_entities?.status !== "active" || body?.mode !== "plan_extraction") {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      entityId = ent.entity_id;
+      const { data: rate, error: rErr } = await adminClient.rpc("atomic_rate_check", {
+        _key: `ai-assistant:entity:${entityId}`, _tenant_id: ent.business_entities.tenant_id, _window_seconds: 60, _max_count: 10,
+      });
+      if (rErr || !rate?.allowed) return rateLimited();
+    } else {
+      const { data: billingCheck, error: billingErr } = await adminClient.rpc("check_billing_limit", {
+        _tenant_id: tenantId,
+      });
+      if (billingErr || !billingCheck?.allowed) {
+        return rateLimited();
+      }
+
+      const { data: rateResult, error: rateErr } = await adminClient.rpc("atomic_rate_check", {
+        _key: "ai-assistant",
+        _tenant_id: tenantId,
+        _window_seconds: 60,
+        _max_count: 30,
+      });
+      if (rateErr || !rateResult?.allowed) {
+        return rateLimited();
+      }
+    }
+
 
     // Input validation & length caps.
     // Without these, a malicious or buggy caller can submit a 10MB
@@ -142,12 +166,14 @@ serveWithSentry("ai-assistant", async (req) => {
       // couldn't parse. Net effect: every note scored 0 and reviewers "agreed" with a fabricated
       // number. Callers now send { message, mode: "note_quality" } and get a JSON reply.
       note_quality: "You are a care note quality assessor for NDIS/aged-care progress notes. Score the note in the user message from 0-100 based on: specificity, objectivity, professional language, actionable detail, and relevance to care delivery. The message may end with a 'LEARN FROM PAST' block of supervisor corrections — apply them. Return ONLY a raw JSON object with no markdown code fences and no surrounding prose: {\"score\": <number>, \"feedback\": \"<brief feedback>\"}.",
+      // Plan extraction (G9 Onboard client): the instruction and schema are in the user message.
+      plan_extraction: "You extract structured data from Australian NDIS and aged-care plans and referrals. Follow the user's schema exactly, use only values that appear in the document, and reply with a single raw JSON object — no markdown, no prose.",
       security_review: "You are a ProtectorCare security analyst. Review security logs, access patterns, and system events to identify risks. Summarize threat levels, anomalies, and recommended actions. Be concise and prioritize critical issues.",
     };
 
     const systemPrompt = systemPrompts[mode] || systemPrompts.chat;
 
-    const response = await chatFor(adminClient, tenantId, {
+    const response = await chatFor(adminClient, entityId ? null : tenantId, {
       model: "google/gemini-3-flash-preview",
       messages: [
         { role: "system", content: systemPrompt },

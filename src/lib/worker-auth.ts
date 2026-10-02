@@ -26,6 +26,7 @@ export const sendCode = (token: string) => post<{ sent?: boolean; reason?: strin
 export const verifyCode = (token: string, code: string) => post<{ ok?: boolean }>("worker-mobile-setup/verify-code", { token, code });
 
 export function pinVerifyMessage(r: { ok: boolean; body: PinVerifyResult & { error?: string } }): string {
+  if (r.body.reason === "suspended") return "Your worker app access is suspended. Ask your manager to reactivate it.";
   if (!r.ok) return r.body.error === "pin must be 4 digits" ? "Your PIN is 4 digits." : "Couldn’t sign you in. Try again.";
   if (r.body.reason === "locked") {
     const until = r.body.locked_until ? new Date(r.body.locked_until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "later";

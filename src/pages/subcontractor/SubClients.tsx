@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
+import { PlanExtractPanel } from "@/components/plan-extraction/PlanExtractPanel";
+import { supportsSummary } from "@/lib/plan-extraction";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -135,7 +137,6 @@ function OnboardDialog({ onClose }: { onClose: () => void }) {
   const [d, setD] = useState<OnboardDraft>(BLANK);
   const [file, setFile] = useState<File | null>(null);
   const [touched, setTouched] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
   const problems = onboardProblems(d);
   const set = (k: keyof OnboardDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
 
@@ -157,10 +158,18 @@ function OnboardDialog({ onClose }: { onClose: () => void }) {
             submit.mutate({ draft: d, file }, { onSuccess: onClose });
           }}
         >
-          <div className="grid gap-1.5">
-            <Label htmlFor="so-doc">Care plan or service agreement (PDF or photo)</Label>
-            <Input id="so-doc" ref={fileRef} type="file" accept="application/pdf,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          </div>
+          <PlanExtractPanel
+            id="so-doc" segmentHint="ndis" label="Care plan or service agreement (PDF, DOCX or photo)"
+            onFile={setFile}
+            onExtracted={({ data }) => setD((cur) => ({
+              ...cur,
+              name: data.client_name || cur.name,
+              funding: cur.funding || (data.detected_segment === "ndis" ? "ndis" : data.hcp_level ? "hcp" : cur.funding),
+              fundingDetail: cur.fundingDetail || (data.hcp_level ? `HCP L${data.hcp_level}` : data.ndis_number ? `NDIS ${data.ndis_number}` : ""),
+              service: cur.service || (data.support_categories?.[0]?.support_item_name || data.support_categories?.[0]?.category || ""),
+              notes: cur.notes || supportsSummary(data).slice(0, 4000),
+            }))}
+          />
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1.5"><Label htmlFor="so-name">Client’s name</Label><Input id="so-name" value={d.name} onChange={set("name")} maxLength={120} /></div>
             <div className="grid gap-1.5"><Label htmlFor="so-dob">Date of birth</Label><Input id="so-dob" type="date" value={d.dob} onChange={set("dob")} /></div>
