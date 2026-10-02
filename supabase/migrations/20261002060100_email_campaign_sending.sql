@@ -86,6 +86,16 @@ $$;
 revoke all on function public._email_campaign_can_manage(uuid, uuid) from public, anon, authenticated;
 grant execute on function public._email_campaign_can_manage(uuid, uuid) to service_role;
 
+-- Policy helper: may the CALLER run campaigns for this tenant (no uid argument, so it can't be used
+-- to probe other users' roles).
+create or replace function public._email_campaign_caller_can_manage(p_tenant uuid)
+returns boolean
+language sql stable security definer
+set search_path to 'public', 'pg_catalog'
+as $$ select public._email_campaign_can_manage(auth.uid(), p_tenant) $$;
+revoke all on function public._email_campaign_caller_can_manage(uuid) from public, anon;
+grant execute on function public._email_campaign_caller_can_manage(uuid) to authenticated;
+
 -- The caller's tenant, or an error when the caller may not run campaigns.
 create or replace function public._email_campaign_caller_tenant()
 returns uuid
@@ -112,14 +122,14 @@ drop policy if exists email_campaigns_insert on public.email_campaigns;
 drop policy if exists email_campaigns_update on public.email_campaigns;
 drop policy if exists email_campaigns_delete on public.email_campaigns;
 create policy email_campaigns_read on public.email_campaigns for select to authenticated
-  using (public._email_campaign_can_manage(auth.uid(), tenant_id));
+  using (public._email_campaign_caller_can_manage(tenant_id));
 create policy email_campaigns_insert on public.email_campaigns for insert to authenticated
-  with check (public._email_campaign_can_manage(auth.uid(), tenant_id));
+  with check (public._email_campaign_caller_can_manage(tenant_id));
 create policy email_campaigns_update on public.email_campaigns for update to authenticated
-  using (public._email_campaign_can_manage(auth.uid(), tenant_id))
-  with check (public._email_campaign_can_manage(auth.uid(), tenant_id));
+  using (public._email_campaign_caller_can_manage(tenant_id))
+  with check (public._email_campaign_caller_can_manage(tenant_id));
 create policy email_campaigns_delete on public.email_campaigns for delete to authenticated
-  using (public._email_campaign_can_manage(auth.uid(), tenant_id) and status <> 'sent');
+  using (public._email_campaign_caller_can_manage(tenant_id) and status <> 'sent');
 
 -- Direct writes (SMS drafts, recycle-bin restore) may not forge send state. The functions below set
 -- app.email_campaign_rpc for their own statements.
