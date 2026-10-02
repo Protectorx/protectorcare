@@ -14,13 +14,14 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { docLabel } from "@/lib/compliance-docs";
-import { WORKER_DOCUMENT_TYPES } from "../../../supabase/functions/_shared/worker-document";
+import { DOCUMENT_COMPLIANCE_BUCKETS, WORKER_DOCUMENT_TYPES } from "../../../supabase/functions/_shared/worker-document";
 
 interface DocRow {
   id: string; document_type: string; document_name: string; expiry_date: string | null; issued_date: string | null;
-  file_path: string | null; status: string | null; source: string | null; verified_at: string | null; created_at: string;
+  file_path: string | null; file_bucket: string | null; status: string | null; source: string | null; verified_at: string | null; created_at: string;
 }
-interface ScanRow { path: string; scan_status: string }
+interface ScanRow { bucket: string; path: string; scan_status: string }
+const scanKey = (bucket: string | null, path: string) => `${bucket || "compliance-docs"}|${path}`;
 
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-AU", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 const typeLabel = (t: string) => WORKER_DOCUMENT_TYPES.find(([k]) => k === t)?.[1] ?? docLabel(t).replace(/_/g, " ");
@@ -32,7 +33,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
     queryKey: ["employee-documents", employeeId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("document_compliance")
-        .select("id, document_type, document_name, expiry_date, issued_date, file_path, status, source, verified_at, created_at")
+        .select("id, document_type, document_name, expiry_date, issued_date, file_path, file_bucket, status, source, verified_at, created_at")
         .eq("employee_id", employeeId).order("created_at", { ascending: false });
       if (error) throw error;
       const rows = (data ?? []) as DocRow[];
@@ -40,11 +41,12 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
       let scans: ScanRow[] = [];
       let scanError: string | null = null;
       if (paths.length) {
-        const { data: s, error: sErr } = await dbUntyped.from("upload_scans").select("path, scan_status").eq("bucket", "compliance-docs").in("path", paths);
+        // Staff uploads are in compliance-docs, the worker's phone uploads in worker-documents.
+        const { data: s, error: sErr } = await dbUntyped.from("upload_scans").select("bucket, path, scan_status").in("bucket", [...DOCUMENT_COMPLIANCE_BUCKETS]).in("path", paths);
         if (sErr) scanError = sErr.message;
         scans = (s ?? []) as ScanRow[];
       }
-      return { rows, scanError, scans: new Map(scans.map((s) => [s.path, s.scan_status])) };
+      return { rows, scanError, scans: new Map(scans.map((s) => [scanKey(s.bucket, s.path), s.scan_status])) };
     },
   });
   const verify = useMutation({
@@ -78,7 +80,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
             </TableRow></TableHeader>
             <TableBody>
               {docs.data!.rows.map((d) => {
-                const scan = d.file_path ? docs.data!.scans.get(d.file_path) : undefined;
+                const scan = d.file_path ? docs.data!.scans.get(scanKey(d.file_bucket, d.file_path)) : undefined;
                 const expired = !!d.expiry_date && d.expiry_date < new Date().toISOString().slice(0, 10);
                 return (
                   <TableRow key={d.id}>

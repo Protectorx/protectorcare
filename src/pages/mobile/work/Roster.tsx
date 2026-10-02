@@ -1,12 +1,14 @@
 // Worker design → Work › Roster: this week (or next), every day, including client cancellations and
-// whether they're paid. Upcoming shifts can be offered to a colleague as a swap (G21); the manager
-// approves or declines, and requests involving this worker are listed with their outcome.
+// whether they're paid. Upcoming shifts can be offered to a colleague as a swap (G21): the colleague
+// accepts or declines here, then the manager approves or declines; requests involving this worker are
+// listed with where they are.
 import { useState } from "react";
 import { addDays, format, parseISO } from "date-fns";
 import { Loader2 } from "lucide-react";
 import { useCancelSwap, useRosterWeek, useSwaps } from "@/hooks/use-worker-work";
-import { swapLine } from "@/lib/shift-swap";
+import { isOpenSwap, swapLine } from "@/lib/shift-swap";
 import { ShiftSwapForm } from "@/components/mobile/ShiftSwapForm";
+import { ShiftSwapAnswer } from "@/components/mobile/ShiftSwapAnswer";
 import { rangeBare } from "@/lib/worker-shift";
 import { fundingShort, isoDay, mondayOf, weekLabel } from "@/lib/worker-work";
 import { LoadError } from "@/components/mobile/ds";
@@ -19,7 +21,8 @@ export function Roster() {
   const swaps = useSwaps();
   const cancelSwap = useCancelSwap();
   const [swapFor, setSwapFor] = useState<string | null>(null);
-  const pendingShift = new Set((swaps.data ?? []).filter((r) => r.status === "pending" && r.mine).map((r) => r.shift_id));
+  // My shifts already in an open request (asked of a colleague, or offered in return for theirs).
+  const pendingShift = new Set((swaps.data ?? []).filter((r) => isOpenSwap(r.status)).map((r) => (r.mine ? r.shift_id : r.return_shift_id)).filter((x): x is string => !!x));
   const nowIso = isoDay(today);
   if (isError) return <LoadError what="your roster" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading) return <div style={{ display: "flex", justifyContent: "center", padding: 32 }}><Loader2 className="h-6 w-6 animate-spin" /></div>;
@@ -75,7 +78,8 @@ export function Roster() {
                   <div style={{ fontSize: 13, fontWeight: 600 }}>{l.title}</div><span className={`tag ${l.cls}`} style={{ flex: "0 0 auto" }}>{l.tag}</span>
                 </div>
                 <div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 2 }}>{l.sub}</div>
-                {r.mine && r.status === "pending" && (
+                {r.can_answer && <ShiftSwapAnswer id={r.id} />}
+                {r.mine && isOpenSwap(r.status) && (
                   <button type="button" className="btn btn-ghost" disabled={cancelSwap.isPending} onClick={() => cancelSwap.mutate(r.id)} style={{ minHeight: 36, paddingLeft: 0, fontSize: 12 }}>Cancel request</button>
                 )}
               </div>

@@ -1,5 +1,6 @@
 // Work › Roster → "Ask to swap": pick a colleague who is free for the shift, optionally one of their
-// shifts to take in return, add a note, send. The manager approves or declines; nothing moves until then.
+// shifts to take in return, add a note, send. The colleague accepts first, then the manager approves or
+// declines; nothing moves until then.
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useRequestSwap, useSwapColleagues, useSwapReturnOptions } from "@/hooks/use-worker-work";
@@ -44,13 +45,13 @@ export function ShiftSwapForm({ shiftId, label, onDone }: { shiftId: string; lab
             </div>
           )
       )}
-      <div className="field"><label htmlFor="sw-note">Note for your manager (optional)</label><input id="sw-note" className="input" value={note} maxLength={500} disabled={req.isPending} onChange={(e) => setNote(e.target.value)} /></div>
+      <div className="field"><label htmlFor="sw-note">Note for your colleague and manager (optional)</label><input id="sw-note" className="input" value={note} maxLength={500} disabled={req.isPending} onChange={(e) => setNote(e.target.value)} /></div>
       {err && <div role="alert" style={{ fontSize: 13, color: "var(--color-accent-700)", fontWeight: 600 }}>{err}</div>}
       <div style={{ display: "flex", gap: 8 }}>
         <button type="submit" className="btn btn-primary" disabled={!target || req.isPending} style={{ flex: 1, minHeight: 44 }}>{req.isPending ? "Sending…" : "Send request"}</button>
         <button type="button" className="btn btn-ghost" disabled={req.isPending} onClick={onDone} style={{ minHeight: 44 }}>Cancel</button>
       </div>
-      <div style={{ fontSize: 12, color: "var(--color-neutral-600)" }}>You keep the shift until your manager approves the swap.</div>
+      <div style={{ fontSize: 12, color: "var(--color-neutral-600)" }}>Your colleague accepts first, then your manager decides. You keep the shift until it’s approved.</div>
     </form>
   );
 }

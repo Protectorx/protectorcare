@@ -4,20 +4,20 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // `expiry_date` / `issued_date` (YYYY-MM-DD).
 //
 // The worker's PIN session is checked first, the file is checked by size, type and magic bytes, then
-// stored in compliance-docs under {tenant}/{employee}/worker-uploads/ (the storage quarantine trigger
-// queues it for the AV scan), then worker_mobile_add_document records it as 'pending_review' and tells
+// stored in the private worker-documents bucket (its own, not the compliance-docs template bucket) under
+// {tenant}/{employee}/worker-uploads/ (the storage quarantine trigger queues it for the AV scan), then worker_mobile_add_document records it as 'pending_review' and tells
 // the managers. If recording fails the stored file is removed, and the error is returned — the phone
 // never shows "filed" for something that wasn't.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { platformVisionConfigured, resolveTenantAi, visionRead } from '../_shared/tenant-ai.ts'
-import { checkWorkerDocument, isWorkerDocumentType, workerDocumentError, workerDocumentPath } from '../_shared/worker-document.ts'
+import { checkWorkerDocument, isWorkerDocumentType, WORKER_DOCUMENT_BUCKET, workerDocumentError, workerDocumentPath } from '../_shared/worker-document.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
-const BUCKET = 'compliance-docs'
+const BUCKET = WORKER_DOCUMENT_BUCKET
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 
 function json(body: unknown, status = 200) {

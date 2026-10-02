@@ -17,6 +17,25 @@ export type WorkerDocumentType = (typeof WORKER_DOCUMENT_TYPES)[number][0];
 export const isWorkerDocumentType = (t: unknown): t is WorkerDocumentType =>
   typeof t === "string" && WORKER_DOCUMENT_TYPES.some(([k]) => k === t);
 
+/** The worker's phone uploads have their own private bucket (20261002040300), separate from the
+ *  compliance-docs bucket that holds the paid document templates. */
+export const WORKER_DOCUMENT_BUCKET = "worker-documents";
+/** Buckets a document_compliance row's file can be in (document_compliance.file_bucket). */
+export const DOCUMENT_COMPLIANCE_BUCKETS = ["compliance-docs", WORKER_DOCUMENT_BUCKET] as const;
+
+/** The bucket print-document signs a document_compliance file from; anything unexpected is refused. */
+export function documentComplianceBucket(fileBucket: unknown): string | null {
+  if (fileBucket == null || fileBucket === "") return "compliance-docs";
+  return (DOCUMENT_COMPLIANCE_BUCKETS as readonly string[]).includes(String(fileBucket)) ? String(fileBucket) : null;
+}
+
+/** Who may open a worker's own upload: staff of the tenant (manager / company admin / platform admin),
+ *  or the worker it belongs to — the same rule as the bucket's storage policy. */
+export function canOpenWorkerUpload(v: { isStaff: boolean; callerEmployeeIds: string[]; rowEmployeeId: string | null }): boolean {
+  if (v.isStaff) return true;
+  return !!v.rowEmployeeId && v.callerEmployeeIds.includes(v.rowEmployeeId);
+}
+
 export const WORKER_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 /** PDF and photos the scanner can verify by their bytes. HEIC is refused: it has no magic-byte check. */
 export const WORKER_DOCUMENT_MIME: Record<string, "pdf" | "jpg" | "png"> = {

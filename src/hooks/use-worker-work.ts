@@ -92,7 +92,20 @@ export function useRequestSwap() {
   return useMutation({
     mutationFn: (v: { shiftId: string; target: string; returnShift: string | null; note: string }) =>
       call<string>("worker_mobile_request_swap", { _session_token: token, _shift_id: v.shiftId, _target_employee_id: v.target, _return_shift_id: v.returnShift, _note: v.note || null }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-swaps"] }); toast("Swap request sent — your manager decides."); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-swaps"] }); toast("Swap request sent — your colleague accepts first, then your manager decides."); },
+  });
+}
+/** The named colleague accepts (it goes to the manager) or declines (it ends; the requester keeps the shift). */
+export function useAnswerSwap() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; accept: boolean; reason?: string }) =>
+      call<{ id: string; status: string }>("worker_mobile_answer_swap", { _session_token: token, _request_id: v.id, _accept: v.accept, _reason: v.reason?.trim() || null }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["wm-swaps"] });
+      toast(r?.status === "pending_manager" ? "Accepted — your manager decides next. Nothing changes until then." : "Declined — they keep the shift.");
+    },
   });
 }
 export function useCancelSwap() {

@@ -20,6 +20,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 import { callerIsAuditor } from "../_shared/auditor-guard.ts";
+import { canOpenWorkerUpload, documentComplianceBucket, WORKER_DOCUMENT_BUCKET } from "../_shared/worker-document.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -339,27 +340,52 @@ ${note ? `<div class="section"><div class="section-title">Progress Note</div><p 
 //
 // Same tenant-guard + audit-row contract as the HTML builders. The
 // signed URL has a short TTL so even a leaked log line goes stale.
-const STORED_TABLES: Record<string, { bucket: string; tenantCol: string; pathCol: string; titleCol: string }> = {
+// document_compliance rows say which bucket their file is in (file_bucket): staff uploads stay in
+// compliance-docs, a worker's phone uploads are in worker-documents (20261002040300). A worker upload
+// opens only for staff of the tenant or the worker it belongs to — the bucket's own storage rule.
+const STORED_TABLES: Record<string, { bucket: string; bucketCol?: string; tenantCol: string; pathCol: string; titleCol: string }> = {
   client_document:     { bucket: "files",            tenantCol: "tenant_id", pathCol: "file_path", titleCol: "file_name" },
-  document_compliance: { bucket: "compliance-docs",  tenantCol: "tenant_id", pathCol: "file_path", titleCol: "document_name" },
+  document_compliance: { bucket: "compliance-docs",  bucketCol: "file_bucket", tenantCol: "tenant_id", pathCol: "file_path", titleCol: "document_name" },
 };
+
+async function callerMayOpenWorkerUpload(db: any, userId: string, tenantId: string, rowEmployeeId: string | null): Promise<boolean> {
+  const { data: roles, error: rErr } = await db.from("user_roles").select("role").eq("user_id", userId)
+    .in("role", ["manager", "company_admin", "platform_admin"]);
+  if (rErr) throw new Error("role_lookup_failed");
+  const { data: emps, error: eErr } = await db.from("employees").select("id").eq("user_id", userId).eq("tenant_id", tenantId);
+  if (eErr) throw new Error("employee_lookup_failed");
+  return canOpenWorkerUpload({
+    isStaff: (roles ?? []).length > 0,
+    callerEmployeeIds: (emps ?? []).map((e: { id: string }) => e.id),
+    rowEmployeeId,
+  });
+}
 
 async function storedDocumentUrl(
   db: any,
   table: string,
   id: string,
   tenantId: string,
+  userId: string,
 ): Promise<{ url: string; title: string }> {
   const spec = STORED_TABLES[table];
   if (!spec) throw new Error("unsupported_stored_table");
 
+  const extra = spec.bucketCol ? `, ${spec.bucketCol}, employee_id` : "";
   const { data: row, error } = await db
     .from(table)
-    .select(`id, ${spec.tenantCol}, ${spec.pathCol}, ${spec.titleCol}`)
+    .select(`id, ${spec.tenantCol}, ${spec.pathCol}, ${spec.titleCol}${extra}`)
     .eq("id", id)
     .eq(spec.tenantCol, tenantId)
     .maybeSingle();
   if (error || !row) throw new Error("document_not_found_or_denied");
+
+  const bucket = spec.bucketCol ? documentComplianceBucket((row as any)[spec.bucketCol]) : spec.bucket;
+  if (!bucket) throw new Error("document_not_found_or_denied");
+  if (bucket === WORKER_DOCUMENT_BUCKET
+      && !(await callerMayOpenWorkerUpload(db, userId, tenantId, (row as any).employee_id ?? null))) {
+    throw new Error("document_not_found_or_denied");
+  }
 
   const path = (row as any)[spec.pathCol] as string | null;
   if (!path) throw new Error("document_has_no_file");
@@ -371,7 +397,7 @@ async function storedDocumentUrl(
   }
 
   const { data: signed, error: signErr } = await db.storage
-    .from(spec.bucket)
+    .from(bucket)
     .createSignedUrl(path, 600); // 10 min
   if (signErr || !signed?.signedUrl) throw new Error("could_not_sign_url");
 
@@ -484,7 +510,7 @@ serveWithSentry("print-document", async (req: Request) => {
       case "client_profile":  result = await clientProfileHtml(db, id, profile.tenant_id, tenantName); break;
       case "client_document":
       case "document_compliance":
-        result = await storedDocumentUrl(db, type, id, profile.tenant_id);
+        result = await storedDocumentUrl(db, type, id, profile.tenant_id, user.id);
         break;
       default:
         return json(400, { error: `unknown document type: ${type}` });

@@ -120,11 +120,11 @@ describe("G10 pay slip tax basis", () => {
 });
 
 describe("G21 shift swap wording", () => {
-  const row: SwapRow = { id: "r", status: "pending", mine: true, shift_id: "s", shift: "Tue 14 Oct, 9:00am–1:00pm", return_shift: null,
+  const row: SwapRow = { id: "r", status: "pending_manager", mine: true, shift_id: "s", shift: "Tue 14 Oct, 9:00am–1:00pm", return_shift: null,
     other_name: "Ben", note: null, decision_reason: null, created_at: "2026-10-02T00:00:00Z", decided_at: null };
   it("says who was asked and what happened", () => {
     expect(swapLine(row).title).toBe("You asked Ben to take Tue 14 Oct, 9:00am–1:00pm");
-    expect(swapLine(row).tag).toBe("Pending");
+    expect(swapLine(row).tag).toBe("With manager");
     expect(swapLine({ ...row, status: "declined", decision_reason: "No cover" }).sub).toMatch(/No cover.*unchanged/);
     expect(swapLine({ ...row, mine: false, other_name: "Ann", return_shift: "Thu 16 Oct, 2:00pm–6:00pm" }).title).toMatch(/^Ann asked you to take .*for your Thu/);
   });
