@@ -10,7 +10,9 @@
 --       the same approver can't give the second; a different approver at aal2 starts the cooling-off
 --   T7  super change follows the same rule; reject is a single action
 --   T8  a worker can't insert a change request already approved; an admin can't approve by UPDATE
---   T9  with the override OFF, one approver at aal1 still works for both (unchanged behaviour)
+--   T9  with the override OFF: remittances keep one approver at aal1 (unchanged); bank and super
+--       approvals at aal1 are still refused (MFA is always required, 20261002050200) and one approver at
+--       aal2 approves without a second; emergency contact applies on one aal1 approval in both modes
 
 \set ON_ERROR_STOP on
 begin;
@@ -24,7 +26,7 @@ declare
   v_a uuid; v_pa uuid; v_item text := '01_011_0107_1_1'; w2 date;
   s1 uuid; s2 uuid; inv uuid; j jsonb; v_txt text; n int;
   r_single uuid; r1 uuid; r2_orig uuid; r2_re uuid; v_forged uuid;
-  pcr uuid; pcr2 uuid;
+  pcr uuid; pcr2 uuid; pcr_s uuid; pcr_e uuid; pcr_e2 uuid;
   fails text := '';
 begin
   insert into public.tenants (name, slug) values ('T2D', 't2d-' || substr(md5(random()::text),1,8)) returning id into v_t;
@@ -216,15 +218,63 @@ begin
   end if;
 
   -- ── T9 override off ──────────────────────────────────────────────────────────────────────────
-  update public.platform_policies set value = 'false'::jsonb where key = 'dual_factor_override';
+  -- emergency contact with the override ON: one approver, aal1, applied at once (unchanged)
+  insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status)
+  values (v_t, v_e_w, v_wuser, 'emergency_contact', '{"emergency_contact_name":"Kin One"}', 'pending') returning id into pcr_e;
   perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  j := public.review_profile_change(pcr_e, true, null);
+  if j->>'status' <> 'applied' then fails := fails || '[T9a emergency contact, override on, aal1: ' || j::text || '] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+
+  update public.platform_policies set value = 'false'::jsonb where key = 'dual_factor_override';
+  insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status)
+  values (v_t, v_e_w, v_wuser, 'super', '{"super_fund_name":"Newer Fund"}', 'pending') returning id into pcr_s;
+  insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status)
+  values (v_t, v_e_w, v_wuser, 'emergency_contact', '{"emergency_contact_name":"Kin Two"}', 'pending') returning id into pcr_e2;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  begin perform public.review_profile_change(pcr2, true, null); fails := fails || '[T9b override off: bank approved at aal1] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9b ' || sqlerrm || '] '; end if; end;
+  begin perform public.review_profile_change(pcr_s, true, null); fails := fails || '[T9c override off: super approved at aal1] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9c ' || sqlerrm || '] '; end if; end;
+  -- no claims at all (no aal) is refused too
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
+  begin perform public.review_profile_change(pcr2, true, null); fails := fails || '[T9d override off: bank approved without aal] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9d ' || sqlerrm || '] '; end if; end;
+  -- emergency contact with the override OFF: still one approver at aal1
+  j := public.review_profile_change(pcr_e2, true, null);
+  if j->>'status' <> 'applied' then fails := fails || '[T9e emergency contact, override off, aal1: ' || j::text || '] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  if (select status from public.profile_change_requests where id = pcr2) <> 'pending'
+     or (select first_approved_by from public.profile_change_requests where id = pcr2) is not null
+     or (select status from public.profile_change_requests where id = pcr_s) <> 'pending' then
+    fails := fails || '[T9f a refused aal1 approval changed the request] ';
+  end if;
+  if (select emergency_contact_name from public.employees where id = v_e_w) is distinct from 'Kin Two' then
+    fails := fails || '[T9g emergency contact not applied] ';
+  end if;
+  -- one approver at aal2 approves bank and super outright (no second approver with the override off)
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   j := public.review_profile_change(pcr2, true, null);
-  if j->>'status' <> 'approved' then fails := fails || '[T9a override off: bank single approval ' || j::text || '] '; end if;
+  if j->>'status' <> 'approved' then fails := fails || '[T9h override off: bank single approval at aal2 ' || j::text || '] '; end if;
+  j := public.review_profile_change(pcr_s, true, null);
+  if j->>'status' <> 'approved' then fails := fails || '[T9i override off: super single approval at aal2 ' || j::text || '] '; end if;
+  -- rejecting stays a single action at any level
+  perform set_config('role', 'postgres', true); reset role;
+  insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status)
+  values (v_t, v_e_w, v_wuser, 'bank', '{"bank_bsb":"111-111"}', 'pending') returning id into pcr;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  j := public.review_profile_change(pcr, false, 'not verified');
+  if j->>'status' <> 'rejected' then fails := fails || '[T9j override off: reject at aal1 ' || j::text || '] '; end if;
+  -- remittances with the override off: one Tier 2 user, no MFA check (unchanged)
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
   v_txt := public.mark_remittance_paid(r1);
-  if v_txt <> 'paid' then fails := fails || '[T9b override off: single-approver pay ' || v_txt || '] '; end if;
-  begin perform public.request_remittance_payment(v_forged); fails := fails || '[T9c request accepted with override off] ';
-  exception when others then if sqlerrm <> 'dual_factor_off' then fails := fails || '[T9c ' || sqlerrm || '] '; end if; end;
+  if v_txt <> 'paid' then fails := fails || '[T9k override off: single-approver pay ' || v_txt || '] '; end if;
+  begin perform public.request_remittance_payment(v_forged); fails := fails || '[T9l request accepted with override off] ';
+  exception when others then if sqlerrm <> 'dual_factor_off' then fails := fails || '[T9l ' || sqlerrm || '] '; end if; end;
   perform set_config('role', 'postgres', true); reset role;
 
   if fails <> '' then raise exception 'FAIL tier2 dual approval: %', fails; end if;

@@ -41,9 +41,9 @@ const countdown = (iso: string) => {
 
 /** Admin review of worker bank/super/emergency change requests. Approve/reject via review_profile_change
  *  (staff-gated, no self-review). Approved bank/super changes queue for a 24h cooling-off before applying;
- *  either side can cancel during it. With the Tier 2 dual-factor override on (20261002050000), bank and
- *  super need MFA and two distinct approvers before the cooling-off starts. The RPCs — not this UI — are
- *  the security boundary. */
+ *  either side can cancel during it. Approving bank or super always needs MFA (20261002050200); with the
+ *  Tier 2 dual-factor override on (20261002050000) it also needs two distinct approvers before the
+ *  cooling-off starts. The RPCs — not this UI — are the security boundary. */
 export default function ProfileChangeApprovals() {
   const { tenant, user } = useAuth();
   const policy = useTier2Policy();
@@ -120,12 +120,14 @@ export default function ProfileChangeApprovals() {
         title="Profile Change Approvals"
         description="Worker-submitted changes to sensitive details. Bank and super changes apply only after a 24-hour cooling-off window; either side can cancel during it."
       />
-      {dual && (
-        <div className="space-y-1">
-          <p className="text-xs text-muted-foreground">Tier 2 dual approval is on: bank and super changes need MFA and two different Tier 2 approvers before the cooling-off starts.</p>
-          <Tier2StepUp action="Approving a bank or super change" />
-        </div>
-      )}
+      <div className="space-y-1">
+        <p className="text-xs text-muted-foreground">
+          {dual
+            ? "Tier 2 dual approval is on: bank and super changes need MFA and two different Tier 2 approvers before the cooling-off starts."
+            : "Bank and super changes need MFA to approve. Tier 2 dual approval is off, so one approver is enough."}
+        </p>
+        <Tier2StepUp action="Approving a bank or super change" />
+      </div>
       {empError && <QueryError compact what="worker names" error={empError} />}
 
       {error ? <QueryError what="change requests" error={error} onRetry={() => void refetch()} retrying={isFetching} />
@@ -148,7 +150,7 @@ export default function ProfileChangeApprovals() {
                     </p>
                   )}
                 </td>
-                <td><Tag tone={sensitive ? "accent" : "neutral"}>{sensitive ? (dual ? "High — MFA + 2nd approver, 24 h cooling-off" : "High — 24 h cooling-off") : "Low"}</Tag></td>
+                <td><Tag tone={sensitive ? "accent" : "neutral"}>{sensitive ? (dual ? "High — MFA + 2nd approver, 24 h cooling-off" : "High — MFA, 24 h cooling-off") : "Low"}</Tag></td>
                 <td className="text-right">
                   <div className="flex justify-end gap-1.5">
                     <Button size="sm" variant="outline" disabled={review.isPending} onClick={() => { setRejecting(r); setNote(""); }}>Reject</Button>

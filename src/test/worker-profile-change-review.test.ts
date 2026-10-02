@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createClient } from "@supabase/supabase-js";
+import { createHmac } from "node:crypto";
 
 /**
  * Module 6 Part B — bank/super change review. Proves a worker cannot approve any change request
@@ -14,6 +15,19 @@ const skipReason = !SUPABASE_URL || !SERVICE_KEY || !ANON_KEY
 const d = skipReason ? describe.skip : describe;
 
 const rnd = () => Math.random().toString(36).slice(2);
+
+/** RFC 6238 TOTP (SHA-1, 6 digits, 30 s) from a base32 secret — enough to verify a test factor. */
+function totp(secretB32: string, at = Date.now()): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const ch of secretB32.replace(/=+$/, "").toUpperCase()) bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
+  const h = createHmac("sha1", key).update(counter).digest();
+  const o = h[h.length - 1] & 0xf;
+  return (((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000)).toString().padStart(6, "0");
+}
 
 d("Worker profile change review (cooling-off)", () => {
   const ctx: any = {};
@@ -66,19 +80,25 @@ d("Worker profile change review (cooling-off)", () => {
     const { error: selfErr } = await W.rpc("review_profile_change", { p_id: reqId, p_approve: true, p_note: null });
     expect(selfErr, "worker was allowed to review a change request").not.toBeNull();
 
-    // Tier 2 rule (20261002050000): with the dual-factor override on, a password-only (aal1) approval of
-    // a bank change is refused. The two-approver MFA path is pinned in tier2_dual_approval_regression.sql;
-    // the rest of this test runs the single-approver path with the override off, then restores it.
+    // Tier 2 rule: a password-only (aal1) approval of a bank change is refused whatever the dual-factor
+    // override says (20261002050000 / 20261002050200). The two-approver path is pinned in
+    // tier2_dual_approval_regression.sql; this test runs the single-approver path with the override off
+    // (then restores it), so the admin steps up to aal2 with a TOTP factor first.
     const A = await signIn(ctx.adminU.email, ctx.adminU.pw);
     const { data: pol } = await ctx.admin.from("platform_policies").select("value").eq("key", "dual_factor_override").maybeSingle();
     ctx.policyBefore = pol ? (pol as any).value : null;
     if (ctx.policyBefore !== false) {
-      const { error: aal1Err } = await A.rpc("review_profile_change", { p_id: reqId, p_approve: true, p_note: null });
-      expect(aal1Err?.message, "aal1 approval of a bank change was accepted with dual-factor on").toBe("mfa_required");
       await ctx.admin.from("platform_policies").update({ value: false }).eq("key", "dual_factor_override");
     }
+    const { error: aal1Err } = await A.rpc("review_profile_change", { p_id: reqId, p_approve: true, p_note: null });
+    expect(aal1Err?.message, "aal1 approval of a bank change was accepted with dual-factor off").toBe("mfa_required");
 
-    // admin approves → queued, bank NOT yet changed
+    const { data: enrol, error: enrolErr } = await A.auth.mfa.enroll({ factorType: "totp", friendlyName: `t-${rnd()}` });
+    expect(enrolErr, "could not enrol a TOTP factor").toBeNull();
+    const { error: verErr } = await A.auth.mfa.challengeAndVerify({ factorId: enrol.id, code: totp(enrol.totp.secret) });
+    expect(verErr, "could not verify the TOTP factor").toBeNull();
+
+    // admin (aal2) approves → queued, bank NOT yet changed
     const { error: apprErr } = await A.rpc("review_profile_change", { p_id: reqId, p_approve: true, p_note: "ok" });
     expect(apprErr, "admin could not approve the change request").toBeNull();
 
