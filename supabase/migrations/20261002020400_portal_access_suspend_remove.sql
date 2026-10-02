@@ -63,8 +63,16 @@ returns boolean language sql stable security definer set search_path to 'public'
      where s.kind = 'client_portal' and s.lifted_at is null
        and (s.user_id = _uid or s.client_id in (select c.id from public.clients c where c.user_id = _uid)));
 $$;
-revoke all on function public._client_portal_suspended(uuid) from public, anon;
-grant execute on function public._client_portal_suspended(uuid) to authenticated;   -- used inside an RLS policy
+revoke all on function public._client_portal_suspended(uuid) from public, anon, authenticated;
+
+-- The caller's own state only (used inside an RLS policy, so callable by authenticated — it cannot
+-- be pointed at someone else's login).
+create or replace function public._my_client_portal_suspended()
+returns boolean language sql stable security definer set search_path to 'public', 'pg_catalog' as $$
+  select public._client_portal_suspended(auth.uid());
+$$;
+revoke all on function public._my_client_portal_suspended() from public, anon;
+grant execute on function public._my_client_portal_suspended() to authenticated;
 
 -- ── enforcement: worker app ─────────────────────────────────────────────────────────────────────
 create or replace function public.worker_mobile_validate_session(_session_token text)
@@ -100,7 +108,7 @@ create trigger worker_session_not_suspended before insert on public.worker_mobil
 -- ── enforcement: client portal ──────────────────────────────────────────────────────────────────
 drop policy if exists client_portal_suspended_block on public.clients;
 create policy client_portal_suspended_block on public.clients as restrictive for select to authenticated
-  using (user_id is distinct from auth.uid() or not public._client_portal_suspended(auth.uid()));
+  using (user_id is distinct from auth.uid() or not public._my_client_portal_suspended());
 
 create or replace function public.claim_client_access()
   returns uuid language plpgsql volatile security definer set search_path to 'public'
