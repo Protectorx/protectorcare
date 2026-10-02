@@ -1,12 +1,14 @@
 // Tier 2 control on audit exports (Access & roles: "audit exports require a second factor + a second
-// Tier 2 approver"). While the platform dual-factor policy is on, an export button first raises a
-// request (at MFA level); a different PRTCAS operator approves it at MFA level; the requester then
+// Tier 2 approver"). Requesting and running an export always needs an MFA-verified session (aal2),
+// whatever the dual-factor policy says (20261002050300). While the policy is on, an export button
+// first raises a request; a different PRTCAS operator approves it at MFA level; the requester then
 // has 24 hours to run exactly that export. With the policy off a request is approved on creation.
 // The database enforces all of it (prtcas_request_audit_export / _consume_audit_export); this is
 // the UI for it.
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Tier2StepUp } from "@/components/admin/Tier2StepUp";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -97,12 +99,12 @@ export function AuditExportButton({ tenant, kind, from, to, label, run, disabled
   if (match?.usable) {
     return (
       <div className="flex flex-col items-start gap-1">
-        <Button variant="outline" className="min-h-[42px]" disabled={disabled || exec.isPending || (dual && !mfaOk)} onClick={() => exec.mutate()}>
+        <Button variant="outline" className="min-h-[42px]" disabled={disabled || exec.isPending || !mfaOk} onClick={() => exec.mutate()}>
           {exec.isPending ? "Exporting…" : label}
         </Button>
         <span className="text-[11px] text-foreground/60">
           {match.auto_approved ? "Approved (dual-factor off)" : `Approved by ${match.decided_by_name ?? "second approver"}`} · until {when(match.expires_at)}
-          {dual && !mfaOk && <> · <Link to="/mfa" className="underline">verify MFA to export</Link></>}
+          {!mfaOk && <> · <Link to="/mfa" className="underline">verify MFA to export</Link></>}
         </span>
       </div>
     );
@@ -113,10 +115,10 @@ export function AuditExportButton({ tenant, kind, from, to, label, run, disabled
   return (
     <>
       <div className="flex flex-col items-start gap-1">
-        <Button variant="outline" className="min-h-[42px]" disabled={disabled || (dual && !mfaOk)} onClick={() => setOpen(true)}>
+        <Button variant="outline" className="min-h-[42px]" disabled={disabled || !mfaOk} onClick={() => setOpen(true)}>
           Request export
         </Button>
-        {dual && !mfaOk && <Link to="/mfa" className="text-[11px] underline">Audit exports need MFA — verify first</Link>}
+        {!mfaOk && <Link to="/mfa" className="text-[11px] underline">Audit exports need MFA — verify first</Link>}
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
@@ -125,7 +127,7 @@ export function AuditExportButton({ tenant, kind, from, to, label, run, disabled
             <DialogDescription>
               {dual
                 ? "Dual-factor override is on: a different PRTCAS operator must approve this at MFA level before it can be exported. The approval covers this tenant, this export and this period only, for 24 hours."
-                : "Dual-factor override is off: the request is approved on creation. It is still recorded in the audit log."}
+                : "Dual-factor override is off: the request is approved on creation (you have verified MFA). It is still recorded in the audit log."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
@@ -140,6 +142,11 @@ export function AuditExportButton({ tenant, kind, from, to, label, run, disabled
       </Dialog>
     </>
   );
+}
+
+/** Page-level step-up prompt for audit exports: MFA is required in both dual-factor modes. */
+export function AuditExportStepUp() {
+  return <Tier2StepUp action="Requesting, approving or running an audit export" />;
 }
 
 /** Every audit export request: approve / decline for the second operator, status for everyone. */

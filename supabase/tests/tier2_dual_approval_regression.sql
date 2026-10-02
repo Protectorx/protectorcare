@@ -10,9 +10,14 @@
 --       the same approver can't give the second; a different approver at aal2 starts the cooling-off
 --   T7  super change follows the same rule; reject is a single action
 --   T8  a worker can't insert a change request already approved; an admin can't approve by UPDATE
---   T9  with the override OFF: remittances keep one approver at aal1 (unchanged); bank and super
---       approvals at aal1 are still refused (MFA is always required, 20261002050200) and one approver at
---       aal2 approves without a second; emergency contact applies on one aal1 approval in both modes
+--   T9  with the override OFF: a remittance is paid by one Tier 2 user but only at aal2 (aal1 and no aal
+--       are refused, 20261002050300); bank and super approvals at aal1 are still refused (MFA is always
+--       required, 20261002050200) and one approver at aal2 approves without a second; emergency contact
+--       applies on one aal1 approval in both modes
+--   T10 a platform_admin of ANOTHER tenant (a PRTCAS operator, read-only here per the RBAC matrix) can't
+--       request, approve (pay) or withdraw a remittance payment, with the override on or off
+--   T11 audit exports with the override OFF: a request at aal1 is refused, a request at aal2 is approved
+--       on creation (single approver), the export at aal1 is refused and at aal2 runs and is counted
 
 \set ON_ERROR_STOP on
 begin;
@@ -22,7 +27,7 @@ insert into public.platform_policies (key, value, updated_at) values ('dual_fact
 
 do $$
 declare
-  v_t uuid; v_m1 uuid; v_m2 uuid; v_adm uuid; v_wuser uuid; v_prov uuid; v_e_sub uuid; v_e_w uuid;
+  v_t uuid; v_m1 uuid; v_m2 uuid; v_adm uuid; v_wuser uuid; v_plat uuid; v_ops uuid; v_xreq uuid; v_prov uuid; v_e_sub uuid; v_e_w uuid;
   v_a uuid; v_pa uuid; v_item text := '01_011_0107_1_1'; w2 date;
   s1 uuid; s2 uuid; inv uuid; j jsonb; v_txt text; n int;
   r_single uuid; r1 uuid; r2_orig uuid; r2_re uuid; v_forged uuid;
@@ -41,6 +46,17 @@ begin
     on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
   insert into public.user_roles (user_id, role) values (v_m1, 'manager'), (v_m2, 'manager'), (v_adm, 'company_admin'), (v_wuser, 'employee')
     on conflict do nothing;
+  -- a PRTCAS operator: platform_admin whose own tenant is the platform tenant, not v_t
+  select id into v_plat from public.tenants where is_platform is true limit 1;
+  if v_plat is null then
+    insert into public.tenants (name, slug, plan, is_platform) values ('PRTCAS', 'prtcas-' || substr(md5(random()::text),1,8), 'enterprise', true) returning id into v_plat;
+  end if;
+  v_ops := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_ops, 't2d-ops-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, tenant_id, full_name) values (v_ops, v_plat, 'T2D Ops')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role) values (v_ops, 'platform_admin') on conflict do nothing;
 
   w2 := public.billing_week_start(current_date) - 14;
   insert into ndis.providers (entity_name) values ('T2D Subcontractor') returning id into v_prov;
@@ -217,6 +233,31 @@ begin
     fails := fails || '[T8c forged first approval kept on insert] ';
   end if;
 
+  -- ── T10 cross-tenant platform_admin, override on ─────────────────────────────────────────────
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  begin perform public.request_remittance_payment(v_forged); fails := fails || '[T10a other-tenant platform_admin requested a payment] ';
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T10a ' || sqlerrm || '] '; end if; end;
+  -- a request made in the tenant can't be approved or withdrawn from outside it
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  v_txt := public.request_remittance_payment(v_forged);
+  if v_txt <> 'payment_requested' then fails := fails || '[T10b fixture request: ' || v_txt || '] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  begin perform public.mark_remittance_paid(v_forged); fails := fails || '[T10c other-tenant platform_admin paid a remittance] ';
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T10c ' || sqlerrm || '] '; end if; end;
+  begin perform public.cancel_remittance_payment_request(v_forged); fails := fails || '[T10d other-tenant platform_admin withdrew a request] ';
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T10d ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  if (select status from public.provider_remittances where id = v_forged) <> 'pending'
+     or (select payment_requested_by from public.provider_remittances where id = v_forged) is distinct from v_m1 then
+    fails := fails || '[T10e a refused cross-tenant call changed the remittance] ';
+  end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  v_txt := public.cancel_remittance_payment_request(v_forged);
+  if v_txt <> 'cancelled' then fails := fails || '[T10f in-tenant withdraw: ' || v_txt || '] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+
   -- ── T9 override off ──────────────────────────────────────────────────────────────────────────
   -- emergency contact with the override ON: one approver, aal1, applied at once (unchanged)
   insert into public.profile_change_requests (tenant_id, employee_id, requested_by, field_section, requested_changes, status)
@@ -269,16 +310,58 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_m2, 'role', 'authenticated', 'aal', 'aal1')::text, true);
   j := public.review_profile_change(pcr, false, 'not verified');
   if j->>'status' <> 'rejected' then fails := fails || '[T9j override off: reject at aal1 ' || j::text || '] '; end if;
-  -- remittances with the override off: one Tier 2 user, no MFA check (unchanged)
+  -- remittances with the override off: one Tier 2 user, but MFA (aal2) is still required (20261002050300)
   perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
+  begin perform public.mark_remittance_paid(r1); fails := fails || '[T9k1 override off: paid without aal] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9k1 ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  begin perform public.mark_remittance_paid(r1); fails := fails || '[T9k2 override off: paid at aal1] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T9k2 ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  if (select status from public.provider_remittances where id = r1) = 'paid' then fails := fails || '[T9k3 an aal1 attempt paid the remittance] '; end if;
+  perform set_config('role', 'authenticated', true);
+  -- a platform_admin of another tenant is refused at aal2 with the override off too
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  begin perform public.mark_remittance_paid(r1); fails := fails || '[T10g override off: other-tenant platform_admin paid] ';
+  exception when others then if sqlerrm <> 'forbidden' then fails := fails || '[T10g ' || sqlerrm || '] '; end if; end;
+  -- one Tier 2 user of the tenant at aal2 pays it with no request and no second approver
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.mark_remittance_paid(r1);
-  if v_txt <> 'paid' then fails := fails || '[T9k override off: single-approver pay ' || v_txt || '] '; end if;
+  if v_txt <> 'paid' then fails := fails || '[T9k override off: single-approver pay at aal2 ' || v_txt || '] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  if (select paid_by from public.provider_remittances where id = r1) is distinct from v_m1 then fails := fails || '[T9k4 paid_by not recorded] '; end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_m1, 'role', 'authenticated')::text, true);
   begin perform public.request_remittance_payment(v_forged); fails := fails || '[T9l request accepted with override off] ';
   exception when others then if sqlerrm <> 'dual_factor_off' then fails := fails || '[T9l ' || sqlerrm || '] '; end if; end;
   perform set_config('role', 'postgres', true); reset role;
 
+  -- ── T11 audit exports, override still off ────────────────────────────────────────────────────
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  begin perform public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'override off check'); fails := fails || '[T11a override off: export requested at aal1] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T11a ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated')::text, true);
+  begin perform public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'override off check'); fails := fails || '[T11b override off: export requested without aal] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T11b ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  v_xreq := public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'override off check');
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  begin perform public.prtcas_screening_audit(v_t); fails := fails || '[T11c override off: export run at aal1] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[T11c ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_ops, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  perform public.prtcas_screening_audit(v_t);
+  perform set_config('role', 'postgres', true); reset role;
+  if not exists (select 1 from public.audit_export_requests where id = v_xreq and status = 'approved' and auto_approved
+                    and decided_by is null and export_count = 1) then
+    fails := fails || '[T11d override off: aal2 single-approver export not approved on creation / not counted] ';
+  end if;
+  if not exists (select 1 from public.audit_logs where tenant_id = v_t and action = 'audit_export' and entity_id = v_xreq and user_id = v_ops) then
+    fails := fails || '[T11e export not logged] ';
+  end if;
+
   if fails <> '' then raise exception 'FAIL tier2 dual approval: %', fails; end if;
-  raise notice 'PASS tier2 dual approval (T1-T9)';
+  raise notice 'PASS tier2 dual approval (T1-T11)';
 end $$;
 
 rollback;

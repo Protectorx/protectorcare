@@ -18,7 +18,8 @@
 \set ON_ERROR_STOP on
 begin;
 -- These pins exercise the single-approver path; the Tier 2 dual-approval path (MFA + a second
--- approver, 20261002050000) is pinned in tier2_dual_approval_regression.sql. Rolled back below.
+-- approver, 20261002050000) is pinned in tier2_dual_approval_regression.sql. Paying a remittance needs
+-- an MFA (aal2) session in both modes (20261002050300), so the payer's claims carry aal2. Rolled back below.
 update public.platform_policies set value = 'false'::jsonb where key = 'dual_factor_override';
 
 do $$
@@ -183,7 +184,7 @@ begin
   select count(*) into n from public.provider_remittances where shift_id = s1 and status <> 'superseded';
   if n <> 0 then fails := fails || '[C12a ' || n || ' row(s) of s1 still payable after it was fully reversed] '; end if;
   perform set_config('role', 'authenticated', true);
-  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   begin
     perform public.mark_remittance_paid((select id from public.provider_remittances where shift_id = s1 and entry_kind = 'reversal'
                                          order by created_at limit 1));

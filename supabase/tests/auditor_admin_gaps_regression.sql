@@ -3,8 +3,8 @@
 --
 -- Pins: auditor dashboard counts the whole tenant (not a filtered page), auditor evidence pack /
 -- sample / screening / incident register are tenant-isolated and module-gated; audit exports need a
--- second PRTCAS approver at aal2 while dual-factor is on (and not when it is off), exports are
--- single-scope and logged; monitoring, integration-status edits and tenant billing are PRTCAS-only.
+-- second PRTCAS approver at aal2 while dual-factor is on (and not when it is off; MFA is needed in
+-- both modes), exports are single-scope and logged; monitoring, integration-status edits and tenant billing are PRTCAS-only.
 
 \set ON_ERROR_STOP on
 begin;
@@ -183,12 +183,20 @@ begin
     fails := fails || '[E19 direct insert of an approved request] ';
   exception when others then null; end;
 
-  -- dual-factor OFF: approved on request, no second approver, still logged
+  -- dual-factor OFF: approved on request, no second approver, still logged — but MFA (aal2) is still
+  -- required to request and to export (20261002050300)
   perform set_config('role', 'postgres', true); reset role;
   update public.platform_policies set value = 'false'::jsonb where key = 'dual_factor_override';
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  begin perform public.prtcas_request_audit_export(v_a, 'screening_audit', null, null, 'rolling screening'); fails := fails || '[E20a dual-factor off: request at aal1] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[E20a ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_req := public.prtcas_request_audit_export(v_a, 'screening_audit', null, null, 'rolling screening');
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  begin perform public.prtcas_screening_audit(v_a); fails := fails || '[E20b dual-factor off: export at aal1] ';
+  exception when others then if sqlerrm <> 'mfa_required' then fails := fails || '[E20b ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   select count(*) into v_n from public.prtcas_screening_audit(v_a) x where x.worker_name = 'Gap Worker A';
   if v_n <> 1 then fails := fails || '[E20 screening export with dual-factor off: ' || v_n || '] '; end if;
   select count(*) into v_n from public.prtcas_audit_exports(20) x where x.id = v_req and x.auto_approved and x.export_count = 1;

@@ -20,7 +20,7 @@ import { Tag } from "@/components/workspace/primitives";
 import { DesignTable, TableEmpty } from "@/components/admin/design";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { Link } from "react-router-dom";
-import { useTier2Policy } from "@/components/admin/Tier2StepUp";
+import { Tier2StepUp, useTier2Policy } from "@/components/admin/Tier2StepUp";
 import { rpcMessage } from "@/lib/admin-design";
 
 // Flat shape returned by the get_subcontractor_review_claims RPC (the PostgREST embed it
@@ -42,7 +42,7 @@ const AUD = (n: number) => new Intl.NumberFormat("en-AU", { style: "currency", c
  *  it reviews each staged delivery, authorises it (which creates the provider remittance at gross minus
  *  the tiered umbrella fee) and then claims NDIS, or rejects it. */
 export default function SubcontractorClaims() {
-  const { tenant, roles } = useAuth();
+  const { tenant, roles, aal } = useAuth();
   const qc = useQueryClient();
   const [reviewing, setReviewing] = useState<Claim | null>(null);
   const [gross, setGross] = useState("");
@@ -271,7 +271,8 @@ export default function SubcontractorClaims() {
 
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-sm">Awaiting payment ({remittances.length})</CardTitle>
-          <CardDescription>Authorised remittances not yet paid. Mark paid once you've transferred the subcontractor's share.</CardDescription></CardHeader>
+          <CardDescription>Authorised remittances not yet paid. Mark paid once you've transferred the subcontractor's share.</CardDescription>
+          {remittances.length > 0 && !tier2.data?.dual_factor && <div className="pt-1"><Tier2StepUp action="Paying a remittance" /></div>}</CardHeader>
         <CardContent className="p-0 divide-y">
           {remitError ? <div className="p-3"><QueryError compact what="remittances awaiting payment" error={remitError} onRetry={() => void refetchRemit()} retrying={remitFetching} /></div>
           : remittances.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">Nothing awaiting payment.</div>
@@ -287,7 +288,7 @@ export default function SubcontractorClaims() {
                   // Tier 2 dual approval: request + second approver, both with MFA — handled in Billing Ops.
                   <Button size="sm" variant="outline" asChild><Link to="/admin/billing-ops">Pay in Billing Ops (2 approvers)</Link></Button>
                 ) : (
-                  <Button size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setPayConfirm({ id: r.id, name: r.subcontractor_name || "the subcontractor", amount: r.remittance_amount })}><Check className="h-4 w-4 mr-1" /> Mark paid</Button>
+                  <Button size="sm" variant="outline" disabled={markPaid.isPending || aal?.current !== "aal2"} title={aal?.current === "aal2" ? undefined : "Verify with MFA first"} onClick={() => setPayConfirm({ id: r.id, name: r.subcontractor_name || "the subcontractor", amount: r.remittance_amount })}><Check className="h-4 w-4 mr-1" /> Mark paid</Button>
                 )}
             </div>
           ))}

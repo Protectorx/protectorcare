@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { WorkspaceCard } from "@/components/workspace/primitives";
 import { Loading, SectionLabel } from "@/components/admin/design";
 import { TenantPicker, usePrtcasTenantList } from "@/components/admin/TenantPicker";
-import { AuditExportApprovals, AuditExportButton } from "@/components/admin/AuditExportGate";
+import { AuditExportApprovals, AuditExportButton, AuditExportStepUp } from "@/components/admin/AuditExportGate";
 import { QueryError } from "@/components/QueryError";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
@@ -72,13 +72,14 @@ export default function AuditEvidence() {
       <Helmet><title>Audit Reports — ProtectorCare</title></Helmet>
       <ModuleHeader
         title="Audit Reports"
-        description="Compiled evidence packs for internal and external audit. Exports need a second Tier 2 approver while dual-factor is on."
+        description="Compiled evidence packs for internal and external audit. Exports always need MFA, and a second Tier 2 approver while dual-factor is on."
         actions={<>
           <TenantPicker value={tenant} onChange={setTenant} />
           <Input type="date" className="w-40" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
           <Input type="date" className="w-40" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
         </>}
       />
+      <AuditExportStepUp />
       {error ? <QueryError what="the evidence pack" error={error} onRetry={() => void refetch()} retrying={isFetching} />
         : isLoading || !pack ? <Loading /> : (
         <div className="flex max-w-4xl flex-col gap-3">

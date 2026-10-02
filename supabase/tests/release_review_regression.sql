@@ -18,7 +18,8 @@
 \set ON_ERROR_STOP on
 begin;
 -- These pins exercise the single-approver path; the Tier 2 dual-approval path (MFA + a second
--- approver, 20261002050000) is pinned in tier2_dual_approval_regression.sql. Rolled back below.
+-- approver, 20261002050000) is pinned in tier2_dual_approval_regression.sql. Paying a remittance needs
+-- an MFA (aal2) session in both modes (20261002050300), so the payer's claims carry aal2. Rolled back below.
 update public.platform_policies set value = 'false'::jsonb where key = 'dual_factor_override';
 
 do $$
@@ -91,7 +92,7 @@ begin
   if v <> 100 then fails := fails || '[V1b ledger net ' || v || ' (want 100)] '; end if;
 
   perform set_config('role', 'authenticated', true);
-  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   begin
     perform public.mark_remittance_paid(r1_orig);
     fails := fails || '[V1c the superseded original was paid] ';
@@ -113,7 +114,7 @@ begin
 
   -- ---- V2 original paid, then corrected ----------------------------------------------------------------
   perform set_config('role', 'authenticated', true);
-  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   perform public.record_funder_payment(r2_orig, now() - interval '1 day');
   v_txt := public.mark_remittance_paid(r2_orig);
   perform set_config('role', 'postgres', true); reset role;
@@ -123,7 +124,7 @@ begin
     fails := fails || '[V2a rows superseded although money had been paid] ';
   end if;
   perform set_config('role', 'authenticated', true);
-  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   v_txt := public.mark_remittance_paid(r2_re);
   perform set_config('role', 'postgres', true); reset role;
   if exists (select 1 from public.provider_remittances where shift_id = s2 and status <> 'paid') then

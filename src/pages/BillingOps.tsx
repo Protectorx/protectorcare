@@ -16,9 +16,10 @@ import { remittancePayStep, rpcMessage } from "@/lib/admin-design";
 /**
  * Staff billing operations (manager+):
  *  - F3.2: approve DRAFT coordination (0106) billing entries → invoice + Coordination-bucket debit.
- *  - F7.2: mark subcontractor remittances (82/18 — flat 18% platform fee) as paid. With the Tier 2
- *    dual-factor override on (20261002050000) that is two steps: one Tier 2 user requests the payment
- *    at MFA level, a DIFFERENT Tier 2 user at MFA level pays it. The RPCs enforce it; this mirrors it.
+ *  - F7.2: mark subcontractor remittances (82/18 — flat 18% platform fee) as paid. Paying always needs
+ *    an MFA-verified session and a Tier 2 user of the remittance's own tenant (20261002050300). With the
+ *    Tier 2 dual-factor override on (20261002050000) it is two steps: one Tier 2 user requests the
+ *    payment, a DIFFERENT Tier 2 user pays it. The RPCs enforce it; this mirrors it.
  */
 interface CoordEntry {
   id: string; client_id: string; duration_minutes: number | null; unit_price: number | null;
@@ -26,7 +27,7 @@ interface CoordEntry {
   clients?: { name: string } | null;
 }
 interface Remittance {
-  id: string; provider_id: string; gross_amount: number; platform_fee_amount: number;
+  id: string; tenant_id: string; provider_id: string; gross_amount: number; platform_fee_amount: number;
   remittance_amount: number; platform_fee_pct: number; status: string; created_at: string;
   /** original | reversal (negative: recover or net off) | rebill — see migration 20260929090200. */
   entry_kind?: string | null; adjustment_reason?: string | null; shift_id?: string | null;
@@ -40,7 +41,7 @@ const shortId = (id: string) => id.slice(0, 8);
 
 export default function BillingOps() {
   const qc = useQueryClient();
-  const { user, tenant } = useAuth();
+  const { user, tenant, aal } = useAuth();
   const tenantId = tenant?.id;
   const userId = user?.id;
   const [confirm, setConfirm] = useState<
@@ -72,7 +73,7 @@ export default function BillingOps() {
     queryFn: async (): Promise<Remittance[]> => {
       const { data, error } = await dbUntyped
         .from("provider_remittances")
-        .select("id, provider_id, shift_id, gross_amount, platform_fee_amount, remittance_amount, platform_fee_pct, status, created_at, entry_kind, adjustment_reason, payment_requested_by, payment_requested_by_name, payment_requested_at, clients(name)")
+        .select("id, tenant_id, provider_id, shift_id, gross_amount, platform_fee_amount, remittance_amount, platform_fee_pct, status, created_at, entry_kind, adjustment_reason, payment_requested_by, payment_requested_by_name, payment_requested_at, clients(name)")
         .order("created_at", { ascending: false })
         .limit(200);
       if (error) throw error;
@@ -92,6 +93,8 @@ export default function BillingOps() {
 
   const policy = useTier2Policy();
   const dual = policy.data?.dual_factor === true;
+  // Requesting and paying need MFA in both modes; the RPCs refuse an aal1 session (20261002050300).
+  const mfaOk = aal?.current === "aal2";
 
   const markPaid = useMutation({
     mutationFn: async (id: string) => {
@@ -213,16 +216,21 @@ export default function BillingOps() {
           : pendingRemit.length === 0 ? <p className="mt-6 rounded-lg border border-border bg-secondary/30 p-8 text-center text-sm text-muted-foreground">No remittances awaiting payment.</p>
           : (
             <>
-            {dual && (
-              <div className="mt-4 space-y-1">
-                <p className="text-xs text-muted-foreground">Tier 2 dual approval is on: one Tier 2 user requests each payment, a different Tier 2 user pays it — both with MFA.</p>
-                <Tier2StepUp action="Requesting or approving a remittance payment" />
-              </div>
-            )}
+            <div className="mt-4 space-y-1">
+              <p className="text-xs text-muted-foreground">
+                {dual
+                  ? "Tier 2 dual approval is on: one Tier 2 user requests each payment, a different Tier 2 user pays it — both with MFA."
+                  : "Paying a remittance needs MFA. Tier 2 dual approval is off, so one Tier 2 user can pay it."}
+              </p>
+              <Tier2StepUp action={dual ? "Requesting or approving a remittance payment" : "Paying a remittance"} />
+            </div>
             <ul className="mt-6 space-y-3">
               {pendingRemit.map((r) => {
                 const step = remittancePayStep({ dual, requestedBy: r.payment_requested_by, me: userId });
                 const verb = r.entry_kind === "reversal" ? "recovery" : "payment";
+                // Only Tier 2 of the remittance's own tenant may request, pay or withdraw (20261002050300).
+                // RLS already limits the list to this tenant; this keeps the buttons honest if that changes.
+                const ownTenant = !!tenantId && r.tenant_id === tenantId;
                 return (
                 <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card p-4">
                   <span className="font-medium">Provider {shortId(r.provider_id)}</span>
@@ -245,17 +253,19 @@ export default function BillingOps() {
                       {" · awaiting second approver"}
                     </span>
                   )}
-                  {r.status === "held" ? (
+                  {!ownTenant ? (
+                    <span className="ml-auto text-xs text-muted-foreground">Read-only: another tenant&apos;s remittance</span>
+                  ) : r.status === "held" ? (
                     <Button className="ml-auto" size="sm" variant="outline" disabled={release.isPending} onClick={() => setConfirm({ kind: "release", remit: r })}>Release holds</Button>
                   ) : step === "request" ? (
-                    <Button className="ml-auto" size="sm" variant="outline" disabled={requestPay.isPending} onClick={() => setConfirm({ kind: "request", remit: r })}>{r.entry_kind === "reversal" ? "Request recovery sign-off" : "Request payment"}</Button>
+                    <Button className="ml-auto" size="sm" variant="outline" disabled={requestPay.isPending || !mfaOk} title={mfaOk ? undefined : "Verify with MFA first"} onClick={() => setConfirm({ kind: "request", remit: r })}>{r.entry_kind === "reversal" ? "Request recovery sign-off" : "Request payment"}</Button>
                   ) : step === "awaiting_other" ? (
                     <div className="ml-auto flex items-center gap-2">
                       <Button size="sm" variant="outline" disabled title="A different Tier 2 approver must pay it">Waiting for a second approver</Button>
                       <Button size="sm" variant="ghost" disabled={withdraw.isPending} onClick={() => withdraw.mutate(r.id)}>Withdraw</Button>
                     </div>
                   ) : (
-                    <Button className="ml-auto" size="sm" variant="outline" disabled={markPaid.isPending} onClick={() => setConfirm({ kind: "paid", remit: r })}>
+                    <Button className="ml-auto" size="sm" variant="outline" disabled={markPaid.isPending || !mfaOk} title={mfaOk ? undefined : "Verify with MFA first"} onClick={() => setConfirm({ kind: "paid", remit: r })}>
                       {step === "approve" ? (r.entry_kind === "reversal" ? "Approve & mark recovered" : "Approve & mark paid") : (r.entry_kind === "reversal" ? "Mark recovered" : "Mark paid")}
                     </Button>
                   )}

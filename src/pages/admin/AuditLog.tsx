@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Tag } from "@/components/workspace/primitives";
 import { DesignTable, Loading, TableEmpty } from "@/components/admin/design";
 import { TenantPicker, usePrtcasTenantList } from "@/components/admin/TenantPicker";
-import { AuditExportButton } from "@/components/admin/AuditExportGate";
+import { AuditExportButton, AuditExportStepUp } from "@/components/admin/AuditExportGate";
 import { QueryError } from "@/components/QueryError";
 import { Input } from "@/components/ui/input";
 import { downloadCsv, toCsv } from "@/lib/csv";
@@ -80,6 +80,7 @@ export default function AuditLog() {
           <Button variant="outline" disabled={!tenant || verify.isPending} onClick={() => verify.mutate()}>Verify chain</Button>
         </>}
       />
+      <AuditExportStepUp />
       <div className="flex flex-wrap items-end gap-3 border-2 border-border bg-card px-4 py-3">
         <div className="text-sm font-semibold">Export the log</div>
         <Input type="date" className="w-40" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Export from" />
