@@ -6,12 +6,31 @@ import { Loader2 } from "lucide-react";
 import { useSendMessage, useThreadMessages } from "@/hooks/use-worker-mobile";
 import { useThreadsDetail } from "@/hooks/use-worker-profile";
 import { LoadError } from "@/components/mobile/ds";
+import { Tabs } from "@/components/mobile/kit";
+import { KnowledgePanel, TeamChatPanel } from "./TeamChatPanel";
+
+type Section = "inbox" | "chat" | "kb";
+const SECTIONS = [["inbox", "Care team"], ["chat", "Team chat"], ["kb", "Knowledge"]] as const;
 
 const rowStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, width: "100%", padding: "14px 0", background: "none", border: 0, borderBottom: "1px solid var(--color-neutral-300)", cursor: "pointer", minHeight: 44, fontFamily: "var(--font-body)", color: "var(--color-text)" };
 const backBtn: React.CSSProperties = { background: "none", border: 0, cursor: "pointer", color: "var(--color-text)", width: 36, height: 36, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0 };
 const when = (iso: string) => { const d = new Date(iso); return isToday(d) ? format(d, "h:mm a") : format(d, "d MMM"); };
 
 export default function Messages() {
+  const [section, setSection] = useState<Section>("inbox");
+  if (section !== "inbox") {
+    return (
+      <div data-screen-label={section === "chat" ? "Team chat" : "Knowledge"} style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+        <div style={{ fontFamily: "var(--font-heading)", fontSize: 28, fontWeight: 700 }}>Messages</div>
+        <div style={{ marginTop: 10 }}><Tabs<Section> tabs={SECTIONS} value={section} onChange={setSection} /></div>
+        {section === "chat" ? <TeamChatPanel /> : <KnowledgePanel />}
+      </div>
+    );
+  }
+  return <Inbox section={section} setSection={setSection} />;
+}
+
+function Inbox({ section, setSection }: { section: Section; setSection: (s: Section) => void }) {
   const threads = useThreadsDetail();
   const [open, setOpen] = useState<string | "new" | null>(null);
   const noAccount = (threads.error as Error | null)?.message === "no_account";
@@ -23,7 +42,8 @@ export default function Messages() {
   return (
     <div data-screen-label="Messages" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
       <div style={{ fontFamily: "var(--font-heading)", fontSize: 28, fontWeight: 700 }}>Messages</div>
-      <div style={{ fontSize: 13, color: "var(--color-neutral-700)", marginTop: 4 }}>Secure — your care team can reach you here.</div>
+      <div style={{ marginTop: 10 }}><Tabs<Section> tabs={SECTIONS} value={section} onChange={setSection} /></div>
+      <div style={{ fontSize: 13, color: "var(--color-neutral-700)" }}>Secure — your care team can reach you here.</div>
       <div style={{ borderTop: "2px solid var(--color-divider)", marginTop: 14 }}>
         {threads.isLoading && <div style={{ display: "flex", justifyContent: "center", padding: 24 }}><Loader2 className="h-6 w-6 animate-spin" /></div>}
         {noAccount && <div style={{ fontSize: 13, color: "var(--color-neutral-600)", padding: "14px 0", lineHeight: 1.5 }}>Messages need a staff login linked to your worker record. Ask your manager to set one up — until then, call the office.</div>}

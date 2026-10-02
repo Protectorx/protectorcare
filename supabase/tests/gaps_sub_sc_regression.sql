@@ -1,6 +1,7 @@
 -- G13 (20261002020200): a subcontractor messages its own clients' portal logins, the participant
 -- reads and replies in the phone portal. G18 (20261002020400): suspend / remove worker-app and
 -- client-portal access without touching the employee / client record, enforced server-side.
+-- G16 (20261002020500): Team Chat and the Knowledge Base through worker_mobile_* session wrappers.
 
 \set ON_ERROR_STOP on
 begin;
@@ -80,6 +81,10 @@ begin
   if (v_j->'other_threads'->0->>'unread')::int <> 0 then fails := fails || '[P1b still unread] '; end if;
   -- P2: the participant replies; the subcontractor sees it unread
   perform public.mportal_send_sub_message(v_thread, 'Yes, 10 is fine.');
+  -- one transaction = one now(): move the reply a second later so ordering / unread are observable
+  perform set_config('role', 'postgres', true); reset role;
+  update public.secure_messages set created_at = now() + interval '1 second' where thread_id = v_thread and sender_id = v_part;
+  perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_own, 'role', 'authenticated')::text, true);
   select t.unread || '|' || t.last_message into v_s from public.get_my_subcontractor_threads() t where t.id = v_thread;
   if v_s is distinct from '1|Yes, 10 is fine.' then fails := fails || '[P2 ' || coalesce(v_s, 'null') || '] '; end if;
@@ -203,6 +208,61 @@ begin
     perform public.set_portal_access('client_portal', v_p, 'suspend');
     fails := fails || '[K11 suspended a client without a login] ';
   exception when others then if sqlerrm <> 'no_portal_login' then fails := fails || '[K11 unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+
+  -- ═══ G16 Team Chat + Knowledge Base on the worker phone app ═══
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled) values (v_t, 'discuss', true), (v_t, 'knowledge', true)
+    on conflict (tenant_id, module_id) do update set is_enabled = true;
+  insert into public.kb_articles (tenant_id, title, body, category, audience, status, requires_ack, published_at)
+  values (v_t, 'Manual handling', 'Bend your knees.', 'Safety', 'team', 'published', true, now()) returning id into v_id;
+  insert into public.kb_articles (tenant_id, title, body, audience, status) values (v_t, 'Draft policy', 'x', 'team', 'draft');
+  insert into public.worker_mobile_sessions (tenant_id, employee_id, session_token_hash) values (v_t, v_emp, encode(digest('tok-g16', 'sha256'), 'hex'));
+  perform set_config('role', 'anon', true);
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  v_j := public.worker_mobile_chat_overview('tok-g16');
+  select count(*) into v_n from jsonb_array_elements(v_j->'channels') c where c->>'name' = 'general';
+  if v_n <> 1 then fails := fails || '[M1 overview ' || coalesce(v_j::text, 'null') || '] '; end if;
+  -- M2: the caller's identity is restored after the call
+  if current_setting('request.jwt.claims', true) is distinct from '{"role":"anon"}' then fails := fails || '[M2 claims not restored: ' || coalesce(current_setting('request.jwt.claims', true), 'null') || '] '; end if;
+  -- M3: post to #general and read it back as mine; DM a manager
+  select (c->>'id')::uuid into v_thread from jsonb_array_elements(v_j->'channels') c where c->>'name' = 'general';
+  perform public.worker_mobile_chat_join('tok-g16', v_thread);
+  perform public.worker_mobile_chat_post('tok-g16', v_thread, 'Running 5 min late');
+  v_j := public.worker_mobile_chat_messages('tok-g16', v_thread);
+  if jsonb_array_length(v_j) <> 1 or (v_j->0->>'mine')::boolean is distinct from true or v_j->0->>'author' <> 'Wendy Worker' then fails := fails || '[M3 ' || v_j::text || '] '; end if;
+  perform public.worker_mobile_chat_dm_send('tok-g16', v_mgr, 'Can I swap Friday?');
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.direct_messages where sender_id = v_wk and recipient_id = v_mgr;
+  if v_n <> 1 then fails := fails || '[M3b DM not stored] '; end if;
+  -- M4: knowledge base — published team articles only; acknowledgement recorded as the worker
+  perform set_config('role', 'anon', true);
+  v_j := public.worker_mobile_kb_library('tok-g16');
+  if jsonb_array_length(v_j->'articles') <> 1 or v_j->'articles'->0->>'title' <> 'Manual handling' then fails := fails || '[M4 ' || (v_j->'articles')::text || '] '; end if;
+  perform public.worker_mobile_kb_acknowledge('tok-g16', v_id);
+  v_j := public.worker_mobile_kb_library('tok-g16');
+  if v_j->'articles'->0->>'my_ack_at' is null then fails := fails || '[M4b not acknowledged] '; end if;
+  -- M5: a bad session is refused
+  begin
+    perform public.worker_mobile_chat_overview('nope');
+    fails := fails || '[M5 bad session accepted] ';
+  exception when others then if sqlerrm not like '%Invalid or expired session%' then fails := fails || '[M5 unexpected: ' || sqlerrm || '] '; end if; end;
+  -- M6: a read-only viewer is not on the team (owner decision)
+  perform set_config('role', 'postgres', true); reset role;
+  insert into public.user_roles (user_id, role) values (v_wk, 'viewer') on conflict do nothing;
+  perform set_config('role', 'anon', true);
+  begin
+    perform public.worker_mobile_chat_overview('tok-g16');
+    fails := fails || '[M6 viewer reached team chat] ';
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[M6 unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  delete from public.user_roles where user_id = v_wk and role = 'viewer';
+  -- M7: a suspended worker app is refused
+  insert into public.portal_access_suspensions (tenant_id, kind, employee_id, suspended_by) values (v_t, 'worker_app', v_emp, v_mgr);
+  perform set_config('role', 'anon', true);
+  begin
+    perform public.worker_mobile_chat_overview('tok-g16');
+    fails := fails || '[M7 suspended worker reached chat] ';
+  exception when others then if sqlerrm not like '%Invalid or expired session%' then fails := fails || '[M7 unexpected: ' || sqlerrm || '] '; end if; end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- T1: new tables carry the auditor write block; VOLATILE guard for worker-session functions holds
