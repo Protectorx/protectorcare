@@ -206,6 +206,8 @@ export function subError(e: unknown): string {
   if (m.includes("message_too_long")) return "That message is too long (4,000 characters at most).";
   if (m.includes("not_a_participant")) return "You’re not part of that conversation.";
   if (m.includes("read_only")) return "Read-only access — changes aren’t allowed.";
+  if (m.includes("client_has_no_login")) return "That client doesn’t have a portal login yet, so they can’t receive messages.";
+  if (m.includes("client_portal_suspended")) return "That client’s portal access is suspended, so they can’t receive messages.";
   if (m.includes("worker_has_no_login")) return "That worker hasn’t signed in to the worker app yet, so they can’t receive messages.";
   return "Something went wrong — please try again.";
 }
@@ -585,6 +587,68 @@ export function useAccountingStatus() {
 }
 
 
+// ── Accounting sync per item (G6): invoices to PRTCAS and paid remittances, per provider ─────────
+export type AccountingItemStatus =
+  | "synced" | "other_provider" | "waiting_pricing" | "pending" | "failed"      // invoices
+  | "posted" | "needs_mapping" | "needs_manual" | "waiting_invoice";            // remittances (+ pending / failed)
+export interface AccountingSyncItem {
+  kind: "invoice" | "remittance";
+  item_id: string;
+  reference: string;
+  item_date: string | null;
+  amount: number | null;
+  retention: number | null;
+  status: AccountingItemStatus;
+  detail: string | null;
+  external_id: string | null;
+}
+export interface AccountMapping { bank_account: string | null; retention_account: string | null; updated_at: string | null }
+
+export function useAccountingSyncItems(provider: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["accounting_sync_items", provider],
+    enabled,
+    queryFn: async () => (await rpc<AccountingSyncItem[]>("get_my_accounting_sync_items", { _provider: provider })) ?? [],
+  });
+}
+
+export function useAccountMapping(provider: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["accounting_mapping", provider],
+    enabled,
+    queryFn: async () => ((await rpc<AccountMapping[]>("get_my_accounting_account_mapping", { _provider: provider })) ?? [])[0] ?? null,
+  });
+}
+
+export function useSaveAccountMapping() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (a: { provider: string; bank: string; retention: string }) =>
+      rpc<null>("set_accounting_account_mapping", { _provider: a.provider, _bank_account: a.bank, _retention_account: a.retention }),
+    onSuccess: (_d, a) => {
+      qc.invalidateQueries({ queryKey: ["accounting_mapping", a.provider] });
+      qc.invalidateQueries({ queryKey: ["accounting_sync_items", a.provider] });
+      toast.success("Accounts saved — remittances post on the next sync");
+    },
+    onError: (e) => toast.error(subError(e)),
+  });
+}
+
+/** What the page says about an item's sync state. */
+export function accountingItemLabel(s: AccountingItemStatus): { label: string; tone: "ok" | "wait" | "bad" } {
+  switch (s) {
+    case "synced": return { label: "In your books", tone: "ok" };
+    case "posted": return { label: "Payment and retention posted", tone: "ok" };
+    case "other_provider": return { label: "In another system", tone: "wait" };
+    case "waiting_pricing": return { label: "Waiting for PRTCAS pricing", tone: "wait" };
+    case "waiting_invoice": return { label: "Waiting for its invoice", tone: "wait" };
+    case "pending": return { label: "Posts on next sync", tone: "wait" };
+    case "needs_mapping": return { label: "Choose accounts", tone: "bad" };
+    case "needs_manual": return { label: "Record by hand", tone: "bad" };
+    case "failed": return { label: "Didn’t post", tone: "bad" };
+  }
+}
+
 // ── Service scope (what the subcontractor was engaged to deliver) ─────────────────────────────────
 export interface SubClientScope {
   client_id: string;             // the mirror client
@@ -687,6 +751,16 @@ export function useStartWorkerThread() {
   return useMutation({
     mutationFn: (v: { employeeId: string; body: string }) => rpc<string>("start_subcontractor_worker_thread", { _employee_id: v.employeeId, _body: v.body }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["sub-threads"] }); toast.success("Message sent"); },
+    onError: (e) => toast.error(subError(e)),
+  });
+}
+
+// ── Messages: start a conversation with one of your clients (their portal login) — G13 ─────────────
+export function useStartClientThread() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { mirrorClientId: string; body: string }) => rpc<string>("start_subcontractor_client_thread", { _mirror_client_id: v.mirrorClientId, _body: v.body }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["sub-threads"] }); toast.success("Message sent — your client reads it in their portal"); },
     onError: (e) => toast.error(subError(e)),
   });
 }

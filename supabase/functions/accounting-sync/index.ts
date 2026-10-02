@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { getAdapter } from "../_shared/accounting/registry.ts";
 import { getValidAccessToken } from "../_shared/accounting/core.ts";
+import { postRemittances, type RemittanceSummary } from "../_shared/accounting/remittances.ts";
 
 // Two-way sync for one accounting provider (staff-only): PUSH unsynced local invoices, PULL status back.
 const corsHeaders = {
@@ -79,7 +80,8 @@ serveWithSentry("accounting-sync", async (req) => {
 
     // ── PUSH (subcontractor) ── a PRTCAS subcontractor bills only PRTCAS: its invoices to PRTCAS
     // post as draft sales invoices once PRTCAS has priced every visit on them (none for other tenants).
-    const { data: subInvoices } = await admin.rpc("accounting_subcontractor_invoices_to_push", { _tenant_id: tenantId, _limit: PUSH_CAP });
+    const { data: subInvoices, error: subInvErr } = await admin.rpc("accounting_subcontractor_invoices_to_push", { _tenant_id: tenantId, _limit: PUSH_CAP });
+    if (subInvErr) pushErrors.push(`subcontractor invoice queue: ${subInvErr.message}`);
     for (const inv of (subInvoices ?? []) as any[]) {
       let extId: string | null = null;
       try {
@@ -88,8 +90,37 @@ serveWithSentry("accounting-sync", async (req) => {
           contact_name: inv.contact_name, lines: inv.lines ?? [],
         });
       } catch { extId = null; }
-      if (extId) { await admin.rpc("mark_subcontractor_invoice_synced", { _invoice_id: inv.id, _external_id: extId, _provider: adapter.provider }); pushed++; }
-      else pushSkipped++;
+      if (extId) {
+        const { error: markErr } = await admin.rpc("mark_subcontractor_invoice_synced", { _invoice_id: inv.id, _external_id: extId, _provider: adapter.provider });
+        if (markErr) { pushErrors.push(`${inv.invoice_number}: posted but not recorded (${markErr.message})`); pushSkipped++; } else pushed++;
+      } else {
+        pushSkipped++;
+        pushErrors.push(`${inv.invoice_number}: ${adapter.label} did not accept the invoice`);
+        await admin.rpc("record_subcontractor_invoice_sync_error", { _invoice_id: inv.id, _error: `${adapter.label} did not accept the invoice` });
+      }
+    }
+
+    // ── POST (subcontractor remittances) ── each paid PRTCAS remittance whose invoice is in this
+    // provider: the paid amount as a payment, the 18% retention as a credit to the mapped expense
+    // account. One idempotency key per remittance; each outcome is recorded per item.
+    let remittances: RemittanceSummary = { posted: 0, failed: 0, needsMapping: 0, needsManual: 0, errors: [] };
+    const { data: remRows, error: remErr } = await admin.rpc("accounting_subcontractor_remittances_to_post", { _tenant_id: tenantId, _provider: adapter.provider, _limit: PUSH_CAP });
+    if (remErr) pushErrors.push(`remittance queue: ${remErr.message}`);
+    else if ((remRows ?? []).length) {
+      const { data: mapping, error: mapErr } = await admin.from("accounting_account_mappings")
+        .select("bank_account, retention_account").eq("tenant_id", tenantId).eq("provider", adapter.provider).maybeSingle();
+      if (mapErr) pushErrors.push(`account mapping: ${mapErr.message}`);
+      else {
+        remittances = await postRemittances(adapter, env, accessToken, conn, remRows as any[], mapping, async (a) => {
+          const { error } = await admin.rpc("record_subcontractor_remittance_sync", {
+            _tenant_id: tenantId, _remittance_id: a.remittance_id, _provider: adapter.provider, _status: a.status,
+            _payment_external_id: a.payment_external_id ?? null, _retention_external_id: a.retention_external_id ?? null,
+            _retention_applied: a.retention_applied ?? null, _error: a.error ?? null,
+          });
+          if (error) throw new Error(`could not record remittance outcome: ${error.message}`);
+        });
+        pushErrors.push(...remittances.errors);
+      }
     }
 
     // ── PULL ── status for already-synced invoices from this provider.
@@ -106,7 +137,12 @@ serveWithSentry("accounting-sync", async (req) => {
       }
     }
 
-    const summary = { provider: adapter.provider, pushed, pushSkipped, pushErrors, pulled, at: new Date().toISOString() };
+    const summary = {
+      provider: adapter.provider, pushed, pushSkipped, pushErrors, pulled,
+      remittancesPosted: remittances.posted, remittancesFailed: remittances.failed,
+      remittancesNeedMapping: remittances.needsMapping, remittancesNeedManual: remittances.needsManual,
+      at: new Date().toISOString(),
+    };
     await admin.from("accounting_connections").update({ last_sync_at: new Date().toISOString(), last_sync_summary: summary, status: "connected", last_error: pushErrors.length ? pushErrors.slice(0, 5).join("; ") : null, updated_at: new Date().toISOString() }).eq("id", conn.id);
     return json({ ok: true, ...summary });
   } catch (err) {
