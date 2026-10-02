@@ -1,6 +1,9 @@
 // PR #44 owner decisions: the named colleague accepts a swap before the manager sees it; worker uploads
 // get their own bucket; swap outcomes go by app notice and SMS (there is no push channel).
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { auditorDocumentState } from "@/lib/auditor-documents";
 import { isOpenSwap, swapError, swapLine, swapNoticeText, type SwapRow } from "@/lib/shift-swap";
 import {
   canOpenWorkerUpload, documentComplianceBucket, DOCUMENT_COMPLIANCE_BUCKETS, WORKER_DOCUMENT_BUCKET,
@@ -71,5 +74,42 @@ describe("worker uploads have their own bucket", () => {
     expect(canOpenWorkerUpload({ isStaff: false, callerEmployeeIds: ["e1"], rowEmployeeId: "e1" })).toBe(true);
     expect(canOpenWorkerUpload({ isStaff: false, callerEmployeeIds: ["e2"], rowEmployeeId: "e1" })).toBe(false);
     expect(canOpenWorkerUpload({ isStaff: false, callerEmployeeIds: [], rowEmployeeId: null })).toBe(false);
+  });
+});
+
+// Round 3 owner decisions ("3 yes 4 auditor read everything").
+describe("the colleague is texted when asked (decision 3)", () => {
+  const sql = readFileSync(resolve(__dirname, "../../supabase/migrations/20261002040500_swap_ask_sms_auditor_worker_documents.sql"), "utf8");
+  const request = sql.slice(sql.indexOf("create or replace function public.worker_mobile_request_swap"), sql.indexOf("revoke all on function public.worker_mobile_request_swap"));
+  it("goes through the shift_swap_notices + shift-swap-sms path as an 'asked' event", () => {
+    expect(sql).toMatch(/check \(event in \('asked', 'colleague_accepted', 'colleague_declined', 'approved', 'declined'\)\)/);
+    expect(request).toMatch(/_swap_notify\(v_id, 'asked', _target_employee_id/);
+    expect(request).toMatch(/_kick_shift_swap_sms\(\)/);
+  });
+  it("carries the requester's first name and the day/time only — no client, no note", () => {
+    expect(request).toMatch(/split_part\(btrim\(full_name\), ' ', 1\)/);
+    const notify = request.slice(request.indexOf("perform public._swap_notify"), request.indexOf("perform public._kick_shift_swap_sms"));
+    expect(notify).not.toMatch(/client|_note|full_name/);
+    expect(notify).toMatch(/_swap_shift_label\(_shift_id\)/);
+  });
+});
+
+describe("auditors read worker uploads, read-only (decision 4)", () => {
+  it("a worker upload opens for a live-assignment auditor, never for an unconfirmed one", () => {
+    expect(canOpenWorkerUpload({ isStaff: false, isLiveAuditor: true, callerEmployeeIds: [], rowEmployeeId: "e1" })).toBe(true);
+    expect(canOpenWorkerUpload({ isStaff: false, isLiveAuditor: false, callerEmployeeIds: [], rowEmployeeId: "e1" })).toBe(false);
+  });
+  it("the auditor view never offers tick-off, and never opens a file that failed its scan", () => {
+    const base = { expiry_date: null, verified: false, status: "pending_review", has_file: true, scan_status: "clean" };
+    expect(auditorDocumentState(base, "2026-10-02")).toEqual({ badge: { label: "Awaiting check", variant: "outline" }, canView: true, canTickOff: false });
+    expect(auditorDocumentState({ ...base, scan_status: "infected" }, "2026-10-02").canView).toBe(false);
+    expect(auditorDocumentState({ ...base, expiry_date: "2026-01-01" }, "2026-10-02").badge?.label).toBe("Expired");
+    expect(auditorDocumentState({ ...base, verified: true }, "2026-10-02").badge?.label).toBe("Checked");
+    expect(auditorDocumentState({ ...base, has_file: false }, "2026-10-02").canView).toBe(false);
+  });
+  it("print-document gates auditor opens through the database helper with the auditor's own JWT", () => {
+    const src = readFileSync(resolve(__dirname, "../../supabase/functions/print-document/index.ts"), "utf8");
+    expect(src).toMatch(/userClient\.rpc\("auditor_open_worker_document"/);
+    expect(src).toMatch(/isAuditor: await callerIsAuditor\(db, user\.id\), userClient: anon/);
   });
 });

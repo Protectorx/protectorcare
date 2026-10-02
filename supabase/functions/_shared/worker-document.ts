@@ -30,9 +30,13 @@ export function documentComplianceBucket(fileBucket: unknown): string | null {
 }
 
 /** Who may open a worker's own upload: staff of the tenant (manager / company admin / platform admin),
- *  or the worker it belongs to — the same rule as the bucket's storage policy. */
-export function canOpenWorkerUpload(v: { isStaff: boolean; callerEmployeeIds: string[]; rowEmployeeId: string | null }): boolean {
-  if (v.isStaff) return true;
+ *  the worker it belongs to — the same rule as the bucket's storage policy — or, read-only, a Tier 1
+ *  auditor whose live assignment on the tenant the database has confirmed (auditor_open_worker_document,
+ *  which also logs the open). */
+export function canOpenWorkerUpload(v: {
+  isStaff: boolean; isLiveAuditor?: boolean; callerEmployeeIds: string[]; rowEmployeeId: string | null;
+}): boolean {
+  if (v.isStaff || v.isLiveAuditor === true) return true;
   return !!v.rowEmployeeId && v.callerEmployeeIds.includes(v.rowEmployeeId);
 }
 

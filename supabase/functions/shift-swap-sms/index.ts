@@ -1,7 +1,8 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 /**
- * Sends the SMS part of shift-swap outcomes (20261002040400): the colleague accepted / declined, the
- * manager approved / declined.
+ * Sends the SMS part of shift swaps: the named colleague being asked (20261002040500 — day, time and the
+ * requester's first name only, never the client) and the outcomes (20261002040400): the colleague
+ * accepted / declined, the manager approved / declined.
  *
  * The swap functions record one shift_swap_notices row per worker and channel; an SMS row is
  * 'pending' only when the worker has a mobile number and hasn't turned swap texts off. They then call

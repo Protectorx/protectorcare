@@ -11,6 +11,7 @@ import { QUALIFICATION_LABELS, type QualificationType } from "@/hooks/use-employ
 import { QualificationStatusBadge } from "@/components/employees/QualificationStatusBadge";
 import { worstStatus, QUALIFICATION_STATUS_CONFIG } from "@/lib/qualification-status";
 import { dbRpc } from "@/integrations/supabase/db";
+import { AuditorEmployeeDocuments } from "@/components/auditor/AuditorEmployeeDocuments";
 
 interface AuditorEmployee {
   id: string;
@@ -131,7 +132,7 @@ export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToke
         <SheetContent side="right" className="w-full sm:max-w-xl overflow-y-auto">
           <SheetHeader>
             <SheetTitle>
-              {employees?.find((e) => e.id === openId)?.full_name ?? "Employee"} — Qualifications
+              {employees?.find((e) => e.id === openId)?.full_name ?? "Employee"} — Qualifications & documents
             </SheetTitle>
           </SheetHeader>
           <div className="mt-4 space-y-2">
@@ -182,6 +183,7 @@ export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToke
               <p className="text-sm text-muted-foreground text-center py-8">No qualifications recorded.</p>
             )}
           </div>
+          {openId && <AuditorEmployeeDocuments employeeId={openId} />}
         </SheetContent>
       </Sheet>
     </>

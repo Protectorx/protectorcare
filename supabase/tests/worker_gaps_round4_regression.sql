@@ -2,7 +2,9 @@
 -- 040400): the worker files an "Other document" from the phone into its own worker-documents bucket
 -- (G5), pay slips get the provider's branding through _tenant_branding (G10), and shift swaps are
 -- requested on the phone, accepted by the named colleague, then decided by a manager, with outcomes
--- told by app notice and SMS (G21).
+-- told by app notice and SMS (G21). Round 3 decisions (040500): the colleague is also texted when
+-- asked (day/time and the requester's first name only), and Tier 1 auditors with a live assignment
+-- read worker uploads, read-only, every open logged.
 
 \set ON_ERROR_STOP on
 begin;
@@ -12,6 +14,7 @@ declare
   v_t uuid; v_t2 uuid; v_emp uuid; v_emp2 uuid; v_emp3 uuid; v_wu uuid; v_wu2 uuid; v_mgr uuid; v_tok text; v_tok2 uuid; v_tok2s text;
   v_path text; v_doc uuid; v_j jsonb; v_n int; v_n2 int; v_s text; v_client uuid; v_sh1 uuid; v_sh2 uuid; v_sh3 uuid; v_sh4 uuid;
   v_req uuid; v_req2 uuid; v_req3 uuid; v_clash uuid; v_x uuid; v_client2 uuid; v_client3 uuid; v_d date := current_date + 5;
+  v_aud uuid; v_aud2 uuid; v_aud3 uuid; v_admin uuid; v_ok boolean;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('Harbour Care', 'g4-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
@@ -188,6 +191,19 @@ begin
   if (select status from public.shift_swap_requests where id = v_req) <> 'pending_colleague' then fails := fails || '[S9 not pending_colleague] '; end if;
   if (select count(*) from public.notifications where user_id = v_mgr) <> v_n then fails := fails || '[S9b managers told before the colleague accepted] '; end if;
   if (select count(*) from public.notifications where user_id = v_wu2) <> v_n2 + 1 then fails := fails || '[S9c colleague not told] '; end if;
+  -- Q1: being asked goes through the notice path: app notice sent, text suppressed (Ben opted out); first
+  -- name, day and time only — no client, no surname, not the requester's note
+  if not exists (select 1 from public.shift_swap_notices where request_id = v_req and event = 'asked' and employee_id = v_emp2 and channel = 'in_app' and status = 'sent')
+     or not exists (select 1 from public.shift_swap_notices where request_id = v_req and event = 'asked' and employee_id = v_emp2 and channel = 'sms'
+                     and status = 'suppressed' and detail like '%turned%off%') then
+    fails := fails || '[Q1 asked notices ' || coalesce((select jsonb_agg(to_jsonb(n))::text from public.shift_swap_notices n where n.request_id = v_req), 'none') || '] ';
+  end if;
+  if exists (select 1 from public.shift_swap_notices where request_id = v_req and event = 'asked'
+              and (message like '%Swap Client%' or message like '%Johnson%' or message like '%Family thing%' or message not like '%Alice asked you to take%'))
+     or exists (select 1 from public.notifications where user_id = v_wu2 and title = 'Shift swap request'
+                 and (message like '%Swap Client%' or message like '%Family thing%')) then
+    fails := fails || '[Q2 asked text leaks client/surname/note] ';
+  end if;
   begin perform public.worker_mobile_request_swap(v_tok, v_sh1, v_emp2, null, null); fails := fails || '[S10 double request accepted] ';
   exception when others then if sqlerrm not like '%swap_already_pending%' then fails := fails || '[S10 ' || sqlerrm || '] '; end if; end;
   -- S11: the colleague sees it on the phone, can answer, and never sees the requester's client
@@ -276,6 +292,16 @@ begin
 
   -- S19: approval re-checks — a clash that appeared after the colleague accepted blocks it and moves nothing
   v_req2 := public.worker_mobile_request_swap(v_tok2s, v_sh1, v_emp, null, null);
+  -- Q3: Alice (mobile on file, texts on) is texted when asked: queued for shift-swap-sms, Ben's first
+  -- name and the day/time, no client
+  if not exists (select 1 from public.shift_swap_notices where request_id = v_req2 and event = 'asked' and employee_id = v_emp and channel = 'sms'
+                  and status = 'pending' and recipient = '+61400000001' and message like '%Ben asked you to take ' || public._swap_shift_label(v_sh1) || '%'
+                  and message like '%Reply STOP%' and message not like '%Swap Client%' and message not like '%Carter%') then
+    fails := fails || '[Q3 asked text not queued ' || coalesce((select jsonb_agg(to_jsonb(n))::text from public.shift_swap_notices n where n.request_id = v_req2), 'none') || '] ';
+  end if;
+  if not exists (select 1 from public.shift_swap_pending_sms(200) q where q.message like '%Ben asked you%') then
+    fails := fails || '[Q4 asked text not claimable by shift-swap-sms] ';
+  end if;
   perform public.worker_mobile_answer_swap(v_tok, v_req2, true, null);
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_t, v_client3, v_emp, v_d, '11:00', '12:00', 'scheduled') returning id into v_clash;
@@ -294,7 +320,14 @@ begin
 
   -- C9: the colleague's accept re-checks too — the clash blocks it, nothing changes
   update public.client_shifts set status = 'cancelled' where id = v_clash;
+  -- Q5: no mobile on the colleague's file → a 'no_contact' text row, never pending or sent
+  update public.employees set phone = null where id = v_emp;
   v_req3 := public.worker_mobile_request_swap(v_tok2s, v_sh1, v_emp, null, null);
+  update public.employees set phone = '+61400000001' where id = v_emp;
+  if not exists (select 1 from public.shift_swap_notices where request_id = v_req3 and event = 'asked' and employee_id = v_emp and channel = 'sms'
+                  and status = 'no_contact' and recipient is null) then
+    fails := fails || '[Q5 no-mobile colleague ' || coalesce((select jsonb_agg(to_jsonb(n))::text from public.shift_swap_notices n where n.request_id = v_req3), 'none') || '] ';
+  end if;
   update public.client_shifts set status = 'scheduled' where id = v_clash;
   begin perform public.worker_mobile_answer_swap(v_tok, v_req3, true, null); fails := fails || '[C9 clash accepted by colleague] ';
   exception when others then if sqlerrm not like '%swap_blocked%' then fails := fails || '[C9 ' || sqlerrm || '] '; end if; end;
@@ -324,6 +357,89 @@ begin
   perform public.worker_mobile_cancel_swap(v_tok2s, v_req2);
   if (select status from public.shift_swap_requests where id = v_req2) <> 'cancelled' then fails := fails || '[S24 not cancelled at the manager stage] '; end if;
 
+  -- ── Decision 4: auditors read worker uploads (read-only) ────────────────────────────────────────
+  insert into public.tenant_modules (tenant_id, module_id, is_enabled)
+  values (v_t, 'auditor-portal', true), (v_t, 'compliance-docs', true), (v_t2, 'auditor-portal', true), (v_t2, 'compliance-docs', true)
+  on conflict (tenant_id, module_id) do update set is_enabled = true;
+  v_aud := gen_random_uuid(); v_aud2 := gen_random_uuid(); v_aud3 := gen_random_uuid(); v_admin := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  select u, 'g4a-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'
+    from unnest(array[v_aud, v_aud2, v_aud3, v_admin]) u;
+  -- v_aud: live assignment on Harbour Care; v_aud2: on the other tenant; v_aud3: Harbour Care's tenant
+  -- stamp but no assignment.
+  insert into public.profiles (id, tenant_id, full_name) values (v_aud, v_t, 'Audrey Auditor'), (v_aud2, v_t2, 'Other Auditor'),
+    (v_aud3, v_t, 'Unassigned Auditor'), (v_admin, v_t, 'Harbour Admin')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role) values (v_aud, 'auditor'), (v_aud2, 'auditor'), (v_aud3, 'auditor'), (v_admin, 'company_admin') on conflict do nothing;
+  insert into public.auditor_assignments (auditor_user_id, tenant_id, assigned_by, status, approved_by, approved_at)
+  values (v_aud, v_t, v_admin, 'active', v_admin, now()), (v_aud2, v_t2, v_admin, 'active', v_admin, now());
+  -- a second, unverified worker upload
+  v_path := v_t || '/' || v_emp || '/worker-uploads/2-visa.pdf';
+  insert into storage.objects (bucket_id, name) values ('worker-documents', v_path);
+  v_x := public.worker_mobile_add_document(v_tok, 'visa', 'Visa', v_path, 'application/pdf', 1000, null, null, null);
+  insert into public.applicants (tenant_id, name, email) values (v_t, 'Casey Candidate', 'casey-g4@example.test');
+
+  -- AU1: the assigned auditor lists the worker's documents and opens one; the open is logged
+  perform set_config('request.jwt.claims', json_build_object('sub', v_aud, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.list_employee_documents_for_auditor(v_emp) l where l.id in (v_doc, v_x) and l.has_file;
+  if v_n <> 2 then fails := fails || '[AU1 auditor list ' || v_n || '] '; end if;
+  v_j := public.auditor_open_worker_document(v_x);
+  if v_j->>'tenant_id' is distinct from v_t::text or v_j->>'file_bucket' is distinct from 'worker-documents' then fails := fails || '[AU2 open ' || coalesce(v_j::text, 'null') || '] '; end if;
+  if not exists (select 1 from public.audit_logs where tenant_id = v_t and user_id = v_aud and action = 'auditor_document_opened'
+                  and entity_type = 'document_compliance' and entity_id = v_x and new_data->>'bucket' = 'worker-documents') then
+    fails := fails || '[AU3 open not logged] ';
+  end if;
+  -- AU4: still read-only — no tick-off, no direct write, no storage write, no forged open entry
+  begin perform public.verify_document_compliance(v_x); fails := fails || '[AU4 auditor ticked off] '; exception when others then null; end;
+  execute 'set local role authenticated';
+  begin
+    update public.document_compliance set status = 'valid' where id = v_x;
+    v_ok := true;
+  exception when others then v_ok := false; end;
+  if v_ok then fails := fails || '[AU5 auditor updated document_compliance] '; end if;
+  begin
+    insert into storage.objects (bucket_id, name) values ('worker-documents', v_t || '/' || v_emp || '/worker-uploads/9-auditor.pdf');
+    v_ok := true;
+  exception when others then v_ok := false; end;
+  if v_ok then fails := fails || '[AU6 auditor wrote to worker-documents] '; end if;
+  begin
+    insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id) values (v_t, v_aud, 'auditor_document_opened', 'document_compliance', v_doc);
+    v_ok := true;
+  exception when others then v_ok := false; end;
+  if v_ok then fails := fails || '[AU7 auditor forged an open entry] '; end if;
+  -- AU8: job applicants stay out of reach (earlier owner decision)
+  begin
+    select count(*) into v_n from public.applicants where tenant_id = v_t;
+  exception when others then v_n := 0; end;
+  execute 'reset role';
+  if v_n > 0 then fails := fails || '[AU8 auditor reads applicants] '; end if;
+  if (select status from public.document_compliance where id = v_x) <> 'pending_review' or (select verified_at from public.document_compliance where id = v_x) is not null then
+    fails := fails || '[AU9 auditor changed the document] ';
+  end if;
+
+  -- AU10: an auditor on another tenant, or with no live assignment, is refused (and nothing is logged)
+  perform set_config('request.jwt.claims', json_build_object('sub', v_aud2, 'role', 'authenticated')::text, true);
+  begin perform public.auditor_open_worker_document(v_x); fails := fails || '[AU10 other-tenant auditor opened] '; exception when others then null; end;
+  begin perform 1 from public.list_employee_documents_for_auditor(v_emp); fails := fails || '[AU11 other-tenant auditor listed] '; exception when others then null; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_aud3, 'role', 'authenticated')::text, true);
+  begin perform public.auditor_open_worker_document(v_x); fails := fails || '[AU12 unassigned auditor opened] ';
+  exception when others then if sqlerrm not like '%no live audit assignment%' then fails := fails || '[AU12 ' || sqlerrm || '] '; end if; end;
+  begin perform 1 from public.list_employee_documents_for_auditor(v_emp); fails := fails || '[AU13 unassigned auditor listed] '; exception when others then null; end;
+  -- AU14: module off ends it at once
+  perform set_config('request.jwt.claims', '', true);
+  update public.tenant_modules set is_enabled = false where tenant_id = v_t and module_id = 'auditor-portal';
+  perform set_config('request.jwt.claims', json_build_object('sub', v_aud, 'role', 'authenticated')::text, true);
+  begin perform public.auditor_open_worker_document(v_x); fails := fails || '[AU14 opened with the module off] ';
+  exception when others then if sqlerrm not like '%auditor_portal_not_enabled%' then fails := fails || '[AU14 ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', '', true);
+  if (select count(*) from public.audit_logs where action = 'auditor_document_opened' and entity_id = v_x) <> 1 then
+    fails := fails || '[AU15 refused opens were logged] ';
+  end if;
+  if has_function_privilege('anon', 'public.auditor_open_worker_document(uuid)', 'execute')
+     or has_function_privilege('anon', 'public.list_employee_documents_for_auditor(uuid)', 'execute') then
+    fails := fails || '[AU16 auditor document reads callable by anon] ';
+  end if;
+
   -- V1: everything that validates a phone session is VOLATILE
   select string_agg(p.proname, ', ') into v_s from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.provolatile <> 'v' and p.proname <> 'worker_mobile_validate_session'
@@ -340,7 +456,7 @@ begin
   end if;
 
   if fails <> '' then raise exception 'worker gaps round 4 regression FAILED: %', fails; end if;
-  raise notice 'PASS worker gaps round 4 regression (documents in worker-documents, payslip branding, colleague-accepted shift swaps, swap notices)';
+  raise notice 'PASS worker gaps round 4 regression (documents in worker-documents, payslip branding, colleague-accepted shift swaps, swap notices, colleague texted when asked, auditors read worker uploads read-only)';
 end $$;
 
 rollback;

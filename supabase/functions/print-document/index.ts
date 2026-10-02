@@ -342,13 +342,18 @@ ${note ? `<div class="section"><div class="section-title">Progress Note</div><p 
 // signed URL has a short TTL so even a leaked log line goes stale.
 // document_compliance rows say which bucket their file is in (file_bucket): staff uploads stay in
 // compliance-docs, a worker's phone uploads are in worker-documents (20261002040300). A worker upload
-// opens only for staff of the tenant or the worker it belongs to — the bucket's own storage rule.
+// opens only for staff of the tenant or the worker it belongs to — the bucket's own storage rule — or,
+// read-only, for a Tier 1 auditor with a live assignment on that tenant (owner decision on PR #44,
+// 20261002040500): auditor_open_worker_document, called with the auditor's own JWT, checks the
+// assignment the auditor portal uses and logs every open to audit_logs before anything is signed.
 const STORED_TABLES: Record<string, { bucket: string; bucketCol?: string; tenantCol: string; pathCol: string; titleCol: string }> = {
   client_document:     { bucket: "files",            tenantCol: "tenant_id", pathCol: "file_path", titleCol: "file_name" },
   document_compliance: { bucket: "compliance-docs",  bucketCol: "file_bucket", tenantCol: "tenant_id", pathCol: "file_path", titleCol: "document_name" },
 };
 
-async function callerMayOpenWorkerUpload(db: any, userId: string, tenantId: string, rowEmployeeId: string | null): Promise<boolean> {
+async function callerMayOpenWorkerUpload(
+  db: any, userId: string, tenantId: string, rowEmployeeId: string | null, isLiveAuditor: boolean,
+): Promise<boolean> {
   const { data: roles, error: rErr } = await db.from("user_roles").select("role").eq("user_id", userId)
     .in("role", ["manager", "company_admin", "platform_admin"]);
   if (rErr) throw new Error("role_lookup_failed");
@@ -356,9 +361,18 @@ async function callerMayOpenWorkerUpload(db: any, userId: string, tenantId: stri
   if (eErr) throw new Error("employee_lookup_failed");
   return canOpenWorkerUpload({
     isStaff: (roles ?? []).length > 0,
+    isLiveAuditor,
     callerEmployeeIds: (emps ?? []).map((e: { id: string }) => e.id),
     rowEmployeeId,
   });
+}
+
+/** Tier 1 auditor opening a document_compliance file: the database checks the live assignment
+ *  (tenant, module) with the auditor's own JWT and logs the open. Any refusal is a plain "denied". */
+async function auditorMayOpenDocument(userClient: any, id: string, tenantId: string): Promise<boolean> {
+  const { data, error } = await userClient.rpc("auditor_open_worker_document", { _document_id: id });
+  if (error || !data) return false;
+  return (data as { tenant_id?: string }).tenant_id === tenantId;
 }
 
 async function storedDocumentUrl(
@@ -367,6 +381,7 @@ async function storedDocumentUrl(
   id: string,
   tenantId: string,
   userId: string,
+  auditor: { isAuditor: boolean; userClient: any },
 ): Promise<{ url: string; title: string }> {
   const spec = STORED_TABLES[table];
   if (!spec) throw new Error("unsupported_stored_table");
@@ -382,8 +397,15 @@ async function storedDocumentUrl(
 
   const bucket = spec.bucketCol ? documentComplianceBucket((row as any)[spec.bucketCol]) : spec.bucket;
   if (!bucket) throw new Error("document_not_found_or_denied");
+  // A Tier 1 auditor opens worker documents only through their live assignment, and every open is
+  // logged (read-only: nothing here writes the document).
+  let isLiveAuditor = false;
+  if (auditor.isAuditor && table === "document_compliance") {
+    isLiveAuditor = await auditorMayOpenDocument(auditor.userClient, id, tenantId);
+    if (!isLiveAuditor) throw new Error("document_not_found_or_denied");
+  }
   if (bucket === WORKER_DOCUMENT_BUCKET
-      && !(await callerMayOpenWorkerUpload(db, userId, tenantId, (row as any).employee_id ?? null))) {
+      && !(await callerMayOpenWorkerUpload(db, userId, tenantId, (row as any).employee_id ?? null, isLiveAuditor))) {
     throw new Error("document_not_found_or_denied");
   }
 
@@ -510,7 +532,8 @@ serveWithSentry("print-document", async (req: Request) => {
       case "client_profile":  result = await clientProfileHtml(db, id, profile.tenant_id, tenantName); break;
       case "client_document":
       case "document_compliance":
-        result = await storedDocumentUrl(db, type, id, profile.tenant_id, user.id);
+        result = await storedDocumentUrl(db, type, id, profile.tenant_id, user.id,
+          { isAuditor: await callerIsAuditor(db, user.id), userClient: anon });
         break;
       default:
         return json(400, { error: `unknown document type: ${type}` });
