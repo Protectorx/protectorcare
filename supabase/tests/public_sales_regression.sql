@@ -81,7 +81,7 @@ begin
   end if;
   -- bad source / plan refused
   begin
-    insert into public.demo_requests (name, email, phone, company, source) values ('X', 'ps-x-' || substr(md5(random()::text),1,6) || '@example.test', '0400', 'X', 'spam');
+    insert into public.demo_requests (name, email, phone, company, source) values ('Xavier', 'ps-x-' || substr(md5(random()::text),1,6) || '@example.test', '0400', 'X', 'spam');
     fails := fails || '[G1f bad source accepted] ';
   exception when check_violation then null; end;
   -- no platform tenant → the insert fails, nothing stored
