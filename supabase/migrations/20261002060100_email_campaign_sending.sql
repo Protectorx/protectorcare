@@ -579,7 +579,8 @@ as $$
   with latest as (
     select l.status, l.error_message, l.created_at, l.provider_message_id, l.recipient_email
       from public.email_send_log l where l.message_id = p_message_id
-     order by l.created_at desc, l.id desc limit 1
+     -- Same-timestamp rows (one transaction): a pending row is never the latest word.
+     order by l.created_at desc, (l.status = 'pending'), l.id desc limit 1
   ), sent as (
     select l.provider_message_id, l.recipient_email from public.email_send_log l
      where l.message_id = p_message_id and l.status = 'sent' and l.provider_message_id is not null limit 1
