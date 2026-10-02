@@ -43,7 +43,7 @@ declare
   v_uid uuid := auth.uid();
   v_tenant uuid := public.get_user_tenant_id(auth.uid());
   v_today date;
-  r jsonb; i int := 0; n int;
+  r jsonb; i int := 0; v_total int;
   v_client text; v_worker text; v_errs text[];
   v_client_id uuid; v_client_name text; v_employee_id uuid; v_worker_name text; v_cnt int;
   v_date date; v_start time; v_end time; v_status text; v_segment text; v_notes text; v_row_no int;
@@ -55,8 +55,8 @@ begin
   if jsonb_typeof(_rows) is distinct from 'array' or jsonb_array_length(_rows) = 0 then
     raise exception 'no_rows: the file has no shifts to import' using errcode = '22023';
   end if;
-  n := jsonb_array_length(_rows);
-  if n > 2000 then raise exception 'too_many_rows: % rows (the limit is 2,000 per import — split the file)', n using errcode = '22023'; end if;
+  v_total := jsonb_array_length(_rows);
+  if v_total > 2000 then raise exception 'too_many_rows: % rows (the limit is 2,000 per import — split the file)', v_total using errcode = '22023'; end if;
   v_today := (now() at time zone public.tenant_tz(v_tenant))::date;
 
   drop table if exists pg_temp._shift_import;
@@ -207,14 +207,14 @@ begin
     end loop;
     insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, new_data)
     values (v_tenant, v_uid, 'data_import', 'client_shifts', null,
-            jsonb_build_object('entity_type', 'shifts', 'total', n, 'created', cardinality(v_ids),
+            jsonb_build_object('entity_type', 'shifts', 'total', v_total, 'created', cardinality(v_ids),
                                'shift_ids', to_jsonb(v_ids[1:500]), 'ids_truncated', cardinality(v_ids) > 500));
   end if;
 
   return jsonb_build_object(
     'committed', _commit and v_bad = 0,
-    'total', n,
-    'valid', n - v_bad,
+    'total', v_total,
+    'valid', v_total - v_bad,
     'invalid', v_bad,
     'created', cardinality(v_ids),
     'rows', (select coalesce(jsonb_agg(jsonb_build_object(
