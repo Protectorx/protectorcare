@@ -27,10 +27,6 @@ begin
   -- ---- fixtures ----------------------------------------------------------
   insert into public.tenants (name, slug, plan)
   values ('Claim Gate Co', 'cg-'||substr(md5(random()::text),1,8), 'starter') returning id into v_tenant;
-  -- BR-1 (20261002020600): only the PRTCAS platform tenant may hold subcontractors — this scratch
-  -- umbrella plays PRTCAS for the length of the (rolled-back) transaction.
-  update public.tenants set is_platform = false where is_platform and id <> v_tenant;
-  update public.tenants set is_platform = true where id = v_tenant;
 
   -- The pre-existing registration gate refuses claims from unverified providers; satisfy it so we
   -- are testing the PRICE gate rather than that one.

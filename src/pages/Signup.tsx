@@ -7,6 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { passwordSchema } from "@/lib/password-schema";
 import { getSignupRedirectUrl } from "@/lib/auth-config";
 import { planCodeSchema } from "@/lib/plan-schemas";
+import { readSignupPrefill } from "@/lib/subcontractor-eligibility";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,6 +62,11 @@ export default function Signup() {
     formState: { errors },
   } = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
+    // A registered provider routed from /join (BR-1) keeps the details they already typed.
+    defaultValues: (() => {
+      const p = readSignupPrefill();
+      return p ? { companyName: p.trading_name || p.legal_name, email: p.contact_email } : undefined;
+    })(),
   });
 
   const onSubmit = async (data: SignupFormData) => {

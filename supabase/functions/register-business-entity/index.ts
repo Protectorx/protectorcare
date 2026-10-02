@@ -1,7 +1,12 @@
-// Public self-registration for subcontractors (provider / Plan Management / Support Coordination) joining
-// under the PRTCAS umbrella. BR-1 (docs/business-rules.md): only businesses that are NOT NDIS- or
-// aged-care-registered may join, and only under PRTCAS — a registered applicant is refused here, and the
-// database refuses a registered subcontractor regardless. Creates a business_entities row in status 'pending' — it does NOT go live until PRTCAS
+// Public self-registration for Plan Management / Support Coordination businesses and care-provider
+// subcontractors joining under the umbrella.
+//
+// BR-1 (docs/business-rules.md) applies to CARE PROVIDERS only (entity_type 'provider'): a subcontractor is a
+// provider that is NOT NDIS- or aged-care-registered and operates under PRTCAS. A registration number is not
+// asked for. If a provider applicant gives one, or the NDIS / aged-care provider register lists their ABN or
+// name, they are not created as a subcontractor: the response routes them (prefilled) to the
+// registered-provider path — choose a plan and sign up for their own tenancy. PM / SC firms have their own
+// portal and registration and are unaffected. Creates a business_entities row in status 'pending' — it does NOT go live until PRTCAS
 // (the platform owner/operator) approves it in the PM/SC Providers admin. No auth required (public
 // signup), rate-limited by the shared check_public_rate_limit, attached to the platform tenant.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -54,22 +59,22 @@ function abnProblem(digits: string): string | null {
   return null;
 }
 
-// ── BR-1: non-registered providers only ──────────────────────────────
-// Same rule and wording as src/lib/subcontractor-eligibility.ts (edge functions cannot import from src/).
-// The applicant must state registration_status = "unregistered"; "registered", or any registration
-// number in the payload, is refused before anything is written.
+// ── BR-1 (care providers) ────────────────────────────────────────────
+// Same field list and wording as src/lib/subcontractor-eligibility.ts (edge functions cannot import from src/).
 const REGISTRATION_FIELDS = ["ndis_registration_id", "ndis_registration_number", "aged_care_registration_id", "aged_care_provider_number", "registration_number"];
-const REGISTERED_PROVIDER_REFUSAL =
-  "Registered NDIS and aged care providers can't join as PRTCAS subcontractors. Sign up for your own tenancy instead, " +
-  "where you work under your own registration.";
-const DECLARATION_REQUIRED = "Tell us whether your business is registered with the NDIS Commission or as an aged care provider.";
+const REGISTERED_ROUTE_DECLARED =
+  "You told us your business is registered, so you don't join as a PRTCAS subcontractor. " +
+  "Choose a plan to set up your own tenancy — we've kept your details.";
+const REGISTERED_ROUTE_REGISTER =
+  "The NDIS or aged care provider register lists your business as registered, so you can't join as a PRTCAS " +
+  "subcontractor. Choose a plan to set up your own tenancy — we've kept your details.";
 
-function registrationProblem(body: Record<string, unknown>): { code: string; detail: string } | null {
-  const status = String(body.registration_status ?? "").trim().toLowerCase();
-  const carriesNumber = REGISTRATION_FIELDS.some((k) => body[k] !== null && body[k] !== undefined && String(body[k]).trim() !== "");
-  if (status === "registered" || carriesNumber) return { code: "registered_provider_not_eligible", detail: REGISTERED_PROVIDER_REFUSAL };
-  if (status !== "unregistered") return { code: "registration_declaration_required", detail: DECLARATION_REQUIRED };
-  return null;
+function declaredRegistration(body: Record<string, unknown>): string | null {
+  for (const k of REGISTRATION_FIELDS) {
+    const v = body[k];
+    if (v !== null && v !== undefined && String(v).trim() !== "") return String(v).trim();
+  }
+  return String(body.registration_status ?? "").trim().toLowerCase() === "registered" ? "" : null;
 }
 
 serveWithSentry("register-business-entity", async (req) => {
@@ -86,8 +91,18 @@ serveWithSentry("register-business-entity", async (req) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact_email)) return json(400, { error: "valid contact_email required" });
     const abnFault = abnProblem(abnDigits);
     if (abnFault) return json(400, { error: "invalid_abn", detail: abnFault });
-    const regFault = registrationProblem(body);
-    if (regFault) return json(422, { error: regFault.code, detail: regFault.detail });
+
+    // BR-1: what the registered-provider path gets prefilled with if this applicant isn't a subcontractor.
+    const isProvider = entity_type === "provider";
+    const declared = isProvider ? declaredRegistration(body) : null;
+    const prefill = {
+      legal_name, trading_name: (body.trading_name ? String(body.trading_name).trim() : ""),
+      abn: abnDigits, contact_email, registration_number: declared ?? "",
+    };
+    const routeRegistered = (reason: string, detail: string, extra: Record<string, unknown> = {}) =>
+      json(200, { ok: true, route: "registered_provider", reason, detail, prefill, ...extra });
+    // A provider who gives a registration number is not a subcontractor — nothing is written.
+    if (declared !== null) return routeRegistered("declared_registered", REGISTERED_ROUTE_DECLARED);
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
@@ -112,8 +127,22 @@ serveWithSentry("register-business-entity", async (req) => {
     }
     if (allowed !== true) return json(429, { error: "too_many_requests", detail: "Too many registrations from your network. Please try again later." });
 
-    // Attach to the PRTCAS platform tenant — the only tenant that may hold a subcontractor (BR-1; the
-    // business_entities_prtcas_only trigger refuses any other).
+    // BR-1 hard stop: a provider the NDIS or aged-care register lists as registered is not a subcontractor.
+    // A program whose register isn't loaded can't be checked (reported, not treated as a match).
+    let registerCheck: Record<string, unknown> | null = null;
+    if (isProvider) {
+      const { data: screen, error: screenErr } = await admin.rpc("provider_register_screen", {
+        _abn: abnDigits || null, _legal_name: legal_name, _registration_number: null,
+      });
+      if (screenErr) {
+        console.error("register-business-entity: register screen unavailable", screenErr.message);
+        return json(503, { error: "register_check_unavailable", detail: "We couldn't check the provider registers. Please try again shortly." });
+      }
+      registerCheck = screen as Record<string, unknown>;
+      if (registerCheck?.registered === true) return routeRegistered("register_match", REGISTERED_ROUTE_REGISTER, { register_check: registerCheck });
+    }
+
+    // Attach to the platform/umbrella tenant (the owner/operator that approves onboardings).
     const { data: t } = await admin.from("tenants").select("id").eq("is_platform", true).order("created_at", { ascending: true }).limit(1).maybeSingle();
     const tenantId = (t?.id as string | undefined);
     if (!tenantId) return json(503, { error: "platform_not_configured" });
@@ -125,10 +154,12 @@ serveWithSentry("register-business-entity", async (req) => {
       trading_name: (body.trading_name ? String(body.trading_name).trim() : null),
       abn: (abnDigits || null),   // stored as the 11 digits, never as the spaces/hyphens people paste
       contact_email,
-      // BR-1: never a registration — PRTCAS is the registered provider of record.
+      // PM / SC keep their registration; a care-provider subcontractor never has one (BR-1).
+      ndis_registration_id: (!isProvider && body.ndis_registration_id ? String(body.ndis_registration_id).trim() : null),
       status: "invited",
       onboarding_status: "invited",   // completes the compliance pack, then auto-submits for PRTCAS review
     }).select("id").single();
+    if (error?.message?.includes("subcontractor_registered_provider")) return routeRegistered("register_match", REGISTERED_ROUTE_REGISTER);
     if (error || !created) { console.error("[register-business-entity]", error?.message); return json(500, { error: "could_not_register" }); }
 
     // Provision the primary contact's login so they can complete onboarding: invite (or find) the auth
@@ -155,7 +186,7 @@ serveWithSentry("register-business-entity", async (req) => {
         const { error: memberErr } = await admin.from("business_entity_members").upsert(
           { entity_id: created.id, user_id: uid, role: "owner", active: true }, { onConflict: "entity_id,user_id" });
         // BR-1: the database refuses to make a login from a registered provider's tenancy the owner of a
-        // subcontractor. That applicant is a registered provider — withdraw the record and say why.
+        // care-provider subcontractor — that applicant is a registered provider.
         if (memberErr?.message?.includes("subcontractor_registered_provider")) registeredContact = true;
         else await admin.from("user_roles").upsert({ user_id: uid, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
       }
@@ -163,10 +194,11 @@ serveWithSentry("register-business-entity", async (req) => {
 
     if (registeredContact) {
       await admin.from("business_entities").delete().eq("id", created.id);
-      return json(422, { error: "registered_provider_not_eligible", detail: REGISTERED_PROVIDER_REFUSAL });
+      return routeRegistered("registered_login", REGISTERED_ROUTE_REGISTER.replace("The NDIS or aged care provider register lists your business", "Your login belongs to a registered provider"));
     }
 
-    return json(200, { ok: true, status: "invited", entity_id: created.id, contact_invited: contactInvited });
+    return json(200, { ok: true, status: "invited", entity_id: created.id, contact_invited: contactInvited,
+      ...(registerCheck ? { register_check: registerCheck } : {}) });
   } catch (err) {
     console.error("[register-business-entity] fatal", err);
     return json(500, { error: "internal_error" });

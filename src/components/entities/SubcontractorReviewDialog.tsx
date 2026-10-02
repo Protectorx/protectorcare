@@ -92,7 +92,7 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
               <Detail k="Type" v={entity.entity_type.replace(/_/g, " ")} />
               <Detail k="Legal name" v={entity.legal_name} />
               <Detail k="ABN" v={entity.abn} />
-              <Detail k="Registration" v="Not registered — under PRTCAS" />
+              <Detail k={entity.entity_type === "provider" ? "Registration" : "NDIS reg"} v={entity.entity_type === "provider" ? "Not registered — under PRTCAS (BR-1)" : entity.ndis_registration_id} />
               <Detail k="Contact" v={entity.contact_email} />
               <Detail k="Address" v={entity.registered_address} />
               <Detail k="Bank" v={entity.bank_account_name ? `${entity.bank_account_name} · ${entity.bank_bsb} ${bankNo ?? "••••"}` : null} />

@@ -35,10 +35,6 @@ declare
 begin
   -- ---- fixtures -----------------------------------------------------------------------------
   insert into public.tenants (name, slug) values ('AMS A', 'ams-a-' || substr(md5(random()::text),1,8)) returning id into v_a;
-  -- BR-1 (20261002020600): only the PRTCAS platform tenant may hold subcontractors — this scratch
-  -- umbrella plays PRTCAS for the length of the (rolled-back) transaction.
-  update public.tenants set is_platform = false where is_platform and id <> v_a;
-  update public.tenants set is_platform = true where id = v_a;
   insert into public.tenants (name, slug) values ('AMS B', 'ams-b-' || substr(md5(random()::text),1,8)) returning id into v_b;
   insert into public.tenant_registrations (tenant_id, program, status, verified_at)
   values (v_a, 'ndis', 'registered', now()), (v_b, 'ndis', 'registered', now());
@@ -344,8 +340,6 @@ begin
   insert into public.contractor_compliance_faults (tenant_id, provider_id, fault_type) values (v_a, v_prov, 'unauthorized_delivery');
   insert into public.provider_remittances (tenant_id, provider_id, gross_amount, platform_fee_amount, remittance_amount, status)
   values (v_a, v_prov, 100, 18, 82, 'held') returning id into v_rem;
-  -- BR-1: tenant B plays the subcontractor's own workspace here, and a subcontractor is never registered.
-  update public.tenant_registrations set status = 'unregistered', registration_number = null, verified_at = null where tenant_id = v_b;
   insert into public.business_entities (tenant_id, entity_type, legal_name, provider_id, own_tenant_id)
   values (v_a, 'subcontractor', 'AMS Own Sub Pty Ltd', v_prov_own, v_b);
   insert into public.contractor_compliance_faults (tenant_id, provider_id, fault_type) values (v_a, v_prov_own, 'unauthorized_delivery');

@@ -1,5 +1,5 @@
 // Plan Manager — NDIA claiming sections (Desktop design: claims, submission queue, rejections,
-// remittance). The firm is a PRTCAS subcontractor and claims under PRTCAS's NDIS registration (BR-1); see use-pm-ndia.ts for the RPCs.
+// remittance). The firm claims under its own NDIS registration; see use-pm-ndia.ts for the RPCs.
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Loader2, Plus, Trash2 } from "lucide-react";

@@ -12,10 +12,6 @@ declare
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('PMD tenant', 'pmd-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
-  -- BR-1 (20261002020600): only the PRTCAS platform tenant may hold subcontractors — this scratch
-  -- umbrella plays PRTCAS for the length of the (rolled-back) transaction.
-  update public.tenants set is_platform = false where is_platform and id <> v_t;
-  update public.tenants set is_platform = true where id = v_t;
   v_admin := gen_random_uuid(); v_member := gen_random_uuid(); v_x := gen_random_uuid(); v_scm := gen_random_uuid();
   insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
   select u, 'pmd-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'
@@ -26,14 +22,10 @@ begin
   insert into public.clients (tenant_id, name, segment, status, ndis_number) values (v_t, 'PMD Participant', 'ndis', 'active', '431234567') returning id into v_p;
   update public.clients set ndis_number_enc = coalesce(ndis_number_enc, pgp_sym_encrypt('431234567', public._pii_key())), ndis_number = null where id = v_p;
 
-  -- BR-1: PM subcontractors hold no registration; their NDIA claims carry PRTCAS's.
-  insert into public.tenant_registrations (tenant_id, program, status, registration_number, verified_at)
-  values (v_t, 'ndis', 'registered', '4050012345', now())
-  on conflict (tenant_id, program) do update set status = 'registered', registration_number = excluded.registration_number, verified_at = now();
-  insert into public.business_entities (tenant_id, entity_type, legal_name, status)
-  values (v_t, 'plan_management', 'Precision PM', 'active') returning id into v_e;
-  insert into public.business_entities (tenant_id, entity_type, legal_name, status)
-  values (v_t, 'plan_management', 'Other PM', 'active') returning id into v_e2;
+  insert into public.business_entities (tenant_id, entity_type, legal_name, status, ndis_registration_id)
+  values (v_t, 'plan_management', 'Precision PM', 'active', '4050012345') returning id into v_e;
+  insert into public.business_entities (tenant_id, entity_type, legal_name, status, ndis_registration_id)
+  values (v_t, 'plan_management', 'Other PM', 'active', '4050099999') returning id into v_e2;
   insert into public.business_entities (tenant_id, entity_type, legal_name, status) values (v_t, 'support_coordination', 'Clear Path SC', 'active') returning id into v_sc;
   insert into public.business_entity_members (entity_id, user_id, role, active) values
     (v_e, v_admin, 'owner', true), (v_e, v_member, 'member', true), (v_e2, v_x, 'owner', true), (v_sc, v_scm, 'owner', true);

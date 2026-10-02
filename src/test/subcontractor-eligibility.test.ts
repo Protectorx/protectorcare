@@ -2,61 +2,97 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  DECLARATION_REQUIRED, REGISTERED_PROVIDER_REFUSAL, REGISTRATION_FIELDS, SUBCONTRACTOR_RULE_TEXT,
-  subcontractorRegistrationProblem,
+  COORDINATION_UNLOCK_AT, REGISTERED_ROUTE_DECLARED, REGISTERED_ROUTE_REGISTER, REGISTRATION_FIELDS, SUBCONTRACTOR_RULE_TEXT,
+  coordinationProgress, declaredRegistration, readSignupPrefill, saveSignupPrefill, transitionStep,
 } from "@/lib/subcontractor-eligibility";
 
-// BR-1 (docs/business-rules.md): a subcontractor signs up and operates only under PRTCAS, as a provider
-// that is NOT NDIS- or aged-care-registered. No exceptions.
-describe("subcontractorRegistrationProblem", () => {
-  it("accepts an explicit non-registered declaration", () => {
-    expect(subcontractorRegistrationProblem({ registration_status: "unregistered" })).toBeNull();
-    expect(subcontractorRegistrationProblem({ registration_status: " Unregistered ", ndis_registration_id: "  " })).toBeNull();
+// BR-1 (docs/business-rules.md): care-provider subcontractors are non-registered and operate under PRTCAS.
+describe("declaredRegistration — a registration number routes the applicant away, it is never required", () => {
+  it("no number = the normal subcontractor case", () => {
+    expect(declaredRegistration({})).toBeNull();
+    expect(declaredRegistration(null)).toBeNull();
+    expect(declaredRegistration({ ndis_registration_id: "   " })).toBeNull();
   });
-
-  it("refuses an applicant who declares registration", () => {
-    expect(subcontractorRegistrationProblem({ registration_status: "registered" })).toBe(REGISTERED_PROVIDER_REFUSAL);
+  it.each(REGISTRATION_FIELDS)("any registration number (%s) means a registered provider", (field) => {
+    expect(declaredRegistration({ [field]: " 4050012345 " })).toBe("4050012345");
   });
-
-  it.each(REGISTRATION_FIELDS)("refuses any registration number (%s), even alongside 'unregistered'", (field) => {
-    expect(subcontractorRegistrationProblem({ registration_status: "unregistered", [field]: "4050012345" })).toBe(REGISTERED_PROVIDER_REFUSAL);
-  });
-
-  it("requires the declaration — silence is not 'unregistered'", () => {
-    expect(subcontractorRegistrationProblem({})).toBe(DECLARATION_REQUIRED);
-    expect(subcontractorRegistrationProblem(null)).toBe(DECLARATION_REQUIRED);
-    expect(subcontractorRegistrationProblem({ registration_status: "maybe" })).toBe(DECLARATION_REQUIRED);
-  });
-
-  it("states the rule in words a registrant can act on", () => {
-    expect(SUBCONTRACTOR_RULE_TEXT).toMatch(/not registered with the NDIS Quality and Safeguards Commission/);
-    expect(SUBCONTRACTOR_RULE_TEXT).toMatch(/not approved aged care providers/);
-    expect(SUBCONTRACTOR_RULE_TEXT).toMatch(/no exceptions/i);
-    expect(REGISTERED_PROVIDER_REFUSAL).toMatch(/own tenancy/);
+  it("an explicit 'registered' answer also routes away", () => {
+    expect(declaredRegistration({ registration_status: "Registered" })).toBe("");
   });
 });
 
-describe("the three copies of BR-1 stay in step", () => {
+describe("prefill handed to plan choice and sign-up", () => {
+  const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }; };
+  it("round-trips the details the applicant typed", () => {
+    const kv = mem();
+    saveSignupPrefill({ legal_name: "Harbour Care Pty Ltd", contact_email: "a@b.co", registration_number: "4050012345" }, kv);
+    expect(readSignupPrefill(kv)).toMatchObject({ legal_name: "Harbour Care Pty Ltd", contact_email: "a@b.co" });
+  });
+  it("ignores missing, corrupt or blocked storage", () => {
+    const kv = mem();
+    expect(readSignupPrefill(kv)).toBeNull();
+    kv.setItem("protectorcare:signup_prefill", "{not json");
+    expect(readSignupPrefill(kv)).toBeNull();
+    expect(readSignupPrefill(null)).toBeNull();
+    expect(() => saveSignupPrefill({ legal_name: "x", contact_email: "y" }, { getItem: () => null, setItem: () => { throw new Error("blocked"); }, removeItem: () => {} })).not.toThrow();
+  });
+});
+
+describe("in-house coordination unlock", () => {
+  it("shows progress below 5 and unlocks at 5", () => {
+    expect(COORDINATION_UNLOCK_AT).toBe(5);
+    expect(coordinationProgress(3)).toEqual({ unlocked: false, remaining: 2, label: "3 of 5 clients onboarded — in-house coordination unlocks at 5" });
+    expect(coordinationProgress(5).unlocked).toBe(true);
+    expect(coordinationProgress(7).label).toBe("In-house coordination unlocked — 7 clients onboarded");
+    expect(coordinationProgress(-1).remaining).toBe(5);
+  });
+});
+
+describe("leaving PRTCAS — step wording", () => {
+  it("says what happens at each step", () => {
+    expect(transitionStep("declared")).toMatch(/PRTCAS to verify/);
+    expect(transitionStep("verified")).toMatch(/choose a plan/);
+    expect(transitionStep("notice", "2026-11-01T00:00:00Z")).toMatch(/can't claim on your own/);
+    expect(transitionStep(null)).toMatch(/under PRTCAS/);
+  });
+  it("states the rule in words a registrant can act on", () => {
+    expect(SUBCONTRACTOR_RULE_TEXT).toMatch(/not registered with the NDIS Quality and Safeguards/);
+    expect(SUBCONTRACTOR_RULE_TEXT).toMatch(/30 days' notice/);
+  });
+});
+
+describe("the copies of BR-1 stay in step", () => {
   const root = resolve(__dirname, "../..");
-  const edge = readFileSync(resolve(root, "supabase/functions/register-business-entity/index.ts"), "utf8");
+  const read = (p: string) => readFileSync(resolve(root, p), "utf8");
+  const joined = (s: string) => s.replace(/"\s*\+\s*"/g, "");
 
-  it("the public signup edge function refuses with the same sentence and never stores a registration", () => {
-    expect(edge.replace(/"\s*\+\s*"/g, "")).toContain(REGISTERED_PROVIDER_REFUSAL);
-    expect(edge).toContain(DECLARATION_REQUIRED);
+  it("the public signup routes registered applicants (no 422 dead end) and only stores PM/SC registrations", () => {
+    const edge = joined(read("supabase/functions/register-business-entity/index.ts"));
+    expect(edge).toContain(REGISTERED_ROUTE_DECLARED);
+    expect(edge).toContain(REGISTERED_ROUTE_REGISTER);
     for (const f of REGISTRATION_FIELDS) expect(edge).toContain(`"${f}"`);
-    expect(edge).not.toMatch(/ndis_registration_id:\s*\(/);
+    expect(edge).toContain('route: "registered_provider"');
+    expect(edge).toContain("provider_register_screen");
+    expect(edge).toMatch(/ndis_registration_id: \(!isProvider/);
+    expect(edge).not.toMatch(/json\(422/);
   });
 
-  it("the database migration enforces it", () => {
-    const sql = readFileSync(resolve(root, "supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql"), "utf8");
-    expect(sql).toContain("check (ndis_registration_id is null)");
+  it("the database scopes BR-1 to care providers and enforces it", () => {
+    const sql = read("supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql");
+    expect(sql).toContain("check (entity_type <> 'provider' or ndis_registration_id is null)");
     expect(sql).toContain("create trigger business_entities_prtcas_only");
-    expect(sql).toContain("create trigger tenant_registrations_subcontractor_unregistered");
+    expect(sql).toContain("create trigger provider_allocations_onboarded");
+    expect(sql).toContain("interval '30 days'");
+    expect(sql).toContain("subcontractor_coordination_locked");
+    expect(sql).not.toMatch(/function public\.pm_export_ndia_claims/);   // PM firms keep claiming under their own registration
   });
 
-  it("the rule is written down", () => {
-    const doc = readFileSync(resolve(root, "docs/business-rules.md"), "utf8");
+  it("the rule is written down, including the PM / SC and in-house coordination answers", () => {
+    const doc = read("docs/business-rules.md");
     expect(doc).toMatch(/BR-1/);
     expect(doc).toMatch(/no acception/);
+    expect(doc).toMatch(/Plan manager has their dedicated portal/);
+    expect(doc).toMatch(/Support coordinator is the same/);
+    expect(doc).toMatch(/in-house coordination/i);
   });
 });

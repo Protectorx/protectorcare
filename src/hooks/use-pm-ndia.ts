@@ -37,8 +37,7 @@ const ERRORS: Array<[RegExp, string]> = [
   [/^claims_exceed_invoice:([^:]+):(.+)$/, "Lines total $$1, more than the invoice ($$2)."],
   [/^unknown_support_item:(.+)$/, "$1 isn’t in the NDIS support catalogue for that date."],
   [/^quantity_or_hours$/, "Each line needs either hours or a quantity, not both."],
-  // BR-1: the firm is a PRTCAS subcontractor, so claims carry PRTCAS's NDIS registration number.
-  [/^registration_number_missing$/, "PRTCAS’s NDIS registration number isn’t recorded yet — ask PRTCAS to add it before exporting."],
+  [/^registration_number_missing$/, "Add your firm’s NDIS registration number under Organisation before exporting."],
   [/^participant_ndis_number_missing$/, "A participant on these lines has no NDIS number on record."],
   [/^claims_not_exportable$/, "Some lines are no longer drafts — refresh and try again."],
   [/^not_cancellable$/, "Only drafts and rejected lines can be closed."],

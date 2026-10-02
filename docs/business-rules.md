@@ -6,38 +6,109 @@ read the rule and its enforcement points. Changing a rule needs the owner's sign
 
 ---
 
-## BR-1 — Subcontractors are non-registered providers under PRTCAS only
+## BR-1 — Care-provider subcontractors are non-registered and operate under PRTCAS
 
 **Owner's words (2026-10-02):** "subcontractors can only signup and operate under prtcas as non
-registered NDIS or Agedcare provider, no acception" (no exceptions).
+registered NDIS or Agedcare provider, no acception".
+
+**Owner's refinements (same day, verbatim):**
+
+1. "Any organisation's admin could add subcontractors under their own organisation. The added
+   subcontractor cannot provide care services. And when added the subcontractor receives onboarding but
+   get allocated to prtcas and only then they can provide care services"
+2. "Subcontractor doesn't need to provide one if they provide one then they don't become a subcontractor
+   they move to chose plans after filling up their details"
+3. "A subcontractor could later declare itself registered and start claiming on its own. Then they must
+   choose a plan and be moved from under prtcas with notice 30 days."
+4. "Nothing stopped a registered provider from becoming a subcontractor. Hard stop check registration
+   numbers against NDIS and agedcare"
+5. In-house coordination: subcontractors can offer it to their clients "after 5 clients been onboarding
+   by them".
+
+**Scope (answered by the owner):**
+
+- **Care-provider subcontractors only**, i.e. `business_entities.entity_type = 'provider'`.
+- **Plan-management firms are not covered.** Owner: "Plan manager has their dedicated portal and UI they
+  get their own". They keep their own registration, the PRTCAS invite still asks plan managers for it,
+  and their NDIA bulk claims carry the firm's own registration number.
+- **Support-coordination firms are not covered.** Owner: "Support coordinator is the same". They have
+  their own portal and their own registration, and nothing in BR-1 touches them.
+- **In-house coordination is separate from external SC firms.** It means a tenant's own employees
+  designated as coordinators (`coordinator_designations`, `coordinator_assignments`, the `/coordination`
+  screen) and is a client's choice ("we do have options to in house coordination if client chose").
+  Ordinary tenants are unaffected. For a PRTCAS subcontractor's workspace it unlocks at 5 onboarded
+  clients (see below).
 
 **What it means**
 
-- A **subcontractor** is any business on the PRTCAS umbrella: a provider, plan manager or support
-  coordinator (every `business_entities` row).
-- A subcontractor is **never** registered with the NDIS Quality and Safeguards Commission and is
-  **never** an approved aged care provider. PRTCAS is the registered provider of record. It holds the
-  registration and claims, including plan-management NDIA claims, which carry PRTCAS's NDIS
-  registration number.
-- A subcontractor signs up and operates **only under PRTCAS**, the platform tenant
-  (`tenants.is_platform`). No other tenant can onboard, hold or take over a subcontractor.
-- A subcontractor **can't become independent**. It can't declare a registration, claim directly or
-  have its workspace moved to or attached to another tenant.
-- A **registered provider can't be a subcontractor**. It signs up for its own tenancy (`/signup`) and
-  works under its own registration. An existing tenancy, registered or not, can't be converted into a
-  subcontractor.
+- A care-provider subcontractor is **not** registered with the NDIS Quality and Safeguards Commission
+  and is **not** an approved aged care provider. It operates under PRTCAS, the platform tenant
+  (`tenants.is_platform`) and the registered provider of record.
+- **Adding a subcontractor.** Any organisation's admin or manager can add one. The record is always held
+  by PRTCAS, and the organisation that added it is kept as `referred_by_tenant_id`. The subcontractor
+  receives onboarding. It **cannot provide care** (no PRTCAS allocation and no staged claims) until its
+  onboarding is complete and PRTCAS has approved it (status `active`). The referring organisation is
+  told the outcome.
+- **Signing up.** A registration number is not asked for. If an applicant enters one, they are not
+  created as a subcontractor: their details are kept and they go to choose a plan and sign up for their
+  own tenancy.
+- **Register hard stop.** On sign-up, when a record is created, when its ABN or name changes, and again
+  at approval, the business is checked against the NDIS and aged care provider registers
+  (`provider_register`), matching on registration number, ABN or normalised legal name. If the register
+  lists it as registered, it can't be a subcontractor. A program whose register holds no rows can't be
+  checked: it is reported as "not loaded", never treated as a match.
+- **Becoming registered later.** A subcontractor can't declare a registration on its own tenancy or
+  claim directly. Instead:
+  1. It declares the registration ("Leave PRTCAS").
+  2. The registration is verified, automatically on an in-force register match or by PRTCAS staff.
+  3. It chooses a plan, which starts a **30-day notice**. PRTCAS, the subcontractor, the referring
+     organisation and the participants it serves (portal logins) are notified.
+  4. During the notice it keeps operating under PRTCAS and still can't claim on its own.
+  5. When the notice ends, its workspace becomes its own registered tenancy on the chosen plan. The
+     subcontractor record is closed (`exited`, one-way) and its PRTCAS allocations end.
+
+  It can withdraw, or PRTCAS can stop it, at any step before the end. Every step is written to
+  `audit_logs`.
+- **Registered providers can't be subcontractors.** A tenant that is registered, or any existing
+  tenancy, can't be made a subcontractor workspace. A login from a registered provider's tenancy can't
+  own or run a subcontractor.
+- **In-house coordination for a subcontractor's clients** unlocks once **5 clients the subcontractor
+  onboarded** are active under PRTCAS.
+  - "Onboarded by them" means an Onboard-client request (`sub_client_onboarding_requests`) that PRTCAS
+    has **activated** (funding verified, PRTCAS client created), counted once per client, while that
+    client is still `active`.
+  - Below 5 there are no new coordinator designations and no new or reopened coordination assignments
+    in the subcontractor's workspace.
+  - **If the count later drops below 5**, existing assignments keep running and nothing new can be added
+    until it is back at 5. Stopping coordination mid-plan because an unrelated client left would harm
+    the client. This is pending the owner's confirmation.
+- The PRTCAS-managed workspace each approved subcontractor gets (`own_tenant_id`) is kept as it is. It is
+  set once, never moved or shared, and is pinned to "unregistered under PRTCAS" until the subcontractor
+  leaves through the 30-day transition.
 
 **Where it is enforced**
 
 | Layer | Enforcement |
 |---|---|
-| Database: `business_entities` | `business_entities_never_registered` CHECK (`ndis_registration_id IS NULL`). The `business_entities_prtcas_only` trigger refuses any holder except the PRTCAS platform tenant, any registration, a registered linked NDIS provider, and a workspace (`own_tenant_id`) that is PRTCAS's own tenant, an existing tenancy, a registered tenant, or a moved or detached one. A unique index stops two subcontractors sharing a workspace. |
-| Database: `tenant_registrations` | The `tenant_registrations_subcontractor_unregistered` trigger pins a subcontractor workspace to `unregistered` under PRTCAS for NDIS and aged care, so `set_tenant_registration` and auto-verification can never let it claim directly. Both rows are written as soon as a workspace is attached. |
-| Database: `ndis.providers` | `ndis_providers_subcontractor_unregistered` refuses marking a subcontractor's provider record as registered. |
-| Database: `business_entity_members` | `business_entity_members_not_registered` refuses making a login from a registered provider's tenancy the owner or admin of a subcontractor. |
-| Database: onboarding and claiming | `recompute_entity_onboarding` no longer asks for a registration. `update_my_onboarding` refuses one. `pm_export_ndia_claims` and `pm_reexport_ndia_batch` use PRTCAS's NDIS registration number. |
-| Edge function: `register-business-entity` | Requires `registration_status: "unregistered"`. Refuses `registered`, or any registration number, with HTTP 422 `registered_provider_not_eligible` before anything is written. |
-| UI | `/join` explains the rule and asks for the registration declaration. A registered applicant is pointed to `/signup`. The onboarding form, the PRTCAS invite dialog, the review dialog and the organisation panel have no registration field and state the rule. The text lives in `src/lib/subcontractor-eligibility.ts`. |
+| `business_entities` (providers) | CHECK `business_entities_provider_never_registered`. Trigger `business_entities_prtcas_only`: holder coerced to PRTCAS with the adder kept as referrer; no move off PRTCAS; no registration; register hard stop (create, ABN or name change, approval); exit is one-way; workspace set once, never PRTCAS's tenant, an existing tenancy or a registered tenant. Unique workspace per subcontractor. The referrer is notified of approval or rejection. |
+| `tenant_registrations` | `tenant_registrations_subcontractor_unregistered` pins an operating subcontractor's workspace to `unregistered` under PRTCAS, so `set_tenant_registration` and auto-verification can't let it claim directly. |
+| `ndis.providers`, `business_entity_members` | A subcontractor's provider record can't be marked registered. A registered provider's login can't be owner or admin of a subcontractor. |
+| Care delivery | `provider_allocations_onboarded` and `subcontractor_claims_onboarded` refuse allocations and staged claims until the subcontractor is approved under PRTCAS and hasn't left. |
+| Onboarding | `recompute_entity_onboarding` no longer needs a provider registration. `update_my_onboarding` refuses one for providers (PM/SC unchanged). |
+| Adding | `refer_provider_subcontractor` RPC and the `refer-subcontractor` edge function (sends the onboarding invite). UI: "Add a subcontractor" on Admin → Registration. |
+| Signing up | `register-business-entity`: a provider with a registration number, a register match, or a registered login gets `route: "registered_provider"` with their details. Nothing is created and there is no 422. `/join` saves the details and opens `/pricing?registered=1`, and `/signup` is prefilled. |
+| Leaving PRTCAS | `subcontractor_transitions` with `subcontractor_declare_registration`, `verify_subcontractor_transition`, `subcontractor_choose_plan`, `cancel_subcontractor_transition`, and a daily `complete_due_subcontractor_transitions` cron. UI: "Registration — leave PRTCAS" (subcontractor) and "Subcontractors leaving PRTCAS" (PRTCAS staff) on Admin → Registration. |
+| In-house coordination | Trigger `subcontractor_coordination_unlock` on `coordinator_assignments` and `coordinator_designations` (subcontractor workspaces only). `subcontractor_coordination_status` shows "n of 5" on My clients. |
 | Tests | `supabase/tests/subcontractor_rule_regression.sql` (in `db-regression.yml`) and `src/test/subcontractor-eligibility.test.ts`. |
+
+**What is real and what isn't yet**
+
+- **Register data:** the hard-stop code is real for both programs, but `provider_register` is empty
+  until an operator loads it. Both `provider_register_sources` rows (the NDIS Commission register and the
+  ACQSC/GEN aged-care register) ship inactive with no URL. To set one up: Admin → Registration → register
+  sources (`set_provider_register_source`), or `scripts/load-provider-register.mjs`. Until then every
+  check reports `register_loaded: false` and lets the applicant through for PRTCAS to review.
+- **Plan choice on exit:** the chosen plan is written to the new tenancy (`tenants.plan`). The Stripe
+  subscription for it still goes through the normal billing flow; the transition doesn't take payment.
 
 Migration: `supabase/migrations/20261002020600_subcontractor_unregistered_prtcas_only.sql`.

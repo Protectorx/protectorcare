@@ -128,9 +128,10 @@ Events:
 ## Business rules
 
 Owner-set rules live in [`docs/business-rules.md`](./docs/business-rules.md), each with the places it
-is enforced. Read it before changing anything a rule covers. Key rule (BR-1): **subcontractors sign up
-and operate only under PRTCAS, as providers that are not NDIS- or aged-care-registered. No exceptions.**
-A registered provider signs up for its own tenancy instead.
+is enforced. Read it before changing anything a rule covers. Key rule (BR-1): **care-provider
+subcontractors are not NDIS- or aged-care-registered and operate under PRTCAS.** A registered provider
+chooses a plan for its own tenancy instead. Plan-management and support-coordination firms have their own
+portal and registration and aren't covered.
 
 ## Operations
 

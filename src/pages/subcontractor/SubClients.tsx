@@ -17,6 +17,7 @@ import {
   type Funding, type OnboardDraft, type SubOnboardingRequest,
 } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
+import { CoordinationUnlockBanner } from "@/components/subcontractor/SubcontractorRulePanels";
 import { shortDate } from "./format";
 
 const RECURRENCE: Record<string, string> = { weekly: "Weekly", fortnightly: "Fortnightly", monthly: "Monthly" };
@@ -32,6 +33,7 @@ export default function SubClients() {
   const clients = useMirrorClients();
   const requests = useSubOnboardingRequests("mine");
   const withdraw = useWithdrawSubOnboarding();
+  const myEntity = useMyProviderEntity();
   const ids = useMemo(() => (clients.data ?? []).map((c) => c.id), [clients.data]);
   const shifts = useSubShifts(ids);
   const scopes = useSubClientScopes();
@@ -47,6 +49,8 @@ export default function SubClients() {
       description={`Only the clients ${tenant?.name ?? "you"} brought onboard — other subcontractors’ clients are never visible.`}
       actions={<Button className="min-h-[42px]" onClick={() => setOnboarding(true)}>+ Onboard client</Button>}
     >
+      {/* BR-1 owner rule: in-house coordination unlocks at 5 clients this subcontractor onboarded. */}
+      <div className="mb-4"><CoordinationUnlockBanner entityId={myEntity.data?.entity_id} /></div>
       <SectionState
         loading={clients.isLoading}
         error={clients.error}
