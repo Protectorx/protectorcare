@@ -2,7 +2,7 @@
 --
 -- Invariants:
 --   D  domain rules: free-mail and platform domains refused; one active domain per tenant; a domain is
---      active for one tenant at a time; only a company/platform admin of the tenant can claim one.
+--      active for one tenant at a time; only a company admin of the tenant can claim one.
 --   R  RLS: a company admin reads only their own tenant's domain; an employee reads none; a platform
 --      admin reads all; nobody writes the table directly; held mail is service-role only.
 --   S  sender selection (resolve_email_sender): no tenant / platform category / no domain / unverified
@@ -17,6 +17,12 @@
 --      pending claims do not lock others out; a resumed domain is judged only on mail sent after the
 --      review (not re-paused within the hour on the bounces just reviewed) yet pauses again on new
 --      bad mail; a held message is held once; a platform admin with no organisation is notified.
+--   E  claim expiry (owner decision, PR #48): a new claim expires 7 days after it is added; it cannot
+--      be expired before then; a domain that has verified never expires (not even after a later
+--      failed check); expiry keeps the row as history (expired_at), discards held mail and notifies
+--      the tenant's company admins; one warning a day before; only the tenant's own company admins
+--      claim (a platform admin cannot, for any tenant, including its own); re-adding after expiry
+--      starts a fresh 7 days.
 --   V  hygiene: SECURITY DEFINER search_path pinned, writers VOLATILE, service-only RPCs closed to
 --      anon/authenticated, auditor write block attached.
 
@@ -33,6 +39,8 @@ declare
   v_d uuid; v_e uuid; v_dom_c uuid; v_dom_d uuid; v_dom_e uuid; v_held2 uuid; v_msg text;
   v_dom_a uuid; v_dom_b uuid; v_dom_a2 uuid; v_held uuid;
   v_j jsonb; v_n int; v_s text; v_raised boolean; v_state text;
+  v_f uuid; v_g uuid; v_admin_f uuid := gen_random_uuid(); v_admin_g uuid := gen_random_uuid();
+  v_dom_f uuid; v_dom_f2 uuid; v_dom_g uuid; v_held_f uuid; v_ts timestamptz;
 begin
   -- ─── fixtures ───
   insert into public.tenants (name, slug, plan) values ('TED A', 'ted-a-' || substr(md5(random()::text),1,8), 'starter') returning id into v_a;
@@ -379,6 +387,143 @@ begin
   if v_held2 is distinct from v_held or v_n <> 1 then fails := fails || format('[X18 message held twice (%s rows)] ', v_n); end if;
 
   -- ============================================================================================
+  -- E: claim expiry
+  -- ============================================================================================
+  insert into public.tenants (name, slug, plan) values ('TED F', 'ted-f-' || substr(md5(random()::text),1,8), 'starter') returning id into v_f;
+  insert into public.tenants (name, slug, plan) values ('TED G', 'ted-g-' || substr(md5(random()::text),1,8), 'starter') returning id into v_g;
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  select u, 'ted-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'
+    from unnest(array[v_admin_f, v_admin_g]) u;
+  insert into public.profiles (id, tenant_id, full_name) values (v_admin_f, v_f, 'TED Admin F'), (v_admin_g, v_g, 'TED Admin G')
+    on conflict (id) do update set tenant_id = excluded.tenant_id, full_name = excluded.full_name;
+  insert into public.user_roles (user_id, role) values (v_admin_f, 'company_admin'), (v_admin_g, 'company_admin') on conflict do nothing;
+
+  -- Only the tenant's own company admins claim.
+  if public._is_tenant_company_admin(v_plat, v_p) then fails := fails || '[E1 platform admin counted as a company admin of its own tenant] '; end if;
+  if not public._is_tenant_company_admin(v_admin_f, v_f) then fails := fails || '[E2 company admin of F not recognised] '; end if;
+  if public._is_tenant_company_admin(v_admin_f, v_g) then fails := fails || '[E3 company admin of F recognised for G] '; end if;
+  v_raised := false;
+  begin perform public.begin_tenant_email_domain(v_p, 'platform-own-care.com.au', v_plat);
+  exception when insufficient_privilege then v_raised := true; end;
+  if not v_raised then fails := fails || '[E4 a platform admin claimed a domain for its own tenant] '; end if;
+  v_raised := false;
+  begin perform public.begin_tenant_email_domain(v_f, 'fern-care.com.au', v_plat);
+  exception when insufficient_privilege then v_raised := true; end;
+  if not v_raised then fails := fails || '[E5 a platform admin claimed a domain for another tenant] '; end if;
+  v_raised := false;
+  begin perform public.begin_tenant_email_domain(v_f, 'fern-care.com.au', v_plat2);
+  exception when insufficient_privilege then v_raised := true; end;
+  if not v_raised then fails := fails || '[E6 a platform admin with no organisation claimed a domain] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_plat, 'role', 'authenticated')::text, true);
+  select (public.get_tenant_email_domain()->>'can_claim')::boolean into v_raised;
+  if v_raised then fails := fails || '[E7 page data offers a platform admin the add form] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin_f, 'role', 'authenticated')::text, true);
+  select (public.get_tenant_email_domain()->>'can_claim')::boolean into v_raised;
+  if not coalesce(v_raised, false) then fails := fails || '[E8 page data denies the company admin the add form] '; end if;
+  perform set_config('request.jwt.claims', null, true);
+
+  -- A new claim expires 7 days after it is added.
+  v_dom_f := public.begin_tenant_email_domain(v_f, 'fern-care.com.au', v_admin_f);
+  select claim_expires_at into v_ts from public.tenant_email_domains where id = v_dom_f;
+  if v_ts is null or v_ts < now() + interval '7 days' - interval '1 minute' or v_ts > now() + interval '7 days' + interval '1 minute' then
+    fails := fails || format('[E9 new claim should expire in 7 days, expires %s] ', v_ts);
+  end if;
+  -- A claim cannot be made non-expiring without verifying.
+  v_raised := false;
+  begin update public.tenant_email_domains set claim_expires_at = null where id = v_dom_f;
+  exception when check_violation then v_raised := true; end;
+  if not v_raised then fails := fails || '[E10 unverified claim made non-expiring] '; end if;
+
+  -- Day 6 + 23h59m: not expired, not due; the one-day warning goes out once.
+  update public.tenant_email_domains
+     set created_at = now() - interval '6 days 23 hours 59 minutes',
+         claim_expires_at = now() - interval '6 days 23 hours 59 minutes' + interval '7 days'
+   where id = v_dom_f;
+  if exists (select 1 from public.tenant_email_domains_due_for_expiry() where id = v_dom_f) then
+    fails := fails || '[E11 claim due before 7 days] ';
+  end if;
+  v_raised := false;
+  begin perform public.expire_tenant_email_domain(v_dom_f);
+  exception when invalid_parameter_value then v_raised := true; end;
+  if not v_raised then fails := fails || '[E12 claim expired before 7 days] '; end if;
+  if (select removed_at from public.tenant_email_domains where id = v_dom_f) is not null then fails := fails || '[E13 early expiry removed the row] '; end if;
+  perform public.warn_expiring_tenant_email_domains();
+  perform public.warn_expiring_tenant_email_domains();
+  select count(*) into v_n from public.notifications where user_id = v_admin_f and title = 'Email domain claim expires soon: fern-care.com.au';
+  if v_n <> 1 then fails := fails || format('[E14 expected one expiry warning to the company admin, got %s] ', v_n); end if;
+  select count(*) into v_n from public.notifications where user_id in (v_plat, v_plat2, v_admin_a) and title like 'Email domain claim expires soon:%fern-care%';
+  if v_n <> 0 then fails := fails || format('[E15 expiry warning sent outside the tenant''s company admins (%s)] ', v_n); end if;
+
+  -- Held mail for the claim (e.g. a platform admin paused it) is discarded on expiry, as on removal.
+  v_held_f := public.hold_tenant_email(v_f, 'transactional_emails',
+                jsonb_build_object('message_id', 'ted-f-held-1', 'to', 'f@example.test', 'label', 'crm'), v_dom_f);
+
+  -- Exactly 7 days: due and expirable.
+  update public.tenant_email_domains set created_at = now() - interval '7 days', claim_expires_at = now() where id = v_dom_f;
+  if not exists (select 1 from public.tenant_email_domains_due_for_expiry() where id = v_dom_f) then
+    fails := fails || '[E16 claim not due at 7 days] ';
+  end if;
+  v_j := public.expire_tenant_email_domain(v_dom_f);
+  if not coalesce((v_j->>'expired')::boolean, false) then fails := fails || format('[E17 expiry did not report expired: %s] ', v_j); end if;
+  select status || '|' || (removed_at is not null)::text || '|' || (expired_at is not null)::text || '|' || coalesce(removed_by::text, 'null')
+    into v_s from public.tenant_email_domains where id = v_dom_f;
+  if v_s <> 'removed|true|true|null' then fails := fails || format('[E18 expired row not kept as expired history: %s] ', v_s); end if;
+  if (select discarded_at from public.email_held_messages where id = v_held_f) is null then fails := fails || '[E19 held mail not discarded on expiry] '; end if;
+  select count(*) into v_n from public.notifications where user_id = v_admin_f and title = 'Email domain claim expired: fern-care.com.au';
+  if v_n <> 1 then fails := fails || format('[E20 company admin not notified of expiry (%s)] ', v_n); end if;
+  if public.resolve_email_sender(v_f, 'crm')->>'reason' <> 'no_custom_domain' then fails := fails || '[E21 expired claim still selected as sender] '; end if;
+  v_raised := false;
+  begin perform public.expire_tenant_email_domain(v_dom_f);
+  exception when no_data_found then v_raised := true; end;
+  if not v_raised then fails := fails || '[E22 an expired claim expired twice] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin_f, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from jsonb_array_elements(public.get_tenant_email_domain()->'history') h where h->>'expired_at' is not null;
+  if v_n <> 1 then fails := fails || '[E23 expiry missing from the history the page shows] '; end if;
+  perform set_config('request.jwt.claims', null, true);
+
+  -- Re-adding after expiry: only the company admin, with a fresh 7 days.
+  v_raised := false;
+  begin perform public.begin_tenant_email_domain(v_f, 'fern-care.com.au', v_plat);
+  exception when insufficient_privilege then v_raised := true; end;
+  if not v_raised then fails := fails || '[E24 a platform admin renewed an expired claim] '; end if;
+  v_dom_f2 := public.begin_tenant_email_domain(v_f, 'fern-care.com.au', v_admin_f);
+  if (select claim_expires_at from public.tenant_email_domains where id = v_dom_f2) < now() + interval '6 days 23 hours' then
+    fails := fails || '[E25 re-added claim did not get a fresh 7 days] ';
+  end if;
+
+  -- A verified domain never expires, even after a later failed check.
+  v_dom_g := public.begin_tenant_email_domain(v_g, 'gumleaf-care.com.au', v_admin_g);
+  update public.tenant_email_domains set created_at = now() - interval '6 days', claim_expires_at = now() + interval '1 day' where id = v_dom_g;
+  perform public.record_tenant_email_domain_status(v_dom_g, 'SUCCESS', 'SUCCESS', true, array['g1','g2','g3'], null);
+  select claim_expires_at into v_ts from public.tenant_email_domains where id = v_dom_g;
+  if v_ts is not null then fails := fails || '[E26 verified domain still has an expiry] '; end if;
+  update public.tenant_email_domains set created_at = now() - interval '60 days' where id = v_dom_g;
+  perform public.record_tenant_email_domain_status(v_dom_g, 'FAILED', 'NOT_STARTED', false, null, 'records removed');
+  select claim_expires_at into v_ts from public.tenant_email_domains where id = v_dom_g;
+  if v_ts is not null then fails := fails || '[E27 a failed re-check gave a verified domain an expiry] '; end if;
+  if exists (select 1 from public.tenant_email_domains_due_for_expiry() where id = v_dom_g) then
+    fails := fails || '[E28 verified domain listed as due for expiry] ';
+  end if;
+  v_raised := false;
+  begin perform public.expire_tenant_email_domain(v_dom_g);
+  exception when invalid_parameter_value then v_raised := true; end;
+  if not v_raised then fails := fails || '[E29 a verified domain was expired] '; end if;
+  perform public.warn_expiring_tenant_email_domains();
+  select count(*) into v_n from public.notifications where user_id = v_admin_g and title like 'Email domain claim expires soon:%';
+  if v_n <> 0 then fails := fails || '[E30 expiry warning for a verified domain] '; end if;
+  -- A claim more than a day from expiry is not warned.
+  select count(*) into v_n from public.notifications where user_id = v_admin_f and title = 'Email domain claim expires soon: fern-care.com.au';
+  if v_n <> 1 then fails := fails || format('[E31 fresh claim warned early (%s warnings)] ', v_n); end if;
+  -- The services expose nothing new to users.
+  v_raised := false;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin_f, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+  begin perform public.expire_tenant_email_domain(v_dom_f2); exception when insufficient_privilege then v_raised := true; end;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', null, true);
+  if not v_raised then fails := fails || '[E32 a user can call expire_tenant_email_domain] '; end if;
+
+  -- ============================================================================================
   -- V: hygiene
   -- ============================================================================================
   select string_agg(p.proname, ', ') into v_s
@@ -388,7 +533,9 @@ begin
                        'mark_tenant_email_domain_removed', '_decide_held_email', 'set_tenant_email_sender', 'get_tenant_email_domain',
                        'evaluate_tenant_email_reputation', 'evaluate_all_tenant_email_reputation', 'record_email_feedback',
                        'platform_tenant_email_domains', 'pause_tenant_email_domain', 'resume_tenant_email_domain',
-                       '_tenant_email_rates', '_is_tenant_email_admin', 'release_email_domain_for_transfer')
+                       '_tenant_email_rates', '_is_tenant_email_admin', 'release_email_domain_for_transfer',
+                       '_is_tenant_company_admin', '_notify_tenant_company_admins', 'tenant_email_domains_due_for_expiry',
+                       'expire_tenant_email_domain', 'warn_expiring_tenant_email_domains')
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) c where c like 'search_path=%');
   if v_s is not null then fails := fails || '[V1 search_path not pinned: ' || v_s || '] '; end if;
   select string_agg(p.proname, ', ') into v_s
@@ -397,14 +544,17 @@ begin
      and p.proname in ('hold_tenant_email', 'begin_tenant_email_domain', 'record_tenant_email_domain_status',
                        'mark_tenant_email_domain_removed', '_decide_held_email', 'set_tenant_email_sender',
                        'evaluate_tenant_email_reputation', 'evaluate_all_tenant_email_reputation', 'record_email_feedback',
-                       'pause_tenant_email_domain', 'resume_tenant_email_domain', 'release_email_domain_for_transfer');
+                       'pause_tenant_email_domain', 'resume_tenant_email_domain', 'release_email_domain_for_transfer',
+                       '_notify_tenant_company_admins', 'expire_tenant_email_domain', 'warn_expiring_tenant_email_domains');
   if v_s is not null then fails := fails || '[V2 writer not VOLATILE: ' || v_s || '] '; end if;
   select string_agg(p.oid::regprocedure::text, ', ') into v_s
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public'
      and p.proname in ('resolve_email_sender', 'hold_tenant_email', 'begin_tenant_email_domain', 'record_tenant_email_domain_status',
                        'mark_tenant_email_domain_removed', '_decide_held_email', 'evaluate_tenant_email_reputation',
-                       'evaluate_all_tenant_email_reputation', 'record_email_feedback', '_tenant_email_rates', '_is_tenant_email_admin')
+                       'evaluate_all_tenant_email_reputation', 'record_email_feedback', '_tenant_email_rates', '_is_tenant_email_admin',
+                       '_is_tenant_company_admin', '_notify_tenant_company_admins', 'tenant_email_domains_due_for_expiry',
+                       'expire_tenant_email_domain', 'warn_expiring_tenant_email_domains')
      and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'));
   if v_s is not null then fails := fails || '[V3 service-only RPC callable by users: ' || v_s || '] '; end if;
   select string_agg(p.oid::regprocedure::text, ', ') into v_s

@@ -13,6 +13,7 @@ import {
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SesApiError, sesIdentityApi } from "../../supabase/functions/_shared/ses-identity";
+import { claimExpiryText, expireDueClaims } from "../../supabase/functions/_shared/email-domain-expiry";
 import { parseSesFeedback } from "../../supabase/functions/_shared/sns";
 import DnsRecordsTable from "@/components/email-domain/DnsRecordsTable";
 
@@ -260,7 +261,7 @@ const stats = { window_days: 7, sent: 12, hard_bounces: 0, complaints: 0, bounce
   bounce_rate_threshold: 0.05, complaint_rate_threshold: 0.001, over_threshold: false };
 const platform = (reason: string, category: string) => ({ mode: "platform", reason, category });
 const baseState = (over: Record<string, unknown> = {}) => ({
-  domain: null, tenant_name: "Sunrise Care", held_count: 0, stats, history: [],
+  domain: null, tenant_name: "Sunrise Care", held_count: 0, stats, history: [], can_claim: true,
   sender_transactional: platform("no_custom_domain", "transactional"),
   sender_crm: platform("no_custom_domain", "crm"),
   ...over,
@@ -326,5 +327,111 @@ describe("Settings → Email domain page", () => {
     expect(banner).toMatch(/held/);
     expect(banner).toMatch(/4 held so far/);
     expect(screen.getByTestId("sender-crm").textContent).toMatch(/Held — not sent/);
+  });
+
+  it("shows when an unverified claim expires, and nothing for a verified domain", () => {
+    const expires = new Date(Date.now() + 3 * 86_400_000 + 3_600_000).toISOString();
+    state = q(baseState({ domain: domainRow({ ever_verified: false, claim_expires_at: expires }) }));
+    const { unmount } = page();
+    const banner = screen.getByTestId("claim-expiry").textContent ?? "";
+    expect(banner).toMatch(/Expires in 3 days/);
+    expect(banner).toMatch(/must verify by/);
+    unmount();
+    state = q(baseState({ domain: domainRow({ status: "verified", dkim_status: "SUCCESS", ever_verified: true, claim_expires_at: null }) }));
+    page();
+    expect(screen.queryByTestId("claim-expiry")).toBeNull();
+  });
+
+  it("does not let anyone but the organisation's own company admin add a domain", () => {
+    state = q(baseState({ can_claim: false }));
+    page();
+    expect((screen.getByRole("button", { name: "Add domain" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Only a company admin of this organisation can add an email domain/)).toBeTruthy();
+  });
+
+  it("lists an expired claim in the history as expired, not removed", () => {
+    state = q(baseState({ history: [{ domain: "old-care.com.au", created_at: "2026-09-01T00:00:00Z", removed_at: "2026-09-08T00:00:00Z",
+                                      status_at_removal: "PENDING", expired_at: "2026-09-08T00:00:00Z" }] }));
+    page();
+    expect(screen.getByText(/expired unverified/)).toBeTruthy();
+  });
+});
+
+describe("unverified claim expiry (7 days)", () => {
+  const row = { id: "d1", domain: "slow-care.com.au", configuration_set: "pc-tenant-t1" };
+  const deps = (over: Partial<Parameters<typeof expireDueClaims>[1]> = {}) => {
+    const calls: string[] = [];
+    const d = {
+      recheck: vi.fn(async () => { calls.push("recheck"); return "pending"; }),
+      deleteIdentity: vi.fn(async () => { calls.push("deleteIdentity"); return "deleted"; }),
+      deleteConfigurationSet: vi.fn(async () => { calls.push("deleteConfigurationSet"); return "deleted"; }),
+      markExpired: vi.fn(async () => { calls.push("markExpired"); }),
+      describeError: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      ...over,
+    };
+    return { d, calls };
+  };
+
+  it("deletes the SES identity and configuration set before marking the claim expired", async () => {
+    const { d, calls } = deps();
+    const r = await expireDueClaims([row], d);
+    expect(calls).toEqual(["recheck", "deleteIdentity", "deleteConfigurationSet", "markExpired"]);
+    expect(d.deleteIdentity).toHaveBeenCalledWith("slow-care.com.au");
+    expect(d.deleteConfigurationSet).toHaveBeenCalledWith("pc-tenant-t1");
+    expect(r).toEqual({ expired: ["slow-care.com.au"], kept: [], failures: [] });
+  });
+
+  it("keeps a claim that verified at the final re-check", async () => {
+    const { d } = deps({ recheck: vi.fn(async () => "verified") });
+    const r = await expireDueClaims([row], d);
+    expect(d.deleteIdentity).not.toHaveBeenCalled();
+    expect(d.markExpired).not.toHaveBeenCalled();
+    expect(r.kept).toEqual(["slow-care.com.au"]);
+  });
+
+  it("never marks a claim expired when SES did not delete it (retried next run, reported as a failure)", async () => {
+    const { d } = deps({ deleteIdentity: vi.fn(async () => { throw new SesApiError(500, "InternalFailure", "boom"); }) });
+    const r = await expireDueClaims([row], d);
+    expect(d.markExpired).not.toHaveBeenCalled();
+    expect(r.expired).toEqual([]);
+    expect(r.failures[0]).toMatch(/did not delete the identity, not expired/);
+
+    const cs = deps({ deleteConfigurationSet: vi.fn(async () => { throw new Error("throttled"); }) });
+    const r2 = await expireDueClaims([row], cs.d);
+    expect(cs.d.markExpired).not.toHaveBeenCalled();
+    expect(r2.failures[0]).toMatch(/configuration set pc-tenant-t1, not expired/);
+  });
+
+  it("does not delete anything when the final status check cannot reach SES", async () => {
+    const { d } = deps({ recheck: vi.fn(async () => { throw new SesApiError(503, "NetworkError", "unreachable"); }) });
+    const r = await expireDueClaims([row], d);
+    expect(d.deleteIdentity).not.toHaveBeenCalled();
+    expect(r.failures).toHaveLength(1);
+  });
+
+  it("reports a database failure after SES deletion instead of success, and carries on with the next claim", async () => {
+    const markExpired = vi.fn(async (id: string) => { if (id === "d1") throw new Error("not_expired"); });
+    const { d } = deps({ markExpired });
+    const r = await expireDueClaims([row, { id: "d2", domain: "other-care.com.au", configuration_set: null }], d);
+    expect(r.failures[0]).toMatch(/could not be marked expired/);
+    expect(r.expired).toEqual(["other-care.com.au"]);
+  });
+
+  it("describes the countdown", () => {
+    const now = new Date("2026-10-01T00:00:00Z");
+    expect(claimExpiryText(null, now)).toBeNull();
+    expect(claimExpiryText("2026-10-08T00:00:00Z", now)).toMatch(/^Expires in 7 days/);
+    expect(claimExpiryText("2026-10-02T05:00:00Z", now)).toMatch(/^Expires in 1 day /);
+    expect(claimExpiryText("2026-10-01T05:30:00Z", now)).toMatch(/^Expires in 5 hours/);
+    expect(claimExpiryText("2026-10-01T00:20:00Z", now)).toMatch(/under an hour/);
+    expect(claimExpiryText("2026-09-30T23:00:00Z", now)).toMatch(/^Expired .* being removed/);
+  });
+
+  it("the edge function expires via the shared helper and lets only the tenant's company admin add", () => {
+    const fn = readFileSync(resolve(__dirname, "../../supabase/functions/tenant-email-domain/index.ts"), "utf8");
+    expect(fn).toContain('db.rpc("tenant_email_domains_due_for_expiry"');
+    expect(fn).toContain("expireDueClaims(");
+    expect(fn).toContain('db.rpc("expire_tenant_email_domain"');
+    expect(fn).toMatch(/action === "add"\) \{\s+\/\/[^\n]*\n\s+const \{ data: isCompanyAdmin[^\n]*_is_tenant_company_admin/);
   });
 });

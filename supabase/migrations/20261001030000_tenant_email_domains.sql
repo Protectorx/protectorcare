@@ -22,6 +22,16 @@
 --                             the last 7 days and at least min_sends sent messages, the hard-bounce
 --                             rate exceeds 5% or the complaint rate exceeds 0.1%. Tenant admins and
 --                             platform admins are notified. Only a platform admin resumes.
+--   4. Claim expiry           a claim that has not verified within 7 days of being added
+--                             (claim_expires_at) is removed automatically: the refresh cron's edge
+--                             function deletes the SES identity and configuration set FIRST, then
+--                             calls expire_tenant_email_domain() (row kept as history with expired_at,
+--                             held mail discarded as on a manual removal). If SES deletion fails the
+--                             claim stays active and is retried on the next run. A domain that has ever
+--                             verified never expires. The tenant's company admins are notified a day
+--                             before (warn_expiring_tenant_email_domains, hourly) and on expiry.
+--                             Only the tenant's own company admins can add (or, after expiry or
+--                             removal, re-add) a claim — platform admins cannot claim for a tenant.
 --
 -- DECISION (pause behaviour): a paused tenant's CRM / bulk mail is HELD, not re-routed through the
 -- platform domain — moving a list that is bouncing or drawing complaints onto the shared platform
@@ -124,6 +134,13 @@ create table if not exists public.tenant_email_domains (
   updated_at            timestamptz not null default now(),
   removed_at            timestamptz,
   removed_by            uuid,
+  -- DECISION (owner, PR #48): an unverified claim expires 7 days after it is added. Cleared the
+  -- moment the domain first verifies (record_tenant_email_domain_status), so a verified domain never
+  -- expires — not even if a later check fails.
+  claim_expires_at      timestamptz default (now() + interval '7 days'),
+  expiry_warned_at      timestamptz,
+  -- Set when the claim was removed by expiry (removed_by is then null); null for a manual removal.
+  expired_at            timestamptz,
   constraint tenant_email_domains_status_check check (status in ('pending', 'verified', 'failed', 'removed')),
   constraint tenant_email_domains_domain_check check (public.email_domain_rejection(domain) is null),
   constraint tenant_email_domains_local_check check (from_local_part ~ '^[a-z0-9]([a-z0-9._+-]{0,62}[a-z0-9])?$' and position('..' in from_local_part) = 0),
@@ -131,7 +148,9 @@ create table if not exists public.tenant_email_domains (
   constraint tenant_email_domains_reply_to_check check (reply_to is null or (length(reply_to) <= 254 and reply_to ~ '^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$')),
   constraint tenant_email_domains_dkim_check check (dkim_status in ('NOT_STARTED', 'PENDING', 'SUCCESS', 'FAILED', 'TEMPORARY_FAILURE')),
   constraint tenant_email_domains_mailfrom_check check (mail_from_status in ('NOT_STARTED', 'PENDING', 'SUCCESS', 'FAILED', 'TEMPORARY_FAILURE')),
-  constraint tenant_email_domains_removed_check check ((status = 'removed') = (removed_at is not null))
+  constraint tenant_email_domains_removed_check check ((status = 'removed') = (removed_at is not null)),
+  constraint tenant_email_domains_expiry_check check (ever_verified = (claim_expires_at is null)),
+  constraint tenant_email_domains_expired_check check (expired_at is null or removed_at is not null)
 );
 -- One active domain per tenant; a domain can be active for one tenant at a time.
 create unique index if not exists tenant_email_domains_one_active
@@ -139,6 +158,8 @@ create unique index if not exists tenant_email_domains_one_active
 create unique index if not exists tenant_email_domains_domain_active
   on public.tenant_email_domains (domain) where removed_at is null;
 create index if not exists tenant_email_domains_tenant on public.tenant_email_domains (tenant_id, created_at desc);
+create index if not exists tenant_email_domains_claim_expiry
+  on public.tenant_email_domains (claim_expires_at) where removed_at is null and claim_expires_at is not null;
 
 alter table public.tenant_email_domains enable row level security;
 drop policy if exists tenant_email_domains_read on public.tenant_email_domains;
@@ -203,6 +224,19 @@ as $$
 $$;
 revoke all on function public._is_tenant_email_admin(uuid, uuid) from public, anon, authenticated;
 grant execute on function public._is_tenant_email_admin(uuid, uuid) to service_role;
+
+-- DECISION (owner, PR #48): only the tenant's OWN company admins add (or re-add) a claim. A platform
+-- admin may check, remove, pause and resume, but never claims a domain on an organisation's behalf.
+create or replace function public._is_tenant_company_admin(p_uid uuid, p_tenant uuid)
+returns boolean
+language sql stable security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select p_uid is not null and p_tenant is not null
+     and public.has_role(p_uid, 'company_admin') and public.get_user_tenant_id(p_uid) = p_tenant;
+$$;
+revoke all on function public._is_tenant_company_admin(uuid, uuid) from public, anon, authenticated;
+grant execute on function public._is_tenant_company_admin(uuid, uuid) to service_role;
 
 -- Rolling counts for one tenant (no auth: internal). p_since narrows the window (never widens it):
 -- the evaluator passes the domain's resumed_at, so the bounces and complaints a platform admin has
@@ -323,8 +357,8 @@ set search_path to 'public', 'pg_catalog'
 as $$
 declare v_domain text := lower(trim(coalesce(p_domain, ''))); v_err text; v_id uuid;
 begin
-  if not public._is_tenant_email_admin(p_user, p_tenant_id) then
-    raise exception 'not_authorised: only a company admin can add an email domain' using errcode = '42501';
+  if not public._is_tenant_company_admin(p_user, p_tenant_id) then
+    raise exception 'not_authorised: only a company admin of this organisation can add an email domain' using errcode = '42501';
   end if;
   v_err := public.email_domain_rejection(v_domain);
   if v_err is not null then raise exception 'invalid_domain: %', v_err using errcode = '22023'; end if;
@@ -405,6 +439,9 @@ begin
          status = v_status,
          verified_at = case when v_status = 'verified' then coalesce(verified_at, now()) else null end,
          ever_verified = ever_verified or v_status = 'verified',
+         -- Verified once → the claim never expires. (A claim past its expiry that verifies before the
+         -- expiry sweep reaches it is kept: the sweep re-checks SES first.)
+         claim_expires_at = case when ever_verified or v_status = 'verified' then null else claim_expires_at end,
          last_checked_at = now(), updated_at = now()
    where id = p_domain_id;
   return jsonb_build_object('status', v_status, 'dkim_status', v_dkim, 'mail_from_status', v_mf);
@@ -510,11 +547,14 @@ begin
     'sender_transactional', public.resolve_email_sender(v_tenant, 'transactional'),
     'sender_crm', public.resolve_email_sender(v_tenant, 'crm'),
     'held_count', v_held,
+    -- Only the tenant's own company admins may add / re-add a domain (a platform admin may not).
+    'can_claim', public._is_tenant_company_admin(v_uid, v_tenant),
     'stats', to_jsonb(r),
     'guard_stats', to_jsonb(g),
     'guard_since', case when d.resumed_at > now() - make_interval(days => r.window_days) then d.resumed_at end,
     'history', coalesce((select jsonb_agg(jsonb_build_object('domain', h.domain, 'created_at', h.created_at,
-                                                             'removed_at', h.removed_at, 'status_at_removal', h.dkim_status)
+                                                             'removed_at', h.removed_at, 'status_at_removal', h.dkim_status,
+                                                             'expired_at', h.expired_at)
                                           order by h.created_at desc)
                            from public.tenant_email_domains h where h.tenant_id = v_tenant and h.removed_at is not null), '[]'::jsonb));
 end $$;
@@ -630,7 +670,8 @@ create or replace function public.platform_tenant_email_domains()
 returns table (domain_id uuid, tenant_id uuid, tenant_name text, domain text, status text, dkim_status text,
                mail_from_status text, last_checked_at timestamptz, paused_at timestamptz, paused_auto boolean,
                paused_reason text, sent_7d bigint, hard_bounces_7d bigint, complaints_7d bigint,
-               bounce_rate numeric, complaint_rate numeric, held_count bigint, created_at timestamptz)
+               bounce_rate numeric, complaint_rate numeric, held_count bigint, created_at timestamptz,
+               claim_expires_at timestamptz)
 language plpgsql stable security definer
 set search_path to 'public', 'pg_catalog'
 as $$
@@ -643,7 +684,7 @@ begin
          d.paused_at, d.paused_auto, d.paused_reason, r.sent, r.hard_bounces, r.complaints, r.bounce_rate, r.complaint_rate,
          (select count(*) from public.email_held_messages h
            where h.tenant_id = d.tenant_id and h.released_at is null and h.discarded_at is null),
-         d.created_at
+         d.created_at, d.claim_expires_at
     from public.tenant_email_domains d
     join public.tenants t on t.id = d.tenant_id
     cross join lateral public._tenant_email_rates(d.tenant_id) r
@@ -724,11 +765,114 @@ end $$;
 revoke all on function public.release_email_domain_for_transfer(text, text) from public, anon;
 grant execute on function public.release_email_domain_for_transfer(text, text) to authenticated;
 
+-- ─────────────────────────────── 5. claim expiry ───────────────────────────────
+-- Company admins of a tenant (the only people told about claim expiry: they are the only ones who can
+-- act on it — publish DNS, or re-add the domain).
+create or replace function public._notify_tenant_company_admins(p_tenant_id uuid, p_title text, p_message text, p_type text)
+returns int
+language plpgsql volatile security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare u record; n int := 0;
+begin
+  for u in select distinct ur.user_id
+             from public.user_roles ur join public.profiles pr on pr.id = ur.user_id
+            where ur.role = 'company_admin' and pr.tenant_id = p_tenant_id
+  loop
+    insert into public.notifications (tenant_id, user_id, title, message, type, is_read, link)
+    values (p_tenant_id, u.user_id, p_title, p_message, p_type, false, '/settings/email-domain');
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke all on function public._notify_tenant_company_admins(uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public._notify_tenant_company_admins(uuid, text, text, text) to service_role;
+
+-- Claims due to expire, by the DATABASE clock (the edge function deletes their SES resources, then
+-- calls expire_tenant_email_domain, which applies the same rule — so the two never disagree).
+create or replace function public.tenant_email_domains_due_for_expiry(p_limit int default 100)
+returns table (id uuid, tenant_id uuid, domain text, mail_from_domain text, configuration_set text, status text,
+               dkim_tokens text[], claim_expires_at timestamptz)
+language sql stable security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select d.id, d.tenant_id, d.domain, d.mail_from_domain, d.configuration_set, d.status, d.dkim_tokens, d.claim_expires_at
+    from public.tenant_email_domains d
+   where d.removed_at is null and not d.ever_verified and d.claim_expires_at <= now()
+   order by d.claim_expires_at
+   limit greatest(coalesce(p_limit, 100), 1);
+$$;
+revoke all on function public.tenant_email_domains_due_for_expiry(int) from public, anon, authenticated;
+grant execute on function public.tenant_email_domains_due_for_expiry(int) to service_role;
+
+-- Mark an expired claim removed (history kept, expired_at set). Called by the edge function ONLY after
+-- Amazon SES confirmed the identity and configuration set are gone. Raises if the claim is not due
+-- (never before claim_expires_at; never for a domain that has verified), so nothing is reported as
+-- expired that was not.
+create or replace function public.expire_tenant_email_domain(p_domain_id uuid)
+returns jsonb
+language plpgsql volatile security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare d public.tenant_email_domains%rowtype; v_discarded int; v_notified int;
+begin
+  select * into d from public.tenant_email_domains where id = p_domain_id for update;
+  if not found or d.removed_at is not null then raise exception 'domain_not_found' using errcode = 'P0002'; end if;
+  if d.ever_verified or d.claim_expires_at is null then
+    raise exception 'not_expirable: % has verified, so its claim does not expire', d.domain using errcode = '22023';
+  end if;
+  if d.claim_expires_at > now() then
+    raise exception 'not_expired: the claim on % expires at %', d.domain, d.claim_expires_at using errcode = '22023';
+  end if;
+  update public.tenant_email_domains
+     set status = 'removed', removed_at = now(), removed_by = null, expired_at = now(), updated_at = now()
+   where id = d.id;
+  v_discarded := public._decide_held_email(d.tenant_id, false, null, 'discarded: the unverified email domain claim expired');
+  v_notified := public._notify_tenant_company_admins(d.tenant_id,
+    'Email domain claim expired: ' || d.domain,
+    d.domain || ' was not verified within 7 days of being added, so it has been removed from Amazon SES. Your '
+      || 'organisation''s email goes from the platform address. A company admin can add the domain again from '
+      || 'Settings → Email domain (it then has another 7 days to verify; the DNS records may change).',
+    'warning');
+  return jsonb_build_object('expired', true, 'domain', d.domain, 'held_discarded', v_discarded, 'notified', v_notified);
+end $$;
+revoke all on function public.expire_tenant_email_domain(uuid) from public, anon, authenticated;
+grant execute on function public.expire_tenant_email_domain(uuid) to service_role;
+
+-- A day before a claim expires, tell the tenant's company admins (once per claim). Pure SQL: hourly
+-- pg_cron job below.
+create or replace function public.warn_expiring_tenant_email_domains()
+returns int
+language plpgsql volatile security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare d record; n int := 0;
+begin
+  for d in select * from public.tenant_email_domains
+            where removed_at is null and not ever_verified and expiry_warned_at is null
+              and claim_expires_at > now() and claim_expires_at <= now() + interval '24 hours'
+            for update skip locked
+  loop
+    perform public._notify_tenant_company_admins(d.tenant_id,
+      'Email domain claim expires soon: ' || d.domain,
+      d.domain || ' has not been verified. Unless Amazon SES verifies it by '
+        || to_char(d.claim_expires_at at time zone 'Australia/Sydney', 'DD Mon YYYY HH24:MI') || ' (Sydney time), the claim '
+        || 'expires and the domain is removed. Publish the DNS records shown in Settings → Email domain, then use Check status.',
+      'warning');
+    update public.tenant_email_domains set expiry_warned_at = now(), updated_at = now() where id = d.id;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.warn_expiring_tenant_email_domains() from public, anon, authenticated;
+grant execute on function public.warn_expiring_tenant_email_domains() to service_role;
+
 -- ─────────────────────────────── schedules ───────────────────────────────
 -- Status refresh for pending domains, and a daily re-check of verified ones so a domain whose DKIM
 -- records were removed drops back to the platform sender instead of failing every send (SES lookups happen in the edge function, so the cron calls it
--- with the vault service-role key — the same pattern as drain_email_queue / load-public-holidays),
--- and an hourly reputation sweep (rates also fall when old sends age out of the window).
+-- with the vault service-role key — the same pattern as drain_email_queue / load-public-holidays;
+-- the same call removes expired unverified claims from SES and then marks them expired), an hourly
+-- expiry warning, and an hourly reputation sweep (rates also fall when old sends age out of the window).
 do $$
 begin
   if exists (select 1 from pg_namespace where nspname = 'cron') then
@@ -752,8 +896,14 @@ begin
       WHERE EXISTS (SELECT 1 FROM public.tenant_email_domains
                      WHERE removed_at IS NULL
                        AND (status = 'pending'
+                            OR (NOT ever_verified AND claim_expires_at <= now())
                             OR (status = 'verified' AND coalesce(last_checked_at, created_at) < now() - interval '24 hours')));
     $cmd$);
+    if exists (select 1 from cron.job where jobname = 'warn-expiring-tenant-email-domains') then
+      perform cron.unschedule('warn-expiring-tenant-email-domains');
+    end if;
+    perform cron.schedule('warn-expiring-tenant-email-domains', '41 * * * *',
+                          'select public.warn_expiring_tenant_email_domains();');
     if exists (select 1 from cron.job where jobname = 'evaluate-tenant-email-reputation') then
       perform cron.unschedule('evaluate-tenant-email-reputation');
     end if;

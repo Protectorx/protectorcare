@@ -27,6 +27,11 @@ export interface TenantEmailDomainRow {
   resumed_at: string | null;
   resume_note: string | null;
   created_at: string;
+  /** True once SES has verified the domain for this tenant; a verified domain never expires. */
+  ever_verified?: boolean;
+  /** An unverified claim is removed automatically at this time (null once verified). */
+  claim_expires_at?: string | null;
+  expiry_warned_at?: string | null;
 }
 
 export interface EmailStats {
@@ -53,7 +58,9 @@ export interface TenantEmailDomainState {
   guard_stats?: EmailStats;
   /** Set when a resume falls inside the window (the guard counts from then). */
   guard_since?: string | null;
-  history: Array<{ domain: string; created_at: string; removed_at: string; status_at_removal: string }>;
+  /** Only the tenant's own company admins may add (or re-add) a domain — never a platform admin. */
+  can_claim?: boolean;
+  history: Array<{ domain: string; created_at: string; removed_at: string; status_at_removal: string; expired_at?: string | null }>;
 }
 
 export interface EmailDomainConfig {
@@ -81,12 +88,15 @@ export interface PlatformDomainRow {
   complaint_rate: number | null;
   held_count: number;
   created_at: string;
+  /** Unverified claims only: when the claim is removed automatically. */
+  claim_expires_at?: string | null;
 }
 
 /** Server error text → plain words. Unknown messages pass through unchanged. */
 export function emailDomainError(msg: string | null | undefined): string {
   const m = String(msg ?? "").trim();
   if (!m) return "Something went wrong — try again.";
+  if (/not_authorised: only a company admin of this organisation/.test(m)) return "Only a company admin of this organisation can add an email domain.";
   if (/not_authorised/.test(m)) return "Only a company admin can manage the email domain.";
   if (/no_domain/.test(m)) return "Add an email domain first.";
   if (/note_required/.test(m)) return "Record what was reviewed before resuming.";

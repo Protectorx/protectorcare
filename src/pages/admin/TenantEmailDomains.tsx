@@ -15,7 +15,7 @@ import {
   usePauseEmailDomain, usePlatformEmailDomains, usePlatformRemoveEmailDomain, useReleaseEmailDomainForTransfer,
   useResumeEmailDomain, type PlatformDomainRow,
 } from "@/hooks/use-email-domain";
-import { domainRejection, normaliseDomain } from "@/lib/email-domain";
+import { claimExpiryText, domainRejection, normaliseDomain } from "@/lib/email-domain";
 
 const pct = (v: number | null | undefined, digits = 2) => (v == null ? "—" : `${(v * 100).toFixed(digits)}%`);
 
@@ -187,7 +187,8 @@ export default function TenantEmailDomains() {
         <h1 className="text-2xl font-semibold tracking-tight">Tenant email domains</h1>
         <p className="text-sm text-muted-foreground">
           Sending domains tenants have connected, with 7-day hard-bounce and complaint rates. A domain over the limits
-          pauses automatically; only a platform admin resumes it.
+          pauses automatically; only a platform admin resumes it. A claim that has not verified within 7 days of being
+          added expires and is removed automatically; only the tenant's own company admins can add a domain.
         </p>
         <Button size="sm" variant="outline" className="mt-2" onClick={() => setReleasing(true)}>Release a domain for a new owner</Button>
       </div>
@@ -232,6 +233,11 @@ export default function TenantEmailDomains() {
                         {r.paused_at && <Badge variant="destructive" title={r.paused_reason ?? undefined}>{r.paused_auto ? "auto-paused" : "paused"}</Badge>}
                       </div>
                       <div className="text-xs text-muted-foreground">DKIM {r.dkim_status.toLowerCase()} · MAIL FROM {r.mail_from_status.toLowerCase()}</div>
+                      {r.claim_expires_at && (
+                        <div className="text-xs font-medium text-muted-foreground" data-testid="admin-claim-expiry">
+                          Unverified claim · {claimExpiryText(r.claim_expires_at)}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="text-right">{r.sent_7d}</TableCell>
                     <TableCell className="text-right">{pct(r.bounce_rate)} <span className="text-xs text-muted-foreground">({r.hard_bounces_7d})</span></TableCell>

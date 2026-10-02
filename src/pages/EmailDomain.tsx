@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { toast } from "sonner";
-import { AlertTriangle, Loader2, Mail, PauseCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, Clock, Loader2, Mail, PauseCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import DnsRecordsTable from "@/components/email-domain/DnsRecordsTable";
 import {
-  PLATFORM_SENDER_ADDRESS, SENDER_REASON_TEXT, describeSender, domainRejection, fromNameRejection,
+  PLATFORM_SENDER_ADDRESS, SENDER_REASON_TEXT, claimExpiryText, describeSender, domainRejection, fromNameRejection,
   localPartRejection, normaliseDomain, replyToRejection, type ResolvedSender,
 } from "@/lib/email-domain";
 import {
@@ -241,7 +241,10 @@ export default function EmailDomain() {
 
   const sesReady = config.data?.ses_configured === true;
   const feedbackReady = config.data?.feedback_configured === true;
-  const addBlocked = config.isLoading
+  const notClaimant = state.data && state.data.can_claim !== true;
+  const addBlocked = notClaimant
+    ? "Only a company admin of this organisation can add an email domain (platform admins cannot add one on an organisation's behalf)."
+    : config.isLoading
     ? "Checking the email configuration…"
     : config.error
     ? "The email configuration could not be checked, so a domain cannot be added right now."
@@ -342,6 +345,7 @@ export default function EmailDomain() {
                 <CardTitle className="text-base">Add your domain</CardTitle>
                 <CardDescription>
                   One domain per organisation. Free email providers (Gmail, Outlook, Yahoo, iCloud) cannot be used.
+                  The domain must verify within 7 days of being added, or the claim expires and is removed.
                 </CardDescription>
               </CardHeader>
               <CardContent><AddDomainForm disabledReason={addBlocked} /></CardContent>
@@ -380,6 +384,18 @@ export default function EmailDomain() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">
+                {!d.ever_verified && d.claim_expires_at && (
+                  <Alert data-testid="claim-expiry">
+                    <Clock className="h-4 w-4" />
+                    <AlertTitle>{claimExpiryText(d.claim_expires_at)}</AlertTitle>
+                    <AlertDescription>
+                      {d.domain} must verify by {new Date(d.claim_expires_at).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}
+                      {" "}(7 days after it was added). If it has not, the claim expires: it is removed from Amazon SES and your
+                      email keeps going from the platform address. Company admins are notified a day before. A company admin
+                      can add it again afterwards.
+                    </AlertDescription>
+                  </Alert>
+                )}
                 {d.setup_error && (
                   <Alert variant="destructive"><AlertTriangle className="h-4 w-4" /><AlertDescription>{d.setup_error}</AlertDescription></Alert>
                 )}
@@ -421,7 +437,9 @@ export default function EmailDomain() {
                   {state.data.history.map((h) => (
                     <li key={`${h.domain}-${h.created_at}`}>
                       <span className="font-mono">{h.domain}</span>{" "}
-                      <span className="text-muted-foreground">added {when(h.created_at)}, removed {when(h.removed_at)}</span>
+                      <span className="text-muted-foreground">
+                        added {when(h.created_at)}, {h.expired_at ? `expired unverified ${when(h.expired_at)}` : `removed ${when(h.removed_at)}`}
+                      </span>
                     </li>
                   ))}
                 </ul>

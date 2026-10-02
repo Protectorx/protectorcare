@@ -3,7 +3,8 @@
 // Actions (POST JSON { action, ... }):
 //   config           any company/platform admin: is SES configured, which region, is bounce/complaint
 //                    tracking (SES_SNS_TOPIC_ARN) configured. Never returns a secret.
-//   add              company/platform admin, own tenant: claim the domain (begin_tenant_email_domain),
+//   add              company admin of the caller's OWN tenant only (owner decision, PR #48 — a platform
+//                    admin cannot claim for an organisation): claim the domain (begin_tenant_email_domain),
 //                    create the tenant's configuration set + its SNS bounce/complaint destination,
 //                    CreateEmailIdentity (Easy DKIM, RSA 2048), PutEmailIdentityMailFromAttributes
 //                    (mail.<domain>), and record the DKIM tokens SES returned.
@@ -16,6 +17,10 @@
 //   refresh_pending  service role only (pg_cron, every 30 min): check every pending domain, and every
 //                    verified domain not checked for 24 hours (so a domain whose DKIM records were
 //                    taken down falls back to the platform sender instead of failing every send).
+//                    It first expires unverified claims older than 7 days (claim_expires_at): re-check
+//                    SES, DeleteEmailIdentity + DeleteConfigurationSet, THEN expire_tenant_email_domain.
+//                    A claim whose SES deletion fails stays active, is retried next run, and the call
+//                    answers 502 — it is never reported as expired.
 //
 // When SES credentials are not configured, add / check / remove answer 503 and change nothing — the
 // page says so plainly. AWS credentials are read from Supabase secrets only; nothing secret is stored.
@@ -25,6 +30,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
 import { sesConfigured, sesRegion } from "../_shared/ses-email.ts";
 import { SesApiError, sesIdentityApi, type SesIdentityApi } from "../_shared/ses-identity.ts";
+import { expireDueClaims } from "../_shared/email-domain-expiry.ts";
 import {
   domainRejection, fromNameRejection, localPartRejection, normaliseDomain, parseSesIdentity, replyToRejection,
 } from "../_shared/email-domain.ts";
@@ -124,6 +130,24 @@ serveWithSentry("tenant-email-domain", async (req) => {
   if (action === "refresh_pending") {
     if (!isServiceRoleAuth(req)) return json({ error: "Forbidden" }, 403);
     if (!sesConfigured()) return json({ skipped: true, reason: "ses_not_configured" });
+    const api = ses();
+
+    // 1. Expire unverified claims past their 7 days (database clock decides which are due).
+    const { data: due, error: dueErr } = await db.rpc("tenant_email_domains_due_for_expiry", { p_limit: 100 });
+    if (dueErr) return json({ error: `Could not list expiring claims: ${dueErr.message}` }, 500);
+    const expiry = await expireDueClaims((due ?? []) as DomainRow[], {
+      recheck: async (row) => ((await checkDomain(db, api, row)) as { status?: string } | null)?.status,
+      deleteIdentity: (domain) => api.deleteEmailIdentity(domain),
+      deleteConfigurationSet: (name) => api.deleteConfigurationSet(name),
+      markExpired: async (id) => {
+        const { error: expErr } = await db.rpc("expire_tenant_email_domain", { p_domain_id: id });
+        if (expErr) throw new Error(expErr.message);
+      },
+      describeError: sesMessage,
+    });
+    if (expiry.failures.length) console.error("tenant-email-domain expiry failures", expiry.failures);
+
+    // 2. Status refresh.
     const staleBefore = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
     const { data: rows, error } = await db.from("tenant_email_domains")
       .select("id, tenant_id, domain, mail_from_domain, configuration_set, status, dkim_tokens")
@@ -132,13 +156,18 @@ serveWithSentry("tenant-email-domain", async (req) => {
       .order("last_checked_at", { ascending: true, nullsFirst: true })
       .limit(200);
     if (error) return json({ error: error.message }, 500);
-    const api = ses();
     let checked = 0; const failures: string[] = [];
     for (const row of (rows ?? []) as DomainRow[]) {
       try { await checkDomain(db, api, row); checked++; } catch (e) { failures.push(`${row.domain}: ${sesMessage(e)}`); }
     }
     if (failures.length) console.error("tenant-email-domain refresh failures", failures);
-    return json({ checked, failed: failures.length }, failures.length && !checked ? 502 : 200);
+    const expiryReport = {
+      expired: expiry.expired.length, kept_verified: expiry.kept.length,
+      expiry_failed: expiry.failures.length, expiry_failures: expiry.failures,
+    };
+    // An expiry that did not complete is a failure (retried next run), never a quiet success.
+    const status = expiry.failures.length || (failures.length && !checked) ? 502 : 200;
+    return json({ checked, failed: failures.length, ...expiryReport }, status);
   }
 
   // ── signed-in admin ──
@@ -174,6 +203,12 @@ serveWithSentry("tenant-email-domain", async (req) => {
   };
 
   if (action === "add") {
+    // Only the tenant's own company admins claim a domain (begin_tenant_email_domain re-checks).
+    const { data: isCompanyAdmin, error: caErr } = await db.rpc("_is_tenant_company_admin", { p_uid: user.id, p_tenant: tenantId });
+    if (caErr) return json({ error: `Could not check your role: ${caErr.message}` }, 500);
+    if (isCompanyAdmin !== true) {
+      return json({ error: "Only a company admin of this organisation can add an email domain." }, 403);
+    }
     const topicArn = Deno.env.get("SES_SNS_TOPIC_ARN") ?? "";
     if (!topicArn) {
       return json({
