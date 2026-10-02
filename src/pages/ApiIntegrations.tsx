@@ -22,12 +22,15 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 import { webhookUrlError } from "@/lib/webhook-url";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { QueryError } from "@/components/QueryError";
+import { PmInboundEmailCard } from "@/components/admin/PmInboundEmailCard";
+import { usePrtcasOperator } from "@/hooks/use-prtcas-operator";
 
 const ALL_SCOPES = ["roster:read", "claims:read", "participants:read", "bookings:write", "provider:read"];
 const ALL_EVENTS = ["shift.completed", "timesheet.approved", "claim.rejected", "booking.confirmed", "screening.expiring", "incident.reported"];
 
 export default function ApiIntegrations() {
   const { tenant, user } = useAuth();
+  const isPrtcas = usePrtcasOperator();
   const qc = useQueryClient();
   const [clientOpen, setClientOpen] = useState(false);
   const [clientForm, setClientForm] = useState({ name: "", scopes: ["roster:read", "claims:read"] as string[], sandbox: true });
@@ -403,6 +406,8 @@ export default function ApiIntegrations() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* ── PRTCAS: plan-manager invoice email intake (platform switch) ───── */}
+      {isPrtcas && <PmInboundEmailCard />}
     </div>
   );
 }

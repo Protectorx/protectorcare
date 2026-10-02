@@ -1,7 +1,7 @@
 // Plan Manager workspace sections — Desktop design → Plan Manager: Validation, Onboard client,
 // Risk review and Statements.
 import { useMemo, useRef, useState } from "react";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tag, WorkspaceCard } from "@/components/workspace/primitives";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ONBOARDING_STATUS, RESULT, SUPPORT_CATEGORIES, budgetsStatus, onboardingProblems, sortValidation, type BudgetDraft, type OnboardingDraft } from "@/lib/pm-workspace";
+import { ONBOARDING_STATUS, RESULT, SUPPORT_CATEGORIES, applyExtraction, budgetsStatus, onboardingProblems, sortValidation, type BudgetDraft, type OnboardingDraft } from "@/lib/pm-workspace";
+import { canExtractPlan, extractPlanDetails, type ExtractedPlan } from "@/lib/plan-extraction";
+import { PlanExtractionReview } from "@/components/entities/pm/PlanExtractionReview";
 import { openPlanFile, usePmOnboardingRequests, usePmValidation, useSubmitPmOnboarding, useWithdrawPmOnboarding } from "@/hooks/use-pm-workspace";
 
 const money = (n: number | null | undefined) =>
@@ -129,7 +131,17 @@ function OnboardForm({ entityId, onDone }: { entityId: string; onDone: () => voi
   const [file, setFile] = useState<File | null>(null);
   const [touched, setTouched] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [extracted, setExtracted] = useState<ExtractedPlan | null>(null);
+  const [extractError, setExtractError] = useState<string | null>(null);
   const problems = onboardingProblems(d, file);
+  const readPlan = async () => {
+    if (!file) return;
+    setExtracting(true); setExtractError(null); setExtracted(null);
+    try { setExtracted(await extractPlanDetails(file)); }
+    catch (e) { setExtractError((e as Error).message || "The plan couldn’t be read. Enter the details by hand."); }
+    finally { setExtracting(false); }
+  };
   const set = (k: keyof OnboardingDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
 
   return (
@@ -138,14 +150,30 @@ function OnboardForm({ entityId, onDone }: { entityId: string; onDone: () => voi
       onSubmit={(e) => {
         e.preventDefault(); setTouched(true);
         if (problems.length) return;
-        submit.mutate({ draft: d, file }, { onSuccess: () => { setD(BLANK); setFile(null); onDone(); } });
+        submit.mutate({ draft: d, file }, { onSuccess: () => { setD(BLANK); setFile(null); setExtracted(null); onDone(); } });
       }}
     >
       <div className="grid gap-1.5">
         <Label htmlFor="pmo-plan">NDIS plan (PDF or photo)</Label>
-        <Input id="pmo-plan" ref={fileRef} type="file" accept="application/pdf,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <Input id="pmo-plan" ref={fileRef} type="file" accept="application/pdf,image/*" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setExtracted(null); setExtractError(null); }} />
         <p className="text-[11px] text-muted-foreground">Stage the plan’s budgets below — they are loaded when the provider confirms.</p>
+        {file && (canExtractPlan(file) ? (
+          <div>
+            <Button type="button" size="sm" variant="outline" disabled={extracting} onClick={readPlan}>
+              {extracting ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1 h-3.5 w-3.5" />}
+              {extracting ? "Reading the plan…" : "Read details from the plan"}
+            </Button>
+          </div>
+        ) : <p className="text-[11px] text-muted-foreground">A photo can’t be read automatically — enter the details below.</p>)}
+        {extractError && <p role="alert" className="text-xs text-destructive">{extractError}</p>}
       </div>
+      {extracted && (
+        <PlanExtractionReview
+          plan={extracted}
+          onApply={(use) => { setD(applyExtraction(d, extracted, use)); setExtracted(null); }}
+          onDiscard={() => setExtracted(null)}
+        />
+      )}
       <div className="grid gap-1.5"><Label htmlFor="pmo-name">Participant’s name</Label><Input id="pmo-name" value={d.name} onChange={set("name")} /></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="grid gap-1.5"><Label htmlFor="pmo-email">Email (for their portal invite)</Label><Input id="pmo-email" type="email" value={d.email} onChange={set("email")} /></div>

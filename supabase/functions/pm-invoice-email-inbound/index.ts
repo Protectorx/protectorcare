@@ -18,6 +18,40 @@ import { AwsClient } from "npm:aws4fetch@1.0.20";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { isValidSnsCertUrl, isValidSnsSubscribeUrl, verifySnsSignature, type SnsMessage } from "../_shared/sns.ts";
 import { attachmentName, parseSesInbound, pickInvoiceAttachments, type SesInbound } from "../_shared/ses-inbound.ts";
+import { DOMAIN_RE, inboundStatus } from "../_shared/pm-inbound-status.ts";
+
+// The PRTCAS admin card's setup check (POST {action:"config_status", domain?} with the operator's JWT).
+// SNS never sends this shape; it is answered before any SNS handling.
+const cors = {
+  "Access-Control-Allow-Origin": "*", // bearer-token auth
+  "Vary": "Origin",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+async function configStatus(req: Request, body: { domain?: unknown }): Promise<Response> {
+  const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+  const auth = req.headers.get("Authorization");
+  if (!auth?.startsWith("Bearer ")) return json({ error: "unauthorised" }, 401);
+  const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
+  const { data: { user } } = await userClient.auth.getUser();
+  if (!user) return json({ error: "unauthorised" }, 401);
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const { data: ok, error } = await admin.rpc("is_prtcas_operator", { _uid: user.id });
+  if (error) return json({ error: "check_failed" }, 500);
+  if (ok !== true) return json({ error: "not_authorised" }, 403);
+  const domain = typeof body.domain === "string" ? body.domain.trim().toLowerCase() : "";
+  if (domain && !DOMAIN_RE.test(domain)) return json({ error: "invalid_domain" }, 400);
+  let mx: { records: string[] } | { error: string } | null = null;
+  if (domain) {
+    try {
+      const recs = await Deno.resolveDns(domain, "MX");
+      mx = { records: recs.map((r) => r.exchange) };
+    } catch (e) {
+      const name = (e as Error).name;
+      mx = name === "NotFound" ? { records: [] } : { error: `MX lookup failed (${name || "error"})` };
+    }
+  }
+  return json(inboundStatus((k) => Deno.env.get(k), domain || null, mx));
+}
 
 const certCache = new Map<string, string>();
 async function signingCert(url: string): Promise<string> {
@@ -60,15 +94,17 @@ async function rawMessage(n: SesInbound): Promise<Uint8Array | null> {
 }
 
 serveWithSentry("pm-invoice-email-inbound", async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return text(405, "Method not allowed");
+  let msg: SnsMessage;
+  try { msg = JSON.parse(await req.text()) as SnsMessage; } catch { return text(400, "invalid JSON"); }
+  if ((msg as unknown as { action?: unknown })?.action === "config_status") return configStatus(req, msg as unknown as { domain?: unknown });
+
   const topicArn = Deno.env.get("PM_INBOUND_SNS_TOPIC_ARN") ?? "";
   if (!topicArn) {
     console.error("pm-invoice-email-inbound: PM_INBOUND_SNS_TOPIC_ARN not configured — refusing SNS traffic");
     return text(503, "not configured");
   }
-
-  let msg: SnsMessage;
-  try { msg = JSON.parse(await req.text()) as SnsMessage; } catch { return text(400, "invalid JSON"); }
   if (!msg?.Type || !msg.Signature || !msg.SigningCertURL) return text(400, "not an SNS message");
   if (msg.TopicArn !== topicArn) return text(403, "unexpected topic");
   if (!isValidSnsCertUrl(msg.SigningCertURL)) return text(403, "untrusted signing certificate URL");

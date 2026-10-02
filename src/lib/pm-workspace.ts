@@ -151,3 +151,41 @@ export function pmWorkspaceError(e: unknown): string {
   const key = Object.keys(ERRORS).find((k) => msg.includes(k));
   return key ? ERRORS[key] : msg || "Something went wrong.";
 }
+
+// ── Plan extraction → onboarding draft (G9b) ──────────────────────────────────────────────────────
+// What the AI read off the plan is STAGED: the person ticks what to use, and only ticked values reach
+// the form; nothing is submitted until they press Send. Budgets whose wording matched no support
+// category are left for them to choose; a category already in the draft is not duplicated.
+export type ExtractionField = "name" | "dob" | "planStart" | "planEnd" | "budgets";
+
+export function stagedExtractionFields(plan: import("@/lib/plan-extraction").ExtractedPlan): ExtractionField[] {
+  const out: ExtractionField[] = [];
+  if (plan.participant_name) out.push("name");
+  if (plan.date_of_birth) out.push("dob");
+  if (plan.plan_start) out.push("planStart");
+  if (plan.plan_end) out.push("planEnd");
+  if (plan.budgets.some((b) => b.amount != null)) out.push("budgets");
+  return out;
+}
+
+export function applyExtraction(
+  d: OnboardingDraft,
+  plan: import("@/lib/plan-extraction").ExtractedPlan,
+  use: ReadonlySet<ExtractionField>,
+): OnboardingDraft {
+  const next: OnboardingDraft = { ...d, budgets: [...(d.budgets ?? [])] };
+  if (use.has("name") && plan.participant_name) next.name = plan.participant_name;
+  if (use.has("dob") && plan.date_of_birth) next.dob = plan.date_of_birth;
+  if (use.has("planStart") && plan.plan_start) next.planStart = plan.plan_start;
+  if (use.has("planEnd") && plan.plan_end) next.planEnd = plan.plan_end;
+  if (use.has("budgets")) {
+    const have = new Set(next.budgets!.map((b) => b.category).filter(Boolean));
+    for (const b of plan.budgets) {
+      if (b.amount == null) continue;
+      if (b.category && have.has(b.category)) continue;
+      next.budgets!.push({ category: b.category ?? "", amount: b.amount.toFixed(2) });
+      if (b.category) have.add(b.category);
+    }
+  }
+  return next;
+}
