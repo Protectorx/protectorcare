@@ -9,7 +9,7 @@ do $$
 declare
   v_t uuid; v_t2 uuid; v_emp uuid; v_emp2 uuid; v_emp3 uuid; v_wu uuid; v_wu2 uuid; v_mgr uuid; v_tok text; v_tok2 uuid; v_tok2s text;
   v_path text; v_doc uuid; v_j jsonb; v_n int; v_n2 int; v_s text; v_client uuid; v_sh1 uuid; v_sh2 uuid; v_sh3 uuid; v_sh4 uuid;
-  v_req uuid; v_req2 uuid; v_d date := current_date + 5;
+  v_req uuid; v_req2 uuid; v_client2 uuid; v_client3 uuid; v_d date := current_date + 5;
   fails text := '';
 begin
   insert into public.tenants (name, slug, plan) values ('Harbour Care', 'g4-' || substr(md5(random()::text),1,8), 'business') returning id into v_t;
@@ -105,13 +105,15 @@ begin
 
   -- ── G21 ────────────────────────────────────────────────────────────────────────────────────────
   insert into public.clients (tenant_id, name, segment, status) values (v_t, 'Swap Client', 'ndis', 'active') returning id into v_client;
+  insert into public.clients (tenant_id, name, segment, status) values (v_t, 'Swap Client Two', 'ndis', 'active') returning id into v_client2;
+  insert into public.clients (tenant_id, name, segment, status) values (v_t, 'Swap Client Three', 'ndis', 'active') returning id into v_client3;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_t, v_client, v_emp, v_d, '09:00', '13:00', 'scheduled') returning id into v_sh1;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_t, v_client, v_emp2, v_d + 1, '14:00', '18:00', 'scheduled') returning id into v_sh2;
   -- Ben clashes with Alice's shift at first
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
-  values (v_t, v_client, v_emp2, v_d, '10:00', '12:00', 'scheduled') returning id into v_sh3;
+  values (v_t, v_client2, v_emp2, v_d, '10:00', '12:00', 'scheduled') returning id into v_sh3;
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
   values (v_t, v_client, v_emp, current_date - 2, '09:00', '13:00', 'scheduled') returning id into v_sh4;
 
@@ -176,7 +178,7 @@ begin
   perform set_config('request.jwt.claims', '', true);
   v_req2 := public.worker_mobile_request_swap(v_tok2s, v_sh1, v_emp, null, null);
   insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status)
-  values (v_t, v_client, v_emp, v_d, '11:00', '12:00', 'scheduled');
+  values (v_t, v_client3, v_emp, v_d, '11:00', '12:00', 'scheduled');
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
   begin perform public.decide_shift_swap(v_req2, true, null); fails := fails || '[S19 clash approved] ';
   exception when others then if sqlerrm not like '%swap_blocked%' then fails := fails || '[S19 ' || sqlerrm || '] '; end if; end;
