@@ -1,7 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
-import { resolveBillingPartner } from "@/lib/automations/billing-partner-lookup";
 import { toast } from "sonner";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -237,7 +236,7 @@ export async function onClientShiftCompleted(
   const invoiceNumber = await nextInvoiceNumber(tenantId, "NDIS");
 
   // Resolve billing partner (plan manager / support coordinator) from care plan
-  const billingPartnerId = await resolveBillingPartner(tenantId, shift.clientId, userId, shiftRecord?.segment || "ndis");
+  const billingPartnerId = null;
 
   const { data: invoice, error } = await supabase
     .from("invoices")
