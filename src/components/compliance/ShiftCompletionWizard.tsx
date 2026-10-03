@@ -24,7 +24,6 @@ import { calculateShiftSchadsPayForEmployee, getDayType } from "@/lib/schads-eng
 import { recordKmReimbursement, getKmRateForDate } from "@/lib/km-reimbursement";
 import { enqueueWrite, hasShiftPendingCompletion } from "@/lib/offline/sync-queue";
 import { onClientShiftCompleted } from "@/lib/automations/clientmgmt-finance";
-import { onAgedCareShiftCompleted } from "@/lib/automations/agedcare-finance";
 import { createAgedCareServiceRecord } from "@/lib/automations/agedcare-service-record";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { emitEvent } from "@/lib/event-bus";
@@ -993,7 +992,6 @@ export default function ShiftCompletionWizard({ shiftId, open, onOpenChange }: S
             }
           } else if (shiftSegment === "aged_care") {
             await createAgedCareServiceRecord(tenantId, user.id, shiftPayload);
-            await onAgedCareShiftCompleted(tenantId, user.id, shiftPayload);
           } else {
             await onClientShiftCompleted(tenantId, user.id, shiftPayload);
           }
