@@ -20,9 +20,6 @@ const AGENT_EVENT_MAP: Record<string, string[]> = {
     "client_onboarded",
     "care_plan_created",
     "service_requested",
-    // care_plan_pending_review fires from CarePlanUpload when AI extraction
-    // succeeds; buyer-agent can summarise the extracted goals for the admin
-    // review queue (suggestion only, requires_approval=true).
     "care_plan_pending_review",
   ],
   compliance: [
@@ -33,7 +30,7 @@ const AGENT_EVENT_MAP: Record<string, string[]> = {
     "compliance_check_failed",
     "worker_onboarded",
   ],
-  support: ["ticket_created", "ticket_updated", "ticket_escalated", "support_request", "feedback_received"],
+  support: ["ticket_created", "ticket_updated", "ticket_escalated", "support_request", "feedback_received", "communication_received"],
   billing: [
     "invoice_created",
     "payment_received",
@@ -41,12 +38,9 @@ const AGENT_EVENT_MAP: Record<string, string[]> = {
     "shift_completed",
     "service_delivered",
     "timesheet_logged",
-    // Emitted by check-rate-updates daily cron when NDIA/Fair Work/CCS
-    // publish a new schedule. Billing agent should suggest "import these
-    // rates" as a pending_review action so admins don't have to remember
-    // to check the upstream pages.
     "rate_update_available",
   ],
+  laya: ["communication_received", "document_uploaded", "feedback_received"],
 };
 
 async function sendToDLQ(
@@ -266,15 +260,26 @@ serveWithSentry("agent-trigger", async (req) => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 25000);
 
-        // Vault service token: the runtime key 401s at agent-engine's verify_jwt gateway.
-        const engineResponse = await fetchInternalFunction(supabase, "agent-engine", {
-          agent_id: agent.id, agent_type: agent.type,
-          trigger_event: event_name,
-          event_payload: { ...payload, _depth: depth },
-          agent_config: agent.config, agent_state: agent.state || {},
-          mode: "orchestrate",
-          execution_trace_id: traceId,
-        }, { signal: controller.signal });
+        let engineResponse;
+
+        // Laya Fast-Path: If the agent is a 'laya' type, route to the specialized decision engine
+        if (agent.type === "laya") {
+          engineResponse = await fetchInternalFunction(supabase, "laya-engine", {
+            state: payload,
+            event_type: event_name,
+            tenant_id: tenant_id,
+          }, { signal: controller.signal });
+        } else {
+          // Standard agent-engine path
+          engineResponse = await fetchInternalFunction(supabase, "agent-engine", {
+            agent_id: agent.id, agent_type: agent.type,
+            trigger_event: event_name,
+            event_payload: { ...payload, _depth: depth },
+            agent_config: agent.config, agent_state: agent.state || {},
+            mode: "orchestrate",
+            execution_trace_id: traceId,
+          }, { signal: controller.signal });
+        }
         clearTimeout(timeout);
 
         if (!engineResponse.ok) {
