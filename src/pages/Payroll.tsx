@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -19,7 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import {
   Plus, Landmark, Calculator, Loader2, Clock, DollarSign,
-  Shield, TrendingUp, CheckCircle, Lock, FileText, AlertTriangle, Flag, PencilLine, Trash2,
+  Shield, TrendingUp, CheckCircle, Lock, FileText, AlertTriangle,
 } from "lucide-react";
 import SchadsRatesManager from "@/components/client-management/SchadsRatesManager";
 import SchadsCutoverTab from "@/components/client-management/SchadsCutoverTab";
@@ -28,13 +27,6 @@ import SuperBatchManager from "@/components/finance/SuperBatchManager";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
-import {
-  CorrectEntryDialog, FlagEntryDialog, RunCorrectionsPanel, DiscardDraftDialog, ShiftPayTable,
-  useCanCorrectPayroll, useOpenFlagCounts, usePendingAdjustments,
-  type PayrollEntryLike, type ShiftPayRow,
-} from "@/components/payroll/PayrollCorrections";
-import { PayslipEmailCell } from "@/components/payroll/PayslipEmailCell";
-import { QueryError } from "@/components/QueryError";
 
 const statusColors: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -55,25 +47,19 @@ export default function Payroll() {
   const [genOpen, setGenOpen] = useState(false);
   const [genPeriodStart, setGenPeriodStart] = useState("");
   const [genPeriodEnd, setGenPeriodEnd] = useState("");
+  const [genRate, setGenRate] = useState(30);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [dryRunResult, setDryRunResult] = useState<Awaited<ReturnType<typeof generateSchadsPayrollRun>> | null>(null);
   const [confirmRun, setConfirmRun] = useState<{ kind: "approve" | "pay"; run: any } | null>(null);
   const [payslipBusy, setPayslipBusy] = useState<string | null>(null);
-  const [searchParams, setSearchParams] = useSearchParams();
-  const tab = searchParams.get("tab") || "payroll-runs";
-  const canCorrect = useCanCorrectPayroll();
-  const [correcting, setCorrecting] = useState<{ entry: PayrollEntryLike; flagId: string | null } | null>(null);
-  const [flagging, setFlagging] = useState<PayrollEntryLike | null>(null);
-  const [discarding, setDiscarding] = useState(false);
 
   // Fetch shift_pay records
-  const { data: shiftPayRecords = [], isLoading: shiftPayLoading, error: shiftPayError } = useQuery({
+  const { data: shiftPayRecords = [] } = useQuery({
     queryKey: ["shift_pay_records", tenantId],
-    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("shift_pay")
-        .select("*, employees(full_name, schads_level), client_shifts(shift_date)")
+        .select("*, employees(full_name, schads_level)")
         .eq("tenant_id", tenantId!)
         .order("created_at", { ascending: false })
         .limit(100);
@@ -84,9 +70,8 @@ export default function Payroll() {
   });
 
   // Fetch payroll runs
-  const { data: payrollRuns = [], error: payrollRunsError, refetch: refetch_payrollRuns } = useQuery({
+  const { data: payrollRuns = [] } = useQuery({
     queryKey: ["payroll_runs", tenantId],
-    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("payroll_runs")
         .select("*")
@@ -99,11 +84,11 @@ export default function Payroll() {
   });
 
   // Fetch entries for selected run
-  const { data: runEntries = [], isLoading: runEntriesLoading, error: runEntriesError } = useQuery({
+  const { data: runEntries = [] } = useQuery({
     queryKey: ["payroll_entries", selectedRunId],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("payroll_entries")
-        .select("*, employees(full_name, schads_level, user_id, email)")
+        .select("*, employees(full_name, schads_level)")
         .eq("payroll_run_id", selectedRunId!)
         .order("gross_pay", { ascending: false });
       if (error) throw error;
@@ -113,9 +98,8 @@ export default function Payroll() {
   });
 
   // Payslips (manual + generated)
-  const { data: payslips = [], error: payslipsError, refetch: refetch_payslips } = useQuery({
+  const { data: payslips = [] } = useQuery({
     queryKey: ["payslips", tenantId],
-    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("payslips")
         .select("*, employees(full_name)")
@@ -129,9 +113,8 @@ export default function Payroll() {
   });
 
   // Super records
-  const { data: superRecords = [], error: superRecordsError, refetch: refetch_superRecords } = useQuery({
+  const { data: superRecords = [] } = useQuery({
     queryKey: ["super_records", tenantId],
-    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("super_records")
         .select("*, employees(full_name)")
@@ -158,7 +141,9 @@ export default function Payroll() {
   const generateRun = useMutation({
     mutationFn: async () => {
       if (!tenantId || !user) throw new Error("Not authenticated");
-      return generateSchadsPayrollRun(tenantId, user.id, genPeriodStart, genPeriodEnd);
+      return generateSchadsPayrollRun(tenantId, user.id, genPeriodStart, genPeriodEnd, {
+        defaultHourlyRate: genRate,
+      });
     },
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["payroll_runs"] });
@@ -166,25 +151,7 @@ export default function Payroll() {
       setGenOpen(false);
       setDryRunResult(null);
       setSelectedRunId(result.runId);
-      qc.invalidateQueries({ queryKey: ["payroll_corrections"] });
-      const unpriced = result.entries.filter((e) => e.payNeedsReview.length > 0).length;
-      if (unpriced > 0) {
-        toast.warning(`Payroll ${result.runNumber} created (draft) — ${unpriced} worker(s) have hours with no SCHADS rate`, {
-          description: "Those hours are not paid and the run can't be approved until they are fixed. Fix the classification, then discard this draft and generate again.",
-          duration: 12000,
-        });
-      } else {
-        toast.success(`Payroll ${result.runNumber} created with ${result.entries.length} employees`);
-      }
-      if (result.adjustments && result.adjustments.applied > 0) {
-        toast.info(`${result.adjustments.applied} correction(s) from paid runs added to ${result.runNumber}`);
-      }
-      if (result.adjustments && result.adjustments.negativeEntries > 0) {
-        toast.warning(`${result.adjustments.negativeEntries} worker(s) have a negative net after corrections — review before approving`, { duration: 12000 });
-      }
-      if (result.adjustmentsError) {
-        toast.error(`Corrections from paid runs were NOT added to ${result.runNumber}: ${result.adjustmentsError}`, { duration: 15000 });
-      }
+      toast.success(`Payroll ${result.runNumber} created with ${result.entries.length} employees`);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -194,7 +161,7 @@ export default function Payroll() {
   const dryRunMutation = useMutation({
     mutationFn: async () => {
       if (!tenantId || !user) throw new Error("Not authenticated");
-      return generateSchadsPayrollRun(tenantId, user.id, genPeriodStart, genPeriodEnd, { dryRun: true });
+      return generateSchadsPayrollRun(tenantId, user.id, genPeriodStart, genPeriodEnd, { defaultHourlyRate: genRate, dryRun: true });
     },
     onSuccess: (result) => setDryRunResult(result),
     onError: (e: Error) => toast.error(e.message),
@@ -264,11 +231,8 @@ export default function Payroll() {
   });
 
   // Stats
-  // Shifts whose pay needs review have no pay yet — leave them out of pay AND billable so the margin
-  // is not overstated; the Shift Pay tab lists them.
-  const pricedShiftPay = shiftPayRecords.filter((r: any) => r.pay_status !== "needs_review");
-  const totalPayAmount = pricedShiftPay.reduce((s: number, r: any) => s + Number(r.pay_amount || 0), 0);
-  const totalBillable = pricedShiftPay.reduce((s: number, r: any) => s + Number(r.billable_amount || 0), 0);
+  const totalPayAmount = shiftPayRecords.reduce((s: number, r: any) => s + Number(r.pay_amount || 0), 0);
+  const totalBillable = shiftPayRecords.reduce((s: number, r: any) => s + Number(r.billable_amount || 0), 0);
   const totalMargin = totalBillable - totalPayAmount;
   const totalSuperPending = superRecords.filter((s: any) => s.status === "pending").reduce((acc: number, s: any) => acc + Number(s.super_amount || 0), 0);
   const totalSuperOverdue = superRecords.filter((s: any) => {
@@ -277,10 +241,6 @@ export default function Payroll() {
   }).length;
 
   const selectedRun = payrollRuns.find((r: any) => r.id === selectedRunId);
-  const { data: openFlagCounts, error: openFlagCountsError } = useOpenFlagCounts(selectedRunId);
-  const { data: pendingAdjustments, error: pendingAdjustmentsError } = usePendingAdjustments(tenantId);
-  const unpricedEntries = runEntries.filter((e: any) => Array.isArray(e.breakdown_json?.pay_needs_review) && e.breakdown_json.pay_needs_review.length > 0);
-  const shiftPayNeedsReview = (shiftPayRecords as ShiftPayRow[]).filter((r) => r.pay_status === "needs_review").length;
 
   return (
     <div className="space-y-6">
@@ -315,17 +275,11 @@ export default function Payroll() {
                     <Input type="date" value={genPeriodEnd} onChange={(e) => { setGenPeriodEnd(e.target.value); setDryRunResult(null); }} />
                   </div>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  There is no fallback rate: hours for a worker with no SCHADS classification (or no award rate) are listed for review and are not paid until fixed — the run can't be approved while any remain.
-                </p>
-                {pendingAdjustmentsError && (
-                  <p className="text-xs text-destructive">Pending corrections from paid runs could not be checked: {(pendingAdjustmentsError as Error).message}</p>
-                )}
-                {pendingAdjustments && pendingAdjustments.count > 0 && (
-                  <p className="text-xs text-info">
-                    {pendingAdjustments.count} correction(s) from paid runs ({pendingAdjustments.net >= 0 ? "+" : "−"}${Math.abs(pendingAdjustments.net).toFixed(2)} net) will be added to the run when it is created.
-                  </p>
-                )}
+                <div className="space-y-2">
+                  <Label>Fallback Hourly Rate ($)</Label>
+                  <Input type="number" min="0" step="0.01" value={genRate} onChange={(e) => { setGenRate(Number(e.target.value)); setDryRunResult(null); }} className="w-32" />
+                  <p className="text-xs text-muted-foreground">Used when employee has no SCHADS level set</p>
+                </div>
 
                 {/* Step 1: dry run — compute + review, nothing saved. */}
                 <Button variant="outline" className="w-full" onClick={() => dryRunMutation.mutate()} disabled={!genPeriodStart || !genPeriodEnd || dryRunMutation.isPending}>
@@ -344,14 +298,7 @@ export default function Payroll() {
                         <tbody>
                           {dryRunResult.entries.map((e) => (
                             <tr key={e.employeeId} className="border-t border-border/50">
-                              <td className="py-1">
-                                {e.employeeName}
-                                {e.payNeedsReview.length > 0 && (
-                                  <span className="block text-[11px] text-warning-emphasis">
-                                    {e.payNeedsReview.reduce((s, x) => s + x.hours, 0).toFixed(1)}h not priced — {e.payNeedsReview[0].reason === "no_schads_level" ? "no SCHADS classification" : "no award rate"}
-                                  </span>
-                                )}
-                              </td>
+                              <td className="py-1">{e.employeeName}</td>
                               <td className="text-right tabular-nums">{e.totalHours.toFixed(1)}</td>
                               <td className="text-right tabular-nums">{(e.leaveHours ?? 0).toFixed(1)}</td>
                               <td className="text-right tabular-nums">${e.grossPay.toFixed(2)}</td>
@@ -426,10 +373,10 @@ export default function Payroll() {
         ))}
       </div>
 
-      <Tabs value={tab} onValueChange={(v) => { const p = new URLSearchParams(searchParams); p.set("tab", v); setSearchParams(p, { replace: true }); }}>
+      <Tabs defaultValue="payroll-runs">
         <TabsList>
           <TabsTrigger value="payroll-runs">Payroll Runs</TabsTrigger>
-          <TabsTrigger value="shift-pay">Shift Pay (SCHADS){shiftPayNeedsReview > 0 && <Badge variant="outline" className="ml-1.5 border-warning text-warning-emphasis">{shiftPayNeedsReview}</Badge>}</TabsTrigger>
+          <TabsTrigger value="shift-pay">Shift Pay (SCHADS)</TabsTrigger>
           <TabsTrigger value="super">Superannuation</TabsTrigger>
           <TabsTrigger value="payslips">Payslips</TabsTrigger>
           <TabsTrigger value="bank-payments">Bank Payments</TabsTrigger>
@@ -444,9 +391,7 @@ export default function Payroll() {
             <Card className="lg:col-span-1">
               <CardHeader className="pb-2"><CardTitle className="text-base">Payroll Runs</CardTitle></CardHeader>
               <CardContent className="p-0">
-                {payrollRunsError ? (
-                  <div className="p-3"><QueryError compact what="payroll runs" error={payrollRunsError} onRetry={() => void refetch_payrollRuns()} /></div>
-                ) : payrollRuns.length === 0 ? (
+                {payrollRuns.length === 0 ? (
                   <p className="text-sm text-muted-foreground text-center py-8">No payroll runs yet</p>
                 ) : (
                   <div className="divide-y">
@@ -483,14 +428,8 @@ export default function Payroll() {
                         <CardDescription>{(selectedRun as any).period_start} → {(selectedRun as any).period_end}</CardDescription>
                       </div>
                       <div className="flex gap-2">
-                        {(selectedRun as any).status === "draft" && canCorrect && (
-                          <Button size="sm" variant="ghost" onClick={() => setDiscarding(true)}>
-                            <Trash2 className="h-4 w-4 mr-1" />Discard draft
-                          </Button>
-                        )}
                         {(selectedRun as any).status === "draft" && (
-                          <Button size="sm" onClick={() => setConfirmRun({ kind: "approve", run: selectedRun })} disabled={approveMutation.isPending || unpricedEntries.length > 0}
-                            title={unpricedEntries.length > 0 ? "Some hours could not be priced — fix them before approving" : undefined}>
+                          <Button size="sm" onClick={() => setConfirmRun({ kind: "approve", run: selectedRun })} disabled={approveMutation.isPending}>
                             {approveMutation.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <CheckCircle className="h-4 w-4 mr-1" />}
                             Approve & Lock
                           </Button>
@@ -503,26 +442,6 @@ export default function Payroll() {
                         )}
                       </div>
                     </div>
-                    {unpricedEntries.length > 0 && (
-                      <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex gap-2">
-                        <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
-                        <div>
-                          <p className="font-medium">{unpricedEntries.length} worker(s) have hours that could not be priced</p>
-                          <p className="text-xs text-muted-foreground">
-                            {unpricedEntries.map((e: any) => `${e.employees?.full_name || "worker"} (${e.breakdown_json.pay_needs_review.reduce((s: number, x: any) => s + Number(x.hours || 0), 0).toFixed(1)}h)`).join(", ")}.
-                            {" "}No rate was guessed. Set their SCHADS classification (or add the award rate), then discard this draft and generate the run again. It can't be approved until then.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                    {openFlagCountsError && (
-                      <p className="mt-2 text-xs text-destructive">Mismatch flags could not be loaded: {(openFlagCountsError as Error).message}</p>
-                    )}
-                    {(selectedRun as any).status !== "draft" && (
-                      <p className="mt-2 text-xs text-muted-foreground flex items-center gap-1">
-                        <Lock className="h-3 w-3" />Locked — entries can only be changed by a manager or admin with “Correct”, which records who, when, why and the before/after values.
-                      </p>
-                    )}
                     {/* Summary row */}
                     <div className="grid grid-cols-4 gap-3 mt-3">
                       {[
@@ -550,31 +469,17 @@ export default function Payroll() {
                           <TableHead className="text-right">Tax</TableHead>
                           <TableHead className="text-right">Super</TableHead>
                           <TableHead className="text-right">Net</TableHead>
-                          <TableHead>Payslip email</TableHead>
                           <TableHead></TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {runEntriesLoading ? (
-                           <TableRow><TableCell colSpan={10} className="text-center py-8"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></TableCell></TableRow>
-                         ) : runEntriesError ? (
-                           <TableRow><TableCell colSpan={10} className="text-center py-8 text-destructive">Entries could not be loaded: {(runEntriesError as Error).message}</TableCell></TableRow>
-                         ) : runEntries.length === 0 ? (
-                           <TableRow><TableCell colSpan={10} className="text-center py-8 text-muted-foreground">No entries</TableCell></TableRow>
+                        {runEntries.length === 0 ? (
+                           <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">No entries</TableCell></TableRow>
                          ) : runEntries.map((e: any) => (
                            <TableRow key={e.id}>
-                             <TableCell className="font-medium">
-                               {e.employees?.full_name || "—"}
-                               {(openFlagCounts?.get(e.id) ?? 0) > 0 && (
-                                 <Badge variant="outline" className="ml-2 border-warning text-warning-emphasis text-[10px]"><Flag className="h-3 w-3 mr-0.5" />{openFlagCounts!.get(e.id)} flagged</Badge>
-                               )}
-                               {(e.breakdown_json as any)?.adjustment_only && <Badge variant="secondary" className="ml-2 text-[10px]">correction only</Badge>}
-                             </TableCell>
+                             <TableCell className="font-medium">{e.employees?.full_name || "—"}</TableCell>
                              <TableCell>
-                               {(e.breakdown_json as any)?.schadsLevel ? <Badge variant="outline">L{(e.breakdown_json as any).schadsLevel}</Badge> : <span className="text-xs text-muted-foreground">—</span>}
-                               {Array.isArray(e.breakdown_json?.pay_needs_review) && e.breakdown_json.pay_needs_review.length > 0 && (
-                                 <Badge variant="outline" className="ml-1 border-warning text-warning-emphasis text-[10px]">hours not priced</Badge>
-                               )}
+                               {(e.breakdown_json as any)?.schadsLevel ? <Badge variant="outline">L{(e.breakdown_json as any).schadsLevel}</Badge> : <span className="text-xs text-muted-foreground">Flat</span>}
                              </TableCell>
                              <TableCell>{Number(e.total_hours).toFixed(1)}h</TableCell>
                              <TableCell>{Number(e.overtime_hours) > 0 ? `${Number(e.overtime_hours).toFixed(1)}h` : "—"}</TableCell>
@@ -582,15 +487,6 @@ export default function Payroll() {
                              <TableCell className="text-right text-muted-foreground">${Number(e.tax_amount).toFixed(2)}</TableCell>
                              <TableCell className="text-right text-muted-foreground">${Number(e.super_amount).toFixed(2)}</TableCell>
                              <TableCell className="text-right font-semibold">${Number(e.net_pay).toFixed(2)}</TableCell>
-                             <TableCell>
-                               <PayslipEmailCell
-                                 runId={selectedRunId!}
-                                 runStatus={String((selectedRun as any)?.status ?? "")}
-                                 entryId={e.id}
-                                 entryIds={runEntries.map((x: any) => x.id)}
-                                 hasEmail={!!e.employees?.email}
-                               />
-                             </TableCell>
                              <TableCell>
                                <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={payslipBusy === e.id} onClick={async () => {
                                  // Open the window inside the click (before any await) so pop-up
@@ -612,26 +508,11 @@ export default function Payroll() {
                                }}>
                                  {payslipBusy === e.id ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <FileText className="h-3 w-3 mr-1" />}Payslip
                                </Button>
-                               {canCorrect && (selectedRun as any).status !== "draft" && e.employees?.user_id !== user?.id && (
-                                 <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setCorrecting({ entry: e, flagId: null })}>
-                                   <PencilLine className="h-3 w-3 mr-1" />Correct
-                                 </Button>
-                               )}
-                               <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setFlagging(e)} title="Flag a pay mismatch for review">
-                                 <Flag className="h-3 w-3" />
-                               </Button>
                              </TableCell>
                            </TableRow>
                         ))}
                       </TableBody>
                     </Table>
-                  </CardContent>
-                  <CardContent className="border-t pt-4">
-                    <RunCorrectionsPanel
-                      run={selectedRun as any}
-                      entries={runEntries as PayrollEntryLike[]}
-                      onCorrect={(entry, flagId) => setCorrecting({ entry, flagId })}
-                    />
                   </CardContent>
                   <CardContent className="border-t pt-4">
                     <SchadsVerify runId={selectedRunId!} />
@@ -652,10 +533,46 @@ export default function Payroll() {
           <Card>
             <CardHeader>
               <CardTitle>Shift Pay Records</CardTitle>
-              <CardDescription>Calculated on the server from the SCHADS award data when a shift is completed. Shifts with no determinable rate are flagged for review — never priced at a guessed rate.</CardDescription>
+              <CardDescription>Auto-generated from completed shifts using SCHADS Award rates</CardDescription>
             </CardHeader>
             <CardContent className="p-0">
-              <ShiftPayTable rows={shiftPayRecords as ShiftPayRow[]} isLoading={shiftPayLoading} error={(shiftPayError as Error | null) ?? null} />
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Employee</TableHead>
+                    <TableHead>SCHADS</TableHead>
+                    <TableHead>Hours</TableHead>
+                    <TableHead>Rate</TableHead>
+                    <TableHead>Penalty</TableHead>
+                    <TableHead>Loading</TableHead>
+                    <TableHead>OT</TableHead>
+                    <TableHead className="text-right">Pay</TableHead>
+                    <TableHead className="text-right">Billable</TableHead>
+                    <TableHead className="text-right">Margin</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {shiftPayRecords.length === 0 ? (
+                    <TableRow><TableCell colSpan={10} className="text-center py-8 text-muted-foreground">No shift pay records yet</TableCell></TableRow>
+                  ) : shiftPayRecords.map((r: any) => {
+                    const margin = Number(r.billable_amount || 0) - Number(r.pay_amount || 0);
+                    return (
+                      <TableRow key={r.id}>
+                        <TableCell className="font-medium">{r.employees?.full_name || "—"}</TableCell>
+                        <TableCell>{r.schads_level ? <Badge variant="outline">L{r.schads_level}</Badge> : <span className="text-muted-foreground text-xs">—</span>}</TableCell>
+                        <TableCell>{Number(r.hours_worked).toFixed(1)}h</TableCell>
+                        <TableCell>${Number(r.hourly_rate).toFixed(2)}</TableCell>
+                        <TableCell>{r.penalty_type && r.penalty_type !== "weekday" ? <Badge variant="secondary" className="text-xs">{r.penalty_type} ×{Number(r.penalty_multiplier).toFixed(2)}</Badge> : "—"}</TableCell>
+                        <TableCell>{Number(r.loading_amount) > 0 ? `+$${Number(r.loading_amount).toFixed(2)}` : "—"}</TableCell>
+                        <TableCell>{Number(r.overtime_hours) > 0 ? <span>{Number(r.overtime_hours).toFixed(1)}h (+${Number(r.overtime_amount).toFixed(2)})</span> : "—"}</TableCell>
+                        <TableCell className="text-right font-semibold">${Number(r.pay_amount).toFixed(2)}</TableCell>
+                        <TableCell className="text-right">${Number(r.billable_amount).toFixed(2)}</TableCell>
+                        <TableCell className={`text-right font-medium ${margin >= 0 ? "text-success" : "text-destructive"}`}>${margin.toFixed(2)}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
             </CardContent>
           </Card>
         </TabsContent>
@@ -697,9 +614,7 @@ export default function Payroll() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {superRecordsError ? (
-                    <TableRow><TableCell colSpan={7}><QueryError compact what="super records" error={superRecordsError} onRetry={() => void refetch_superRecords()} /></TableCell></TableRow>
-                  ) : superRecords.length === 0 ? (
+                  {superRecords.length === 0 ? (
                     <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No super records yet. Generate a payroll run to create super entries.</TableCell></TableRow>
                   ) : superRecords.map((s: any) => {
                     const isOverdue = s.status !== "paid" && s.due_date && new Date(s.due_date) < new Date();
@@ -743,9 +658,7 @@ export default function Payroll() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {payslipsError ? (
-                  <TableRow><TableCell colSpan={7}><QueryError compact what="payslips" error={payslipsError} onRetry={() => void refetch_payslips()} /></TableCell></TableRow>
-                ) : payslips.length === 0 ? (
+                {payslips.length === 0 ? (
                   <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No payslips yet. Create one manually, or generate a payroll run and mark it paid.</TableCell></TableRow>
                 ) : payslips.map((p: any) => (
                   <TableRow key={p.id}>
@@ -775,26 +688,6 @@ export default function Payroll() {
           <SchadsCutoverTab />
         </TabsContent>
       </Tabs>
-
-      <CorrectEntryDialog
-        open={!!correcting}
-        onOpenChange={(o) => { if (!o) setCorrecting(null); }}
-        entry={correcting?.entry ?? null}
-        run={(selectedRun as any) ?? null}
-        flagId={correcting?.flagId ?? null}
-      />
-      <FlagEntryDialog
-        open={!!flagging}
-        onOpenChange={(o) => { if (!o) setFlagging(null); }}
-        entryId={flagging?.id ?? null}
-        who={flagging?.employees?.full_name ?? null}
-      />
-      <DiscardDraftDialog
-        open={discarding}
-        onOpenChange={setDiscarding}
-        run={(selectedRun as any) ?? null}
-        onDiscarded={() => setSelectedRunId(null)}
-      />
 
       <ConfirmActionDialog
         open={!!confirmRun}

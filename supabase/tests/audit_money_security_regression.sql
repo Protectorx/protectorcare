@@ -4,7 +4,7 @@
 -- Pins:
 --   W  money-table writes: an employee / viewer is refused, a manager / company_admin is allowed
 --   B  worker web billing goes through bill_my_completed_shift (own shift only)
---   G  shift invoice generator: each shift on exactly one live (weekly) invoice, unpriced shifts refused
+--   G  shift invoice generator: one invoice per shift (no double billing), unpriced shifts refused
 --   S  confirm_sales_order / receive_purchase_order: callable by staff, caller from auth.uid(), tenant-scoped
 --   N  invoice_ndis_claims: atomic invoice + submit; never re-invoices; never half-done
 --   R  release_contractor_faults: tenant-scoped, never your own provider
@@ -14,7 +14,6 @@
 --   A  the last company_admin cannot be removed
 --   M  manual payslips are unique per employee+period; billing_grace_period has a fixed search_path
 --   V  every new function is VOLATILE SECURITY DEFINER with a search_path
---   K  the unused api_keys table is gone (admin-only write checks use ip_allowlists)
 
 \set ON_ERROR_STOP on
 begin;
@@ -157,8 +156,8 @@ begin
   get diagnostics v_n = row_count;
   if v_n <> 1 then fails := fails || '[W12 manager could not update a payroll run] '; end if;
   begin
-    insert into public.ip_allowlists (tenant_id, ip_address) values (v_a, '203.0.113.10');
-    fails := fails || '[W13 manager added an IP allowlist entry (admin only)] ';
+    insert into public.api_keys (tenant_id, name, key_prefix, key_hash) values (v_a, 'mgr', 'pk_x', 'h');
+    fails := fails || '[W13 manager created an API key (admin only)] ';
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
 
@@ -169,8 +168,8 @@ begin
     insert into public.payments (tenant_id, invoice_id, amount, method) values (v_a, v_inv, 10, 'cash');
   exception when others then fails := fails || '[W14 company_admin could not record a payment: ' || sqlerrm || '] '; end;
   begin
-    insert into public.ip_allowlists (tenant_id, ip_address) values (v_a, '203.0.113.11');
-  exception when others then fails := fails || '[W15 company_admin could not add an IP allowlist entry: ' || sqlerrm || '] '; end;
+    insert into public.api_keys (tenant_id, name, key_prefix, key_hash) values (v_a, 'adm', 'pk_y', 'h');
+  exception when others then fails := fails || '[W15 company_admin could not create an API key: ' || sqlerrm || '] '; end;
   perform set_config('role', 'postgres', true); reset role;
 
   -- ============================================================================================
@@ -187,8 +186,8 @@ begin
     fails := fails || '[B2 worker billed someone else''s shift] ';
   exception when insufficient_privilege then null; end;
   perform set_config('role', 'postgres', true); reset role;
-  select count(*) into v_n from public.invoice_shift_links where shift_id = v_s1 and released_at is null;
-  if v_n <> 1 then fails := fails || '[B3 worker-billed shift is on ' || v_n || ' live invoices] '; end if;
+  select count(*) into v_n from public.invoices where source_type = 'client_shift' and source_id = v_s1 and deleted_at is null;
+  if v_n <> 1 then fails := fails || '[B3 worker-billed shift has ' || v_n || ' invoices] '; end if;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
@@ -218,7 +217,7 @@ begin
     if sqlerrm not like 'UNPRICED_SHIFTS%' or sqlerrm not like '%AMS Participant%' then fails := fails || '[G2 unexpected: ' || sqlerrm || '] '; end if;
   end;
   perform set_config('role', 'postgres', true); reset role;
-  select count(*) into v_n from public.invoice_shift_links where shift_id = v_s2;
+  select count(*) into v_n from public.invoices where source_type = 'client_shift' and source_id = v_s2;
   if v_n <> 0 then fails := fails || '[G3 the priced shift in a refused batch was billed anyway] '; end if;
 
   perform set_config('role', 'authenticated', true);
@@ -230,22 +229,8 @@ begin
     fails := fails || '[G5 re-run double-billed: ' || v_j::text || '] ';
   end if;
   perform set_config('role', 'postgres', true); reset role;
-  -- Weekly participant invoices (20260929040000): each shift is on exactly one live invoice, and two
-  -- shifts for the same participant in the same billing week share it.
-  select count(*) into v_n from public.invoice_shift_links where shift_id in (v_s2, v_s3, v_s4) and released_at is null;
-  if v_n <> 3 or (select count(distinct shift_id) from public.invoice_shift_links where shift_id in (v_s2, v_s3, v_s4) and released_at is null) <> 3 then
-    fails := fails || '[G6 expected exactly one live invoice per shift (3 links), got ' || v_n || '] ';
-  end if;
-  -- v_s2 / v_s3 / v_s4 are all the same participant and payer: they share an invoice exactly when
-  -- they fall in the same billing week.
-  if (public.billing_week_start(current_date - 3) = public.billing_week_start(current_date - 2))
-     is distinct from (public.shift_invoice_id(v_s2) = public.shift_invoice_id(v_s3)) then
-    fails := fails || '[G7 weekly grouping wrong for v_s2/v_s3] ';
-  end if;
-  if (public.billing_week_start(current_date - 2) = public.billing_week_start(current_date - 1))
-     is distinct from (public.shift_invoice_id(v_s3) = public.shift_invoice_id(v_s4)) then
-    fails := fails || '[G8 weekly grouping wrong for v_s3/v_s4] ';
-  end if;
+  select count(*) into v_n from public.invoices where source_type = 'client_shift' and source_id in (v_s2, v_s3, v_s4) and deleted_at is null;
+  if v_n <> 3 then fails := fails || '[G6 expected exactly one invoice per shift (3), got ' || v_n || '] '; end if;
 
   -- ============================================================================================
   -- S: confirm sales order / receive goods
@@ -465,7 +450,7 @@ begin
     'payments', 'payroll_runs', 'payroll_entries', 'payslips', 'super_records', 'super_batches',
     'payroll_payment_batches', 'payroll_bank_sessions', 'ndis_claims', 'ndis_price_guide',
     'hcp_price_guide', 'schads_pay_rates', 'funding_buckets', 'bank_accounts',
-    'coordinator_billing_entries', 'tenant_ccss_credentials', 'role_permissions', 'ip_allowlists']) as t(n)
+    'coordinator_billing_entries', 'tenant_ccss_credentials', 'role_permissions', 'api_keys', 'ip_allowlists']) as t(n)
   where p.pronamespace = 'public'::regnamespace and not p.prosecdef
     and p.prosrc ~* ('(insert\s+into|update|delete\s+from)\s+(public\.)?' || t.n || '\M');
   if v_t is not null then fails := fails || '[V2 SECURITY INVOKER writers of staff-only tables: ' || v_t || '] '; end if;
@@ -475,9 +460,6 @@ begin
   where p.pronamespace = 'public'::regnamespace and not p.prosecdef
     and p.prosrc ~* '(ensure_pm_invoice_review|worker_mobile_invite_code_issue|worker_mobile_invite_code_verify|worker_mobile_set_pin|bill_completed_shift)\s*\(';
   if v_t is not null then fails := fails || '[V3 SECURITY INVOKER callers of service-only functions: ' || v_t || '] '; end if;
-
-  -- the unused api_keys table was dropped (20260929090300); API access is OAuth clients only
-  if to_regclass('public.api_keys') is not null then fails := fails || '[K1 public.api_keys still exists] '; end if;
 
   if fails <> '' then raise exception 'audit_money_security_regression FAIL: %', fails; end if;
   raise notice 'audit_money_security_regression PASS';

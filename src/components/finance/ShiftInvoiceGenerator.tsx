@@ -5,10 +5,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { dbRpc } from "@/integrations/supabase/db";
-import {
-  billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap, issueReasonText, payerLabel, summariseBillResults,
-  type BillResult, type IssueResult,
-} from "@/lib/billing-week";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { CalendarDays, Clock, FileText, Loader2, Receipt, CheckCircle2, DollarSign, AlertTriangle, Send } from "lucide-react";
+import { CalendarDays, Clock, FileText, Loader2, Receipt, CheckCircle2, DollarSign, AlertTriangle } from "lucide-react";
 
 function calcHours(start: string, end: string): number {
   const [sh, sm] = start.split(":").map(Number);
@@ -47,66 +43,24 @@ export default function ShiftInvoiceGenerator() {
         .order("shift_date", { ascending: false })
         .limit(200);
       if (error) throw error;
-      // A shift is billed once it is a line on a live invoice (its participant's weekly invoice, or a
-      // legacy per-shift invoice). Scoped to the shifts on screen, so the lookup is never truncated.
+      // Every shift invoice is keyed to its own shift (source_type client_shift, source_id = the
+      // shift), the same key the automatic server billing uses, so this filter is exact.
+      // Scoped to the shifts on screen, so the lookup can never be truncated by the row cap.
       const shiftIds = (shifts || []).map((s: any) => s.id as string);
-      if (shiftIds.length === 0 || !tenant) return [];
-      const billed = await fetchShiftInvoiceMap(tenant.id, shiftIds);
-      return (shifts || []).filter((s: any) => !billed.has(s.id));
+      if (shiftIds.length === 0) return [];
+      const { data: invoicedSources, error: invErr } = await supabase
+        .from("invoices")
+        .select("source_id")
+        .eq("source_type", "client_shift")
+        .in("source_id", shiftIds)
+        .is("deleted_at", null);
+      if (invErr) throw invErr;
+
+      const invoicedIds = new Set((invoicedSources || []).map((i: any) => i.source_id));
+      return (shifts || []).filter((s: any) => !invoicedIds.has(s.id));
     },
     enabled: !!tenant,
     staleTime: 15_000,
-  });
-
-  // Weekly invoices still in draft: open weeks keep collecting shifts; closed weeks wait to be issued
-  // (automatically from Monday 06:00 tenant time, or now with "Issue now").
-  type WeeklyDraft = {
-    invoice_id: string; participant: string | null; week_start: string; week_end: string; week_closed: boolean;
-    auto_issue_at: string; payer_key: string | null; payer_name: string | null; lines: number; total: number;
-  };
-  const drafts = useQuery({
-    queryKey: ["weekly_invoice_drafts", tenant?.id],
-    queryFn: async () => {
-      const { data, error } = await dbRpc<WeeklyDraft[]>("weekly_invoice_drafts");
-      if (error) throw new Error(error.message);
-      return data ?? [];
-    },
-    enabled: !!tenant,
-    staleTime: 15_000,
-  });
-  const closedDrafts = (drafts.data ?? []).filter((d) => d.week_closed);
-  const openDrafts = (drafts.data ?? []).filter((d) => !d.week_closed);
-
-  const issueNow = useMutation({
-    mutationFn: async (ids: string[]) => {
-      const { data, error } = await dbRpc<{ issued: number; not_issued: number; results: IssueResult[] }>("issue_weekly_invoices", { _invoice_ids: ids });
-      if (error) throw new Error(error.message);
-      if (!data) throw new Error("Issuing returned no result.");
-      return data;
-    },
-    onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ["weekly_invoice_drafts"] });
-      qc.invalidateQueries({ queryKey: ["invoices"] });
-      const issued = data.results.filter((r) => r.issued);
-      for (const r of issued) {
-        if (tenant && user) triggerWorkflow("invoice_created", tenant.id, { id: r.invoice_id, invoice_number: r.invoice_number, total: r.total }, user.id);
-      }
-      if (issued.length > 0) {
-        toast.success(`${issued.length} weekly invoice(s) issued`, { description: issued.map((r) => r.invoice_number).filter(Boolean).join(", ") });
-      }
-      const claimProblems = issued.filter((r) => (r.ndis_claim_errors ?? 0) > 0 || r.pm_review_error);
-      if (claimProblems.length > 0) {
-        toast.warning("Issued, but some follow-up steps need attention", {
-          description: claimProblems.map((r) => `${r.invoice_number}: ${r.pm_review_error ? `plan-manager review — ${r.pm_review_error}` : `${r.ndis_claim_errors} NDIS claim(s) refused (see shift alerts)`}`).join("; "),
-          duration: 12000,
-        });
-      }
-      const notIssued = data.results.filter((r) => !r.issued);
-      if (notIssued.length > 0) {
-        toast.error(`${notIssued.length} invoice(s) were NOT issued`, { description: notIssued.map((r) => issueReasonText(r.reason, r.error)).join("; "), duration: 12000 });
-      }
-    },
-    onError: (e: Error) => toast.error(e.message, { duration: 12000 }),
   });
 
   // The only rate is the shift's own price (snapshotted from the price guide). A shift with no
@@ -137,15 +91,17 @@ export default function ShiftInvoiceGenerator() {
     }
   };
 
-  // Preview: one group per participant per billing week (the server splits further by payer when a
-  // participant has more than one funding arrangement in the same week).
   const groupedByClient = useMemo(() => {
-    const groups: Record<string, { clientName: string; clientId: string; weekStart: string; shifts: any[] }> = {};
+    const groups: Record<string, { clientName: string; clientEmail: string | null; clientId: string; shifts: any[] }> = {};
     completedShifts.filter((s: any) => selected.has(s.id)).forEach((s: any) => {
-      const weekStart = billingWeekStart(s.shift_date);
-      const key = `${s.client_id}|${weekStart}`;
+      const key = s.client_id;
       if (!groups[key]) {
-        groups[key] = { clientName: s.clients?.name || "Unknown", clientId: s.client_id, weekStart, shifts: [] };
+        groups[key] = {
+          clientName: s.clients?.name || "Unknown",
+          clientEmail: s.clients?.email || null,
+          clientId: s.client_id,
+          shifts: [],
+        };
       }
       groups[key].shifts.push(s);
     });
@@ -161,16 +117,15 @@ export default function ShiftInvoiceGenerator() {
     }, 0);
   }, [groupedByClient]);
 
+  type BillResult = { shift_id: string; billed: boolean; existing?: boolean; invoice_id?: string; invoice_number?: string; total?: number; reason?: string };
   const REASONS: Record<string, string> = {
     no_unit_price: "no price", no_hours: "no hours", zero_total: "zero total", not_completed: "not completed",
     unauthorized_subcontractor: "subcontractor delivery not authorised", segment_not_billable: "segment not billable",
     shift_not_found: "not found",
   };
 
-  // Each selected shift becomes a line on its participant's invoice for that week and payer, through
-  // the same server chain as automatic billing (budget debit and remittance per shift; claims and
-  // plan-manager review when the week's invoice is issued). Unpriced shifts make the server refuse the
-  // whole batch.
+  // One invoice per shift through the same server chain as automatic billing (invoice, NDIS claim,
+  // budget debit, remittance). Unpriced shifts make the server refuse the whole batch.
   const generateInvoices = useMutation({
     mutationFn: async () => {
       if (!tenant || !user) throw new Error("Not authenticated");
@@ -187,23 +142,26 @@ export default function ShiftInvoiceGenerator() {
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["uninvoiced_shifts"] });
-      qc.invalidateQueries({ queryKey: ["weekly_invoice_drafts"] });
-      const { added, already, refused, invoices } = summariseBillResults(data.results);
+      const created = data.results.filter((r) => r.billed && !r.existing);
+      const already = data.results.filter((r) => r.billed && r.existing);
+      const notBilled = data.results.filter((r) => !r.billed);
+      for (const r of created) {
+        if (tenant && user && r.invoice_id) {
+          triggerWorkflow("invoice_created", tenant.id, { id: r.invoice_id, invoice_number: r.invoice_number, total: r.total }, user.id);
+        }
+      }
       setSelected(new Set());
       setPreviewOpen(false);
-      if (added.length > 0) {
-        const closed = invoices.filter((i) => i.weekClosed).length;
-        toast.success(`${added.length} shift(s) added to ${invoices.length} weekly invoice(s)`, {
-          description: closed > 0
-            ? `${closed} of them are for a week that has already closed — issue them below with "Issue now", or they are issued automatically by the hourly run from 6am on the Monday after the week.`
-            : "They are issued automatically after each week closes.",
+      if (created.length > 0) {
+        toast.success(`${created.length} invoice(s) generated`, {
+          description: created.map((r) => r.invoice_number).filter(Boolean).join(", "),
         });
       }
       if (already.length > 0) toast.info(`${already.length} shift(s) were already invoiced — no duplicate created.`);
-      if (refused.length > 0) {
+      if (notBilled.length > 0) {
         const byId = new Map(completedShifts.map((s: any) => [s.id, s]));
-        toast.error(`${refused.length} shift(s) were NOT invoiced`, {
-          description: refused.map((r) => {
+        toast.error(`${notBilled.length} shift(s) were NOT invoiced`, {
+          description: notBilled.map((r) => {
             const s: any = byId.get(r.shift_id);
             return `${s?.clients?.name || "Shift"} ${s?.shift_date || ""}: ${REASONS[r.reason ?? ""] ?? r.reason ?? "refused"}`;
           }).join("; "),
@@ -213,80 +171,6 @@ export default function ShiftInvoiceGenerator() {
     },
     onError: (e: Error) => toast.error(e.message, { duration: 12000 }),
   });
-
-  const weeklyPanel = (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-lg flex items-center gap-2">
-          <FileText className="h-5 w-5 text-primary" />
-          Weekly invoices in draft
-        </CardTitle>
-        <CardDescription>
-          Each participant gets one invoice per week (Monday–Sunday) for each funding arrangement. Completed shifts are
-          added as they are billed; the invoice is numbered and issued after the week closes (automatically from Monday
-          6am), or now with "Issue now" once the week has closed.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="p-0">
-        {drafts.isLoading ? (
-          <div className="flex items-center justify-center h-20"><Loader2 className="h-5 w-5 animate-spin text-primary" /></div>
-        ) : drafts.error ? (
-          <div className="py-6 text-center space-y-2">
-            <p className="text-sm font-medium text-destructive">Couldn't load weekly invoices</p>
-            <p className="text-xs text-muted-foreground">{(drafts.error as Error).message}</p>
-            <Button variant="outline" size="sm" onClick={() => drafts.refetch()}>Try again</Button>
-          </div>
-        ) : (drafts.data ?? []).length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">No weekly invoices are in draft.</p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Participant</TableHead>
-                <TableHead>Week</TableHead>
-                <TableHead>Payer</TableHead>
-                <TableHead className="text-right">Shifts</TableHead>
-                <TableHead className="text-right">Total</TableHead>
-                <TableHead className="text-right">
-                  {closedDrafts.length > 1 && (
-                    <Button size="sm" variant="outline" disabled={issueNow.isPending} onClick={() => issueNow.mutate(closedDrafts.map((d) => d.invoice_id))}>
-                      Issue all closed ({closedDrafts.length})
-                    </Button>
-                  )}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {[...closedDrafts, ...openDrafts].map((d) => (
-                <TableRow key={d.invoice_id}>
-                  <TableCell className="font-medium">{d.participant || "—"}</TableCell>
-                  <TableCell>{billingWeekLabel(d.week_start)}</TableCell>
-                  <TableCell>
-                    <span className="text-sm">{payerLabel(d.payer_key)}</span>
-                    {d.payer_name && <span className="block text-[11px] text-muted-foreground">{d.payer_name}</span>}
-                  </TableCell>
-                  <TableCell className="text-right">{d.lines}</TableCell>
-                  <TableCell className="text-right font-semibold">{formatCurrency(Number(d.total))}</TableCell>
-                  <TableCell className="text-right">
-                    {d.week_closed ? (
-                      <Button size="sm" disabled={issueNow.isPending} onClick={() => issueNow.mutate([d.invoice_id])}>
-                        {issueNow.isPending && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
-                        <Send className="h-3 w-3 mr-1" />Issue now
-                      </Button>
-                    ) : (
-                      <Badge variant="outline" className="text-[11px]">
-                        Open — issues {new Date(d.auto_issue_at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
-                      </Badge>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </CardContent>
-    </Card>
-  );
 
   if (isLoading) {
     return (
@@ -311,16 +195,13 @@ export default function ShiftInvoiceGenerator() {
 
   if (completedShifts.length === 0) {
     return (
-      <div className="space-y-4">
-        <Card>
-          <CardContent className="py-12 text-center">
-            <CheckCircle2 className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
-            <p className="text-muted-foreground font-medium">Every completed shift is on an invoice</p>
-            <p className="text-sm text-muted-foreground mt-1">Complete more shifts in Client Management to bill them</p>
-          </CardContent>
-        </Card>
-        {weeklyPanel}
-      </div>
+      <Card>
+        <CardContent className="py-12 text-center">
+          <CheckCircle2 className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
+          <p className="text-muted-foreground font-medium">All completed shifts have been invoiced</p>
+          <p className="text-sm text-muted-foreground mt-1">Complete more shifts in Client Management to generate new invoices</p>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -338,7 +219,7 @@ export default function ShiftInvoiceGenerator() {
               </CardTitle>
               <CardDescription>
                 {completedShifts.length} shift(s) completed with full compliance — {ndisShiftCount} priced.
-                {" "}Selected shifts are added to each participant's invoice for that week, the same as automatic billing. Unpriced shifts can't be invoiced until a price is set.
+                {" "}Each shift gets its own invoice, the same as automatic billing. Unpriced shifts can't be invoiced until a price is set.
               </CardDescription>
             </div>
             <div className="flex items-center gap-3">
@@ -348,7 +229,7 @@ export default function ShiftInvoiceGenerator() {
                 onClick={() => setPreviewOpen(true)}
               >
                 <Receipt className="h-4 w-4 mr-1" />
-                Add to weekly invoices ({selected.size})
+                Generate ({selected.size})
               </Button>
             </div>
           </div>
@@ -433,8 +314,6 @@ export default function ShiftInvoiceGenerator() {
         </CardContent>
       </Card>
 
-      {weeklyPanel}
-
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
@@ -443,21 +322,21 @@ export default function ShiftInvoiceGenerator() {
               Invoice Preview
             </DialogTitle>
             <DialogDescription>
-              {selected.size} shift(s) will be added to {Object.keys(groupedByClient).length} participant-week invoice(s), at each shift's own price
+              {selected.size} invoice(s) will be generated — one per shift, at each shift's own price
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 max-h-[50vh] overflow-y-auto">
-            {Object.entries(groupedByClient).map(([groupKey, group]) => {
+            {Object.entries(groupedByClient).map(([clientId, group]) => {
               const groupTotal = group.shifts.reduce((sum, s) => {
                 return sum + calcHours(s.start_time, s.end_time) * (getShiftRate(s) ?? 0);
               }, 0);
               const ndisPricedCount = group.shifts.filter(s => Number(s.unit_price) > 0).length;
               return (
-                <Card key={groupKey}>
+                <Card key={clientId}>
                   <CardContent className="pt-4 pb-3">
                     <div className="flex items-center justify-between mb-2">
-                      <p className="font-semibold">{group.clientName} <span className="text-xs font-normal text-muted-foreground">· week of {billingWeekLabel(group.weekStart)}</span></p>
+                      <p className="font-semibold">{group.clientName}</p>
                       <p className="font-bold text-primary">{formatCurrency(groupTotal)}</p>
                     </div>
                     <p className="text-xs text-muted-foreground">
@@ -478,7 +357,7 @@ export default function ShiftInvoiceGenerator() {
               <Button variant="outline" onClick={() => setPreviewOpen(false)}>Cancel</Button>
               <Button onClick={() => generateInvoices.mutate()} disabled={generateInvoices.isPending}>
                 {generateInvoices.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                Add to invoices
+                Generate Invoices
               </Button>
             </div>
           </div>
