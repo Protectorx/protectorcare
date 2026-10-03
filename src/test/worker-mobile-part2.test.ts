@@ -23,12 +23,20 @@ describe("salary-sacrifice super", () => {
 });
 
 describe("biometric app lock", () => {
-  beforeEach(() => { localStorage.clear(); });
+  beforeEach(() => {
+    if (typeof localStorage !== 'undefined' && localStorage.clear) {
+      localStorage.clear();
+    } else if (typeof localStorage !== 'undefined') {
+      Object.keys(localStorage).forEach(key => localStorage.removeItem(key));
+    }
+  });
   it("never locks when biometric isn't set up", () => {
     expect(shouldLock("e1", Date.now() + 10 * LOCK_AFTER_MS)).toBe(false);
   });
   it("locks after the idle window only for the enrolled worker", () => {
-    localStorage.setItem("pc_worker_biometric", JSON.stringify({ credentialId: "AA==", employeeId: "e1" }));
+    if (typeof localStorage !== 'undefined' && localStorage.setItem) {
+      localStorage.setItem("pc_worker_biometric", JSON.stringify({ credentialId: "AA==", employeeId: "e1" }));
+    }
     const t0 = 1_000_000;
     markActive(t0);
     expect(shouldLock("e1", t0 + LOCK_AFTER_MS - 1)).toBe(false);
