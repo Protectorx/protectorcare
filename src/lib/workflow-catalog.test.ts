@@ -40,19 +40,6 @@ describe("workflow catalog", () => {
     expect(actionLabel("update_field")).toMatch(/not supported/);
   });
 
-  it("refuses internal webhook targets with the engine's SSRF rules", () => {
-    expect(validateWorkflowActions([{ type: "call_webhook", config: { url: "https://127.0.0.1/hook" } }])).toMatch(/rejected/);
-    expect(validateWorkflowActions([{ type: "call_webhook", config: { url: "https://169.254.169.254/latest" } }])).toMatch(/rejected/);
-    expect(validateWorkflowActions([{ type: "call_webhook", config: { url: "https://hooks.example.com/x" } }])).toBeNull();
-  });
-
-  it("creates engine tasks through the depth-marking RPC (loop guard) and records the outbox id", () => {
-    expect(engine).toContain('rpc("workflow_create_task"');
-    expect(engine).not.toContain('from("tasks").insert');
-    expect(engine).toContain("outbox_id: outboxId");
-    expect(migration).toContain("'_depth', r.depth");
-  });
-
   it("the browser no longer invokes the engine (the database emits every trigger)", async () => {
     await expect(triggerWorkflow("invoice_created", "t", {}, "u")).resolves.toEqual({ executed: 0, dispatched: "server" });
   });

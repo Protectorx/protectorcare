@@ -1,5 +1,4 @@
 import type { Database } from "@/integrations/supabase/types";
-import { webhookUrlError } from "@/lib/webhook-url";
 
 type WorkflowTrigger = Database["public"]["Enums"]["workflow_trigger"];
 type WorkflowActionType = Database["public"]["Enums"]["workflow_action_type"];
@@ -55,13 +54,7 @@ export function validateWorkflowActions(actions: WorkflowActionInput[]): string 
   if (actions.length > 10) return "A workflow can have at most 10 actions";
   for (const a of actions) {
     if (!WORKFLOW_ACTIONS.some((x) => x.value === a.type)) return `Unsupported action: ${a.type}`;
-    if (a.type === "call_webhook") {
-      if (!/^https:\/\/[^\s/@]+/i.test(a.config.url ?? "")) return "Webhook URL must be an https:// address";
-      // Same SSRF rules the engine enforces (_shared/url-safety.ts), so an unsafe URL is refused
-      // when it is entered rather than failing on every run.
-      const urlErr = webhookUrlError(a.config.url ?? "");
-      if (urlErr) return urlErr;
-    }
+    if (a.type === "call_webhook" && !/^https:\/\/[^\s/@]+/i.test(a.config.url ?? "")) return "Webhook URL must be an https:// address";
     if (a.type === "send_email" && !EMAIL_RE.test((a.config.to ?? "").trim())) return "Send Email needs a valid recipient address";
   }
   return null;

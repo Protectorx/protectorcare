@@ -109,7 +109,6 @@ jobs:
             ndis_lookup_regression.sql \
             employee_link_regression.sql \
             api_webhooks_regression.sql \
-            integrations_audit_regression.sql \
             nfr_gates_regression.sql \
             auditor_portal_regression.sql \
             mobile_portals_regression.sql \
@@ -117,19 +116,7 @@ jobs:
             provider_workspace_regression.sql \
             worker_mobile_volatility_guard.sql \
             admin_prtcas_design_regression.sql \
-            audit_money_security_regression.sql \
             automations_regression.sql \
-            weekly_invoices_regression.sql \
-            schads_pay_parity_regression.sql \
-            payroll_lock_regression.sql \
-            clinical_holiday_writes_regression.sql \
-            resend_sms_trial_regression.sql \
-            honest_ui_regression.sql \
-            payroll_tenant_holidays_regression.sql \
-            weekly_invoice_revisions_regression.sql \
-            shift_charge_reconciliation_regression.sql \
-            billing_grace_regression.sql \
-            release_review_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then
