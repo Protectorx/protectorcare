@@ -24,7 +24,13 @@ describe("worker mobile completion wizard", () => {
   });
 
   describe("draft persistence", () => {
-    beforeEach(() => localStorage.clear());
+    beforeEach(() => {
+      if (typeof localStorage !== 'undefined' && localStorage.clear) {
+        localStorage.clear();
+      } else if (typeof localStorage !== 'undefined') {
+        Object.keys(localStorage).forEach(key => localStorage.removeItem(key));
+      }
+    });
     it("survives a reload until cleared", () => {
       saveDraft("s1", { ...EMPTY_DRAFT, note: "half written" });
       expect(loadDraft("s1").note).toBe("half written");
