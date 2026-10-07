@@ -160,6 +160,10 @@ export async function enqueueTrackedEmail(db: Db, e: TrackedEmail): Promise<Trac
       label: e.label,
       idempotency_key: e.idempotencyKey,
       queued_at: new Date().toISOString(),
+      // Tenant one-to-one mail: sent from the tenant's verified domain when it has one
+      // (process-email-queue → resolve_email_sender), otherwise from the platform sender.
+      tenant_id: e.ref.tenantId,
+      email_category: "transactional",
     },
   });
   if (enqErr) {

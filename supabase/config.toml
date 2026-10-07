@@ -61,6 +61,10 @@ project_id = "vdvjthiuabourrnhmgjr"
   # Plan-manager invoice intake by email (SES receipt rule -> SNS): signature + topic ARN verified in-function.
   [functions.pm-invoice-email-inbound]
     verify_jwt = false
+  # Pinned true: tenant-email-domain trusts gateway-verified JWT claims (isServiceRoleAuth) for its
+  # pg_cron refresh_pending mode; user actions re-check the caller with auth.getUser. (feat/tenant-email-domains)
+  [functions.tenant-email-domain]
+    verify_jwt = true
 
 # Auth policy pinned in code (was dashboard-only/unversioned — ISO A.8.5, audit item 44).
 [auth]
