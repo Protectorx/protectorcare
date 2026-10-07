@@ -11327,39 +11327,57 @@ export type Database = {
       job_positions: {
         Row: {
           created_at: string
+          closes_at: string | null
           created_by: string | null
+          deleted_at: string | null
           department: string | null
           description: string | null
           employment_type: string
           id: string
           is_published: boolean
+          location: string | null
+          published_at: string | null
           requirements: string | null
+          status: string
           tenant_id: string
           title: string
           updated_at: string
+          updated_by: string | null
         }
         Insert: {
           created_at?: string
+          closes_at?: string | null
           created_by?: string | null
+          deleted_at?: string | null
           department?: string | null
           description?: string | null
           employment_type?: string
           id?: string
           is_published?: boolean
+          location?: string | null
+          published_at?: string | null
           requirements?: string | null
+          status?: string
+          updated_by?: string | null
           tenant_id: string
           title: string
           updated_at?: string
         }
         Update: {
           created_at?: string
+          closes_at?: string | null
           created_by?: string | null
+          deleted_at?: string | null
           department?: string | null
           description?: string | null
           employment_type?: string
           id?: string
           is_published?: boolean
+          location?: string | null
+          published_at?: string | null
           requirements?: string | null
+          status?: string
+          updated_by?: string | null
           tenant_id?: string
           title?: string
           updated_at?: string
@@ -25352,6 +25370,7 @@ export type Database = {
         | "whistleblower"
         | "participant_referral"
         | "ndis_intake"
+        | "job_application"
       invoice_status:
         | "draft"
         | "sent"
@@ -25667,6 +25686,7 @@ export const Constants = {
         "whistleblower",
         "participant_referral",
         "ndis_intake",
+        "job_application",
       ],
       invoice_status: [
         "draft",

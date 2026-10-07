@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ export default function ParticipantReports({ participantId }: { participantId: s
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const { data: reports = [], isLoading } = useQuery({
+  const { data: reports = [], isLoading, error, refetch } = useQuery({
     queryKey: ["participant_reports", participantId],
     queryFn: async (): Promise<Report[]> => { const d = await callReports({ action: "list", participant_id: participantId }); return (d.reports as Report[]) ?? []; },
     enabled: !!participantId,
@@ -80,6 +81,8 @@ export default function ParticipantReports({ participantId }: { participantId: s
       </div>
       {isLoading ? (
         <div className="flex justify-center py-2"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
+      ) : error ? (
+        <QueryError compact what="reports" error={error} onRetry={() => refetch()} />
       ) : reports.length === 0 ? (
         <p className="text-xs text-muted-foreground">No reports uploaded yet.</p>
       ) : (

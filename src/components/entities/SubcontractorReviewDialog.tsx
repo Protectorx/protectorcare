@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -30,12 +31,12 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
     },
     enabled: open,
   });
-  const { data: docs = [] } = useQuery({
+  const { data: docs = [], error: docsError, refetch: refetchDocs } = useQuery({
     queryKey: ["review_docs", entityId],
     queryFn: async () => { const { data, error } = await dbUntyped.from("business_entity_documents").select("id, doc_type, file_path, reference_no, issued_at, expires_at, status, storage_bucket").eq("entity_id", entityId); if (error) throw error; return (data ?? []) as Doc[]; },
     enabled: open,
   });
-  const { data: reqs = [] } = useQuery({
+  const { data: reqs = [], error: reqsError, refetch: refetchReqs } = useQuery({
     queryKey: ["review_reqs", entity?.entity_type],
     queryFn: async () => { const { data, error } = await dbUntyped.from("subcontractor_requirements").select("doc_type, label, is_required, has_expiry, sort_order").eq("entity_type", entity!.entity_type).order("sort_order"); if (error) throw error; return (data ?? []) as Req[]; },
     enabled: open && !!entity?.entity_type,
@@ -100,8 +101,12 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
             {/* documents */}
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Documents</p>
+              {(docsError || reqsError) && (
+                <QueryError compact what="the compliance documents" error={docsError ?? reqsError}
+                  onRetry={() => { void refetchDocs(); void refetchReqs(); }} />
+              )}
               <div className="rounded-md border divide-y">
-                {reqs.map((r) => {
+                {!(docsError || reqsError) && reqs.map((r) => {
                   const d = docByType[r.doc_type];
                   const expired = d?.expires_at && d.expires_at < today;
                   return (
@@ -130,9 +135,9 @@ export default function SubcontractorReviewDialog({ entityId, open, onOpenChange
             <div className="space-y-2">
               <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="Notes to the subcontractor (required to request changes or reject)…" />
               <div className="flex gap-2 justify-end">
-                <Button variant="outline" className="text-destructive" onClick={() => decide.mutate("reject")} disabled={decide.isPending}>Reject</Button>
-                <Button variant="outline" onClick={() => decide.mutate("request_changes")} disabled={decide.isPending}>Request changes</Button>
-                <Button onClick={() => decide.mutate("approve")} disabled={decide.isPending}>{decide.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Approve</Button>
+                <Button variant="outline" className="text-destructive" onClick={() => decide.mutate("reject")} disabled={decide.isPending || !!docsError || !!reqsError}>Reject</Button>
+                <Button variant="outline" onClick={() => decide.mutate("request_changes")} disabled={decide.isPending || !!docsError || !!reqsError}>Request changes</Button>
+                <Button onClick={() => decide.mutate("approve")} disabled={decide.isPending || !!docsError || !!reqsError}>{decide.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />} Approve</Button>
               </div>
             </div>
           </div>

@@ -2,8 +2,9 @@ import { Helmet } from "react-helmet-async";
 import { PublicLayout } from "@/components/public/PublicLayout";
 import { IntakeForm, type FormConfig } from "@/components/public/IntakeForm";
 import { Phone, Mail, MapPin } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { CONTACT_EMAIL, CONTACT_HOURS } from "@/content/siteContact";
+import { applicationForm } from "@/lib/careers";
 
 const ENQUIRY_FORM: FormConfig = {
   type: "enquiry",
@@ -19,6 +20,8 @@ const ENQUIRY_FORM: FormConfig = {
 };
 
 export default function Contact() {
+  const [params] = useSearchParams();
+  const role = (params.get("role") ?? "").trim().slice(0, 200);
   return (
     <PublicLayout>
       <Helmet>
@@ -30,7 +33,9 @@ export default function Contact() {
         <p className="text-sm font-semibold uppercase tracking-wide text-primary">Contact</p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Get in touch</h1>
         <p className="mt-4 max-w-2xl text-lg text-muted-foreground">
-          Questions about your plan, or want to refer someone? We'll get back to you within one business day.
+          {role
+            ? <>Applying for <b className="text-foreground">{role}</b>. Send us a note and we'll get back to you. <Link to="/jobs/listings" className="underline">See all roles</Link></>
+            : <>Questions about your plan, or want to refer someone? We'll get back to you within one business day.</>}
         </p>
 
         <div className="mt-10 grid gap-10 lg:grid-cols-[1fr_1.2fr]">
@@ -52,7 +57,7 @@ export default function Contact() {
             </p>
           </div>
 
-          <IntakeForm config={ENQUIRY_FORM} />
+          <IntakeForm key={role} config={role ? applicationForm(role) : ENQUIRY_FORM} />
         </div>
       </div>
     </PublicLayout>

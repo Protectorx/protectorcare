@@ -11,7 +11,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tag } from "@/components/workspace/primitives";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
+import { sendPortalInvites, type PortalCandidate } from "@/lib/intake-chain";
 import { useAuth } from "@/contexts/AuthContext";
 import { openPlanFile, useDecidePmOnboarding, usePmOnboardingRequests } from "@/hooks/use-pm-workspace";
 import { supportCategoryLabel, type PmOnboardingRequest } from "@/lib/pm-workspace";
@@ -68,6 +69,19 @@ function ConfirmDialog({ request, onClose }: { request: PmOnboardingRequest; onC
   const decide = useDecidePmOnboarding();
   const [target, setTarget] = useState(NEW);
   const [done, setDone] = useState(false);
+  // What happened to the client / family portal invites after confirming (design: "portal invites
+  // sent to the client and any consented family member"). Reported as it happened, never assumed.
+  const [invites, setInvites] = useState<{ sent: string[]; failed: string[]; none: boolean; error: string | null } | null>(null);
+  const sendInvites = async (clientId: string | null) => {
+    if (!clientId) { setInvites({ sent: [], failed: [], none: false, error: "The client record wasn't returned, so no portal invites were sent." }); return; }
+    const { data, error } = await dbRpc<PortalCandidate[]>("client_portal_invite_candidates", { _client_id: clientId });
+    if (error) { setInvites({ sent: [], failed: [], none: false, error: `Couldn't check who needs a portal invite: ${error.message}` }); return; }
+    const list = data ?? [];
+    if (list.length === 0) { setInvites({ sent: [], failed: [], none: true, error: null }); return; }
+    const out = await sendPortalInvites(list, tenant?.name);
+    const name = (id: string) => list.find((c) => c.record_id === id)?.name ?? "someone";
+    setInvites({ sent: out.filter((o) => o.ok).map((o) => name(o.record_id)), failed: out.filter((o) => !o.ok).map((o) => name(o.record_id)), none: false, error: null });
+  };
   // Offer existing clients with a matching name so the person isn't created twice.
   const { data: matches = [] } = useQuery({
     queryKey: ["pmo_matches", tenant?.id, request.participant_name],
@@ -94,6 +108,15 @@ function ConfirmDialog({ request, onClose }: { request: PmOnboardingRequest; onC
             ) : (
               <p>The client is on your books and linked to the plan manager.{decide.data?.budgetsUnknown ? " We couldn’t check whether the staged budgets loaded." : ""} Next, load the plan budgets: open the client and upload the plan{request.plan_file_path ? " (use View plan to download it)" : ""}.</p>
             )}
+            {invites === null ? <p className="text-foreground/60">Sending portal invites…</p>
+              : invites.error ? <p className="text-destructive">{invites.error} Invite them from Portals → Client portal.</p>
+              : invites.none ? <p className="text-foreground/70">No portal invites were sent: the client and their consented family either already have a login or have no email on file.</p>
+              : (
+                <p className="text-foreground/70">
+                  {invites.sent.length > 0 && <>Portal invites sent to {invites.sent.join(", ")}. </>}
+                  {invites.failed.length > 0 && <span className="text-destructive">Couldn’t send to {invites.failed.join(", ")} — try again from Portals.</span>}
+                </p>
+              )}
             <Link to="/client-management" className="underline" onClick={onClose}>Go to Client Management</Link>
           </div>
         ) : (
@@ -118,7 +141,9 @@ function ConfirmDialog({ request, onClose }: { request: PmOnboardingRequest; onC
             <>
               <Button variant="outline" onClick={onClose}>Cancel</Button>
               <Button disabled={decide.isPending}
-                onClick={() => decide.mutate({ id: request.id, confirm: true, clientId: target === NEW ? null : target }, { onSuccess: () => setDone(true) })}>
+                onClick={() => decide.mutate({ id: request.id, confirm: true, clientId: target === NEW ? null : target }, {
+                  onSuccess: (outcome) => { setDone(true); void sendInvites(outcome?.clientId ?? null); },
+                })}>
                 Confirm & onboard
               </Button>
             </>

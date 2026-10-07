@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { QueryError } from "@/components/QueryError";
 import { Helmet } from "react-helmet-async";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { JobBoardApprovalsPanel } from "@/components/job-board/JobBoardApprovalsPanel";
@@ -9,7 +10,7 @@ import { dbUntyped } from "@/integrations/supabase/db";
  *  a support-coordination firm use the same panel in their /entity portal. */
 export default function JobBoardApprovals() {
   const { user, tenant } = useAuth();
-  const { data: participants = [] } = useQuery({
+  const { data: participants = [], error, refetch } = useQuery({
     queryKey: ["my-coordinated-participants", user?.id, tenant?.id],
     enabled: !!user && !!tenant,
     queryFn: async (): Promise<Array<{ id: string; name: string }>> => {
@@ -32,6 +33,7 @@ export default function JobBoardApprovals() {
           title="Job board approvals"
           description="Listings for participants you coordinate. Approve with the participant’s consent and the listing is offered to every eligible subcontractor."
         />
+        {error && <QueryError compact what="the participants you coordinate" error={error} onRetry={() => refetch()} />}
         <JobBoardApprovalsPanel participants={participants} />
       </div>
     </>

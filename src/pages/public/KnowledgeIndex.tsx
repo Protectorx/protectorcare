@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { Link, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
@@ -18,7 +19,7 @@ export default function KnowledgeIndex() {
   const q = params.get("q") ?? "";
   const [query, setQuery] = useState(q);
 
-  const { data: results = [], isLoading } = useQuery({
+  const { data: results = [], isLoading, error, refetch } = useQuery({
     queryKey: ["public_knowledge_list", q],
     queryFn: async () => {
       const { data, error } = await dbRpc<Row[]>("list_public_knowledge_articles", { _q: q || null, _category: null, _limit: 100 });
@@ -64,6 +65,8 @@ export default function KnowledgeIndex() {
 
         {isLoading ? (
           <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+        ) : error ? (
+          <div className="mt-10"><QueryError what="the guides" error={error} onRetry={() => refetch()} /></div>
         ) : results.length === 0 ? (
           <div className="mt-10 rounded-lg border border-border bg-secondary/40 p-8 text-center">
             <p className="text-muted-foreground">No articles yet. <Link to="/contact" className="font-medium text-primary underline">Ask us directly</Link> — we're happy to help.</p>

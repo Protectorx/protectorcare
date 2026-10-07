@@ -2,6 +2,7 @@
 // plan / service agreement; a PRTCAS manager verifies the funding and activates (creating or linking
 // the participant and allocating them to that subcontractor), or declines with a reason.
 import { useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
@@ -22,7 +23,7 @@ const day = (iso: string | null) => (iso ? format(new Date(`${iso.slice(0, 10)}T
 const NEW = "__new__";
 
 export function SubOnboardingInbox() {
-  const { data = [] } = useSubOnboardingRequests("prtcas");
+  const { data = [], error: requestsError, refetch } = useSubOnboardingRequests("prtcas");
   const { data: entities = [] } = useQuery({
     queryKey: ["sub-onboarding-entities", data.map((r) => r.entity_id).join(",")],
     enabled: data.length > 0,
@@ -38,6 +39,7 @@ export function SubOnboardingInbox() {
 
   return (
     <>
+    {requestsError && <QueryError compact what="subcontractor client activations" error={requestsError} onRetry={() => refetch()} />}
     {data.length > 0 && <div className="space-y-2">
       <h3 className="text-[10px] font-bold uppercase tracking-[0.12em] text-primary">Clients to activate for subcontractors · {data.length}</h3>
       <div className="divide-y border-2 border-border">
@@ -89,8 +91,9 @@ const radiusOf = (r: string) => { const n = Number(r); return Number.isFinite(n)
 // Subcontracted participants with no service location: their visits can't be geofence-verified,
 // so none of them can be billed until PRTCAS pins where the service is delivered.
 function MissingLocations() {
-  const { data = [] } = useMissingServiceLocations();
+  const { data = [], error } = useMissingServiceLocations();
   const [editing, setEditing] = useState<MissingLocation | null>(null);
+  if (error) return <QueryError compact what="subcontracted clients without a service location" error={error} />;
   if (data.length === 0) return null;
   return (
     <div className="space-y-2">

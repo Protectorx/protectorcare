@@ -93,9 +93,13 @@ describe("plan copy comes from the plan table", () => {
   });
   it("does not advertise coming-soon placeholder modules as included", () => {
     const placeholders = MODULE_REGISTRY.filter((m) => m.status === "coming_soon").map((m) => m.name.toLowerCase());
-    expect(placeholders).toEqual(expect.arrayContaining(["helpdesk", "team chat", "knowledge base"]));
     const allFeatures = Object.values(TIER_CONFIGS).flatMap((t) => t.features).join(" | ").toLowerCase();
-    for (const p of ["helpdesk", "team chat", "knowledge base"]) expect(allFeatures).not.toContain(p);
+    for (const p of placeholders) expect(allFeatures).not.toContain(p);
+  });
+  it("Helpdesk, Team Chat and Knowledge Base are real modules now, not placeholders", () => {
+    for (const id of ["helpdesk", "discuss", "knowledge"]) {
+      expect(MODULE_REGISTRY.find((m) => m.id === id)?.status).toBe("installed");
+    }
   });
 });
 
