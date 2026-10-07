@@ -54,3 +54,9 @@ prtcas-knowledge-hub-topics.csv
 
 # Vercel CLI link metadata (vercel link) — machine-local
 .vercel/
+
+# E2E suite local state / artifacts
+e2e/.state/
+e2e/.report/
+e2e/.dist/
+e2e/.seed.mjs
