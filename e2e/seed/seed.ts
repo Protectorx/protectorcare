@@ -236,6 +236,13 @@ export async function seed() {
   fx.workers = { w1, w2, wNew };
   log("employees created by manager (PostgREST insert as manager)", "api");
 
+  // Rostering requires current qualifications (client_shifts_regulatory_check): recorded as HR would.
+  const quals = [w1, w2, wNew].flatMap((id) => ["first_aid", "police_check", "ndis_worker_screening"].map((t) => ({
+    tenant_id: tenantId, employee_id: id, qualification_type: t, qualification_number: `E2E-${t}`, issue_date: "2026-01-05", expiry_date: "2028-01-05",
+  })));
+  { const { error } = await (mgr as any).from("employee_qualifications").insert(quals); if (error) throw new Error(`qualifications: ${error.message}`); }
+  log("worker qualifications recorded by manager (employee_qualifications)", "api");
+
   // Worker phone app: issue the real invite (manager) and complete PIN setup through worker-mobile-setup.
   const pinFor: Record<string, string> = {};
   for (const [key, id, pin] of [["w1", w1, "2468"], ["w2", w2, "1357"]] as const) {
@@ -304,6 +311,38 @@ export async function seed() {
   });
   log("Karen marked legal nominee (staff_set_legal_nominee)", "rpc");
 
+  // ── 4b. Shifts: today (check-in), upcoming (roster/swap), past completed (timesheets/invoices), open (offers) ──
+  const syd = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  const sydTime = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Sydney", hour: "2-digit", minute: "2-digit", hour12: false }).format(d) + ":00";
+  const now = new Date();
+  const day = (n: number) => syd(new Date(now.getTime() + n * 86400_000));
+  const startToday = new Date(now.getTime() - 15 * 60_000);
+  const endToday = new Date(now.getTime() + 2 * 3600_000);
+  const sameDay = syd(startToday) === syd(endToday);
+  const shiftRows = [
+    { key: "today", client_id: client.id, employee_id: w1, shift_date: syd(startToday), start_time: sydTime(startToday), end_time: sameDay ? sydTime(endToday) : "23:59:00", status: "scheduled" },
+    { key: "w1Future", client_id: client.id, employee_id: w1, shift_date: day(3), start_time: "09:00:00", end_time: "12:00:00", status: "scheduled" },
+    { key: "w2Future", client_id: client2.id, employee_id: w2, shift_date: day(4), start_time: "13:00:00", end_time: "16:00:00", status: "scheduled" },
+    { key: "open", client_id: client.id, employee_id: null, shift_date: day(5), start_time: "10:00:00", end_time: "13:00:00", status: "draft" },
+    { key: "past1", client_id: client.id, employee_id: w1, shift_date: day(-6), start_time: "09:00:00", end_time: "12:00:00", status: "scheduled" },
+    { key: "past2", client_id: client.id, employee_id: w2, shift_date: day(-5), start_time: "13:00:00", end_time: "15:00:00", status: "scheduled" },
+  ];
+  fx.shifts = {};
+  for (const r of shiftRows) {
+    const { key, ...row } = r;
+    const { data, error } = await (mgr as any).from("client_shifts").insert({
+      tenant_id: tenantId, title: `E2E ${key} shift`, service_type: "Community access", segment: "ndis", unit_price: 67.56, ...row,
+    }).select("id").single();
+    if (error) throw new Error(`shift ${key}: ${error.message}`);
+    fx.shifts[key] = data.id;
+  }
+  // Past shifts are completed the way a manager closes them off (status update), for timesheets/invoicing.
+  for (const k of ["past1", "past2"]) {
+    const { error } = await (mgr as any).from("client_shifts").update({ status: "completed" }).eq("id", fx.shifts[k]);
+    if (error) log(`complete ${k}`, "api", `refused: ${error.message}`);
+  }
+  log("shifts rostered by manager (today, upcoming, open, 2 completed past)", "api");
+
   // ── 5. Auditor with a live assignment (create-auditor as the tenant admin) ──
   const aud = await fn(ta, "create-auditor", { email: EMAILS.auditor, full_name: "E2E Audrey Auditor", password: E2E_PASSWORD, tenant_id: tenantId });
   fx.auditorPassword = aud.password ?? E2E_PASSWORD;
@@ -355,8 +394,22 @@ export function wipe() {
     loop
       begin delete from public.tenants where id = t; exception when others then raise notice 'tenant % not deleted: %', t, sqlerrm; end;
     end loop;
+    -- Rows in other tenants (e.g. the PRTCAS space) that point at an E2E business: clear every FK first.
+    for pass in 1..3 loop
+      declare r record; begin
+        for r in select c.conrelid::regclass::text tbl, a.attname col from pg_constraint c
+                 join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+                 where c.contype = 'f' and c.confrelid = 'public.business_entities'::regclass loop
+          begin execute format('delete from %s where %I in (select id from public.business_entities where legal_name like ''E2E %%'')', r.tbl, r.col);
+          exception when others then null; end;
+        end loop;
+      end;
+    end loop;
+    delete from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}';
     delete from public.business_entities where legal_name like 'E2E %';
     delete from auth.users where email like '%@e2e.test';
+    -- Public endpoints rate-limit per IP; every E2E request comes from 127.0.0.1, so start each run clean (local DB only).
+    delete from public.rate_limit_log; delete from public.rate_limit_counters;
   end $$;`);
 }
 
