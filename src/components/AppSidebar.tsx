@@ -2,6 +2,8 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { useCoordinationAccess } from "@/hooks/use-coordination";
+import { showsCoordinationNav } from "@/lib/coordination";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { NavLink } from "@/components/NavLink";
@@ -76,6 +78,8 @@ interface NavCtx {
   isSubcontractor: boolean;
   showOpsInbox: boolean;
   showAiConnection: boolean;
+  /** Holds at least one ACTIVE coordinator assignment (my_coordination_access), whatever the app role. */
+  isCoordinator: boolean;
 }
 
 // Non-module destinations, placed in the design's groups. `lead` items render above the group's
@@ -102,6 +106,8 @@ const FIXED_LINKS: FixedLink[] = [
   // Subcontractors (business_entity members) get their engaged-participant workspace (participants,
   // budgets, family-request approvals, PM invoice queue, SC recs) — served by the membership-scoped,
   // engagement-gated RPCs. Providers see allocated participants at /provider-portal; PM/SC at /entity.
+  // In-tenant support coordinators (coordinator_assignments) — employees included.
+  { id: "coordination", label: "Coordination", icon: HeartHandshake, route: "/coordination", group: "care", lead: true, show: (c) => c.isCoordinator && !c.isSubcontractor },
   { id: "engaged", label: "Engaged participants", icon: HeartHandshake, route: "/entity", group: "care", lead: true, show: (c) => c.isEntityMember && !c.isPartnerWorkspace },
   // Subcontractor workspace (Desktop design → Subcontractor role), in the design's order.
   { id: "sub-clients", label: "My clients", icon: Users, route: "/provider-portal/clients", group: "care", lead: true, show: (c) => c.isSubcontractor },
@@ -210,6 +216,7 @@ export function AppSidebar() {
   });
   const isEntityMember = (myEntities?.length ?? 0) > 0;
   // Sidebar counts (design badges). Staff-only server-side; PRTCAS counts only for PRTCAS operators.
+  const { data: coordinationAccess } = useCoordinationAccess();
   const { data: navBadges } = useQuery({
     queryKey: ["admin_nav_badges", user?.id],
     queryFn: async () => { const { data, error } = await dbRpc<Record<string, number>>("admin_nav_badges"); if (error) throw error; return data ?? {}; },
@@ -351,6 +358,7 @@ export function AppSidebar() {
     // /settings/ai-connection is ModuleRoute-gated on "mcp".
     showAiConnection: devBypass || isModuleEnabled("mcp"),
     showOpsInbox: devBypass || isReadOnly || isModuleEnabled("manager-dashboard"),
+    isCoordinator: !isReadOnly && showsCoordinationNav(coordinationAccess) && isModuleEnabled("client-management"),
   };
 
   // Provider Operations (a tenant's manager): the design's plan-gated provider sidebar.

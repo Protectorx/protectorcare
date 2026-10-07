@@ -19,6 +19,8 @@ import { AppLayout } from "@/components/AppLayout";
 import { ScrollToTop } from "@/components/ScrollToTop";
 import { TrialGate } from "@/components/TrialGate";
 import { Loader2 } from "lucide-react";
+import { useCoordinationAccess } from "@/hooks/use-coordination";
+import { employeeHomeRoute } from "@/lib/coordination";
 
 // Eagerly loaded (critical path — small, no code splitting needed)
 import Landing from "./pages/Landing";
@@ -134,6 +136,7 @@ const SubMessages = lazy(() => import("./pages/subcontractor/SubMessages"));
 const SubAccounting = lazy(() => import("./pages/subcontractor/SubAccounting"));
 const SubApi = lazy(() => import("./pages/subcontractor/SubApi"));
 const JobBoardApprovals = lazy(() => import("./pages/JobBoardApprovals"));
+const Coordination = lazy(() => import("./pages/Coordination"));
 const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
 const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals"));
 // PRTCAS NDIS public marketing site
@@ -318,6 +321,10 @@ function MobileRedirector() {
     if (path.startsWith("/sign/")) return;
     if (path.startsWith("/accept-invite")) return;
     if (["/family", "/family-portal", "/client", "/entity", "/auditor", "/auditor-portal", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
+    // The coordinator workspace is responsive and is the only home of a coordinator who has no
+    // support-worker record: hijacking it to /worker would bounce straight back (WorkerPortal sends
+    // such a user to /coordination) — a redirect loop on phones.
+    if (path === "/coordination" || path.startsWith("/coordination/")) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
     if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services","/ndis","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs","/refer","/referrals","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/request-plan-review","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p + "/"))) return;
     if (forceDesktop) return;
@@ -361,7 +368,12 @@ function DashboardHome() {
   const { roles } = useAuth();
   const notStaff = !roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
   const isEmployeeOnly = roles.length > 0 && roles.includes("employee") && notStaff;
-  if (isEmployeeOnly) return <Navigate to="/worker" replace />;
+  const { data: coordination, isLoading: coordinationLoading } = useCoordinationAccess();
+  if (isEmployeeOnly && coordinationLoading) {
+    return <div className="flex h-[60vh] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>;
+  }
+  // Coordinators who don't also deliver shifts land on Coordination; everyone else on /worker.
+  if (isEmployeeOnly) return <Navigate to={employeeHomeRoute(coordination)} replace />;
   // Auditors are read-only compliance reviewers — send them to their purpose-built portal, not the
   // ops dashboard (its direct tenant queries 403 under the auditor RPC-based access model). Same
   // backstop shape as the employee case: covers the post-login role-loading race, where
@@ -583,6 +595,9 @@ const App = () => (
                   <Route path="/portals" element={<ModuleRoute roles={MANAGER_ROLES}><Portals /></ModuleRoute>} />
                   {/* Any signed-in tenant user; get_job_board_approvals returns only participants they coordinate. */}
                   <Route path="/job-board-approvals" element={<ModuleRoute><JobBoardApprovals /></ModuleRoute>} />
+                  {/* Coordinator workspace: any signed-in tenant user, whatever their app role — every read and
+                      write behind it is gated server-side on an ACTIVE coordinator assignment. */}
+                  <Route path="/coordination" element={<ModuleRoute moduleId="client-management"><Coordination /></ModuleRoute>} />
                   <Route path="/workflows" element={<ModuleRoute moduleId="workflows" roles={MANAGER_ROLES}><Workflows /></ModuleRoute>} />
 
                   {/* ── Care Operations ── */}
