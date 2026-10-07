@@ -348,6 +348,10 @@ export async function seed() {
   log("coordinator files 2 AI-extracted care plans → pending_review (PostgREST as coordinator)", "api");
   await rpc(mgr, "approve_pending_care_plan", { _care_plan_id: fx.carePlan1 });
   log("manager approves participant 1's plan (approve_pending_care_plan)", "rpc");
+  // Engagement classification is what makes a plan's shifts billable. No screen or flow in the app sets
+  // it (see report bug list), so the seed calls the RPC directly for participant 1's plan.
+  await rpc(mgr, "set_engagement_classification", { _care_plan_id: fx.carePlan1, _program: "ndis", _management_type: "plan_managed", _effective_from: "2026-07-01", _reason: "E2E fixture" });
+  log("engagement classification for participant 1's plan (set_engagement_classification)", "rpc", "no in-app flow sets it — bug #14");
   fx.agreementId = await rpc<string>(mgr, "draft_service_agreement_for_plan", { _care_plan_id: fx.carePlan1 });
   await rpc(mgr, "send_service_agreement", { _agreement_id: fx.agreementId });
   log("service agreement drafted from the plan and sent (draft_service_agreement_for_plan → send_service_agreement)", "rpc");

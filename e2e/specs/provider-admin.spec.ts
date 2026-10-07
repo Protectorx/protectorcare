@@ -159,3 +159,188 @@ test.describe("Tier 2: bank change needs MFA and two different approvers", () =>
     expect(sql(`select enabled from public.user_mfa_settings where user_id = (select id from auth.users where email = '${f.emails.tenantAdmin}')`), "MFA opt-out recorded").toBe("f");
   });
 });
+
+test.describe("provider tenant admin — finance, data and communications", () => {
+  test.use({ role: "tenantAdmin" });
+
+  test("data migration: shifts CSV dry-run reports per-row errors, then commits only valid rows", async ({ page, watch }, info) => {
+    const f = fx() as any;
+    const d = new Date(Date.now() + 9 * 86400_000);
+    const iso = (x: Date) => x.toISOString().slice(0, 10);
+    const csv = [
+      "client,worker,shift_date,start_time,end_time,notes",
+      `E2E Pat Participant,E2E Wendy Worker,${iso(d)},08:00,10:00,E2E import row 1`,
+      `E2E Sam Second,E2E Will Worker,${iso(new Date(d.getTime() + 86400_000))},14:00,16:00,E2E import row 2`,
+      `Nobody Known,E2E Will Worker,${iso(d)},09:00,10:00,E2E import bad client`,
+    ].join("\n");
+    await checkPage(page, watch, info, "/data-migration", "provider-data-migration");
+    await page.getByRole("tab", { name: "Shifts" }).click();
+    await page.locator('input[type=file][aria-label="Shifts CSV file"]').setInputFiles({ name: "e2e-shifts.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await page.getByRole("button", { name: "Check every row" }).click();
+    await expect(page.getByText("Dry run — nothing has been imported yet")).toBeVisible();
+    await snap(page, info, "provider-data-migration-dry-run");
+    expect(Number(sql(`select count(*) from public.client_shifts where notes like 'E2E import%'`)), "dry run imports nothing").toBe(0);
+    await page.getByRole("button", { name: /Import the 2 ready rows, skip 1/ }).click();
+    await expect(page.locator("[data-sonner-toast]").first()).toContainText(/Imported 2 shifts/);
+    await snap(page, info, "provider-data-migration-committed");
+    expect(Number(sql(`select count(*) from public.client_shifts where notes like 'E2E import row%' and tenant_id = '${f.tenantId}'`))).toBe(2);
+  });
+
+  test("invoices: completed shifts bill into one weekly invoice per participant", async ({ page, watch }, info) => {
+    const f = fx() as any;
+    await checkPage(page, watch, info, "/finance", "provider-finance");
+    // BUG #12: with no invoices yet the tab bar (and "From Shifts") is not rendered at all.
+    const fromShifts = page.getByRole("tab", { name: "From Shifts" });
+    const tabVisible = await fromShifts.isVisible().catch(() => false);
+    expect.soft(tabVisible, "Finance → From Shifts must be reachable before the first invoice exists").toBe(true);
+    if (tabVisible) {
+      await fromShifts.click();
+      await settle(page);
+      await snap(page, info, "provider-finance-from-shifts");
+      const rows = page.locator("tr", { hasText: "E2E Pat Participant" }).filter({ has: page.getByRole("checkbox") });
+      for (let i = 0; i < await rows.count(); i++) await rows.nth(i).getByRole("checkbox").check();
+      await page.getByRole("button", { name: /^Generate \(\d+\)/ }).click();
+      await page.getByRole("button", { name: "Generate Invoices" }).click();
+      await expect(page.locator("[data-sonner-toast]").first()).toBeVisible();
+    } else {
+      // Same server path the tab uses (bill_selected_shifts), as the tenant admin.
+      const ids = [f.shifts.past1, f.shifts.past2, f.shifts.lastMonth];
+      const r = await apiRpc<{ billed: number; not_billed: number }>(f.emails.tenantAdmin, "bill_selected_shifts", { _shift_ids: ids });
+      info.annotations.push({ type: "bill_selected_shifts", description: JSON.stringify(r) });
+      await page.reload();
+      await settle(page);
+      await expect(page.getByRole("tab", { name: "From Shifts" })).toBeVisible();
+    }
+    await snap(page, info, "provider-finance-invoices-generated");
+    const weeks = sqlJson<{ week: string; lines: number }>(`select i.billing_week_start::text week, (select count(*)::int from public.invoice_line_items li where li.invoice_id = i.id) lines
+      from public.invoices i where i.tenant_id = '${f.tenantId}' and i.source_type = 'participant_week' and i.billing_client_id = '${f.clientId}' and i.deleted_at is null`);
+    expect(weeks.length, "participant_week invoices created").toBeGreaterThan(0);
+    const byWeek = new Map<string, number>();
+    for (const w of weeks) byWeek.set(w.week, (byWeek.get(w.week) ?? 0) + 1);
+    expect([...byWeek.values()].every((n) => n === 1), `one invoice per participant-week: ${JSON.stringify(weeks)}`).toBe(true);
+    await checkPage(page, watch, info, "/ops/costing", "provider-costing");
+  });
+
+  test("payroll: SCHADS award cutover (confirm every worker), then a dry run and a draft pay run", async ({ page, watch }, info) => {
+    test.setTimeout(6 * 60_000);
+    await checkPage(page, watch, info, "/payroll", "provider-payroll");
+    await page.getByRole("tab", { name: "Award Cutover" }).click();
+    await settle(page);
+    await snap(page, info, "provider-payroll-award-cutover");
+    for (let i = 0; i < 20; i++) {
+      const confirm = page.getByRole("button", { name: "Confirm", exact: true }).and(page.locator(":enabled")).first();
+      if (!(await confirm.isVisible().catch(() => false))) break;
+      await confirm.click();
+      await settle(page);
+    }
+    const cut = page.getByRole("button", { name: "Cut over to award rates" });
+    if (await cut.isEnabled().catch(() => false)) {
+      await cut.click();
+      await page.getByRole("button", { name: /Confirm cutover/ }).click();
+      await expect(page.locator("[data-sonner-toast]").filter({ hasText: /Cut over to award rates/ })).toBeVisible();
+      await snap(page, info, "provider-payroll-cutover-done");
+    } else {
+      await snap(page, info, "provider-payroll-cutover-blocked");
+      expect.soft(false, "award cutover could not be enabled (unconfirmable worker classifications)").toBe(true);
+    }
+    await page.goto("/payroll");
+    await settle(page);
+    await page.getByRole("button", { name: "Generate Payroll Run" }).click();
+    await settle(page);
+    await snap(page, info, "provider-payroll-generate-dialog");
+    // Dry run first (nothing saved), then create the draft run for the last 14 days.
+    const dlg = page.getByRole("dialog");
+    const dates = dlg.locator("input[type=date]");
+    const end = new Date(); const start = new Date(Date.now() - 13 * 86400_000);
+    await dates.nth(0).fill(start.toISOString().slice(0, 10));
+    await dates.nth(1).fill(end.toISOString().slice(0, 10));
+    const before = Number(sql(`select count(*) from public.payroll_runs where tenant_id = '${fx().tenantId}'`));
+    await dlg.getByRole("button", { name: /Preview \(dry run/ }).click();
+    await settle(page);
+    await snap(page, info, "provider-payroll-dry-run");
+    expect(Number(sql(`select count(*) from public.payroll_runs where tenant_id = '${fx().tenantId}'`)), "dry run saves nothing").toBe(before);
+    const create = dlg.getByRole("button", { name: /Create payroll run/ });
+    if (await create.isEnabled()) {
+      await create.click();
+      const t = page.locator("[data-sonner-toast]").first();
+      await expect(t).toBeVisible();
+      info.annotations.push({ type: "payroll", description: await t.innerText() });
+      expect(Number(sql(`select count(*) from public.payroll_runs where tenant_id = '${fx().tenantId}'`)), "draft payroll run created").toBe(before + 1);
+    } else {
+      info.annotations.push({ type: "payroll", description: "dry run had no entries — Create stayed disabled" });
+      expect.soft(false, "payroll dry run found no pay for completed shifts in the period").toBe(true);
+    }
+    await snap(page, info, "provider-payroll-generated");
+    await checkPage(page, watch, info, "/timesheets", "provider-timesheets");
+    await checkPage(page, watch, info, "/admin/timesheet-approvals", "provider-timesheet-approvals");
+  });
+
+  test("helpdesk: log a request for a participant", async ({ page, watch }, info) => {
+    await checkPage(page, watch, info, "/helpdesk", "provider-helpdesk");
+    await page.getByRole("button", { name: "+ Log a request" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.locator("#hd-who").fill("E2E Pat");
+    await dlg.getByText("E2E Pat Participant").first().click();
+    await dlg.locator("#hd-subject").fill("E2E: participant called about a missed visit");
+    await dlg.locator("#hd-desc").fill("E2E: Pat said the Tuesday visit didn't happen.");
+    await dlg.getByRole("button", { name: /log|save|create/i }).last().click();
+    await expect(page.locator("[data-sonner-toast]").first()).toBeVisible();
+    await expect(page.getByText("E2E: participant called about a missed visit").first()).toBeVisible();
+    await snap(page, info, "provider-helpdesk-logged");
+    expect(Number(sql(`select count(*) from public.helpdesk_tickets where subject = 'E2E: participant called about a missed visit'`))).toBe(1);
+  });
+
+  test("team chat: join #general and post a message", async ({ page, watch }, info) => {
+    await checkPage(page, watch, info, "/discuss", "provider-team-chat");
+    await page.getByRole("button", { name: "Join" }).click().catch(() => undefined);
+    const msg = `E2E hello team ${Date.now()}`;
+    await page.getByRole("textbox").last().fill(msg);
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(msg)).toBeVisible();
+    await snap(page, info, "provider-team-chat-sent");
+  });
+
+  test("knowledge base: write and publish an article", async ({ page, watch }, info) => {
+    await checkPage(page, watch, info, "/knowledge-base", "provider-knowledge-base");
+    await page.getByRole("button", { name: "+ New article" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.locator("#kb-title").fill("E2E Medication handover procedure");
+    await dlg.locator("#kb-body").fill("E2E: always sign the medication chart at handover.");
+    await dlg.getByRole("button", { name: "Save" }).click();
+    await expect(page.locator("[data-sonner-toast]").first()).toContainText(/Draft saved|Saved/);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.locator("[data-sonner-toast]").filter({ hasText: /Published/ })).toBeVisible();
+    await snap(page, info, "provider-kb-published");
+  });
+
+  test("email campaigns: draft and send — honest about delivery without SES", async ({ page, watch }, info) => {
+    await checkPage(page, watch, info, "/email-marketing", "provider-email-campaigns");
+    await page.getByRole("button", { name: "New campaign" }).first().click();
+    const dlg = page.getByRole("dialog");
+    await dlg.locator("#ec-name").fill("E2E October newsletter");
+    await dlg.locator("#ec-subject").fill("E2E: what's new this month");
+    await dlg.locator("#ec-body").fill("<p>E2E newsletter body</p>");
+    await dlg.getByRole("checkbox").first().check();
+    await dlg.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.locator("[data-sonner-toast]").first()).toContainText(/saved as a draft/);
+    const row = page.locator("tr", { hasText: "E2E October newsletter" });
+    await row.getByRole("button", { name: "Send now" }).click();
+    await page.getByRole("alertdialog").or(page.getByRole("dialog")).getByRole("button", { name: /Send/ }).last().click();
+    const t = page.locator("[data-sonner-toast]").first();
+    await expect(t).toBeVisible();
+    await snap(page, info, "provider-campaign-send");
+    info.annotations.push({ type: "campaign-send", description: await t.innerText() });
+  });
+
+  test("help assistant widget: guides answer, and the AI stub answers free questions", async ({ page }, info) => {
+    await page.goto("/dashboard");
+    await settle(page);
+    await page.getByRole("button", { name: "Open the help assistant" }).click();
+    await snap(page, info, "provider-help-assistant-open");
+    await page.getByPlaceholder("How do I…?").fill("How do I approve a timesheet?");
+    await page.getByRole("button", { name: "Ask" }).click();
+    await settle(page);
+    await snap(page, info, "provider-help-assistant-answer");
+    await expect(page.getByText(/Take me there|I don't have a guide|E2E stub answer/).first()).toBeVisible();
+  });
+});
