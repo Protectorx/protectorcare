@@ -2,6 +2,8 @@
 -- Care-provider subcontractors are non-registered and operate under PRTCAS. Owner refinements covered:
 -- any organisation may add one (held by PRTCAS, referrer recorded), no care until approved, register hard
 -- stop, the 30-day transition out, and in-house coordination unlocking at 5 onboarded clients.
+-- Owner decision 2: an approved subcontractor works in a PRTCAS-managed SPACE (no own tenant); a tenant is
+-- created only at the end of the exit. Legacy own-tenant workspaces (built directly here) stay pinned.
 -- Plan-management / support-coordination firms (own portal, own registration) must be untouched.
 
 \set ON_ERROR_STOP on
@@ -14,6 +16,7 @@ declare
   v_e uuid; v_e2 uuid; v_e3 uuid; v_e4 uuid; v_pm uuid; v_sc uuid; v_ws uuid; v_prov uuid; v_prov2 uuid;
   v_c1 uuid; v_mirror uuid; v_tr uuid; v_ends timestamptz; v_cl uuid[] := '{}'; v_cid uuid; v_plain_client uuid;
   v_n int; v_s text; v_j jsonb; i int; r record;
+  v_x uuid; v_wk uuid; v_wk2 uuid; v_leg_owner uuid; v_e5 uuid; v_leg uuid; v_ws2 uuid; v_sh uuid; v_tenants int; v_w2 uuid; v_wx uuid;
   fails text := '';
 begin
   -- ---- fixtures ------------------------------------------------------------------------------------
@@ -30,10 +33,12 @@ begin
 
   v_owner := gen_random_uuid(); v_owner2 := gen_random_uuid(); v_reg_admin := gen_random_uuid(); v_mgr := gen_random_uuid();
   v_ref := gen_random_uuid(); v_cli_user := gen_random_uuid(); v_plain_admin := gen_random_uuid();
+  v_x := gen_random_uuid(); v_wk := gen_random_uuid(); v_wk2 := gen_random_uuid(); v_leg_owner := gen_random_uuid();
   insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
   select u, 'br1-' || substr(md5(random()::text),1,10) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated'
-    from unnest(array[v_owner, v_owner2, v_reg_admin, v_mgr, v_ref, v_cli_user, v_plain_admin]) u;
-  insert into public.profiles (id, full_name) values (v_owner, 'Sub Owner'), (v_owner2, 'Sub Owner Two'), (v_cli_user, 'Pat Participant')
+    from unnest(array[v_owner, v_owner2, v_reg_admin, v_mgr, v_ref, v_cli_user, v_plain_admin, v_x, v_wk, v_wk2, v_leg_owner]) u;
+  insert into public.profiles (id, full_name) values (v_owner, 'Sub Owner'), (v_owner2, 'Sub Owner Two'), (v_cli_user, 'Pat Participant'),
+    (v_x, 'Other Sub Owner'), (v_wk, 'Wendy Worker'), (v_wk2, 'Cody Coordinator'), (v_leg_owner, 'Legacy Owner')
     on conflict (id) do update set tenant_id = null, full_name = excluded.full_name;
   insert into public.profiles (id, tenant_id, full_name) values
     (v_reg_admin, v_r, 'Registered Admin'), (v_mgr, v_p, 'PRTCAS Manager'), (v_ref, v_o, 'Referrer Admin'), (v_plain_admin, v_plain, 'Plain Admin')
@@ -88,42 +93,118 @@ begin
     fails := fails || '[S4b unapproved subcontractor staged a claim] ';
   exception when others then if sqlerrm not like 'subcontractor_not_onboarded%' then fails := fails || '[S4b unexpected: ' || sqlerrm || '] '; end if; end;
 
-  -- approval: PRTCAS approves the completed pack → workspace → allocation allowed
+  -- approval: PRTCAS approves → a PRTCAS-managed space, NO tenant (owner decision 2) → allocation allowed
   insert into public.business_entity_members (entity_id, user_id, role, active) values (v_e, v_owner, 'owner', true);
-  update public.business_entities set status = 'active', onboarding_status = 'active' where id = v_e;
+  select count(*) into v_tenants from public.tenants;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.record_onboarding_review(v_e, 'approve', null);
+  perform set_config('role', 'postgres', true); reset role;
+  select (own_tenant_id is null)::text || '|' || (space_activated_at is not null)::text || '|' || status into v_s from public.business_entities where id = v_e;
+  if v_s <> 'true|true|active' then fails := fails || '[S4c approval did not open a space without a tenant: ' || v_s || '] '; end if;
+  select count(*) into v_n from public.tenants;
+  if v_n <> v_tenants then fails := fails || '[S4d approval created a tenant] '; end if;
+  select count(*) into v_n from public.profiles where id = v_owner and tenant_id is null;
+  if v_n <> 1 then fails := fails || '[S4e space owner was moved into a tenant] '; end if;
+  if exists (select 1 from public.user_roles where user_id = v_owner and role = 'company_admin') then fails := fails || '[S4f space owner made company_admin] '; end if;
   select count(*) into v_n from public.notifications where user_id = v_ref and type = 'subcontractor_referral';
-  if v_n < 1 then fails := fails || '[S4c referrer not told of the approval] '; end if;
-  v_ws := public.provision_subcontractor_workspace(v_e);
+  if v_n < 1 then fails := fails || '[S4g referrer not told of the approval] '; end if;
+  begin
+    perform public.provision_subcontractor_workspace(v_e);
+    fails := fails || '[S4h a tenant was minted for a space subcontractor] ';
+  exception when others then if sqlerrm not like 'subcontractor_space_no_tenant%' then fails := fails || '[S4h unexpected: ' || sqlerrm || '] '; end if; end;
   select provider_id into v_prov from public.business_entities where id = v_e;
   insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_prov, v_c1, 'active');
-  select id into v_mirror from public.clients where tenant_id = v_ws and source_participant_id = v_c1;
-  if v_mirror is null then fails := fails || '[S4d approved subcontractor did not receive the client] '; end if;
 
-  -- ---- S5: the workspace is declared unregistered under PRTCAS, and locked --------------------------
+  -- ---- S5: the space is partitioned and isolated -----------------------------------------------------
+  -- a second approved space (the directly added one), with its own owner
+  insert into public.business_entity_members (entity_id, user_id, role, active) values (v_e4, v_x, 'owner', true);
+  update public.business_entities set status = 'active', onboarding_status = 'active' where id = v_e4;
+  perform public.activate_subcontractor_space(v_e4);
+  insert into public.employees (tenant_id, full_name, email, user_id, subcontractor_entity_id, is_active)
+  values (v_p, 'Wendy Worker', 'wendy@example.test', v_wk, v_e, true) returning id into v_w2;
+  insert into public.employees (tenant_id, full_name, subcontractor_entity_id, is_active) values (v_p, 'Other Worker', v_e4, true) returning id into v_wx;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, subcontractor_entity_id)
+  values (v_p, v_c1, v_w2, current_date + 3, '09:00', '11:00', v_e) returning id into v_sh;
+  begin
+    insert into public.client_shifts (tenant_id, client_id, shift_date, start_time, end_time, subcontractor_entity_id) values (v_p, v_c1, current_date + 4, '09:00', '10:00', v_e4);
+    fails := fails || '[S5 shift for a client not allocated to that subcontractor] ';
+  exception when others then if sqlerrm not like 'subcontractor_space_partition%' and sqlerrm not like 'subcontractor_not_onboarded%' then fails := fails || '[S5 unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, subcontractor_entity_id) values (v_p, v_c1, v_wx, current_date + 4, '09:00', '10:00', v_e);
+    fails := fails || '[S5b another subcontractor''s worker rostered] ';
+  exception when others then if sqlerrm not like 'subcontractor_space_partition%' then fails := fails || '[S5b unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    insert into public.employees (tenant_id, full_name, subcontractor_entity_id) values (v_o, 'Elsewhere Worker', v_e);
+    fails := fails || '[S5c space row outside the PRTCAS tenant] ';
+  exception when others then if sqlerrm not like 'subcontractor_space_partition%' then fails := fails || '[S5c unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    update public.employees set subcontractor_entity_id = v_e4 where id = v_w2;
+    fails := fails || '[S5d worker moved between spaces] ';
+  exception when others then if sqlerrm not like 'subcontractor_space_partition%' then fails := fails || '[S5d unexpected: ' || sqlerrm || '] '; end if; end;
+  -- what each space sees
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_space_clients() c where c.client_id = v_c1;
+  if v_n <> 1 then fails := fails || '[S5e space cannot see its allocated client] '; end if;
+  select count(*) into v_n from public.get_my_space_workers() w where w.id = v_w2;
+  select count(*) + v_n * 100 into v_n from public.get_my_space_workers();
+  if v_n <> 101 then fails := fails || '[S5f space worker list wrong (' || v_n || ', expected its 1 worker)] '; end if;
+  select count(*) into v_n from public.employees;
+  if v_n <> 0 then fails := fails || '[S5f2 space reads PRTCAS employee rows directly] '; end if;
+  select count(*) into v_n from public.client_shifts;
+  if v_n <> 1 then fails := fails || '[S5g space sees ' || v_n || ' shifts (expected its 1)] '; end if;
+  select count(*) into v_n from public.clients;
+  if v_n <> 0 then fails := fails || '[S5h space reads PRTCAS client rows directly] '; end if;
+  v_j := public.get_my_space();
+  if (v_j->>'clients')::int <> 1 or (v_j->>'workers')::int <> 1 or (v_j->>'upcoming_shifts')::int <> 1 then fails := fails || '[S5i space overview wrong: ' || v_j::text || '] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_space_clients();
+  if v_n <> 0 then fails := fails || '[S5j another space sees our clients] '; end if;
+  select count(*) into v_n from public.get_my_space_workers() w where w.id = v_w2;
+  if v_n <> 0 then fails := fails || '[S5k another space sees our worker] '; end if;
+  select count(*) into v_n from public.get_my_space_shifts(null);
+  if v_n <> 0 then fails := fails || '[S5l another space sees our shifts] '; end if;
+  -- the worker sees their own row and shift, nobody else's
+  perform set_config('request.jwt.claims', json_build_object('sub', v_wk, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.client_shifts where id = v_sh;
+  if v_n <> 1 then fails := fails || '[S5m worker cannot see own shift] '; end if;
+  select count(*) into v_n from public.get_my_space_workers() w where w.id = v_wx;
+  if v_n <> 0 then fails := fails || '[S5n worker sees another space''s worker] '; end if;
+  select count(*) into v_n from public.client_shifts;
+  if v_n <> 1 then fails := fails || '[S5o worker sees ' || v_n || ' shifts (expected own 1)] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+
+  -- ---- S5x: a legacy own-tenant workspace (pre-space) stays pinned unregistered under PRTCAS ---------
+  insert into public.tenants (name, slug, plan) values ('BR1 legacy ws', 'br1l-' || substr(md5(random()::text),1,8), 'starter') returning id into v_ws;
+  insert into public.business_entities (tenant_id, entity_type, legal_name, status, own_tenant_id) values (v_p, 'provider', 'Legacy Sub Pty Ltd', 'active', v_ws) returning id into v_leg;
+  update public.profiles set tenant_id = v_ws where id = v_leg_owner;
+  insert into public.user_roles (user_id, role) values (v_leg_owner, 'company_admin') on conflict do nothing;
+  insert into public.business_entity_members (entity_id, user_id, role, active) values (v_leg, v_leg_owner, 'owner', true);
   select count(*) into v_n from public.tenant_registrations
    where tenant_id = v_ws and status = 'unregistered' and umbrella_tenant_id = v_p and registration_number is null;
-  if v_n <> 2 then fails := fails || '[S5 workspace not declared unregistered under PRTCAS (' || v_n || ')] '; end if;
+  if v_n <> 2 then fails := fails || '[S5x legacy workspace not declared unregistered under PRTCAS (' || v_n || ')] '; end if;
   insert into public.tenants (name, slug, plan) values ('BR1 fresh', 'br1f-' || substr(md5(random()::text),1,8), 'starter') returning id into v_fresh;
   begin
-    update public.business_entities set own_tenant_id = v_fresh where id = v_e;
-    fails := fails || '[S5b workspace re-pointed] ';
-  exception when others then if sqlerrm not like 'subcontractor_workspace_locked%' then fails := fails || '[S5b unexpected: ' || sqlerrm || '] '; end if; end;
+    update public.business_entities set own_tenant_id = v_fresh where id = v_leg;
+    fails := fails || '[S5x-b workspace re-pointed] ';
+  exception when others then if sqlerrm not like 'subcontractor_workspace_locked%' then fails := fails || '[S5x-b unexpected: ' || sqlerrm || '] '; end if; end;
   begin
     insert into public.business_entities (tenant_id, entity_type, legal_name, own_tenant_id) values (v_p, 'provider', 'Convert Me Pty Ltd', v_plain);
-    fails := fails || '[S5c existing organisation converted into a subcontractor] ';
-  exception when others then if sqlerrm not like 'subcontractor_workspace_locked%' then fails := fails || '[S5c unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || '[S5x-c existing organisation converted into a subcontractor] ';
+  exception when others then if sqlerrm not like 'subcontractor_workspace_locked%' then fails := fails || '[S5x-c unexpected: ' || sqlerrm || '] '; end if; end;
   begin
     insert into public.business_entities (tenant_id, entity_type, legal_name, own_tenant_id) values (v_p, 'provider', 'Registered Co', v_r);
-    fails := fails || '[S5d registered tenant made a subcontractor] ';
-  exception when others then if sqlerrm not like 'subcontractor_registered_provider%' then fails := fails || '[S5d unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || '[S5x-d registered tenant made a subcontractor] ';
+  exception when others then if sqlerrm not like 'subcontractor_registered_provider%' then fails := fails || '[S5x-d unexpected: ' || sqlerrm || '] '; end if; end;
   begin
     insert into public.business_entities (tenant_id, entity_type, legal_name, own_tenant_id) values (v_p, 'provider', 'Self Pty Ltd', v_p);
-    fails := fails || '[S5e PRTCAS tenant used as a workspace] ';
-  exception when others then if sqlerrm not like 'subcontractor_workspace_locked%' then fails := fails || '[S5e unexpected: ' || sqlerrm || '] '; end if; end;
+    fails := fails || '[S5x-e PRTCAS tenant used as a workspace] ';
+  exception when others then if sqlerrm not like 'subcontractor_workspace_locked%' then fails := fails || '[S5x-e unexpected: ' || sqlerrm || '] '; end if; end;
 
   -- ---- S6: it can't declare itself registered or claim on its own ----------------------------------
   perform set_config('role', 'authenticated', true);
-  perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_leg_owner, 'role', 'authenticated')::text, true);
   begin
     perform public.set_tenant_registration('ndis', 'registered', '4050011111');
     fails := fails || '[S6 subcontractor self-declared registration] ';
@@ -136,6 +217,14 @@ begin
   if public.tenant_can_claim_directly(v_ws, 'ndis') or public.tenant_can_claim_directly(v_ws, 'aged_care') then
     fails := fails || '[S6c subcontractor workspace can claim directly] ';
   end if;
+  -- a space has no tenant to declare on at all
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
+  begin
+    perform public.set_tenant_registration('ndis', 'registered', '4050011111');
+    fails := fails || '[S6c2 space owner declared a registration] ';
+  exception when others then null; end;
+  perform set_config('role', 'postgres', true); reset role;
   begin
     update ndis.providers set ndis_registration_status = 'Registered' where id = v_prov;
     fails := fails || '[S6d subcontractor provider record marked registered] ';
@@ -217,13 +306,10 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
   v_ends := public.subcontractor_choose_plan(v_tr, 'professional');
   if v_ends::date <> (now() + interval '30 days')::date then fails := fails || '[S9d notice is not 30 days] '; end if;
-  -- during notice: still under PRTCAS, can't claim on its own
-  begin
-    perform public.set_tenant_registration('ndis', 'registered', '4050012121');
-    fails := fails || '[S9e claimed registration during notice] ';
-  exception when others then if sqlerrm not like 'subcontractor_cannot_register%' then fails := fails || '[S9e unexpected: ' || sqlerrm || '] '; end if; end;
+  -- during notice: still a PRTCAS space with no tenant, so nothing to claim on
   perform set_config('role', 'postgres', true); reset role;
-  if public.tenant_can_claim_directly(v_ws, 'ndis') then fails := fails || '[S9f can claim directly during notice] '; end if;
+  select (own_tenant_id is null)::text into v_s from public.business_entities where id = v_e;
+  if v_s <> 'true' then fails := fails || '[S9f a tenant exists during the notice] '; end if;
   select count(*) into v_n from public.notifications where user_id = v_cli_user and type = 'subcontractor_transition';
   if v_n < 1 then fails := fails || '[S9g affected client not told] '; end if;
   select count(*) into v_n from public.notifications where user_id = v_ref and type = 'subcontractor_transition';
@@ -247,15 +333,28 @@ begin
   if public.complete_due_subcontractor_transitions() <> 0 then fails := fails || '[S9k moved before the notice ended] '; end if;
   update public.subcontractor_transitions set notice_started_at = now() - interval '31 days', notice_ends_at = now() - interval '1 day' where id = v_tr;
   if public.complete_due_subcontractor_transitions() <> 1 then fails := fails || '[S9l due transition not completed] '; end if;
-  select status || '|' || (exited_at is not null)::text into v_s from public.business_entities where id = v_e;
-  if v_s <> 'exited|true' then fails := fails || '[S9m subcontractor not closed: ' || v_s || '] '; end if;
-  if not public.tenant_can_claim_directly(v_ws, 'ndis') then fails := fails || '[S9n own tenancy cannot claim under its registration] '; end if;
-  select umbrella_tenant_id::text into v_s from public.tenant_registrations where tenant_id = v_ws and program = 'ndis';
+  select status || '|' || (exited_at is not null)::text || '|' || (own_tenant_id is not null)::text, own_tenant_id into v_s, v_ws2 from public.business_entities where id = v_e;
+  if v_s <> 'exited|true|true' then fails := fails || '[S9m subcontractor not closed with a new tenant: ' || v_s || '] '; end if;
+  if not public.tenant_can_claim_directly(v_ws2, 'ndis') then fails := fails || '[S9n own tenancy cannot claim under its registration] '; end if;
+  select umbrella_tenant_id::text into v_s from public.tenant_registrations where tenant_id = v_ws2 and program = 'ndis';
   if v_s is not null then fails := fails || '[S9o still under the PRTCAS umbrella] '; end if;
-  select plan::text into v_s from public.tenants where id = v_ws;
+  select plan::text into v_s from public.tenants where id = v_ws2;
   if v_s <> 'professional' then fails := fails || '[S9p chosen plan not applied: ' || v_s || '] '; end if;
+  select count(*) into v_n from public.profiles p join public.user_roles ur on ur.user_id = p.id and ur.role = 'company_admin'
+   where p.id = v_owner and p.tenant_id = v_ws2;
+  if v_n <> 1 then fails := fails || '[S9p2 owner not moved to the new tenant as company_admin] '; end if;
+  select count(*) into v_n from public.employees where tenant_id = v_ws2 and user_id = v_wk and is_active;
+  if v_n <> 1 then fails := fails || '[S9p3 worker not copied to the new tenant] '; end if;
+  select count(*) into v_n from public.employees where id = v_w2 and is_active;
+  if v_n <> 0 then fails := fails || '[S9p4 PRTCAS-held worker row still active] '; end if;
   select count(*) into v_n from ndis.provider_allocations where provider_id = v_prov and status = 'active';
   if v_n <> 0 then fails := fails || '[S9q PRTCAS allocations still active after exit] '; end if;
+  select count(*) into v_n from public.clients where id = v_c1 and tenant_id = v_p;
+  if v_n <> 1 then fails := fails || '[S9q2 client moved off PRTCAS] '; end if;
+  select count(*) into v_n from public.clients where tenant_id = v_ws2;
+  if v_n <> 0 then fails := fails || '[S9q3 clients copied to the leaving provider] '; end if;
+  select (employee_id is null and subcontractor_entity_id is null)::text into v_s from public.client_shifts where id = v_sh;
+  if v_s <> 'true' then fails := fails || '[S9q4 upcoming shift not released to PRTCAS] '; end if;
   begin
     update public.business_entities set status = 'active' where id = v_e;
     fails := fails || '[S9r exited business reinstated as a subcontractor] ';
@@ -265,45 +364,57 @@ begin
   if v_n < 6 then fails := fails || '[S9s transition steps not all audit-logged (' || v_n || ')] '; end if;
 
   -- ---- S10: in-house coordination unlocks at 5 clients the subcontractor onboarded -----------------
-  insert into public.business_entities (tenant_id, entity_type, legal_name) values (v_p, 'provider', 'Coord Sub Pty Ltd') returning id into v_e4;
+  -- An approved space with one of its workers (a would-be coordinator) in the PRTCAS tenant.
+  insert into public.business_entities (tenant_id, entity_type, legal_name) values (v_p, 'provider', 'Coord Sub Pty Ltd') returning id into v_e5;
   delete from public.business_entity_members where entity_id = v_e3 and user_id = v_owner2;
-  update public.profiles set tenant_id = null where id = v_owner2;
-  insert into public.business_entity_members (entity_id, user_id, role, active) values (v_e4, v_owner2, 'admin', true);
-  update public.business_entities set status = 'active', onboarding_status = 'active' where id = v_e4;
-  v_ws := public.provision_subcontractor_workspace(v_e4);
-  select provider_id into v_prov from public.business_entities where id = v_e4;
+  insert into public.business_entity_members (entity_id, user_id, role, active) values (v_e5, v_owner2, 'admin', true);
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.record_onboarding_review(v_e5, 'approve', null);
+  perform set_config('role', 'postgres', true); reset role;
+  select provider_id into v_prov from public.business_entities where id = v_e5;
+  insert into public.employees (tenant_id, full_name, user_id, subcontractor_entity_id, is_active) values (v_p, 'Cody Coordinator', v_wk2, v_e5, true);
+  insert into public.coordinator_designations (tenant_id, user_id) values (v_p, v_plain_admin) on conflict do nothing;   -- (not a space worker: unaffected)
   for i in 1..5 loop
     insert into public.clients (tenant_id, name, segment, status) values (v_p, 'Onboarded ' || i, 'ndis', 'active') returning id into v_cid;
     v_cl := v_cl || v_cid;
   end loop;
   insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_prov, v_cl[1], 'active');
-  select id into v_mirror from public.clients where tenant_id = v_ws and source_participant_id = v_cl[1];
+  -- the space onboards a client itself (Onboard client works without a tenant)
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  v_cid := public.submit_sub_client_onboarding('Onboarded via space', 'ndis', 'Personal care');
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.sub_client_onboarding_requests where id = v_cid and entity_id = v_e5 and tenant_id = v_p;
+  if v_n <> 1 then fails := fails || '[S10a space could not onboard a client] '; end if;
   -- 4 activated + 1 still submitted = 4 onboarded
   for i in 1..5 loop
     insert into public.sub_client_onboarding_requests (entity_id, tenant_id, client_name, funding, service, created_by, status, client_id)
-    values (v_e4, v_p, 'Onboarded ' || i, 'ndis', 'Personal care', v_owner2, case when i <= 4 then 'activated' else 'submitted' end, case when i <= 4 then v_cl[i] end);
+    values (v_e5, v_p, 'Onboarded ' || i, 'ndis', 'Personal care', v_owner2, case when i <= 4 then 'activated' else 'submitted' end, case when i <= 4 then v_cl[i] end);
   end loop;
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
-  v_j := public.subcontractor_coordination_status(v_e4);
+  v_j := public.subcontractor_coordination_status(v_e5);
   if (v_j->>'onboarded_clients')::int <> 4 or (v_j->>'unlocked')::boolean then fails := fails || '[S10 progress wrong below 5: ' || v_j::text || '] '; end if;
   perform set_config('role', 'postgres', true); reset role;
   begin
-    insert into public.coordinator_assignments (tenant_id, user_id, client_id) values (v_ws, v_owner2, v_mirror);
+    insert into public.coordinator_assignments (tenant_id, user_id, client_id) values (v_p, v_wk2, v_cl[1]);
     fails := fails || '[S10b in-house coordination before 5 onboarded clients] ';
   exception when others then if sqlerrm not like 'subcontractor_coordination_locked%' then fails := fails || '[S10b unexpected: ' || sqlerrm || '] '; end if; end;
-  update public.sub_client_onboarding_requests set status = 'activated', client_id = v_cl[5] where entity_id = v_e4 and status = 'submitted';
-  insert into public.coordinator_assignments (tenant_id, user_id, client_id) values (v_ws, v_owner2, v_mirror);
-  select count(*) into v_n from public.coordinator_assignments where tenant_id = v_ws and ended_at is null;
+  update public.sub_client_onboarding_requests set status = 'activated', client_id = v_cl[5] where entity_id = v_e5 and status = 'submitted' and client_name = 'Onboarded 5';
+  insert into public.coordinator_assignments (tenant_id, user_id, client_id) values (v_p, v_wk2, v_cl[1]);
+  select count(*) into v_n from public.coordinator_assignments where user_id = v_wk2 and ended_at is null;
   if v_n <> 1 then fails := fails || '[S10c coordination not allowed at 5] '; end if;
-  -- drops back below 5: the running assignment continues, nothing new
+  -- drops back below 5: the running assignment continues, nothing new (owner decision 1)
   update public.clients set status = 'inactive' where id = v_cl[2];
-  select count(*) into v_n from public.coordinator_assignments where tenant_id = v_ws and ended_at is null;
+  select count(*) into v_n from public.coordinator_assignments where user_id = v_wk2 and ended_at is null;
   if v_n <> 1 then fails := fails || '[S10d existing assignment stopped when the count dropped] '; end if;
   begin
-    insert into public.coordinator_assignments (tenant_id, user_id, client_id, program_type) values (v_ws, v_owner2, v_mirror, 'hcp');
+    insert into public.coordinator_assignments (tenant_id, user_id, client_id, program_type) values (v_p, v_wk2, v_cl[1], 'hcp');
     fails := fails || '[S10e new coordination after the count dropped below 5] ';
   exception when others then if sqlerrm not like 'subcontractor_coordination_locked%' then fails := fails || '[S10e unexpected: ' || sqlerrm || '] '; end if; end;
+  -- PRTCAS's own coordination in its own tenant is not affected
+  insert into public.coordinator_assignments (tenant_id, user_id, client_id, program_type) values (v_p, v_mgr, v_cl[3], 'ndis');
   -- an ordinary organisation's in-house coordination is not affected
   insert into public.clients (tenant_id, name, segment, status) values (v_plain, 'Plain Client', 'ndis', 'active') returning id into v_plain_client;
   insert into public.coordinator_assignments (tenant_id, user_id, client_id) values (v_plain, v_plain_admin, v_plain_client);
@@ -311,7 +422,8 @@ begin
   -- ---- S11: house rules for the functions this migration added -------------------------------------
   select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.prosecdef
-     and (p.proname like '%subcontractor%' or p.proname in ('_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
+     and (p.proname like '%subcontractor%' or p.proname in ('_my_space_entity', '_is_space_admin', 'get_my_space', 'get_my_space_clients',
+          'get_my_space_shifts', 'get_my_space_workers', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
           'tg_tenant_registrations_subcontractor_unregistered', 'tg_provider_allocations_onboarded', 'recompute_entity_onboarding', 'update_my_onboarding'))
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
   if v_n <> 0 then fails := fails || '[S11 ' || v_n || ' SECURITY DEFINER functions without a pinned search_path] '; end if;
@@ -323,7 +435,9 @@ begin
                        'recompute_entity_onboarding', 'update_my_onboarding', 'refer_provider_subcontractor', 'subcontractor_declare_registration',
                        'verify_subcontractor_transition', 'subcontractor_choose_plan', 'cancel_subcontractor_transition',
                        'complete_due_subcontractor_transitions', 'tg_subcontractor_coordination_unlock',
-                       '_notify_subcontractor_transition', '_notify_subcontractor_clients');
+                       '_notify_subcontractor_transition', '_notify_subcontractor_clients', 'tg_subcontractor_space_rows',
+                       'activate_subcontractor_space', 'record_onboarding_review', 'provision_subcontractor_workspace',
+                       'submit_sub_client_onboarding', 'withdraw_sub_client_onboarding');
   if v_n <> 0 then fails := fails || '[S11b ' || v_n || ' writing functions not VOLATILE] '; end if;
   select count(*) into v_n from public._tables_missing_auditor_write_trigger() t where t.tablename = 'subcontractor_transitions';
   if v_n <> 0 then fails := fails || '[S11c auditor write block missing on subcontractor_transitions] '; end if;
