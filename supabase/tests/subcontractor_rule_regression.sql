@@ -17,7 +17,7 @@ declare
   v_c1 uuid; v_mirror uuid; v_tr uuid; v_ends timestamptz; v_cl uuid[] := '{}'; v_cid uuid; v_plain_client uuid;
   v_n int; v_s text; v_j jsonb; i int; r record;
   v_x uuid; v_wk uuid; v_wk2 uuid; v_leg_owner uuid; v_e5 uuid; v_leg uuid; v_ws2 uuid; v_sh uuid; v_tenants int; v_w2 uuid; v_wx uuid;
-  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid; v_claim uuid; v_inv uuid; v_rem uuid; v_cli2 uuid; v_th uuid; v_fam uuid; v_asg uuid;
+  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid; v_claim uuid; v_inv uuid; v_rem uuid; v_cli2 uuid; v_th uuid; v_fam uuid; v_asg uuid; v_cp uuid; v_goal uuid; v_sup uuid; v_prov4 uuid;
   fails text := '';
 begin
   -- ---- fixtures ------------------------------------------------------------------------------------
@@ -713,6 +713,69 @@ begin
     fails := fails || '[S17h space worker made coordinator of a PRTCAS client] ';
   exception when others then if sqlerrm not like 'subcontractor_space_partition%' then fails := fails || '[S17h unexpected: ' || sqlerrm || '] '; end if; end;
 
+  -- ---- S18: a space coordinator amends care plans, goals and funded supports for its own clients ------
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, plan_start_date, plan_end_date, total_budget)
+  values (v_p, v_cl[1], 'ndis', 'ndis', current_date - 30, current_date + 335, 20000) returning id into v_cp;
+  select provider_id into v_prov4 from public.business_entities where id = v_e4;
+  insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_prov4, v_cl[4], 'active');   -- another space's client
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  v_asg := public.space_assign_coordinator(v_cl[1], v_sam_emp);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_sam, 'role', 'authenticated')::text, true);
+  v_j := public.space_coord_get_plans(v_cl[1]);
+  if jsonb_array_length(v_j->'plans') <> 1 then fails := fails || '[S18 coordinator cannot read the plan] '; end if;
+  perform public.space_coord_save_plan(v_cl[1], v_cp, '{"notes":"Reviewed with family","total_budget":"21000"}'::jsonb);
+  v_goal := public.space_coord_save_goal(v_cp, null, '{"category":"daily_living","goal_text":"Cook two meals a week"}'::jsonb);
+  v_sup := public.space_coord_save_support(v_cp, null, '{"support_category":"Core","allocated_amount":"5000","item_code":"01_011_0107_1_1"}'::jsonb);
+  perform public.space_coord_save_support(v_cp, v_sup, '{"allocated_amount":"5500"}'::jsonb);
+  begin
+    perform public.space_coord_save_goal(v_cp, v_goal, '{"review_status":"active"}'::jsonb);
+    fails := fails || '[S18b coordinator changed review status] ';
+  exception when others then if sqlerrm <> 'care_plan_review_requires_manager' then fails := fails || '[S18b unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    perform public.space_coord_get_plans(v_cl[4]);
+    fails := fails || '[S18c coordinator read another space''s client] ';
+  exception when others then if sqlerrm <> 'not_your_participant' then fails := fails || '[S18c unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    perform public.space_coord_save_plan(v_cl[3], null, '{"notes":"x"}'::jsonb);
+    fails := fails || '[S18d coordinator wrote a PRTCAS-only client''s plan] ';
+  exception when others then if sqlerrm <> 'not_your_participant' then fails := fails || '[S18d unexpected: ' || sqlerrm || '] '; end if; end;
+  delete from public.care_plan_goals where id = v_goal;   -- amend, never delete
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.care_plans where id = v_cp and total_budget = 21000 and notes = 'Reviewed with family';
+  if v_n <> 1 then fails := fails || '[S18e plan amendment not applied] '; end if;
+  select count(*) into v_n from public.care_plan_supports where id = v_sup and allocated_amount = 5500;
+  if v_n <> 1 then fails := fails || '[S18f support amendment not applied] '; end if;
+  select count(*) into v_n from public.care_plan_goals where id = v_goal;
+  if v_n <> 1 then fails := fails || '[S18g coordinator deleted a goal] '; end if;
+  select count(*) into v_n from public.audit_logs where action like 'space_coordinator_%' and user_id = v_sam;
+  if v_n < 4 then fails := fails || '[S18h amendments not audit-logged (' || v_n || ')] '; end if;
+  -- same approval chain: under a plan awaiting approval, a new goal waits too
+  perform set_config('request.jwt.claims', '', true);   -- a manager/system context for the review status
+  update public.care_plans set review_status = 'pending_review' where id = v_cp;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_sam, 'role', 'authenticated')::text, true);
+  v_goal := public.space_coord_save_goal(v_cp, null, '{"goal_text":"Join a community group"}'::jsonb);
+  perform set_config('role', 'postgres', true); reset role;
+  if (select review_status from public.care_plan_goals where id = v_goal) <> 'pending_review' then fails := fails || '[S18i goal under a pending plan not pending] '; end if;
+  perform set_config('request.jwt.claims', '', true);   -- a manager/system context for the review status
+  update public.care_plans set review_status = 'active' where id = v_cp;
+  -- below 5: the existing assignment keeps writing; a NEW assignment is refused
+  update public.clients set status = 'inactive' where id = v_cl[2];
+  insert into ndis.provider_allocations (provider_id, participant_id, status) values (v_prov, v_cl[5], 'active');
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_sam, 'role', 'authenticated')::text, true);
+  perform public.space_coord_save_goal(v_cp, v_goal, '{"progress_notes":"First session booked"}'::jsonb);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  begin
+    perform public.space_assign_coordinator(v_cl[5], v_cody);
+    fails := fails || '[S18j new coordination below 5] ';
+  exception when others then if sqlerrm not like 'subcontractor_coordination_locked%' then fails := fails || '[S18j unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  if (select progress_notes from public.care_plan_goals where id = v_goal) is distinct from 'First session booked' then
+    fails := fails || '[S18k existing coordinator lost write access below 5] ';
+  end if;
+
   -- ---- S11: house rules for the functions this migration added -------------------------------------
   select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.prosecdef
@@ -723,7 +786,8 @@ begin
           'set_accounting_account_mapping', 'get_my_accounting_account_mapping', 'record_subcontractor_remittance_sync',
           'start_subcontractor_worker_thread', 'start_subcontractor_client_thread', 'mportal_send_sub_message', 'worker_mobile_send_message',
           'set_subcontractor_family_access', 'get_my_space_coordination', 'space_assign_coordinator', 'space_end_coordinator_assignment',
-          'get_my_space_caseload', '_coordinator_eligible_core', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
+          'get_my_space_caseload', '_coordinator_eligible_core', '_space_coordinator_can_write', '_space_coordinator_gate',
+          'space_coord_get_plans', 'space_coord_save_plan', 'space_coord_save_goal', 'space_coord_save_support', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
           'tg_tenant_registrations_subcontractor_unregistered', 'tg_provider_allocations_onboarded', 'recompute_entity_onboarding', 'update_my_onboarding'))
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
   if v_n <> 0 then fails := fails || '[S11 ' || v_n || ' SECURITY DEFINER functions without a pinned search_path] '; end if;
@@ -735,7 +799,7 @@ begin
                        'recompute_entity_onboarding', 'update_my_onboarding', 'refer_provider_subcontractor', 'subcontractor_declare_registration',
                        'verify_subcontractor_transition', 'subcontractor_choose_plan', 'cancel_subcontractor_transition',
                        'complete_due_subcontractor_transitions', 'tg_subcontractor_coordination_unlock',
-                       '_notify_subcontractor_transition', '_notify_subcontractor_clients', 'tg_subcontractor_space_rows',
+                       '_notify_subcontractor_transition', '_notify_subcontractor_clients', 'space_coord_save_plan', 'space_coord_save_goal', 'space_coord_save_support', 'tg_subcontractor_space_rows',
                        'activate_subcontractor_space', 'record_onboarding_review', 'provision_subcontractor_workspace',
                        'submit_sub_client_onboarding', 'withdraw_sub_client_onboarding');
   if v_n <> 0 then fails := fails || '[S11b ' || v_n || ' writing functions not VOLATILE] '; end if;

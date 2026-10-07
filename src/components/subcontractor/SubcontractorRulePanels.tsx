@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, UserPlus, LogOut, Clock, Check, X, Users } from "lucide-react";
+import { SpaceCoordinatorPlans } from "./SpaceCoordinatorPlans";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   const { data, error } = await dbRpc<T>(name, args);
@@ -272,9 +273,11 @@ export function SubcontractorSpacePanel() {
 
 type CaseloadRow = { assignment_id: string; client_id: string; client_name: string; suburb: string | null; start_date: string; end_date: string | null; next_visit: string | null };
 
-/** A space worker who coordinates: their caseload (their own space's clients only). Renders nothing otherwise. */
+/** A space worker who coordinates: their caseload (their own space's clients only), with the care-plan editor
+ *  (owner: a space coordinator amends plans, goals and funded supports like a tenant coordinator). */
 export function SpaceCaseloadCard() {
   const { data = [] } = useQuery({ queryKey: ["space-caseload"], queryFn: async () => (await rpc<CaseloadRow[]>("get_my_space_caseload")) ?? [] });
+  const [planFor, setPlanFor] = useState<CaseloadRow | null>(null);
   if (data.length === 0) return null;
   return (
     <Card data-testid="space-caseload">
@@ -284,10 +287,14 @@ export function SpaceCaseloadCard() {
           {data.map((r) => (
             <li key={r.assignment_id} className="flex items-center justify-between gap-2 p-2">
               <span className="font-medium">{r.client_name}</span>
-              <span className="text-xs text-muted-foreground">{r.suburb ?? "—"} · {r.next_visit ? `next visit ${new Date(r.next_visit).toLocaleDateString("en-AU")}` : "no visit booked"}</span>
+              <span className="flex items-center gap-2 text-xs text-muted-foreground">
+                {r.suburb ?? "—"} · {r.next_visit ? `next visit ${new Date(r.next_visit).toLocaleDateString("en-AU")}` : "no visit booked"}
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setPlanFor(r)}>Care plan</Button>
+              </span>
             </li>
           ))}
         </ul>
+        {planFor && <SpaceCoordinatorPlans clientId={planFor.client_id} clientName={planFor.client_name} open onClose={() => setPlanFor(null)} />}
       </CardContent>
     </Card>
   );
