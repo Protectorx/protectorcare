@@ -21,7 +21,9 @@ import {
   classifyDownload, downloadRowCount, watermarkDownloadText, watermarkedFilename, type ExportStamp,
 } from "@/lib/auditor-watermark";
 
-export type AuditorExportKind = "shifts" | "audit_log" | "audit_history" | "participant_record" | "app_download";
+export type AuditorExportKind =
+  | "shifts" | "audit_log" | "audit_history" | "participant_record" | "app_download"
+  | "evidence_pack" | "shift_sample" | "screening_audit" | "incidents";
 
 type StampRow = { export_ref: string; auditor_name: string; auditor_email: string | null; tenant_name: string; exported_at: string };
 

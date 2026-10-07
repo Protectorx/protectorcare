@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
@@ -66,7 +67,7 @@ export function AuditorAssignmentManager() {
     enabled: canManage,
   });
 
-  const { data: tenants = [] } = useQuery({
+  const { data: tenants = [], error: tenantsError } = useQuery({
     queryKey: ["prtcas_auditable_tenants"],
     queryFn: async () => {
       const { data, error } = await dbRpc<TenantRow[]>("prtcas_list_auditable_tenants");
@@ -272,6 +273,7 @@ export function AuditorAssignmentManager() {
             <div className="space-y-4 pt-2">
               <div className="space-y-2">
                 <Label htmlFor="auditor-tenant">Provider to audit</Label>
+                {tenantsError && <QueryError compact what="providers you can audit" error={tenantsError} />}
                 <Select value={tenantId} onValueChange={setTenantId}>
                   <SelectTrigger id="auditor-tenant"><SelectValue placeholder="Choose the provider…" /></SelectTrigger>
                   <SelectContent>

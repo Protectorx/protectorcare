@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp, CreditCard } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCoordinationAccess } from "@/hooks/use-coordination";
 import { showsCoordinationNav } from "@/lib/coordination";
@@ -151,6 +151,9 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "ndis-providers", label: "NDIS Providers", icon: Building2, route: "/admin/ndis-providers", group: "platform", lead: true, prtcasOnly: true, show: (c) => c.isPlatformRole },
   { id: "white-label", label: "White-label", icon: Palette, route: "/admin/white-label", group: "platform", lead: true, show: (c) => umbrella(c) && c.isAdmin },
   { id: "roi", label: "ROI & telemetry", icon: TrendingUp, route: "/admin/roi", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
+  // PRTCAS-only: every tenant's trial / grace / locked billing state (not in the design's list; the
+  // README's trial + grace rules had no operator view).
+  { id: "tenant-billing", label: "Tenant billing", icon: CreditCard, route: "/admin/tenant-billing", group: "platform", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin },
   { id: "api-integrations", label: "API & Integrations", icon: Webhook, route: "/api-integrations", group: "platform", show: (c) => umbrella(c) && c.isAdmin },
 ];
 
@@ -222,6 +225,14 @@ export function AppSidebar() {
     queryFn: async () => { const { data, error } = await dbRpc<Record<string, number>>("admin_nav_badges"); if (error) throw error; return data ?? {}; },
     enabled: !!user && (roles.includes("manager") || roles.includes("company_admin") || roles.includes("platform_admin")),
     staleTime: 60_000,
+  });
+  // White-label: the tenant's uploaded logo in the app header (same query key as the White-label
+  // page, so a saved logo shows here straight away).
+  const { data: branding } = useQuery({
+    queryKey: ["tenant_branding", tenant?.id],
+    queryFn: async () => { const { data, error } = await dbRpc<{ logo_url: string | null }>("get_tenant_branding"); if (error) throw new Error(error.message); return data; },
+    enabled: !!user && !!tenant?.id,
+    staleTime: 5 * 60_000,
   });
   const engagedRoute = (myEntities ?? []).some((e) => e.entity_type === "provider") ? "/provider-portal" : "/entity";
   const devBypass = isDevBypass();
@@ -457,9 +468,12 @@ export function AppSidebar() {
     >
       {!collapsed && (
         <SidebarHeader className="gap-0 border-b-2 border-sidebar-border px-[18px] pt-[18px] pb-3.5">
-          <div className="text-xs font-semibold uppercase tracking-[0.14em] text-sidebar-primary truncate">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-sidebar-primary">
             {/* Subcontractors work under the PRTCAS umbrella brand (design). */}
-            {navCtx.isSubcontractor ? "PRTCAS" : tenantName}
+            {!navCtx.isSubcontractor && branding?.logo_url && (
+              <img src={branding.logo_url} alt="" className="h-6 w-6 shrink-0 object-contain" data-testid="sidebar-tenant-logo" />
+            )}
+            <span className="truncate">{navCtx.isSubcontractor ? "PRTCAS" : tenantName}</span>
           </div>
           <div className="mt-1 text-base font-bold leading-tight truncate">{roleTitle}</div>
         </SidebarHeader>

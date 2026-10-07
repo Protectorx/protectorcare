@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  fmtHours, formatAbn, INCIDENT_TYPES, noticeWindow, pct, planLabel, registerAlert, registerRight,
-  requiredAfterMistake, rpcMessage, schadsSummary, type RegisterRow, type RosterFlag,
+  fmtHours, formatAbn, INCIDENT_TYPES, noticeWindow, pct, planLabel, profileChangeStep, registerAlert, registerRight,
+  remittancePayStep, requiredAfterMistake, rpcMessage, schadsSummary, type RegisterRow, type RosterFlag,
 } from "@/lib/admin-design";
 
 const row = (o: Partial<RegisterRow>): RegisterRow => ({
@@ -74,5 +74,25 @@ describe("misc", () => {
   it("names plans as the pricing page does", () => {
     expect(planLabel("professional")).toBe("Growth");
     expect(planLabel("business")).toBe("Business");
+  });
+});
+
+describe("Tier 2 dual approval (20261002050000)", () => {
+  it("remittance: single click with the override off; request → a different approver with it on", () => {
+    expect(remittancePayStep({ dual: false, requestedBy: null, me: "a" })).toBe("pay");
+    expect(remittancePayStep({ dual: true, requestedBy: null, me: "a" })).toBe("request");
+    expect(remittancePayStep({ dual: true, requestedBy: "a", me: "a" })).toBe("awaiting_other");
+    expect(remittancePayStep({ dual: true, requestedBy: "a", me: "b" })).toBe("approve");
+  });
+  it("profile change: bank and super need two approvers; emergency contact never does", () => {
+    expect(profileChangeStep({ section: "emergency_contact", dual: true, firstApprovedBy: null, me: "a" })).toBe("approve");
+    expect(profileChangeStep({ section: "bank", dual: false, firstApprovedBy: null, me: "a" })).toBe("approve");
+    expect(profileChangeStep({ section: "bank", dual: true, firstApprovedBy: null, me: "a" })).toBe("first_approval");
+    expect(profileChangeStep({ section: "super", dual: true, firstApprovedBy: "a", me: "a" })).toBe("awaiting_other");
+    expect(profileChangeStep({ section: "super", dual: true, firstApprovedBy: "a", me: "b" })).toBe("second_approval");
+  });
+  it("explains the new refusals", () => {
+    expect(rpcMessage("payment_request_required")).toMatch(/Request the payment first/);
+    expect(rpcMessage("second_approver_required")).toMatch(/not the person who requested or first approved/);
   });
 });

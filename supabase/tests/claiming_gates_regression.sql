@@ -6,6 +6,10 @@
 
 \set ON_ERROR_STOP on
 begin;
+-- These pins exercise the single-approver path; the Tier 2 dual-approval path (MFA + a second
+-- approver, 20261002050000) is pinned in tier2_dual_approval_regression.sql. Paying a remittance needs
+-- an MFA (aal2) session in both modes (20261002050300), so the payer's claims carry aal2. Rolled back below.
+update public.platform_policies set value = 'false'::jsonb where key = 'dual_factor_override';
 
 do $$
 declare
@@ -172,7 +176,7 @@ begin
 
   perform set_config('role','authenticated',true);
   perform set_config('request.jwt.claims',
-                     json_build_object('sub',v_admin,'role','authenticated')::text, true);
+                     json_build_object('sub',v_admin,'role','authenticated','aal','aal2')::text, true);
 
   -- Nobody rewrites the funder-payment date by hand; the definer RPC is the only path.
   update public.provider_remittances set funder_paid_at = now() - interval '99 days' where id = v_rem;

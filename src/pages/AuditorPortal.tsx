@@ -20,6 +20,20 @@ import { AuditorSectionsTab, AuditorResultPanel, AuditNoteButton } from "@/compo
 import { AuditorAuditLogTab } from "@/components/auditor/AuditorAuditLogTab";
 import { AuditorParticipantsTab } from "@/components/auditor/AuditorParticipantsTab";
 import { exportAuditorCsv, exportAuditorText } from "@/components/auditor/auditor-export";
+import { AuditorEvidenceTab } from "@/components/auditor/AuditorEvidenceTab";
+import { auditorComplianceScore } from "@/lib/audit-evidence";
+import { AuditorIncidentsTab } from "@/components/auditor/AuditorIncidentsTab";
+import { QueryError } from "@/components/QueryError";
+import { dbRpc } from "@/integrations/supabase/db";
+
+// Whole-tenant figures computed by the server (auditor_dashboard_summary) — never from the
+// Shifts tab's filtered, 200-row page.
+type DashboardSummary = {
+  total_shifts: number; completed_shifts: number; compliant_shifts: number; non_compliant_completed: number;
+  late_records: number; failed_syncs: number; first_shift: string | null; last_shift: string | null;
+  incidents: { open: number; resolved: number; reportable: number; notification_overdue: number };
+  overrides: number; open_escalations: number; computed_at: string; tenant_name: string | null;
+};
 
 function auditHistoryLines(audits: any[], assignment: any): string[] {
   return [
@@ -99,7 +113,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
   const tenantId = assignment?.tenant_id;
 
   // Dashboard stats
-  const { data: shifts, isError: shiftsError } = useQuery({
+  const { data: shifts, isError: shiftsError, error: shiftsErr, refetch: refetchShifts, isFetching: shiftsFetching } = useQuery({
     queryKey: ["auditor-shifts", tenantId, dateFilter, clientFilter, workerFilter],
     queryFn: async () => {
       let q = supabase
@@ -119,21 +133,6 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
         if (workerFilter && !(s as any).employees?.full_name?.toLowerCase().includes(workerFilter.toLowerCase())) return false;
         return true;
       });
-    },
-    enabled: !!tenantId,
-  });
-
-  const { data: incidents, isError: incidentsError } = useQuery({
-    queryKey: ["auditor-incidents", tenantId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("incidents")
-        .select("*")
-        .eq("tenant_id", tenantId!)
-        .order("created_at", { ascending: false })
-        .limit(100);
-      if (error) throw error;
-      return data || [];
     },
     enabled: !!tenantId,
   });
@@ -168,7 +167,7 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     enabled: !!tenantId,
   });
 
-  const { data: existingAudits, isError: auditsError } = useQuery({
+  const { data: existingAudits, isError: auditsError, error: auditsErr, refetch: refetchAudits, isFetching: auditsFetching } = useQuery({
     queryKey: ["auditor-existing-results", tenantId, user?.id],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -183,7 +182,6 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     enabled: !!tenantId && !!user?.id,
   });
 
-  const hasLoadError = shiftsError || incidentsError || overridesError || escalationsError || auditsError;
 
   // Log view actions
   const logView = (entityType: string, entityId: string) => {
@@ -194,26 +192,22 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
     }
   };
 
-  // Stats
+  const { data: summary, error: summaryErr, refetch: refetchSummary, isFetching: summaryFetching } = useQuery({
+    queryKey: ["auditor-dashboard-summary", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<DashboardSummary>("auditor_dashboard_summary");
+      if (error) throw new Error(error.message);
+      return data!;
+    },
+    enabled: !!tenantId,
+    meta: { errorInline: true },
+  });
   const stats = useMemo(() => {
-    if (!shifts) return null;
-    const total = shifts.length;
-    const completed = shifts.filter((s: any) => s.compliance_status === "completed").length;
-    const nonCompliant = shifts.filter((s: any) => s.compliance_status !== "completed" && s.status === "completed").length;
-    const slaBreaches = shifts.filter((s: any) => {
-      if (!s.end_time || !s.updated_at) return false;
-      const endTime = new Date(`${s.shift_date}T${s.end_time}`);
-      const updated = new Date(s.updated_at);
-      return (updated.getTime() - endTime.getTime()) > 2 * 60 * 60 * 1000;
-    }).length;
-    const failedSync = shifts.filter((s: any) => s.sync_status === "failed").length;
-    const openIncidents = incidents?.filter((i: any) => i.status !== "resolved").length || 0;
-    const resolvedIncidents = incidents?.filter((i: any) => i.status === "resolved").length || 0;
-    const overrideCount = overrides?.length || 0;
-    const complianceScore = total > 0 ? Math.round((completed / total) * 100) : 0;
+    if (!summary) return null;
+    return { ...summary, complianceScore: auditorComplianceScore(summary) };
+  }, [summary]);
 
-    return { total, completed, nonCompliant, slaBreaches, failedSync, openIncidents, resolvedIncidents, overrideCount, complianceScore };
-  }, [shifts, incidents, overrides]);
+  const hasLoadError = shiftsError || overridesError || escalationsError || auditsError || !!summaryErr;
 
   if (assignmentLoading) {
     return (
@@ -357,13 +351,16 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
         )}
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList>
+          {/* Ten tabs: wrap on narrow screens instead of pushing the page sideways. */}
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
             <TabsTrigger value="dashboard"><BarChart3 className="h-4 w-4 mr-1" /> Dashboard</TabsTrigger>
             <TabsTrigger value="sections"><ListChecks className="h-4 w-4 mr-1" /> Sections</TabsTrigger>
             <TabsTrigger value="shifts"><ClipboardCheck className="h-4 w-4 mr-1" /> Shifts</TabsTrigger>
             <TabsTrigger value="participants"><Users className="h-4 w-4 mr-1" /> Participants</TabsTrigger>
             <TabsTrigger value="employees"><Users className="h-4 w-4 mr-1" /> Employees</TabsTrigger>
+            <TabsTrigger value="incidents"><AlertTriangle className="h-4 w-4 mr-1" /> Incidents</TabsTrigger>
             <TabsTrigger value="auditlog"><ScrollText className="h-4 w-4 mr-1" /> Audit log</TabsTrigger>
+            <TabsTrigger value="evidence"><FileText className="h-4 w-4 mr-1" /> Evidence pack</TabsTrigger>
             <TabsTrigger value="result"><Gavel className="h-4 w-4 mr-1" /> Result</TabsTrigger>
             <TabsTrigger value="history"><FileText className="h-4 w-4 mr-1" /> History</TabsTrigger>
           </TabsList>
@@ -386,6 +383,14 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
             <AuditorParticipantsTab tenantId={tenantId!} />
           </TabsContent>
 
+          <TabsContent value="incidents" className="space-y-4">
+            <AuditorIncidentsTab />
+          </TabsContent>
+
+          <TabsContent value="evidence" className="space-y-4">
+            <AuditorEvidenceTab tenantName={summary?.tenant_name ?? "Audited organisation"} />
+          </TabsContent>
+
           <TabsContent value="auditlog" className="space-y-4">
             <AuditorAuditLogTab />
           </TabsContent>
@@ -396,23 +401,34 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
 
           {/* DASHBOARD TAB */}
           <TabsContent value="dashboard" className="space-y-4">
+            {summaryErr && <QueryError what="the dashboard figures" error={summaryErr} onRetry={() => void refetchSummary()} retrying={summaryFetching} />}
+            {!summaryErr && !stats && <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>}
             {stats && (
+              <>
+              <p className="text-xs text-muted-foreground">
+                Every shift of {stats.tenant_name ?? "this organisation"}{stats.first_shift ? ` (${stats.first_shift} – ${stats.last_shift})` : ""}, computed {new Date(stats.computed_at).toLocaleString("en-AU")}.
+              </p>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <StatCard label="Compliance Score" value={`${stats.complianceScore}%`} icon={<Shield className="h-5 w-5" />}
-                  variant={stats.complianceScore >= 90 ? "success" : stats.complianceScore >= 70 ? "warning" : "danger"} />
-                <StatCard label="SLA Breaches" value={stats.slaBreaches} icon={<Clock className="h-5 w-5" />}
-                  variant={stats.slaBreaches === 0 ? "success" : "danger"} />
-                <StatCard label="Non-Compliant Shifts" value={stats.nonCompliant} icon={<XCircle className="h-5 w-5" />}
-                  variant={stats.nonCompliant === 0 ? "success" : "danger"} />
-                <StatCard label="Open Incidents" value={stats.openIncidents} icon={<AlertTriangle className="h-5 w-5" />}
-                  variant={stats.openIncidents === 0 ? "success" : "warning"} />
-                <StatCard label="Resolved Incidents" value={stats.resolvedIncidents} icon={<CheckCircle2 className="h-5 w-5" />} variant="success" />
-                <StatCard label="Override Usage" value={stats.overrideCount} icon={<Shield className="h-5 w-5" />}
-                  variant={stats.overrideCount === 0 ? "success" : "warning"} />
-                <StatCard label="Failed Syncs" value={stats.failedSync} icon={<AlertTriangle className="h-5 w-5" />}
-                  variant={stats.failedSync === 0 ? "success" : "danger"} />
-                <StatCard label="Total Shifts" value={stats.total} icon={<ClipboardCheck className="h-5 w-5" />} variant="neutral" />
+                <StatCard label="Compliance score (completed shifts with a complete compliance record)" value={stats.complianceScore == null ? "—" : `${stats.complianceScore}%`} icon={<Shield className="h-5 w-5" />}
+                  variant={stats.complianceScore == null ? "neutral" : stats.complianceScore >= 90 ? "success" : stats.complianceScore >= 70 ? "warning" : "danger"} />
+                <StatCard label="Records changed >2 h after shift end" value={stats.late_records} icon={<Clock className="h-5 w-5" />}
+                  variant={stats.late_records === 0 ? "success" : "danger"} />
+                <StatCard label="Completed shifts not compliance-complete" value={stats.non_compliant_completed} icon={<XCircle className="h-5 w-5" />}
+                  variant={stats.non_compliant_completed === 0 ? "success" : "danger"} />
+                <StatCard label="Open incidents" value={stats.incidents.open} icon={<AlertTriangle className="h-5 w-5" />}
+                  variant={stats.incidents.open === 0 ? "success" : "warning"} />
+                <StatCard label="Notifications overdue" value={stats.incidents.notification_overdue} icon={<AlertTriangle className="h-5 w-5" />}
+                  variant={stats.incidents.notification_overdue === 0 ? "success" : "danger"} />
+                <StatCard label="Resolved incidents" value={stats.incidents.resolved} icon={<CheckCircle2 className="h-5 w-5" />} variant="neutral" />
+                <StatCard label="Compliance overrides" value={stats.overrides} icon={<Shield className="h-5 w-5" />}
+                  variant={stats.overrides === 0 ? "success" : "warning"} />
+                <StatCard label="Failed syncs" value={stats.failed_syncs} icon={<AlertTriangle className="h-5 w-5" />}
+                  variant={stats.failed_syncs === 0 ? "success" : "danger"} />
+                <StatCard label="Total shifts" value={stats.total_shifts} icon={<ClipboardCheck className="h-5 w-5" />} variant="neutral" />
+                <StatCard label="Open escalations" value={stats.open_escalations} icon={<AlertTriangle className="h-5 w-5" />}
+                  variant={stats.open_escalations === 0 ? "success" : "warning"} />
               </div>
+              </>
             )}
 
             {/* Overrides list */}
@@ -472,6 +488,11 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
               </Button>
             </div>
 
+            {summary && summary.total_shifts > 200 && (
+              <p className="text-xs text-muted-foreground">
+                Showing the latest 200 shifts{dateFilter ? ` from ${dateFilter}` : ""} of {summary.total_shifts} — narrow with the date filter to reach older records. The dashboard and evidence pack cover every shift.
+              </p>
+            )}
             <Card>
               <CardContent className="p-0">
                 <div className="overflow-x-auto">
@@ -517,8 +538,11 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
                           </td>
                         </tr>
                       ))}
-                      {(!shifts || shifts.length === 0) && (
-                        <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">No shifts found</td></tr>
+                      {shiftsError && (
+                        <tr><td colSpan={7} className="p-4"><QueryError compact what="shifts" error={shiftsErr} onRetry={() => void refetchShifts()} retrying={shiftsFetching} /></td></tr>
+                      )}
+                      {!shiftsError && shifts && shifts.length === 0 && (
+                        <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">No shifts match these filters</td></tr>
                       )}
                     </tbody>
                   </table>
@@ -539,7 +563,9 @@ function AuditorPortalAuthed({ user, signOut }: { user: any; signOut: () => Prom
                 )}
               </CardHeader>
               <CardContent>
-                {existingAudits && existingAudits.length > 0 ? (
+                {auditsError ? (
+                  <QueryError compact what="your audit history" error={auditsErr} onRetry={() => void refetchAudits()} retrying={auditsFetching} />
+                ) : existingAudits && existingAudits.length > 0 ? (
                   <div className="space-y-3">
                     {existingAudits.map((a: any) => (
                       <div key={a.id} className="p-3 border rounded-md flex items-center justify-between">

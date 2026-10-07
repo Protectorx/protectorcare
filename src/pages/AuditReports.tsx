@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped } from "@/integrations/supabase/db";
@@ -26,7 +27,7 @@ export default function AuditReports() {
   const { tenantId } = useAuth();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const { data: results = [], isLoading } = useQuery({
+  const { data: results = [], isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["audit-results", tenantId],
     queryFn: async () => {
       const { data, error } = await dbUntyped
@@ -40,7 +41,7 @@ export default function AuditReports() {
     enabled: !!tenantId,
   });
 
-  const { data: sections = [] } = useQuery({
+  const { data: sections = [], error: sectionsError } = useQuery({
     queryKey: ["audit-sections", selectedId],
     queryFn: async () => {
       const { data, error } = await dbUntyped
@@ -67,7 +68,9 @@ export default function AuditReports() {
       {/* External auditor's section + record notes for this provider to action or reflect on. */}
       <AuditNotesPanel />
 
-      {isLoading ? (
+      {error ? (
+        <QueryError what="audit results" error={error} onRetry={() => void refetch()} retrying={isFetching} />
+      ) : isLoading ? (
         <div className="py-16 text-center text-muted-foreground">Loading…</div>
       ) : results.length === 0 ? (
         <EmptyState icon={ClipboardCheck} title="No audits yet" description="Completed auditor reviews will appear here." />
@@ -125,7 +128,9 @@ export default function AuditReports() {
                   <div>
                     <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Section findings</p>
                     <div className="space-y-2">
-                      {sections.length === 0 ? (
+                      {sectionsError ? (
+                        <QueryError compact what="section findings" error={sectionsError} />
+                      ) : sections.length === 0 ? (
                         <p className="text-sm text-muted-foreground">No section detail.</p>
                       ) : sections.map((s: any) => (
                         <div key={s.id} className="rounded-md border p-3">
