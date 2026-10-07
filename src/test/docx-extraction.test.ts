@@ -25,7 +25,9 @@ describe("DOCX text extraction (mammoth browser bundle)", () => {
   });
 
   it("both uploaders still load the browser bundle", () => {
-    for (const f of ["src/components/client-management/CarePlanUpload.tsx", "src/components/finance/HcpPriceUploader.tsx"]) {
+    // CarePlanUpload reads DOCX through the shared src/lib/plan-extraction.ts (#49), which loads the bundle.
+    expect(fs.readFileSync(path.join(root, "src/components/client-management/CarePlanUpload.tsx"), "utf8")).toContain('from "@/lib/plan-extraction"');
+    for (const f of ["src/lib/plan-extraction.ts", "src/components/finance/HcpPriceUploader.tsx"]) {
       expect(fs.readFileSync(path.join(root, f), "utf8")).toContain('import("mammoth/mammoth.browser")');
     }
   });
