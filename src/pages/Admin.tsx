@@ -7,6 +7,7 @@ import FairnessOverviewPanel from "@/components/admin/FairnessOverviewPanel";
 import DisclosureRegisterPanel from "@/components/admin/DisclosureRegisterPanel";
 import ScAuditQueuePanel from "@/components/admin/ScAuditQueuePanel";
 import { TenantRegistrationPanel } from "@/components/admin/TenantRegistrationPanel";
+import { ReferSubcontractorCard, SubcontractorTransitionPanel, SubcontractorTransitionsQueue } from "@/components/subcontractor/SubcontractorRulePanels";
 import { RegistrationWorkflowPanel } from "@/components/admin/RegistrationWorkflowPanel";
 import { ProdaSetupPanel } from "@/components/admin/ProdaSetupPanel";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -536,8 +537,14 @@ function AuditLogViewer({ tenantId }: { tenantId?: string }) {
         </TabsContent>
 
         <TabsContent value="registration" className="mt-4 space-y-4">
+          {/* BR-1: a PRTCAS subcontractor's workspace leaves PRTCAS here (renders nothing elsewhere), and
+              PRTCAS staff see the requests. */}
+          <SubcontractorTransitionPanel />
+          <SubcontractorTransitionsQueue />
           {/* Own-tenant declaration + (for platform staff) the pending-verification queue. */}
           <TenantRegistrationPanel />
+          {/* BR-1: any organisation can add a care-provider subcontractor; PRTCAS holds and onboards it. */}
+          <ReferSubcontractorCard />
           {/* Platform-only: register load state, the declaration funnel, and source configuration.
               Renders null for company admins. */}
           <RegistrationWorkflowPanel />

@@ -2,7 +2,7 @@ import { Fragment, useState } from "react";
 import { QueryError } from "@/components/QueryError";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery } from "@tanstack/react-query";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { AppLayout } from "@/components/AppLayout";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,6 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
 import { Building2, Users, Loader2, LogOut, ShieldAlert, Banknote, HandCoins } from "lucide-react";
+import { SpaceCaseloadCard, SubcontractorSpacePanel } from "@/components/subcontractor/SubcontractorRulePanels";
+import { useSubContext } from "@/hooks/use-subcontractor-workspace";
 
 interface Participant {
   allocation_id: string;
@@ -69,6 +71,7 @@ const planLabels: Record<string, string> = {
 export default function ProviderPortal() {
   const { user, signOut, isLoading: authLoading, tenant, roles } = useAuth();
   const [careLogFor, setCareLogFor] = useState<{ id: string; name: string } | null>(null);
+  const spaceCtx = useSubContext();
   // Post-approval subcontractors have their own tenant → render inside the full app shell; pre-approval
   // (tenant-less) providers keep the standalone portal.
   const Shell: any = tenant ? AppLayout : Fragment;
@@ -134,6 +137,13 @@ export default function ProviderPortal() {
             </Button>
           )}
         </div>
+
+        {/* BR-1: an approved subcontractor's PRTCAS-managed space (no own tenant). Renders nothing otherwise. */}
+        {!tenant && <SubcontractorSpacePanel />}
+        {!tenant && <SpaceCaseloadCard />}
+        {!tenant && spaceCtx.data?.mode === "space" && (
+          <div className="flex justify-end"><Button asChild size="sm"><Link to="/provider-portal/clients">Open my workspace</Link></Button></div>
+        )}
 
         {isLoading ? (
           <div className="flex justify-center py-16">

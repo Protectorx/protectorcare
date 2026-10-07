@@ -377,6 +377,14 @@ export async function generateSchadsPayrollRun(
     }
   }
 
+  // BR-1 space: a PRTCAS subcontractor's workers are PRTCAS-held employee rows (employees.subcontractor_entity_id)
+  // but are paid by their subcontractor — never through PRTCAS payroll (payroll_entries refuses them too).
+  if (byEmployee.size) {
+    const { data: spaceRows } = await dbUntyped.from("employees").select("id")
+      .in("id", [...byEmployee.keys()]).not("subcontractor_entity_id", "is", null);
+    for (const r of (spaceRows ?? []) as { id: string }[]) byEmployee.delete(r.id);
+  }
+
   // Only NOW is an empty period a genuine no-op: no attendance, no paid
   // leave, and no cancellation obligations.
   if (byEmployee.size === 0) {

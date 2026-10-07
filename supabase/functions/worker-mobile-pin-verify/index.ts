@@ -115,6 +115,10 @@ serveWithSentry("worker-mobile-pin-verify", async (req) => {
       _device_info: { ua: req.headers.get('user-agent') || null },
     })
     if (sessErr) {
+      // Portals → Suspend blocks new sessions for this worker (trigger worker_session_not_suspended).
+      if (String(sessErr.message ?? '').includes('worker_app_suspended')) {
+        return json({ ok: false, reason: 'suspended', remaining_attempts: null, locked_until: null }, 403)
+      }
       console.error('issue_session error', sessErr)
       return json({ error: 'session issue failed' }, 500)
     }

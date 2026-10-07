@@ -1,6 +1,6 @@
 // Xero adapter. OAuth 2.0; invoices pushed as ACCREC DRAFT; contacts matched by name.
 // deno-lint-ignore-file no-explicit-any
-import { AccountingAdapter, AccountingEnv, InvoiceInput, OrgRef, Tokens, callbackUri, isoDate, normGst } from "./core.ts";
+import { AccountingAdapter, AccountingEnv, InvoiceInput, OrgRef, PostResult, RemittanceInput, Tokens, callbackUri, isGuid, isoDate, normGst, providerError, round2 } from "./core.ts";
 
 const AUTH = "https://login.xero.com/identity/connect/authorize";
 const TOKEN = "https://identity.xero.com/connect/token";
@@ -16,6 +16,13 @@ async function tokenCall(e: AccountingEnv, body: URLSearchParams): Promise<Token
   if (!r.ok) throw new Error(`xero token ${r.status}`);
   return await r.json();
 }
+
+const xh = (accessToken: string, conn: any, idempotencyKey?: string): Record<string, string> => ({
+  Authorization: `Bearer ${accessToken}`, "Xero-tenant-id": conn.external_org_id, Accept: "application/json", "Content-Type": "application/json",
+  ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+});
+// An account in the mapping is a Xero AccountID (GUID) or an account Code.
+const accountRef = (a: string) => (isGuid(a) ? { AccountID: a.trim() } : { Code: a.trim() });
 
 export const xeroAdapter: AccountingAdapter = {
   provider: "xero",
@@ -80,5 +87,45 @@ export const xeroAdapter: AccountingAdapter = {
     const b = await r.json().catch(() => null);
     for (const xi of (b?.Invoices ?? [])) if (map[xi.Status]) out[xi.InvoiceID] = map[xi.Status];
     return out;
+  },
+  // Payment of what PRTCAS paid, against the (approved) invoice, into the mapped bank account.
+  // Xero refuses payments on DRAFT invoices; its error is passed through so the page can say so.
+  async postRemittancePayment(_e, accessToken, conn, r: RemittanceInput): Promise<PostResult> {
+    const res = await fetch(`${API}/Payments`, {
+      method: "PUT", headers: xh(accessToken, conn, r.idempotency_key),
+      body: JSON.stringify({ Payments: [{
+        Invoice: { InvoiceID: r.invoice_external_id }, Account: accountRef(r.bank_account),
+        Date: isoDate(r.date), Amount: round2(r.paid_amount), Reference: `PRTCAS remittance ${r.invoice_number}`.slice(0, 255),
+      }] }),
+    });
+    if (!res.ok) return { ok: false, error: await providerError(res, "Xero payment") };
+    const b = await res.json().catch(() => null);
+    const id = b?.Payments?.[0]?.PaymentID ?? null;
+    return id ? { ok: true, id } : { ok: false, error: "Xero payment: no PaymentID returned" };
+  },
+  // The retention as an authorised sales credit note coded to the mapped expense account, then
+  // allocated to the invoice so it closes at its full value.
+  async postRemittanceRetention(_e, accessToken, conn, r: RemittanceInput, existingCreditId): Promise<PostResult> {
+    let creditId = existingCreditId ?? null;
+    if (!creditId) {
+      const res = await fetch(`${API}/CreditNotes`, {
+        method: "PUT", headers: xh(accessToken, conn, `${r.idempotency_key}-ret`),
+        body: JSON.stringify({ CreditNotes: [{
+          Type: "ACCRECCREDIT", Status: "AUTHORISED", LineAmountTypes: "NoTax",
+          Contact: { Name: r.contact_name }, Date: isoDate(r.date), Reference: `PRTCAS retention ${r.invoice_number}`.slice(0, 255),
+          LineItems: [{ Description: `PRTCAS retention (18%) — ${r.invoice_number}`, Quantity: 1, UnitAmount: round2(r.retention_amount),
+                        ...(isGuid(r.retention_account) ? { AccountID: r.retention_account.trim() } : { AccountCode: r.retention_account.trim() }) }],
+        }] }),
+      });
+      if (!res.ok) return { ok: false, error: await providerError(res, "Xero retention credit") };
+      creditId = (await res.json().catch(() => null))?.CreditNotes?.[0]?.CreditNoteID ?? null;
+      if (!creditId) return { ok: false, error: "Xero retention credit: no CreditNoteID returned" };
+    }
+    const alloc = await fetch(`${API}/CreditNotes/${creditId}/Allocations`, {
+      method: "PUT", headers: xh(accessToken, conn, `${r.idempotency_key}-alloc`),
+      body: JSON.stringify({ Allocations: [{ Invoice: { InvoiceID: r.invoice_external_id }, Amount: round2(r.retention_amount), Date: isoDate(r.date) }] }),
+    });
+    if (!alloc.ok) return { ok: false, id: creditId, error: await providerError(alloc, "Xero retention allocation") };
+    return { ok: true, id: creditId };
   },
 };

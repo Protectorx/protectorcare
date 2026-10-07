@@ -12,6 +12,7 @@ import { Loader2, Building2, Landmark, FileCheck2, Upload, CheckCircle2, AlertTr
 import { toast } from "sonner";
 import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
 import { errorId, fieldA11y } from "@/lib/form-feedback";
+import { SUBCONTRACTOR_RULE_TEXT, SUBCONTRACTOR_RULE_TITLE } from "@/lib/subcontractor-eligibility";
 
 export type Requirement = { doc_type: string; label: string; is_required: boolean; has_expiry: boolean; sort_order: number };
 export type Doc = { id: string; doc_type: string; file_path: string | null; reference_no: string | null; issued_at: string | null; expires_at: string | null; status: string };
@@ -76,7 +77,7 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
   const docComplete = (r: Requirement) => { const d = docByType[r.doc_type]; return !!d?.file_path && (!d.expires_at || d.expires_at >= today); };
   // `f.abn && !abnProblem` rather than `f.abn`: an ABN that fails the checksum is not a completed
   // item, and the progress bar must not claim it is when the server will refuse the row.
-  const fieldsComplete = f.legal_name && f.abn && !abnProblem && f.registered_address && f.contact_email && f.bank_account_name && f.bank_bsb && f.bank_account_number && (!isProvider || f.ndis_registration_id);
+  const fieldsComplete = f.legal_name && f.abn && !abnProblem && f.registered_address && f.contact_email && f.bank_account_name && f.bank_bsb && f.bank_account_number;
   const requiredReqs = onboarding.requirements.filter((r) => r.is_required);
   const doneReqs = requiredReqs.filter(docComplete).length;
   const totalItems = requiredReqs.length + 1; // +1 for the details block
@@ -94,6 +95,13 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
         <div className="mt-3"><Progress value={pct} className="h-2" /><p className="text-[11px] text-muted-foreground mt-1">{doneItems} of {totalItems} required items complete</p></div>
       </div>
 
+      {isProvider && (
+        <div className="rounded-md border border-warning/40 bg-warning/5 p-3 text-sm" data-testid="subcontractor-rule">
+          <p className="font-medium">{SUBCONTRACTOR_RULE_TITLE}</p>
+          <p className="text-muted-foreground">{SUBCONTRACTOR_RULE_TEXT}</p>
+        </div>
+      )}
+
       {e.onboarding_status === "submitted" && (
         <div className="rounded-md border border-success/15 bg-success/15 p-3 text-sm flex items-start gap-2"><CheckCircle2 className="h-4 w-4 text-success mt-0.5 shrink-0" /><p>Submitted — Protector & Care is reviewing your application. You can still update information here until it's approved.</p></div>
       )}
@@ -110,7 +118,9 @@ export default function OnboardingForm({ onboarding }: { onboarding: Onboarding 
             <Field label="Trading name" v={f.trading_name} on={(x) => setF((s) => ({ ...s, trading_name: x }))} ro={readOnly} />
             <Field label="ABN *" v={f.abn} on={(x) => setF((s) => ({ ...s, abn: x }))} ro={readOnly} id="onboarding-abn" err={abnProblem} placeholder="51 824 753 556" />
             <Field label="Contact email *" v={f.contact_email} on={(x) => setF((s) => ({ ...s, contact_email: x }))} ro={readOnly} />
-            <Field label={`NDIS registration ID ${isProvider ? "*" : ""}`} v={f.ndis_registration_id} on={(x) => setF((s) => ({ ...s, ndis_registration_id: x }))} ro={readOnly} />
+            {/* BR-1: a care-provider subcontractor is never registered, so providers get no registration field.
+                PM / SC firms keep theirs (own portal, own registration). */}
+            {!isProvider && <Field label="NDIS registration ID" v={f.ndis_registration_id} on={(x) => setF((s) => ({ ...s, ndis_registration_id: x }))} ro={readOnly} />}
             <Field label="Registered address *" v={f.registered_address} on={(x) => setF((s) => ({ ...s, registered_address: x }))} ro={readOnly} />
           </div>
           <div className="pt-1"><p className="text-xs font-medium flex items-center gap-1 text-muted-foreground mb-2"><Landmark className="h-3.5 w-3.5" /> Bank account (for remittance)</p>

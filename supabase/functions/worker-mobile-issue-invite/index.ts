@@ -1,6 +1,8 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 // Issue a magic-link mobile invite for a worker. Tenant staff only (manager / company_admin /
 // platform_admin) — workers join via a manager's invite — and only for the caller's own tenant.
+// BR-1 space (owner decision 2): a subcontractor working in a PRTCAS-managed space has no tenant; its active
+// owner/admin may invite its OWN workers (employees.subcontractor_entity_id) and nobody else.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { invokeInternalFunction } from '../_shared/service-auth.ts'
 
@@ -61,27 +63,47 @@ serveWithSentry("worker-mobile-issue-invite", async (req) => {
 
   const admin = createClient(SUPABASE_URL, SERVICE_KEY)
 
-  // Fetch caller tenant + role
-  const [{ data: tenantId }, { data: isStaff }] = await Promise.all([
-    admin.rpc('get_user_tenant_id', { _user_id: callerId }),
-    admin.rpc('is_tenant_staff', { _uid: callerId }),
-  ])
-  if (!tenantId) return json({ error: 'No tenant' }, 403)
-  if (!isStaff) return json({ error: 'Manager or admin role required' }, 403)
-
-  // Fetch employee (must be in same tenant)
+  // Fetch the employee first, then decide whose invite this is.
   const { data: employee, error: empErr } = await admin
     .from('employees')
-    .select('id, tenant_id, full_name, email')
+    .select('id, tenant_id, full_name, email, subcontractor_entity_id')
     .eq('id', employeeId)
     .is('deleted_at', null)
     .maybeSingle()
   if (empErr || !employee) return json({ error: 'Employee not found' }, 404)
-  if (employee.tenant_id !== tenantId) return json({ error: 'Employee not in your tenant' }, 403)
+
+  let tenantId: string | null = null
+  let tenantLabel: string | null = null
+  if (employee.subcontractor_entity_id) {
+    // BR-1 space worker: only an active owner/admin of THAT subcontractor (approved space, not exited) may invite.
+    const [{ data: mem }, { data: ent }] = await Promise.all([
+      admin.from('business_entity_members').select('role').eq('entity_id', employee.subcontractor_entity_id)
+        .eq('user_id', callerId).eq('active', true).maybeSingle(),
+      admin.from('business_entities').select('id, tenant_id, own_tenant_id, space_activated_at, exited_at, trading_name, legal_name')
+        .eq('id', employee.subcontractor_entity_id).maybeSingle(),
+    ])
+    if (!mem || !['owner', 'admin'].includes(mem.role) || !ent || ent.own_tenant_id || !ent.space_activated_at || ent.exited_at
+        || ent.tenant_id !== employee.tenant_id) {
+      return json({ error: 'Only the subcontractor\'s owner can invite its workers' }, 403)
+    }
+    tenantId = employee.tenant_id
+    tenantLabel = (ent.trading_name || ent.legal_name) as string
+  } else {
+    const [{ data: callerTenant }, { data: isStaff }] = await Promise.all([
+      admin.rpc('get_user_tenant_id', { _user_id: callerId }),
+      admin.rpc('is_tenant_staff', { _uid: callerId }),
+    ])
+    if (!callerTenant) return json({ error: 'No tenant' }, 403)
+    if (!isStaff) return json({ error: 'Manager or admin role required' }, 403)
+    if (employee.tenant_id !== callerTenant) return json({ error: 'Employee not in your tenant' }, 403)
+    tenantId = callerTenant as string
+  }
   if (!employee.email) return json({ error: 'Employee has no email on file' }, 400)
 
   // Fetch tenant name
-  const { data: tenant } = await admin.from('tenants').select('name').eq('id', tenantId).maybeSingle()
+  const { data: tenant } = tenantLabel
+    ? { data: { name: tenantLabel } }
+    : await admin.from('tenants').select('name').eq('id', tenantId).maybeSingle()
 
   // Generate token + insert invite
   const token = generateToken()

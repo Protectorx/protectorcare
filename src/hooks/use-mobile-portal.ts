@@ -46,9 +46,11 @@ export interface PortalBudget {
 export const usePortalBudget = (enabled = true) => useQuery({ queryKey: ["mp-budget", useUid()], enabled, queryFn: () => mcall<PortalBudget>("mportal_budget") });
 
 export interface ThreadMessage { id: string; mine: boolean; sender: string; body: string; at: string }
+/** A conversation a subcontractor (provider delivering the participant's support) started with them. */
+export interface ProviderThread { thread_id: string; with: string; unread: number; messages: ThreadMessage[] }
 export const usePortalMessages = () => useQuery({
   queryKey: ["mp-messages", useUid()], refetchInterval: 5_000,
-  queryFn: () => mcall<{ thread_id: string | null; coordinator: string | null; messages: ThreadMessage[] }>("mportal_messages"),
+  queryFn: () => mcall<{ thread_id: string | null; coordinator: string | null; messages: ThreadMessage[]; other_threads?: ProviderThread[] }>("mportal_messages"),
 });
 
 export const usePortalPlan = () => useQuery({ queryKey: ["mp-plan", useUid()], queryFn: () => mcall<PortalPlan>("mportal_plan") });

@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
+import { PlanExtractPanel } from "@/components/plan-extraction/PlanExtractPanel";
+import { supportsSummary } from "@/lib/plan-extraction";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -11,10 +13,11 @@ import { Tag } from "@/components/workspace/primitives";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   FUNDING_LABEL, agreedService, isBookable, onboardProblems, scopeLabel, todayIso,
-  useMirrorClients, useMyProviderEntity, useSubClientScopes, useSubOnboardingRequests, useSubShifts, useSubmitSubOnboarding, useWithdrawSubOnboarding,
+  useMirrorClients, useMyProviderEntity, useSubContext, useSubClientScopes, useSubOnboardingRequests, useSubShifts, useSubmitSubOnboarding, useWithdrawSubOnboarding,
   type Funding, type OnboardDraft, type SubOnboardingRequest,
 } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
+import { CoordinationUnlockBanner } from "@/components/subcontractor/SubcontractorRulePanels";
 import { shortDate } from "./format";
 
 const RECURRENCE: Record<string, string> = { weekly: "Weekly", fortnightly: "Fortnightly", monthly: "Monthly" };
@@ -26,10 +29,12 @@ function requestService(r: SubOnboardingRequest): string {
 
 export default function SubClients() {
   const { tenant } = useAuth();
+  const subCtx = useSubContext();
   const navigate = useNavigate();
   const clients = useMirrorClients();
   const requests = useSubOnboardingRequests("mine");
   const withdraw = useWithdrawSubOnboarding();
+  const myEntity = useMyProviderEntity();
   const ids = useMemo(() => (clients.data ?? []).map((c) => c.id), [clients.data]);
   const shifts = useSubShifts(ids);
   const scopes = useSubClientScopes();
@@ -42,9 +47,11 @@ export default function SubClients() {
   return (
     <SubcontractorShell
       title="My clients"
-      description={`Only the clients ${tenant?.name ?? "you"} brought onboard — other subcontractors’ clients are never visible.`}
+      description={`Only the clients ${subCtx.data?.name ?? tenant?.name ?? "you"} brought onboard — other subcontractors’ clients are never visible.`}
       actions={<Button className="min-h-[42px]" onClick={() => setOnboarding(true)}>+ Onboard client</Button>}
     >
+      {/* BR-1 owner rule: in-house coordination unlocks at 5 clients this subcontractor onboarded. */}
+      <div className="mb-4"><CoordinationUnlockBanner entityId={myEntity.data?.entity_id} /></div>
       <SectionState
         loading={clients.isLoading}
         error={clients.error}
@@ -135,7 +142,6 @@ function OnboardDialog({ onClose }: { onClose: () => void }) {
   const [d, setD] = useState<OnboardDraft>(BLANK);
   const [file, setFile] = useState<File | null>(null);
   const [touched, setTouched] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
   const problems = onboardProblems(d);
   const set = (k: keyof OnboardDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
 
@@ -157,10 +163,18 @@ function OnboardDialog({ onClose }: { onClose: () => void }) {
             submit.mutate({ draft: d, file }, { onSuccess: onClose });
           }}
         >
-          <div className="grid gap-1.5">
-            <Label htmlFor="so-doc">Care plan or service agreement (PDF or photo)</Label>
-            <Input id="so-doc" ref={fileRef} type="file" accept="application/pdf,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          </div>
+          <PlanExtractPanel
+            id="so-doc" segmentHint="ndis" label="Care plan or service agreement (PDF, DOCX or photo)"
+            onFile={setFile}
+            onExtracted={({ data }) => setD((cur) => ({
+              ...cur,
+              name: data.client_name || cur.name,
+              funding: cur.funding || (data.detected_segment === "ndis" ? "ndis" : data.hcp_level ? "hcp" : cur.funding),
+              fundingDetail: cur.fundingDetail || (data.hcp_level ? `HCP L${data.hcp_level}` : data.ndis_number ? `NDIS ${data.ndis_number}` : ""),
+              service: cur.service || (data.support_categories?.[0]?.support_item_name || data.support_categories?.[0]?.category || ""),
+              notes: cur.notes || supportsSummary(data).slice(0, 4000),
+            }))}
+          />
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1.5"><Label htmlFor="so-name">Client’s name</Label><Input id="so-name" value={d.name} onChange={set("name")} maxLength={120} /></div>
             <div className="grid gap-1.5"><Label htmlFor="so-dob">Date of birth</Label><Input id="so-dob" type="date" value={d.dob} onChange={set("dob")} /></div>
