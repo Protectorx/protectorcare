@@ -69,7 +69,8 @@ serveWithSentry("register-business-entity", async (req) => {
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
-    // Cloudflare Turnstile, verified server-side; fails closed when TURNSTILE_SECRET_KEY is unset.
+    // Cloudflare Turnstile, verified server-side when TURNSTILE_SECRET_KEY is set (skipped with a
+    // warning while it is unset). The per-IP rate limit below applies either way.
     const ip = clientIp(req);
     const verdict = await verifyTurnstile({
       secret: Deno.env.get("TURNSTILE_SECRET_KEY"),

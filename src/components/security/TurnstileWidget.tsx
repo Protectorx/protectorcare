@@ -1,6 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { AlertTriangle } from "lucide-react";
-import { loadTurnstile, turnstileSiteKey, TURNSTILE_UNCONFIGURED_MESSAGE, type TurnstileApi } from "@/lib/turnstile";
+import { loadTurnstile, turnstileSiteKey, type TurnstileApi } from "@/lib/turnstile";
 
 export interface TurnstileHandle {
   /** Tokens are single-use: reset after every submit attempt. */
@@ -14,8 +13,8 @@ interface Props {
 }
 
 /**
- * Cloudflare Turnstile widget. Without VITE_TURNSTILE_SITE_KEY it renders the "form closed" notice
- * and never yields a token, so the form cannot submit.
+ * Cloudflare Turnstile widget. Without VITE_TURNSTILE_SITE_KEY it renders nothing (the bot check is
+ * optional until configured — forms use captchaSatisfied() so they can submit without a token).
  */
 export const TurnstileWidget = forwardRef<TurnstileHandle, Props>(function TurnstileWidget({ action, onToken }, ref) {
   const siteKey = turnstileSiteKey();
@@ -64,14 +63,7 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, Props>(function Turns
     };
   }, [siteKey, action]);
 
-  if (!siteKey) {
-    return (
-      <p role="alert" data-testid="turnstile-unconfigured" className="flex items-start gap-2 border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-        <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-        <span>{TURNSTILE_UNCONFIGURED_MESSAGE}</span>
-      </p>
-    );
-  }
+  if (!siteKey) return null;
   return (
     <div className="space-y-1">
       <div ref={el} data-testid="turnstile-widget" />

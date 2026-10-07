@@ -11,7 +11,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
-import { turnstileSiteKey } from "@/lib/turnstile";
+import { captchaSatisfied } from "@/lib/turnstile";
 
 const demoSchema = z.object({
   name: z.string().trim().min(1, "Full name is required").max(100),
@@ -41,19 +41,18 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const captcha = useRef<TurnstileHandle>(null);
-  const captchaConfigured = !!turnstileSiteKey();
   const { register, handleSubmit, formState: { errors }, reset } = useForm<DemoForm>({
     resolver: zodResolver(demoSchema),
   });
 
   const onSubmit = async (data: DemoForm) => {
-    if (!captchaToken) { setFormError("Please complete the verification check."); return; }
+    if (!captchaSatisfied(captchaToken)) { setFormError("Please complete the verification check."); return; }
     setLoading(true);
     setFormError(null);
     try {
       // Stored server-side only after the Turnstile token is verified (submit-demo-request).
       const { data: saved, error: saveErr } = await supabase.functions.invoke("submit-demo-request", {
-        body: { ...data, message: data.message || "", turnstile_token: captchaToken },
+        body: { ...data, message: data.message || "", turnstile_token: captchaToken ?? undefined },
       });
       const requestId = (saved as { id?: string } | null)?.id;
       if (saveErr || !requestId) {
@@ -125,7 +124,7 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
           </div>
           <TurnstileWidget ref={captcha} action="demo_request" onToken={setCaptchaToken} />
           {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
-          <Button type="submit" className="w-full" disabled={loading || !captchaConfigured || !captchaToken}>
+          <Button type="submit" className="w-full" disabled={loading || !captchaSatisfied(captchaToken)}>
             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Book Demo & Get Access
           </Button>

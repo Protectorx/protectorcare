@@ -1,9 +1,10 @@
 // Self-serve account signup behind Cloudflare Turnstile (verify_jwt=false: anonymous visitors).
 //
 // The browser used to call supabase.auth.signUp directly, so nothing stopped a bot. This function
-// verifies the Turnstile token server-side (TURNSTILE_SECRET_KEY; fails closed when unset), applies a
-// per-client-IP limit, and then performs the same signUp with the public anon key — Supabase Auth
-// sends the usual confirmation email and the tenant is still created only after verification
+// verifies the Turnstile token server-side (TURNSTILE_SECRET_KEY; the check is skipped with a warning
+// while it is unset, and enforced automatically once it is set), applies per-IP and per-email limits,
+// and then performs the same signUp with the public anon key — Supabase Auth sends the usual
+// confirmation email and the tenant is still created only after verification
 // (OnboardingWizard → atomic-onboard, where the 30-day trial clock starts).
 //
 // NOTE: Supabase Auth's own /signup endpoint remains reachable with the public anon key while

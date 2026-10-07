@@ -1,9 +1,9 @@
 // Public "Book a demo" form (verify_jwt=false: anonymous visitors). The ONLY writer of demo_requests:
 // the anonymous INSERT policy was removed (20260929070000) so the captcha cannot be skipped by writing
-// through PostgREST. Cloudflare Turnstile is verified server-side (TURNSTILE_SECRET_KEY) and the form
-// fails closed when it isn't configured. The demo-invitation email is still sent by the browser
-// calling send-transactional-email with the id returned here (that path checks the request exists,
-// is recent, and throttles per IP and recipient).
+// through PostgREST. Cloudflare Turnstile is verified server-side once TURNSTILE_SECRET_KEY is set
+// (while unset the check is skipped with a warning; the per-IP rate limit still applies). The
+// demo-invitation email is still sent by the browser calling send-transactional-email with the id
+// returned here (that path checks the request exists, is recent, and throttles per IP and recipient).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { clientIp, verifyTurnstile } from "../_shared/turnstile.ts";
