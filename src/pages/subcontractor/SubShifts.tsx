@@ -9,11 +9,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tag, WorkspaceCard } from "@/components/workspace/primitives";
 import { useAuth } from "@/contexts/AuthContext";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 import {
   GEOFENCE_LABEL, bookingService, invoiceLine, isBookable, nextVisitDate, scopeLabel, shiftHours, todayIso,
-  useMirrorClients, useSubClientScopes, useSubInvoices, useSubShifts, useSubVisits, useSubWorkers,
+  useMirrorClients, useSubClientScopes, useSubContext, useSubInvoices, useSubShifts, useSubVisits, useSubWorkers,
   type MirrorClient, type SubClientScope, type SubShift, type SubWorker,
 } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
@@ -61,6 +61,20 @@ export default function SubShifts() {
   const clientById = useMemo(() => new Map((clients.data ?? []).map((c) => [c.id, c])), [clients.data]);
   const workerById = useMemo(() => new Map((workers.data ?? []).map((w) => [w.id, w])), [workers.data]);
   const selected = book && book !== "pick" ? clientById.get(book) ?? null : null;
+  const ctx = useSubContext();
+  const isSpace = ctx.data?.mode === "space";
+  const qc = useQueryClient();
+  // BR-1 space: visits are changed through sub_change_shift (own partition, upcoming, not started).
+  const cancel = useMutation({
+    mutationFn: async (shiftId: string) => {
+      const reason = window.prompt("Why is this visit cancelled?")?.trim();
+      if (!reason) throw new Error("A reason is needed to cancel");
+      const { error } = await dbRpc("sub_change_shift", { _shift_id: shiftId, _cancel: true, _reason: reason });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["sub-shifts"] }); toast.success("Visit cancelled"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   return (
     <SubcontractorShell
@@ -79,6 +93,7 @@ export default function SubShifts() {
           shifts={shifts.data ?? []}
           workers={workers.data ?? []}
           tenantId={tenant?.id ?? ""}
+          space={isSpace}
           onBack={() => setBook("pick")}
           onDone={() => setBook(null)}
         />
@@ -96,6 +111,7 @@ export default function SubShifts() {
               <TableHead>Attendance</TableHead>
               <TableHead>Geofence</TableHead>
               <TableHead>Invoice line</TableHead>
+              {isSpace && <TableHead />}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -119,6 +135,13 @@ export default function SubShifts() {
                   </TableCell>
                   <TableCell><Tag tone={geo?.tone ?? "outline"}>{geo?.label ?? "—"}</Tag></TableCell>
                   <TableCell className="text-[13px]">{invoiceLine(s.status, v, !!v?.invoice_number && paidInvoices.has(v.invoice_number), AUD)}</TableCell>
+                  {isSpace && (
+                    <TableCell className="text-right">
+                      {s.shift_date >= todayIso() && !["completed", "cancelled"].includes(s.status) && !v?.checked_in_at && (
+                        <Button variant="outline" className="h-[34px] px-2.5 text-xs" disabled={cancel.isPending} onClick={() => cancel.mutate(s.id)}>Cancel visit</Button>
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
               );
             })}
@@ -170,13 +193,16 @@ interface DraftProps {
   shifts: SubShift[];
   workers: SubWorker[];
   tenantId: string;
+  /** BR-1 space: no tenant — the booking goes through sub_book_shift. */
+  space?: boolean;
   onBack: () => void;
   onDone: () => void;
 }
 
-function DraftBooking({ client, scope, shifts, workers, tenantId, onBack, onDone }: DraftProps) {
+function DraftBooking({ client, scope, shifts, workers, tenantId, space, onBack, onDone }: DraftProps) {
   const { user, tenant } = useAuth();
-  const tenantName = tenant?.name ?? "you";
+  const subCtx = useSubContext();
+  const tenantName = subCtx.data?.name ?? tenant?.name ?? "you";
   const qc = useQueryClient();
   const service = bookingService(scope, shifts, client.id);
   const [date, setDate] = useState(() => nextVisitDate(shifts, client.id));
@@ -191,6 +217,15 @@ function DraftBooking({ client, scope, shifts, workers, tenantId, onBack, onDone
 
   const confirm = useMutation({
     mutationFn: async () => {
+      if (space) {
+        const { error } = await dbRpc("sub_book_shift", {
+          _client_id: client.id, _employee_id: workerId, _shift_date: date, _start: start, _end: end,
+          _service_type: service!.service_type, _support_item: service!.ndis_support_item_number,
+          _recurrence: recurrence === "none" ? null : recurrence,
+        });
+        if (error) throw new Error(error.message);
+        return;
+      }
       const { data, error } = await dbUntyped.from("client_shifts").insert({
         tenant_id: tenantId,
         client_id: client.id,
