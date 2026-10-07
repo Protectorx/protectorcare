@@ -5,7 +5,7 @@
 // For each active source this fetches the published file with a browser User-Agent (the NDIS
 // Commission / ACQSC / data.gov.au endpoints 403 non-browser agents), parses CSV or XLSX,
 // maps columns BY HEADER NAME (same tolerant logic as scripts/load-provider-register.mjs),
-// and REPLACES that program+source's rows. On failure it keeps the existing rows and alerts
+// and REPLACES that program+source's rows (staged, then swapped in one transaction). On failure it keeps the existing rows and alerts
 // platform admins — a stale register is safer than an empty one. After a successful refresh it
 // runs auto_validate_provider_registrations() so verifications update immediately.
 //
@@ -151,18 +151,32 @@ async function ingestSource(sb: any, src: { program: string; source_label: strin
   const deduped = records.filter((r) => { const k = norm(r.registration_number); if (!k || seen.has(k)) return false; seen.add(k); return true; });
   if (deduped.length === 0) throw new Error("no rows with a registration number");
 
+  // Stage every row first, then swap in ONE transaction (provider_register_swap). The live register
+  // is only touched after all chunks landed; a failed chunk discards the staged run and leaves the
+  // previous register intact. (It used to delete first and insert in chunks, so a failure mid-way
+  // left the register truncated or empty for the daily revalidation to act on.)
   const version = new Date().toISOString().slice(0, 10);
-  await sb.from("provider_register").delete().eq("program", src.program).eq("source", src.source_label);
-  for (let i = 0; i < deduped.length; i += 500) {
-    const chunk = deduped.slice(i, i + 500).map((r) => ({
-      program: src.program, registration_number: r.registration_number, legal_name: r.legal_name,
-      abn: r.abn, status: r.status, state: r.state, source: src.source_label, source_version: version,
-      effective_from: r.effective_from, effective_to: r.effective_to,
-    }));
-    const { error } = await sb.from("provider_register").insert(chunk);
-    if (error) throw new Error(`insert failed: ${error.message}`);
+  const runId = crypto.randomUUID();
+  try {
+    for (let i = 0; i < deduped.length; i += 500) {
+      const chunk = deduped.slice(i, i + 500).map((r) => ({
+        run_id: runId, program: src.program, registration_number: r.registration_number, legal_name: r.legal_name,
+        abn: r.abn, status: r.status, state: r.state, source: src.source_label, source_version: version,
+        effective_from: r.effective_from, effective_to: r.effective_to,
+      }));
+      const { error } = await sb.from("provider_register_staging").insert(chunk);
+      if (error) throw new Error(`staging insert failed: ${error.message}`);
+    }
+    const { data: loaded, error: swapErr } = await sb.rpc("provider_register_swap", {
+      p_run_id: runId, p_program: src.program, p_source: src.source_label, p_expected: deduped.length,
+    });
+    if (swapErr) throw new Error(`register swap failed: ${swapErr.message}`);
+    return Number(loaded ?? deduped.length);
+  } catch (e) {
+    const { error: discardErr } = await sb.rpc("provider_register_discard_run", { p_run_id: runId });
+    if (discardErr) console.error("could not discard staged provider-register run", runId, discardErr.message);
+    throw e;
   }
-  return deduped.length;
 }
 
 async function notifyPlatformAdmins(sb: any, title: string, message: string) {
@@ -239,7 +253,15 @@ serveWithSentry("refresh-provider-register", async (req) => {
     }
   }
 
-  if (anySuccess) { await sb.rpc("auto_validate_provider_registrations").catch(() => {}); }
+  let revalidated = false;
+  let revalidateError: string | null = null;
+  if (anySuccess) {
+    const { error: rvErr } = await sb.rpc("auto_validate_provider_registrations");
+    if (rvErr) { revalidateError = rvErr.message; console.error("auto_validate_provider_registrations failed", rvErr.message); }
+    else revalidated = true;
+  }
 
-  return json({ ran: sources.length, results, revalidated: anySuccess, status: anySuccess ? "ran" : "failed" });
+  const anyFailure = results.some((r) => !r.ok);
+  return json({ ran: sources.length, results, revalidated, revalidate_error: revalidateError,
+    status: anySuccess ? (anyFailure || revalidateError ? "partial" : "ran") : "failed" }, anyFailure || revalidateError ? 207 : 200);
 });

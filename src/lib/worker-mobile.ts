@@ -99,6 +99,12 @@ export function workerMobileError(e: unknown): string {
     invalid_km: "Check the kilometres.",
     shift_closed: "This shift is already closed.",
     outside_shift_window: "Check-in opens 2 hours before the shift starts and closes 2 hours after it ends.",
+    invalid_name: "name missing",
+    invalid_email: "email not valid",
+    invalid_dob: "date of birth not valid",
+    invalid_phone: "mobile not valid",
+    email_in_use: "that email belongs to another worker",
+    onboarding_closed: "onboarding has closed",
     "Invalid or expired session": "Your session has ended — sign in again.",
     "No open attendance to clock out": "You haven't checked in to this shift yet.",
   };
