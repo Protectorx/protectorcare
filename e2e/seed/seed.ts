@@ -309,6 +309,40 @@ export async function seed() {
   await rpc(mgr, "assign_coordinator", { _client_id: client2.id, _user_id: coordId, _start_date: "2026-07-01", _end_date: null, _notes: "E2E caseload" });
   log("employee designated coordinator + assigned 2 participants (set_coordinator_designation / assign_coordinator)", "rpc");
 
+  // ── Care plans through the manager approval chain ──
+  // The coordinator (not an approver) files an AI-extracted plan → it lands in pending_review, exactly
+  // as CarePlanUpload does; the manager approves participant 1's plan (approve_pending_care_plan), the
+  // agreement is drafted from it and sent. Participant 2's plan stays pending for the in-browser approval test.
+  const coord = await signIn(EMAILS.employeeUser);
+  const mkPlan = async (clientId: string, label: string) => {
+    const { data: plan, error } = await (coord as any).from("care_plans").insert({
+      tenant_id: tenantId, client_id: clientId, plan_type: "ndis", segment: "ndis", status: "active", review_status: "pending_review",
+      plan_start_date: "2026-07-01", plan_end_date: "2027-06-30", total_budget: 45800, notes: `E2E ${label} plan`,
+      ai_extracted_data: { source: "e2e-fixture", confidence: 0.91, goals: ["Build confidence using public transport", "Join a weekly community group"] },
+      extraction_confidence: 0.91,
+    }).select("id").single();
+    if (error) throw new Error(`care plan ${label}: ${error.message}`);
+    const g = await (coord as any).from("care_plan_goals").insert([
+      { tenant_id: tenantId, care_plan_id: plan.id, goal_text: "Build confidence using public transport", category: "general", status: "active", review_status: "pending_review" },
+      { tenant_id: tenantId, care_plan_id: plan.id, goal_text: "Join a weekly community group", category: "general", status: "active", review_status: "pending_review" },
+    ]);
+    if (g.error) throw new Error(`goals ${label}: ${g.error.message}`);
+    const sp = await (coord as any).from("care_plan_supports").insert([
+      { tenant_id: tenantId, care_plan_id: plan.id, support_category: "Assistance with Daily Life", item_code: "01_011_0107_1_1", description: "Assistance with self-care — weekday daytime", allocated_hours: 120, unit_price: 67.56, review_status: "pending_review" },
+      { tenant_id: tenantId, care_plan_id: plan.id, support_category: "Increased Social and Community Participation", item_code: "04_104_0125_6_1", description: "Access community, social and recreational activities", allocated_hours: 80, unit_price: 67.56, review_status: "pending_review" },
+    ]);
+    if (sp.error) throw new Error(`supports ${label}: ${sp.error.message}`);
+    return plan.id as string;
+  };
+  fx.carePlan1 = await mkPlan(client.id, "Pat");
+  fx.carePlan2 = await mkPlan(client2.id, "Sam");
+  log("coordinator files 2 AI-extracted care plans → pending_review (PostgREST as coordinator)", "api");
+  await rpc(mgr, "approve_pending_care_plan", { _care_plan_id: fx.carePlan1 });
+  log("manager approves participant 1's plan (approve_pending_care_plan)", "rpc");
+  fx.agreementId = await rpc<string>(mgr, "draft_service_agreement_for_plan", { _care_plan_id: fx.carePlan1 });
+  await rpc(mgr, "send_service_agreement", { _agreement_id: fx.agreementId });
+  log("service agreement drafted from the plan and sent (draft_service_agreement_for_plan → send_service_agreement)", "rpc");
+
   // Legal nominee (staff marks the full-access contact).
   await rpc(mgr, "staff_set_legal_nominee", {
     _family_id: fx.familyFullId, _nominee_type: "ndis_plan_nominee", _legal_name: "Karen Anne Fullaccess", _evidence_note: "E2E: NDIA plan nominee letter on file",
@@ -330,6 +364,8 @@ export async function seed() {
     { key: "open", client_id: client.id, employee_id: null, shift_date: day(5), start_time: "10:00:00", end_time: "13:00:00", status: "draft" },
     { key: "past1", client_id: client.id, employee_id: w1, shift_date: day(-6), start_time: "09:00:00", end_time: "12:00:00", status: "scheduled" },
     { key: "past2", client_id: client.id, employee_id: w2, shift_date: day(-5), start_time: "13:00:00", end_time: "15:00:00", status: "scheduled" },
+    // Last month's delivered service → a monthly statement for the participant / family portals.
+    { key: "lastMonth", client_id: client.id, employee_id: w1, shift_date: syd(new Date(now.getFullYear(), now.getMonth() - 1, 15)), start_time: "10:00:00", end_time: "12:00:00", status: "scheduled" },
   ];
   fx.shifts = {};
   for (const r of shiftRows) {
@@ -341,7 +377,7 @@ export async function seed() {
     fx.shifts[key] = data.id;
   }
   // Past shifts are completed the way a manager closes them off (status update), for timesheets/invoicing.
-  for (const k of ["past1", "past2"]) {
+  for (const k of ["past1", "past2", "lastMonth"]) {
     const { error } = await (mgr as any).from("client_shifts").update({ status: "completed" }).eq("id", fx.shifts[k]);
     if (error) log(`complete ${k}`, "api", `refused: ${error.message}`);
   }

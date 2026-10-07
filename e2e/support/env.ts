@@ -38,3 +38,19 @@ export function sqlJson<T = unknown>(query: string): T {
   const out = sql(`select coalesce(json_agg(t), '[]'::json) from (${query}) t`);
   return JSON.parse(out || "[]") as T;
 }
+
+/** Call a PostgREST RPC as a fixture user (password grant) — for staff steps a spec needs as setup. */
+export async function apiRpc<T = unknown>(email: string, fn: string, args: Record<string, unknown> = {}, password = E2E_PASSWORD): Promise<T> {
+  assertLocal();
+  const tok = await fetch(`${API_URL}/auth/v1/token?grant_type=password`, {
+    method: "POST", headers: { "Content-Type": "application/json", apikey: ANON_KEY }, body: JSON.stringify({ email, password }),
+  });
+  const { access_token } = (await tok.json()) as { access_token?: string };
+  if (!access_token) throw new Error(`apiRpc: could not sign in ${email}`);
+  const res = await fetch(`${API_URL}/rest/v1/rpc/${fn}`, {
+    method: "POST", headers: { "Content-Type": "application/json", apikey: ANON_KEY, Authorization: `Bearer ${access_token}` }, body: JSON.stringify(args),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`apiRpc ${fn}: ${res.status} ${text}`);
+  return (text ? JSON.parse(text) : null) as T;
+}
