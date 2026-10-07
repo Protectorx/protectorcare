@@ -127,6 +127,7 @@ jobs:
             user_mfa_opt_in_regression.sql \
             tenant_email_domains_regression.sql \
             email_campaign_sending_regression.sql \
+            shift_import_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then
