@@ -17,7 +17,7 @@ declare
   v_c1 uuid; v_mirror uuid; v_tr uuid; v_ends timestamptz; v_cl uuid[] := '{}'; v_cid uuid; v_plain_client uuid;
   v_n int; v_s text; v_j jsonb; i int; r record;
   v_x uuid; v_wk uuid; v_wk2 uuid; v_leg_owner uuid; v_e5 uuid; v_leg uuid; v_ws2 uuid; v_sh uuid; v_tenants int; v_w2 uuid; v_wx uuid;
-  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid; v_claim uuid; v_inv uuid; v_rem uuid;
+  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid; v_claim uuid; v_inv uuid; v_rem uuid; v_cli2 uuid; v_th uuid; v_fam uuid;
   fails text := '';
 begin
   -- ---- fixtures ------------------------------------------------------------------------------------
@@ -620,6 +620,66 @@ begin
   select count(*) into v_n from public.accounting_owner_mapping(v_e5, 'xero');
   if v_n <> 1 then fails := fails || '[S15m sync cannot read the space mapping] '; end if;
 
+  -- ---- S16: messages and family access for the space (step 5) ---------------------------------------
+  v_cli2 := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_cli2, 'br1-cli2-' || substr(md5(random()::text),1,8) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, full_name) values (v_cli2, 'Onboarded One') on conflict (id) do update set tenant_id = null;
+  update public.clients set user_id = v_cli2 where id = v_cl[1];
+  insert into public.family_portal_users (tenant_id, client_id, name, email, is_active, approval_status, verified_at)
+  values (v_p, v_cl[1], 'Fran Family', 'fran@example.test', true, 'approved', now()) returning id into v_fam;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  v_th := public.start_subcontractor_worker_thread(v_sam_emp, 'Can you cover Friday?');
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.message_threads where id = v_th and subcontractor_entity_id = v_e5 and tenant_id = v_p;
+  if v_n <> 1 then fails := fails || '[S16 space worker thread not partitioned] '; end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_subcontractor_threads() t where t.id = v_th and t.from_kind = 'worker';
+  if v_n <> 1 then fails := fails || '[S16b space worker thread not listed as worker] '; end if;
+  v_th := public.start_subcontractor_client_thread(v_cl[1], 'See you Tuesday');
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.message_threads where id = v_th and subcontractor_entity_id = v_e5 and client_id = v_cl[1];
+  if v_n <> 1 then fails := fails || '[S16c space client thread wrong] '; end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_subcontractor_threads() t where t.id = v_th and t.from_kind = 'client';
+  if v_n <> 1 then fails := fails || '[S16d space client thread not listed as client] '; end if;
+  v_th := public.send_subcontractor_message(null, 'A question for PRTCAS');
+  select count(*) into v_n from public.get_my_subcontractor_threads() t where t.id = v_th and t.from_kind = 'prtcas';
+  if v_n <> 1 then fails := fails || '[S16e PRTCAS operations thread not labelled] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  if not exists (select 1 from public.thread_participants where thread_id = v_th and user_id = v_mgr) then fails := fails || '[S16f PRTCAS not in the operations thread] '; end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_subcontractor_portal_users() u where u.kind = 'client' and u.client_id = v_cl[1];
+  select count(*) + v_n * 10 into v_n from public.get_my_subcontractor_portal_users() u where u.kind = 'family' and u.ref_id = v_fam;
+  if v_n <> 11 then fails := fails || '[S16g space portal users wrong (' || v_n || ')] '; end if;
+  perform public.set_subcontractor_family_access(v_fam, false);
+  -- another space sees none of it and can't touch the family login
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_subcontractor_threads() t where t.from_kind in ('worker', 'client');
+  if v_n <> 0 then fails := fails || '[S16h another space sees our conversations] '; end if;
+  begin
+    perform public.set_subcontractor_family_access(v_fam, true);
+    fails := fails || '[S16i another space changed our client''s family access] ';
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[S16i unexpected: ' || sqlerrm || '] '; end if; end;
+  -- the client's phone portal sees the space conversation
+  perform set_config('role', 'postgres', true); reset role;
+  if (select is_active from public.family_portal_users where id = v_fam) then fails := fails || '[S16j family access not suspended] '; end if;
+  if jsonb_array_length(public._mportal_sub_threads(v_cli2, v_cl[1])) <> 1 then fails := fails || '[S16k client portal does not show the space thread] '; end if;
+  -- a space worker's "message my managers" reaches the subcontractor, not PRTCAS
+  insert into public.worker_mobile_sessions (tenant_id, employee_id, session_token_hash, expires_at)
+  values (v_p, v_sam_emp, encode(digest('tok-br1-sam', 'sha256'), 'hex'), now() + interval '1 day');
+  perform set_config('role', 'anon', true);
+  v_th := public.worker_mobile_send_message('tok-br1-sam', null, 'Running late');
+  perform set_config('role', 'postgres', true); reset role;
+  if not exists (select 1 from public.thread_participants where thread_id = v_th and user_id = v_owner2) then fails := fails || '[S16l worker message did not reach the subcontractor] '; end if;
+  if exists (select 1 from public.thread_participants where thread_id = v_th and user_id = v_mgr) then fails := fails || '[S16m worker message went to PRTCAS staff] '; end if;
+  select count(*) into v_n from public.message_threads where id = v_th and subcontractor_entity_id = v_e5;
+  if v_n <> 1 then fails := fails || '[S16n worker thread not partitioned] '; end if;
+
   -- ---- S11: house rules for the functions this migration added -------------------------------------
   select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.prosecdef
@@ -627,7 +687,9 @@ begin
           'get_my_space_shifts', 'get_my_space_workers', 'get_my_sub_clients', 'get_my_sub_shifts', 'get_my_sub_workers',
           'get_my_sub_care_notes', 'get_my_sub_worker_logins', 'sub_book_shift', 'sub_change_shift', '_my_space_entity_for_writes',
           'tg_payroll_entries_no_space_workers', 'tg_stage_subcontractor_claim', 'accounting_owner_mapping', 'accounting_connection_status',
-          'set_accounting_account_mapping', 'get_my_accounting_account_mapping', 'record_subcontractor_remittance_sync', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
+          'set_accounting_account_mapping', 'get_my_accounting_account_mapping', 'record_subcontractor_remittance_sync',
+          'start_subcontractor_worker_thread', 'start_subcontractor_client_thread', 'mportal_send_sub_message', 'worker_mobile_send_message',
+          'set_subcontractor_family_access', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
           'tg_tenant_registrations_subcontractor_unregistered', 'tg_provider_allocations_onboarded', 'recompute_entity_onboarding', 'update_my_onboarding'))
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
   if v_n <> 0 then fails := fails || '[S11 ' || v_n || ' SECURITY DEFINER functions without a pinned search_path] '; end if;
