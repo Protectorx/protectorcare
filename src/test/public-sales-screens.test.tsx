@@ -16,7 +16,8 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invo
 vi.mock("@/integrations/supabase/db", () => ({ dbRpc: (...a: unknown[]) => rpc(...a), dbUntyped: {} }));
 vi.mock("sonner", () => ({ toast: toastFns }));
 vi.mock("@/components/ModuleHeader", () => ({ ModuleHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));
-vi.mock("@/lib/turnstile", () => ({ turnstileSiteKey: () => "site-key" }));
+// Turnstile configured (hotfix #54 API): a token is required, and the mocked widget supplies one.
+vi.mock("@/lib/turnstile", () => ({ turnstileSiteKey: () => "site-key", turnstileRequired: () => true, captchaSatisfied: (t: string | null | undefined) => !!t }));
 vi.mock("@/components/security/TurnstileWidget", async () => {
   const React = await import("react");
   return {

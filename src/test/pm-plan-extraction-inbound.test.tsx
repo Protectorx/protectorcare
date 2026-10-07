@@ -8,6 +8,9 @@ import { inboundEmailError, normaliseInboundDomain } from "@/lib/pm-inbound-emai
 import { inboundStatus, isSesInboundMx } from "../../supabase/functions/_shared/pm-inbound-status";
 import { PlanExtractionReview } from "@/components/entities/pm/PlanExtractionReview";
 
+// plan-extraction.ts statically imports the pdf.js worker URL (shared with #49's extraction); stub it like plan-extraction.test.tsx.
+vi.mock("pdfjs-dist/build/pdf.worker.mjs?url", () => ({ default: "worker.js" }));
+
 const BLANK: OnboardingDraft = { name: "", email: "", phone: "", dob: "", planStart: "", planEnd: "", notes: "", budgets: [] };
 
 const reply = JSON.stringify({
