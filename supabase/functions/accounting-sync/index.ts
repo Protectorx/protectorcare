@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { getAdapter } from "../_shared/accounting/registry.ts";
+import { ownerColumns, ownerFilter, resolveAccountingOwner } from "../_shared/accounting/owner.ts";
 import { getValidAccessToken } from "../_shared/accounting/core.ts";
 import { postRemittances, type RemittanceSummary } from "../_shared/accounting/remittances.ts";
 
@@ -23,11 +24,10 @@ serveWithSentry("accounting-sync", async (req) => {
     if (!user) return json({ error: "Unauthorized" }, 401);
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-    const { data: profile } = await admin.from("profiles").select("tenant_id").eq("id", user.id).maybeSingle();
-    const tenantId = profile?.tenant_id as string | undefined;
-    if (!tenantId) return json({ error: "no_tenant" }, 403);
-    const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", user.id);
-    if (!(roles ?? []).some((r: { role: string }) => ["company_admin", "platform_admin", "manager"].includes(r.role))) return json({ error: "forbidden" }, 403);
+    // Tenant staff, or (BR-1) the owner/admin of a PRTCAS subcontractor space (no tenant).
+    const owner = await resolveAccountingOwner(admin, user.id);
+    if ("error" in owner) return json({ error: owner.error }, owner.status);
+    const tenantId = owner.kind === "tenant" ? owner.tenantId : null;
 
     const { provider } = await req.json().catch(() => ({}));
     const adapter = getAdapter(provider);
@@ -35,7 +35,7 @@ serveWithSentry("accounting-sync", async (req) => {
     const env = adapter.env();
     if (!env) return json({ error: "not_configured" }, 503);
 
-    const { data: conn } = await admin.from("accounting_connections").select("*").eq("tenant_id", tenantId).eq("provider", adapter.provider).maybeSingle();
+    const { data: conn } = await ownerFilter(admin.from("accounting_connections").select("*"), owner).eq("provider", adapter.provider).maybeSingle();
     if (!conn || conn.status !== "connected" || !conn.external_org_id) return json({ error: "not_connected" }, 400);
 
     let accessToken: string;
@@ -49,7 +49,8 @@ serveWithSentry("accounting-sync", async (req) => {
     // ── PUSH ── unsynced local invoices → provider. An OPEN weekly participant invoice (source_type
     // participant_week, still draft) is excluded: it is still collecting the week's shifts and has no
     // real number yet. It is pushed once the week is issued (status approved).
-    const { data: toPush, error: toPushErr } = await admin.from("invoices")
+    // A space has no tenant invoices of its own — only its invoices to PRTCAS (below).
+    const { data: toPush, error: toPushErr } = tenantId === null ? { data: [], error: null } : await admin.from("invoices")
       .select("id, invoice_number, reference, issued_date, due_date, partners(name)")
       .eq("tenant_id", tenantId).is("deleted_at", null).is("external_id", null)
       .in("status", ["draft", "sent", "approved", "overdue"])
@@ -80,7 +81,7 @@ serveWithSentry("accounting-sync", async (req) => {
 
     // ── PUSH (subcontractor) ── a PRTCAS subcontractor bills only PRTCAS: its invoices to PRTCAS
     // post as draft sales invoices once PRTCAS has priced every visit on them (none for other tenants).
-    const { data: subInvoices, error: subInvErr } = await admin.rpc("accounting_subcontractor_invoices_to_push", { _tenant_id: tenantId, _limit: PUSH_CAP });
+    const { data: subInvoices, error: subInvErr } = await admin.rpc("accounting_subcontractor_invoices_to_push", { _tenant_id: owner.ownerId, _limit: PUSH_CAP });
     if (subInvErr) pushErrors.push(`subcontractor invoice queue: ${subInvErr.message}`);
     for (const inv of (subInvoices ?? []) as any[]) {
       let extId: string | null = null;
@@ -104,16 +105,16 @@ serveWithSentry("accounting-sync", async (req) => {
     // provider: the paid amount as a payment, the 18% retention as a credit to the mapped expense
     // account. One idempotency key per remittance; each outcome is recorded per item.
     let remittances: RemittanceSummary = { posted: 0, failed: 0, needsMapping: 0, needsManual: 0, errors: [] };
-    const { data: remRows, error: remErr } = await admin.rpc("accounting_subcontractor_remittances_to_post", { _tenant_id: tenantId, _provider: adapter.provider, _limit: PUSH_CAP });
+    const { data: remRows, error: remErr } = await admin.rpc("accounting_subcontractor_remittances_to_post", { _tenant_id: owner.ownerId, _provider: adapter.provider, _limit: PUSH_CAP });
     if (remErr) pushErrors.push(`remittance queue: ${remErr.message}`);
     else if ((remRows ?? []).length) {
-      const { data: mapping, error: mapErr } = await admin.from("accounting_account_mappings")
-        .select("bank_account, retention_account").eq("tenant_id", tenantId).eq("provider", adapter.provider).maybeSingle();
+      const { data: mapRows, error: mapErr } = await admin.rpc("accounting_owner_mapping", { _owner: owner.ownerId, _provider: adapter.provider });
+      const mapping = ((mapRows ?? []) as any[])[0] ?? null;
       if (mapErr) pushErrors.push(`account mapping: ${mapErr.message}`);
       else {
         remittances = await postRemittances(adapter, env, accessToken, conn, remRows as any[], mapping, async (a) => {
           const { error } = await admin.rpc("record_subcontractor_remittance_sync", {
-            _tenant_id: tenantId, _remittance_id: a.remittance_id, _provider: adapter.provider, _status: a.status,
+            _tenant_id: owner.ownerId, _remittance_id: a.remittance_id, _provider: adapter.provider, _status: a.status,
             _payment_external_id: a.payment_external_id ?? null, _retention_external_id: a.retention_external_id ?? null,
             _retention_applied: a.retention_applied ?? null, _error: a.error ?? null,
           });
@@ -124,7 +125,7 @@ serveWithSentry("accounting-sync", async (req) => {
     }
 
     // ── PULL ── status for already-synced invoices from this provider.
-    const { data: synced } = await admin.from("invoices")
+    const { data: synced } = tenantId === null ? { data: [] as any[] } : await admin.from("invoices")
       .select("id, external_id, status").eq("tenant_id", tenantId).eq("external_provider", adapter.provider)
       .is("deleted_at", null).not("external_id", "is", null).limit(PULL_CAP);
     let pulled = 0;

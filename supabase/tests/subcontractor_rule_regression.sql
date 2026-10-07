@@ -17,7 +17,7 @@ declare
   v_c1 uuid; v_mirror uuid; v_tr uuid; v_ends timestamptz; v_cl uuid[] := '{}'; v_cid uuid; v_plain_client uuid;
   v_n int; v_s text; v_j jsonb; i int; r record;
   v_x uuid; v_wk uuid; v_wk2 uuid; v_leg_owner uuid; v_e5 uuid; v_leg uuid; v_ws2 uuid; v_sh uuid; v_tenants int; v_w2 uuid; v_wx uuid;
-  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid;
+  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid; v_claim uuid; v_inv uuid; v_rem uuid;
   fails text := '';
 begin
   -- ---- fixtures ------------------------------------------------------------------------------------
@@ -565,13 +565,69 @@ begin
     fails := fails || '[S14k space worker paid through PRTCAS payroll] ';
   exception when others then if sqlerrm not like 'subcontractor_space_worker_not_prtcas_payroll%' then fails := fails || '[S14k unexpected: ' || sqlerrm || '] '; end if; end;
 
+  -- ---- S15: claims, invoices, remittance and accounting keyed by the space (step 4) ------------------
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, subcontractor_entity_id, service_type)
+  values (v_p, v_cl[1], v_cody, current_date - 1, '09:00', '11:00', v_e5, 'Personal care') returning id into v_sh6;
+  update public.client_shifts set status = 'completed' where id = v_sh6;
+  select c.id, c.sub_invoice_id into v_claim, v_inv from public.subcontractor_shift_claims c where c.shift_id = v_sh6;
+  if v_claim is null then fails := fails || '[S15 completed space visit not staged as a claim] '; end if;
+  select count(*) into v_n from public.subcontractor_shift_claims c join public.subcontractor_invoices si on si.id = c.sub_invoice_id
+   where c.id = v_claim and c.entity_id = v_e5 and c.participant_id = v_cl[1] and c.tenant_id = v_p and c.subcontractor_tenant_id is null
+     and si.entity_id = v_e5 and si.subcontractor_tenant_id is null and si.status = 'draft';
+  if v_n <> 1 then fails := fails || '[S15b claim / draft invoice not keyed by the space] '; end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_subcontractor_invoices() i where i.id = v_inv;
+  if v_n <> 1 then fails := fails || '[S15c space cannot see its invoice to PRTCAS] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  -- PRTCAS prices the visit and pays: the space's own accounting connection posts it
+  insert into public.provider_remittances (tenant_id, provider_id, gross_amount, platform_fee_amount, remittance_amount, status, shift_id, paid_at)
+  values (v_p, v_prov, 100, 18, 82, 'paid', v_sh6, now()) returning id into v_rem;
+  update public.subcontractor_shift_claims set status = 'authorized', remittance_id = v_rem where id = v_claim;
+  update public.subcontractor_invoices set status = 'submitted', submitted_at = now() where id = v_inv;
+  insert into public.accounting_connections (tenant_id, provider, status, external_org_id) values (v_p, 'xero', 'connected', 'prtcas-org');
+  insert into public.accounting_connections (subcontractor_entity_id, provider, status, external_org_id) values (v_e5, 'xero', 'connected', 'space-org');
+  begin
+    insert into public.accounting_connections (tenant_id, subcontractor_entity_id, provider) values (v_p, v_e5, 'myob');
+    fails := fails || '[S15d connection with two owners accepted] ';
+  exception when others then null; end;
+  select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_e5, 25) x where x.id = v_inv;
+  if v_n <> 1 then fails := fails || '[S15e space invoice not queued for its accounting] '; end if;
+  select count(*) into v_n from public.accounting_subcontractor_invoices_to_push(v_p, 25) x where x.id = v_inv;
+  if v_n <> 0 then fails := fails || '[S15f space invoice queued to PRTCAS''s own accounting] '; end if;
+  perform public.mark_subcontractor_invoice_synced(v_inv, 'XERO-INV-1', 'xero');
+  select count(*) into v_n from public.accounting_subcontractor_remittances_to_post(v_e5, 'xero', 25) x where x.remittance_id = v_rem;
+  if v_n <> 1 then fails := fails || '[S15g space remittance not queued] '; end if;
+  v_s := public.record_subcontractor_remittance_sync(v_e5, v_rem, 'xero', 'posted', 'XERO-PAY-1', 'XERO-CN-1', true, null);
+  select count(*) into v_n from public.subcontractor_remittance_syncs where remittance_id = v_rem and tenant_id = v_p and status = 'posted';
+  if v_s <> 'posted' or v_n <> 1 then fails := fails || '[S15h space remittance sync not recorded] '; end if;
+  begin
+    perform public.record_subcontractor_remittance_sync(v_e4, v_rem, 'xero', 'posted', 'X', null, null, null);
+    fails := fails || '[S15i another space recorded our remittance] ';
+  exception when others then if sqlerrm <> 'not_found' then fails := fails || '[S15i unexpected: ' || sqlerrm || '] '; end if; end;
+  -- the space sees its own connection and mapping, PRTCAS sees its own
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  v_j := public.accounting_connection_status();
+  if jsonb_array_length(v_j) <> 1 then fails := fails || '[S15j space connection status wrong: ' || v_j::text || '] '; end if;
+  perform public.set_accounting_account_mapping('xero', '090', '404');
+  select count(*) into v_n from public.get_my_accounting_account_mapping('xero') m where m.bank_account = '090' and m.retention_account = '404';
+  if v_n <> 1 then fails := fails || '[S15k space mapping not stored] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_accounting_account_mapping('xero');
+  if v_n <> 0 then fails := fails || '[S15l PRTCAS reads the space''s account mapping] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.accounting_owner_mapping(v_e5, 'xero');
+  if v_n <> 1 then fails := fails || '[S15m sync cannot read the space mapping] '; end if;
+
   -- ---- S11: house rules for the functions this migration added -------------------------------------
   select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.prosecdef
      and (p.proname like '%subcontractor%' or p.proname in ('_my_space_entity', '_is_space_admin', 'get_my_space', 'get_my_space_clients',
           'get_my_space_shifts', 'get_my_space_workers', 'get_my_sub_clients', 'get_my_sub_shifts', 'get_my_sub_workers',
           'get_my_sub_care_notes', 'get_my_sub_worker_logins', 'sub_book_shift', 'sub_change_shift', '_my_space_entity_for_writes',
-          'tg_payroll_entries_no_space_workers', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
+          'tg_payroll_entries_no_space_workers', 'tg_stage_subcontractor_claim', 'accounting_owner_mapping', 'accounting_connection_status',
+          'set_accounting_account_mapping', 'get_my_accounting_account_mapping', 'record_subcontractor_remittance_sync', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
           'tg_tenant_registrations_subcontractor_unregistered', 'tg_provider_allocations_onboarded', 'recompute_entity_onboarding', 'update_my_onboarding'))
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
   if v_n <> 0 then fails := fails || '[S11 ' || v_n || ' SECURITY DEFINER functions without a pinned search_path] '; end if;
