@@ -164,7 +164,7 @@ export async function seed() {
   // ── 0. The PRTCAS umbrella tenant ships in the migrations but is_platform is a deployment setting ──
   sql(`update public.tenants set is_platform = true, plan = 'enterprise', max_modules = -1 where id = '${PLATFORM_TENANT_ID}';
        insert into public.tenant_modules (tenant_id, module_id, is_enabled)
-         select '${PLATFORM_TENANT_ID}', m, true from unnest(array['dashboard','settings','admin','monitoring','client-management','manager-dashboard','crm','contacts','helpdesk','knowledge','discuss','reporting','finance','email-marketing']) m
+         select '${PLATFORM_TENANT_ID}', m, true from unnest(array['dashboard','settings','admin','monitoring','client-management','manager-dashboard','crm','contacts','helpdesk','knowledge','discuss','reporting','finance','email-marketing','recruitment','hr']) m
        on conflict (tenant_id, module_id) do update set is_enabled = true;`);
   log("PRTCAS umbrella tenant flagged is_platform (deployment setting, not in migrations)", "sql");
 
@@ -182,6 +182,12 @@ export async function seed() {
   const prtcasApprover = await signIn(EMAILS.prtcasApprover);
   fx.prtcasApproverTotp = (await enrolTotp(prtcasApprover, "E2E authenticator")).secret;
   log("PRTCAS admins enrol TOTP (Auth MFA API)", "api");
+  // A published, open role in PRTCAS Recruitment (what /careers and /jobs/listings advertise).
+  await rpc(prtcas, "recruitment_save_position", {
+    _id: null, _title: "E2E Support Coordinator", _department: "Coordination", _description: "E2E fixture role — coordinate supports for NDIS participants.",
+    _requirements: "Empathy; NDIS knowledge", _employment_type: "full_time", _location: "Sydney NSW", _closes_at: null, _is_published: true, _status: "open",
+  });
+  log("PRTCAS publishes an open role (recruitment_save_position)", "rpc");
 
   // ── 2. Provider tenant via the real public signup + onboarding (atomic-onboard) ──
   await fn(null, "public-signup", {
@@ -469,6 +475,7 @@ export function wipe() {
     end loop;
     delete from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}';
     delete from public.business_entities where legal_name like 'E2E %';
+    delete from public.job_positions where title like 'E2E %';
     delete from auth.users where email like '%@e2e.test';
     -- Public endpoints rate-limit per IP; every E2E request comes from 127.0.0.1, so start each run clean (local DB only).
     delete from public.rate_limit_log; delete from public.rate_limit_counters;
