@@ -1,9 +1,13 @@
 import { supabase } from "@/integrations/supabase/client";
+import { attributedArticle } from "@/lib/public-sales";
 
 export interface SubmitResult {
   ok: boolean;
   error?: string; // machine code: rate_limited | invalid_email | empty_submission | network | ...
   id?: string;
+  /** For forms that carry a document: whether the server stored it. "failed" = the submission was
+   *  saved but the file wasn't — the form must say so. */
+  attachment?: "stored" | "failed" | "none";
 }
 
 /**
@@ -14,12 +18,21 @@ export interface SubmitResult {
 export async function submitForm(
   formType: string,
   fields: Record<string, string>,
-  opts?: { hp?: string; idempotencyKey?: string },
+  opts?: { hp?: string; idempotencyKey?: string; file?: File | null },
 ): Promise<SubmitResult> {
   try {
-    const { data, error } = await supabase.functions.invoke("submit-form", {
-      body: { formType, fields, hp: opts?.hp ?? "", idempotencyKey: opts?.idempotencyKey },
-    });
+    // The Knowledge Hub article the visitor read last (30-day window) — referral attribution. The
+    // server keeps it only if it names a published article.
+    const sourceArticle = attributedArticle();
+    const payload = { formType, fields, hp: opts?.hp ?? "", idempotencyKey: opts?.idempotencyKey, sourceArticle };
+    let body: FormData | typeof payload = payload;
+    if (opts?.file) {
+      const fd = new FormData();
+      fd.append("payload", JSON.stringify(payload));
+      fd.append("file", opts.file);
+      body = fd;
+    }
+    const { data, error } = await supabase.functions.invoke("submit-form", { body });
     if (error) {
       // FunctionsHttpError carries the non-2xx Response on `.context` — surface the code.
       try {
@@ -29,7 +42,7 @@ export async function submitForm(
       } catch { /* fall through */ }
       return { ok: false, error: "network" };
     }
-    if (data?.ok) return { ok: true, id: data.id };
+    if (data?.ok) return { ok: true, id: data.id, attachment: data.attachment };
     return { ok: false, error: data?.error || "unknown" };
   } catch {
     return { ok: false, error: "network" };
@@ -46,6 +59,10 @@ export function submitErrorMessage(code?: string): string {
     case "position_closed": return "This role has just closed or been filled, so the application wasn't sent. See the other open roles.";
     case "invalid_position": return "We couldn't tell which role this is for. Go back to the role and try again.";
     case "name_and_email_required": return "Add your name and email so the hiring team can reach you.";
+    case "invalid_file": return "That file type isn't accepted — attach a PDF, Word document or image.";
+    case "invalid_file_content": return "That file doesn't look like the type its name says. Attach the original PDF or image.";
+    case "file_required": return "Attach the invoice (PDF or image) before submitting.";
+    case "file_too_large": return "That file is over 10MB — please attach a smaller copy.";
     default: return "Sorry, something went wrong sending your message. Please try again, or email hello@prtcas.com.au.";
   }
 }

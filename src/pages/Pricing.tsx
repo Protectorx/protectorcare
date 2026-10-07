@@ -79,6 +79,8 @@ export default function Pricing() {
   const navigate = useNavigate();
   const { data: plans = [], isLoading, error: plansError, refetch: refetchPlans, isFetching: plansFetching } = useSubscriptionPlans();
   const [demoOpen, setDemoOpen] = useState(false);
+  // Enterprise "Contact sales" opens the same Turnstile-protected form in sales mode (a lead for PRTCAS).
+  const [salesOpen, setSalesOpen] = useState(false);
 
   // Stable rendering order Starter -> Growth -> Business -> Enterprise. multi_segment is retired
   // (is_public=false) and is excluded both by omission here and by the is_public guard, so a
@@ -92,8 +94,7 @@ export default function Pricing() {
 
   const startTrial = (code: PlanCode) => {
     if (code === "enterprise") {
-      window.location.href =
-        "mailto:hello@prtcas.com.au?subject=Enterprise%20enquiry";
+      setSalesOpen(true);
       return;
     }
     // Stash the plan so the OnboardingWizard can record it after atomic-onboard succeeds.
@@ -429,6 +430,7 @@ export default function Pricing() {
 
       <LandingFooter />
       <DemoRequestModal open={demoOpen} onOpenChange={setDemoOpen} />
+      <DemoRequestModal open={salesOpen} onOpenChange={setSalesOpen} mode="contact_sales" plan="enterprise" />
     </div>
   );
 }

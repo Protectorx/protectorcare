@@ -47,6 +47,9 @@ const ANON_ALLOWLIST = new Set<string>([
   // no PII/tenant internals; the public /knowledge pages call these instead of touching the table):
   "list_public_knowledge_articles",
   "get_public_knowledge_article",
+  // Knowledge Hub view beacon (G12): counts a view for a PUBLISHED public article only, rate-limited
+  // per client IP via rate_limit_log; writes nothing but a per-day counter; returns a boolean.
+  "knowledge_article_record_view",
   // RLS helpers referenced by {public} policies (revoking anon would error, not deny):
   "has_role",
   "get_user_tenant_id",

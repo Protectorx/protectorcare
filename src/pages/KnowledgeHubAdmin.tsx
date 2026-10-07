@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
+import { QueryError } from "@/components/QueryError";
+import { seoScore } from "@/lib/public-sales";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +18,20 @@ import { DesignTable, Loading, StatCard, StatGrid, TableEmpty } from "@/componen
 import { toast } from "sonner";
 import { ModuleHeader } from "@/components/ModuleHeader";
 
-type Row = { id: string; title: string; slug: string | null; category: string | null; is_published: boolean; seo_mode: string | null; enriched_at: string | null; url_path: string | null };
+type Row = {
+  id: string; title: string; slug: string | null; category: string | null; is_published: boolean; seo_mode: string | null; enriched_at: string | null; url_path: string | null;
+  seo_title: string | null; meta_description: string | null; content_html: string | null; focus_keyword: string | null; word_count: number | null;
+};
+type Metrics = {
+  views_30d: number; organic_30d: number; views_prev_30d: number; referrals_month: number;
+  articles: { id: string; views_30d: number; organic_30d: number; referrals_30d: number }[];
+};
+const nf = (n: number) => n.toLocaleString("en-AU");
+function trend(now: number, prev: number): string {
+  if (prev <= 0) return now > 0 ? "first 30 days of data" : "no views yet";
+  const pct = Math.round(((now - prev) / prev) * 100);
+  return `${pct >= 0 ? "+" : ""}${pct}% vs previous 30 days`;
+}
 
 const CATEGORIES = ["Getting Started", "Plan Management", "Support Coordination", "Plan Reassessment", "Supports & Funding", "Your Rights", "Providers & Services", "Housing & SDA", "Employment", "Early Childhood", "Aged Care", "Complaints & Safeguards", "Assistive Technology", "Behaviour Support", "Health & Wellbeing"];
 const STATES = ["NSW", "VIC", "QLD", "WA", "SA", "TAS", "NT", "ACT"];
@@ -30,16 +45,32 @@ export default function KnowledgeHubAdmin() {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ mode: "enrich", title: "", category: CATEGORIES[0], raw_content: "", scope: "national", state: "NSW", city: "", mmm: "", base_article_slug: "", auto_publish: false });
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, isError, error: rowsError, refetch, isFetching } = useQuery({
     queryKey: ["kh_admin", tenant?.id],
     queryFn: async (): Promise<Row[]> => {
-      const { data, error } = await dbUntyped.from("knowledge_articles").select("id, title, slug, category, is_published, seo_mode, enriched_at, url_path")
+      const { data, error } = await dbUntyped.from("knowledge_articles").select("id, title, slug, category, is_published, seo_mode, enriched_at, url_path, seo_title, meta_description, content_html, focus_keyword, word_count")
         .eq("tenant_id", tenant!.id).eq("is_public", true).is("deleted_at", null).order("enriched_at", { ascending: false, nullsFirst: false });
       if (error) throw error;
       return (data ?? []) as Row[];
     },
     enabled: !!tenant,
+    meta: { errorInline: true },
   });
+
+  // Views (rate-limited beacon from /knowledge/:slug), organic share and referrals attributed to articles.
+  const metricsQ = useQuery({
+    queryKey: ["kh_metrics"],
+    queryFn: async (): Promise<Metrics> => {
+      const { data, error } = await dbRpc<Metrics>("knowledge_hub_metrics");
+      if (error) throw new Error(error.message);
+      return data as Metrics;
+    },
+    meta: { errorInline: true },
+  });
+  const perArticle = new Map((metricsQ.data?.articles ?? []).map((a) => [a.id, a]));
+  const scores = new Map(rows.map((r) => [r.id, seoScore(r)]));
+  const published = rows.filter((r) => r.is_published);
+  const avgSeo = published.length ? Math.round(published.reduce((t, r) => t + (scores.get(r.id)?.score ?? 0), 0) / published.length) : null;
 
   const enrich = useMutation({
     mutationFn: async () => {
@@ -69,7 +100,8 @@ export default function KnowledgeHubAdmin() {
 
   const togglePublish = useMutation({
     mutationFn: async ({ id, next }: { id: string; next: boolean }) => {
-      await dbUntyped.from("knowledge_articles").update({ is_published: next, published_at: next ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("id", id);
+      const { error } = await dbUntyped.from("knowledge_articles").update({ is_published: next, published_at: next ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("id", id);
+      if (error) throw new Error(error.message || "Couldn't update the article.");
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["kh_admin"] }); toast.success("Updated"); },
     onError: (e: Error) => toast.error(e.message),
@@ -138,24 +170,43 @@ export default function KnowledgeHubAdmin() {
         }
       />
 
-      {isLoading ? <Loading /> : (
+      {isLoading ? <Loading /> : isError ? (
+        <QueryError what="Knowledge Hub articles" error={rowsError} onRetry={() => refetch()} retrying={isFetching} />
+      ) : (
         <>
           <StatGrid>
-            <StatCard k="Published" v={rows.filter((r) => r.is_published).length} sub="articles live" />
-            <StatCard k="Drafts" v={rows.filter((r) => !r.is_published).length} sub="awaiting review — YMYL" />
-            <StatCard k="Location variants" v={rows.filter((r) => r.seo_mode === "location_variant").length} sub="state, city and remote pages" />
-            <StatCard k="Categories covered" v={new Set(rows.map((r) => r.category).filter(Boolean)).size} sub={`of ${CATEGORIES.length}`} />
+            <StatCard k="Published" v={published.length} sub={`articles live · ${rows.length - published.length} drafts`} />
+            <StatCard k="Views (30 d)" v={metricsQ.data ? nf(metricsQ.data.views_30d) : metricsQ.isError ? "—" : "…"}
+              sub={metricsQ.data ? `${nf(metricsQ.data.organic_30d)} from search · ${trend(metricsQ.data.views_30d, metricsQ.data.views_prev_30d)}` : metricsQ.isError ? "couldn't load" : "loading"} />
+            <StatCard k="Referral enquiries" v={metricsQ.data ? nf(metricsQ.data.referrals_month) : metricsQ.isError ? "—" : "…"} sub="from articles this month" />
+            <StatCard k="Avg SEO score" v={avgSeo ?? "—"} sub={avgSeo == null ? "no published articles" : "published articles · target 80+"} />
           </StatGrid>
-          <DesignTable cols={["Article", "Category", "Enriched", "Status", ""]}
+          {metricsQ.isError && <QueryError compact what="article views and referrals" error={metricsQ.error} onRetry={() => metricsQ.refetch()} retrying={metricsQ.isFetching} />}
+          <DesignTable cols={["Article", "Views (30 d)", "Referrals (30 d)", "SEO score", "Status", ""]}
             empty={rows.length === 0 ? <TableEmpty>No SEO articles yet. Enrich one to start building the hub.</TableEmpty> : null}>
             {rows.map((r) => (
               <tr key={r.id}>
                 <td>
                   <div className="font-semibold">{r.title}</div>
-                  <div className="text-[11px] text-foreground/50">/{r.slug}{r.seo_mode === "location_variant" ? " · location variant" : ""}</div>
+                  <div className="text-[11px] text-foreground/50">/{r.slug}{r.seo_mode === "location_variant" ? " · location variant" : ""}{r.category ? ` · ${r.category}` : ""}{r.enriched_at ? ` · enriched ${new Date(r.enriched_at).toLocaleDateString("en-AU")}` : ""}</div>
                 </td>
-                <td>{r.category ?? "—"}</td>
-                <td className="whitespace-nowrap">{r.enriched_at ? new Date(r.enriched_at).toLocaleDateString("en-AU") : "—"}</td>
+                <td className="tabular-nums">{metricsQ.data ? (r.is_published ? nf(perArticle.get(r.id)?.views_30d ?? 0) : "—") : metricsQ.isError ? "—" : "…"}</td>
+                <td className="tabular-nums">{metricsQ.data ? nf(perArticle.get(r.id)?.referrals_30d ?? 0) : metricsQ.isError ? "—" : "…"}</td>
+                <td>
+                  {(() => {
+                    const sc = scores.get(r.id)!;
+                    return (
+                      <div>
+                        <span className={`font-semibold tabular-nums ${sc.score >= 80 ? "" : "text-warning-emphasis"}`}>{sc.score}</span>
+                        {sc.hints.length > 0 && (
+                          <ul className="mt-0.5 space-y-0.5 text-[11px] text-foreground/60">
+                            {sc.hints.slice(0, 3).map((h, i) => <li key={i}>• {h}</li>)}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </td>
                 <td><Tag tone={r.is_published ? "neutral" : "outline"}>{r.is_published ? "Published" : "Draft"}</Tag></td>
                 <td className="text-right">
                   <div className="flex justify-end gap-1.5">
