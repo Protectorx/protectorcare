@@ -113,6 +113,9 @@ jobs:
             participant_family_gaps_regression.sql \
             participant_family_review_regression.sql \
             participant_docs_agreement_regression.sql \
+            pm_gaps_regression.sql \
+            pm_gaps_review_regression.sql \
+            pm_inbound_email_admin_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then

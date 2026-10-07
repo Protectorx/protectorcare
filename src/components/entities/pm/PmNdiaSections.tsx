@@ -1,6 +1,6 @@
 // Plan Manager — NDIA claiming sections (Desktop design: claims, submission queue, rejections,
 // remittance). The firm claims under its own NDIS registration; see use-pm-ndia.ts for the RPCs.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,9 @@ import {
   useAlertCoordinator, usePmClaimsBoard, useReexportBatch, useRemittanceExceptions, useResolveRemittanceException, type RemittanceException,
 } from "@/hooks/use-pm-design";
 import PmPaymentRunPanel from "@/components/entities/PmPaymentRunPanel";
+import { useAlertedClaims, useInvoiceLines } from "@/hooks/use-pm-gaps";
+import { claimLinesFromInvoice } from "@/lib/pm-intake-lines";
+import { PmRemittanceAdviceDialog } from "./PmRemittanceAdvice";
 
 const aud = (n: number | null | undefined) =>
   n == null ? "—" : Number(n).toLocaleString("en-AU", { style: "currency", currency: "AUD" });
@@ -30,6 +33,11 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 function Loading() {
   return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+}
+/** A failed read is an error, never an empty list. */
+function LoadError({ what, errors }: { what: string; errors: Array<unknown> }) {
+  const e = errors.find(Boolean) as Error | undefined;
+  return <p className="py-8 text-center text-sm text-destructive">Couldn’t load {what}{e?.message ? `: ${e.message}` : "."}</p>;
 }
 function SubHead({ children }: { children: React.ReactNode }) {
   return <h2 className="mb-2 mt-6 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground first:mt-0">{children}</h2>;
@@ -68,6 +76,22 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
   const draft = useDraftClaims();
   const [lines, setLines] = useState<ClaimLineInput[]>([blankLine()]);
   const [unitMode, setUnitMode] = useState<Array<"hours" | "quantity">>(["hours"]);
+  // Start from the invoice's own lines (entered at intake, or billed from shifts) rather than re-keying.
+  const invoiceLines = useInvoiceLines(review?.invoice_id ?? null);
+  const [seededFor, setSeededFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!review || seededFor === review.invoice_id) return;
+    // A different invoice whose lines couldn't be read must not keep the previous invoice's lines.
+    if (invoiceLines.error) { setSeededFor(review.invoice_id); setLines([blankLine()]); setUnitMode(["hours"]); return; }
+    if (!invoiceLines.data) return;
+    setSeededFor(review.invoice_id);
+    if (invoiceLines.data.length === 0) { setLines([blankLine()]); setUnitMode(["hours"]); return; }
+    const seeded = claimLinesFromInvoice(invoiceLines.data, today());
+    setLines(seeded);
+    setUnitMode(seeded.map((l) => (l.hours != null ? "hours" : "quantity")));
+  }, [review, seededFor, invoiceLines.data, invoiceLines.error]);
+  // Lines on screen belong to this invoice (never the previous one's while this one's load).
+  const ready = !!review && seededFor === review.invoice_id;
   const set = (i: number, patch: Partial<ClaimLineInput>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const lineTotal = (l: ClaimLineInput) => Math.round((l.hours ?? l.quantity ?? 0) * l.unit_price * 100) / 100;
   const sum = lines.reduce((s, l) => s + lineTotal(l), 0);
@@ -76,7 +100,7 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
 
   const submit = () => {
     if (!review) return;
-    draft.mutate({ invoiceId: review.invoice_id, lines }, { onSuccess: () => { setLines([blankLine()]); setUnitMode(["hours"]); onClose(); } });
+    draft.mutate({ invoiceId: review.invoice_id, lines }, { onSuccess: () => { setLines([blankLine()]); setUnitMode(["hours"]); setSeededFor(null); onClose(); } });
   };
 
   return (
@@ -88,8 +112,18 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
             {review?.participant_name} · {review?.provider_name} · invoice {aud(review?.invoice_total)}. One line per support item and delivery period, exactly as the NDIA will see it.
           </DialogDescription>
         </DialogHeader>
+        {invoiceLines.error ? (
+          <p className="text-xs text-destructive">Couldn’t load the invoice’s lines ({(invoiceLines.error as Error).message}) — enter them below.</p>
+        ) : invoiceLines.isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading the invoice’s lines…</p>
+        ) : (invoiceLines.data?.length ?? 0) > 0 ? (
+          <p className="text-xs text-muted-foreground">
+            Started from the invoice’s {invoiceLines.data!.length} line{invoiceLines.data!.length === 1 ? "" : "s"} — check each one before drafting.
+            {invoiceLines.data!.some((l) => Number(l.tax_rate ?? 0) > 0) && " The provider charged GST on some lines: they start as P1 at the provider’s GST-exclusive rate — check the GST code and price for each."}
+          </p>
+        ) : null}
         <div className="max-h-[55vh] space-y-3 overflow-y-auto pr-1">
-          {lines.map((l, i) => (
+          {ready && lines.map((l, i) => (
             <div key={i} className="space-y-2 bg-card p-3">
               <div className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
                 <div className="space-y-1">
@@ -165,7 +199,7 @@ export function DraftClaimDialog({ review, onClose }: { review: PmReview | null;
         </p>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={!complete || sum > limit + 0.01 || draft.isPending} onClick={submit}>{draft.isPending ? "Drafting…" : "Draft claim lines"}</Button>
+          <Button disabled={!ready || !complete || sum > limit + 0.01 || draft.isPending} onClick={submit}>{draft.isPending ? "Drafting…" : "Draft claim lines"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -211,6 +245,7 @@ export function PmSubmissionsSection({ entityId, canAct }: { entityId: string | 
 
   if (!entityId) return <p className="text-sm text-muted-foreground">NDIA claiming is managed by your firm’s administrators.</p>;
   if (claims.isLoading) return <Loading />;
+  if (claims.error) return <LoadError what="your NDIA claims" errors={[claims.error]} />;
 
   const all = claims.data ?? [];
   const drafts = all.filter((c) => c.status === "draft");
@@ -311,13 +346,16 @@ export function PmRejectionsSection({ entityId, canAct }: { entityId: string | n
   const reviews = usePmReviews();
   const cancel = useCancelClaim();
   const alert = useAlertCoordinator();
+  const alertedQ = useAlertedClaims(entityId);
   const [drafting, setDrafting] = useState<PmReview | null>(null);
   const [closing, setClosing] = useState<PmNdiaClaim | null>(null);
-  // Coordinators already alerted this session — one alert per rejected line, not one per click.
-  const [alerted, setAlerted] = useState<Set<string>>(new Set());
+  // Coordinators already alerted — from the claim's own event log, plus any alerted just now.
+  const [alertedNow, setAlerted] = useState<Set<string>>(new Set());
+  const alerted = new Set([...(alertedQ.data ?? []).map((a) => a.claim_id), ...alertedNow]);
 
   if (!entityId) return <p className="text-sm text-muted-foreground">NDIA claiming is managed by your firm’s administrators.</p>;
-  if (claims.isLoading) return <Loading />;
+  if (claims.isLoading || reviews.isLoading || alertedQ.isLoading) return <Loading />;
+  if (claims.error || reviews.error || alertedQ.error) return <LoadError what="rejections" errors={[claims.error, reviews.error, alertedQ.error]} />;
 
   const all = claims.data ?? [];
   const stats = rejectionStats(all);
@@ -400,11 +438,15 @@ export function PmRemittanceSection({ entityId, canAct }: { entityId: string | n
   const [investigating, setInvestigating] = useState<RemittanceException | null>(null);
   const [note, setNote] = useState("");
   const [payFor, setPayFor] = useState<{ id: string; n: number } | null>(null);
+  const [receiptFor, setReceiptFor] = useState<string | null>(null);
   const payRef = useRef<HTMLDivElement>(null);
 
   if (!entityId) return <p className="text-sm text-muted-foreground">Remittances are managed by your firm’s administrators.</p>;
   // The board says whether the provider is paid yet — wait for it rather than guess "Provider paid".
   if (claims.isLoading || exceptions.isLoading || board.isLoading || payees.isLoading) return <Loading />;
+  if (claims.error || exceptions.error || board.error || payees.error) {
+    return <LoadError what="remittances" errors={[claims.error, exceptions.error, board.error, payees.error]} />;
+  }
   const payeeBy = new Map((payees.data ?? []).map((p) => [p.invoice_id, p]));
   const invBy = new Map((board.data ?? []).map((i) => [i.invoice_id, i]));
   const paid = (claims.data ?? []).filter((c) => c.status === "paid" || c.status === "partial");
@@ -439,6 +481,7 @@ export function PmRemittanceSection({ entityId, canAct }: { entityId: string | n
                       : <Tag tone="neutral">Matched</Tag>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right">
+                    {canAct && providerPaid && <Button variant="outline" className="h-[34px] px-2.5 text-xs" onClick={() => setReceiptFor(c.invoice_id)}>Receipt</Button>}
                     {canAct && !providerPaid && (inv?.payment_run
                       ? <span className="text-xs text-muted-foreground">In {inv.payment_run}</span>
                       : payee?.must_bill_via_prtcas ? <PayeeTag payee={payee} />
@@ -472,6 +515,7 @@ export function PmRemittanceSection({ entityId, canAct }: { entityId: string | n
         </div>
       )}
 
+      <PmRemittanceAdviceDialog invoiceId={receiptFor} onClose={() => setReceiptFor(null)} />
       <Dialog open={!!investigating} onOpenChange={(o) => { if (!o) setInvestigating(null); }}>
         <DialogContent>
           <DialogHeader>

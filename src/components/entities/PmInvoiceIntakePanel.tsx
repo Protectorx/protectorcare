@@ -8,11 +8,16 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, Upload, Sparkles, AlertTriangle, Download } from "lucide-react";
+import { Loader2, Upload, Sparkles, AlertTriangle, Download, Plus, Trash2, Copy, Mail } from "lucide-react";
 import { PmCard } from "@/components/entities/pm/PmCard";
 import type { TagTone } from "@/components/workspace/primitives";
 import { format, isToday, parseISO } from "date-fns";
 import { toast } from "sonner";
+import { useEnterIntakeInvoice, useIntakeMailbox } from "@/hooks/use-pm-gaps";
+import {
+  blankEntryLine, checkEntry, entryLinesFrom, extractedSummary, lineAmount, lineProblems, toLinePayload,
+  type EntryLine, type ExtractedLine,
+} from "@/lib/pm-intake-lines";
 
 /**
  * Receiving provider invoices — the front half of plan management.
@@ -24,6 +29,9 @@ import { toast } from "sonner";
  * The flow is deliberately: upload → read → CONFIRM → convert. Extraction is a typing aid, never an
  * authority. A person checks every figure before the invoice becomes payable, because the next step
  * after this panel is money leaving a participant's plan.
+ *
+ * Every line is entered as its own invoice line (support item, service date, quantity, unit price), so
+ * Validation checks each rate against its price limit — the lines must add up to the invoice before GST.
  */
 
 type IntakeRow = {
@@ -48,6 +56,11 @@ type IntakeRow = {
   invoice_id: string | null;
   rejected_reason: string | null;
   scan_status: string | null;
+  sender_email: string | null;
+  email_subject: string | null;
+  /** SES: the From domain passed DMARC. False/null = the sender could be spoofed. */
+  sender_verified: boolean | null;
+  extracted_lines: ExtractedLine[] | null;
 };
 
 type ParticipantOption = { participant_id: string; participant_name: string | null; service_kind: string };
@@ -75,11 +88,14 @@ const STATUS_TONE: Record<string, TagTone> = { received: "outline", extracted: "
 function intakeBody(row: IntakeRow): string {
   if (row.scan_status === "infected") return "Flagged by malware scanning — the document cannot be opened.";
   if (row.status === "rejected") return `Rejected: ${row.rejected_reason ?? "no reason recorded"}`;
+  if (row.source === "email" && !row.file_path) return "The email had no PDF or image attached — ask the sender to attach the invoice, then reject this entry.";
+  if (row.source === "email" && row.scan_status !== "clean" && row.extraction_status === "pending") return "Emailed document — it can be opened and read once malware scanning has passed it.";
   if (row.extraction_status === "unavailable") return "Automatic reading isn’t configured — enter the details yourself.";
   if (row.extraction_status === "failed") return `Couldn’t be read automatically${row.extraction_error ? ` (${row.extraction_error})` : ""} — enter the details yourself.`;
   const abn = (row.provider_abn ?? "").replace(/\D/g, "");
+  const lines = extractedSummary(row.extracted_lines ?? []);
   const parts = [
-    row.support_item_number ? `${row.support_item_number} ✓` : "no support item read",
+    lines ?? (row.support_item_number ? `${row.support_item_number} ✓` : "no line items read"),
     abn.length === 11 ? "ABN ✓" : abn ? "ABN needs checking" : "no ABN read",
     row.invoice_number ? "invoice number ✓" : "no invoice number — duplicate check can’t run",
     row.participant_id ? "participant matched ✓" : "participant to choose",
@@ -97,7 +113,7 @@ type ConfirmForm = {
   due_date: string;
   total: string;
   tax_amount: string;
-  support_item_number: string;
+  lines: EntryLine[];
 };
 
 export default function PmInvoiceIntakePanel({ entityId }: { entityId: string }) {
@@ -110,7 +126,9 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
   const [extractingId, setExtractingId] = useState<string | null>(null);
   const [readerIssues, setReaderIssues] = useState<string[]>([]);
 
-  const { data: rows = [], isLoading } = useQuery({
+  const mailbox = useIntakeMailbox(entityId);
+  const enter = useEnterIntakeInvoice(entityId);
+  const { data: rows = [], isLoading, error: queueError } = useQuery({
     queryKey: ["pm_intake_queue", entityId],
     queryFn: async () => {
       const { data, error } = await dbRpc<IntakeRow[]>("get_pm_intake_queue", { _entity_id: entityId });
@@ -123,7 +141,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
   // Only plan-managed participants can have an invoice entered against them, so the picker is
   // restricted to the ones who have actually engaged this entity for plan management. The RPC
   // enforces the same rule server-side; this just avoids offering a choice that will be refused.
-  const { data: participants = [] } = useQuery({
+  const { data: participants = [], error: participantsError } = useQuery({
     queryKey: ["entity_participants"],
     queryFn: async () => {
       const { data, error } = await dbRpc<ParticipantOption[]>("get_entity_participants");
@@ -210,37 +228,6 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
     }
   }
 
-  const convert = useMutation({
-    mutationFn: async ({ row, f }: { row: IntakeRow; f: ConfirmForm }) => {
-      const { data, error } = await dbRpc<{ queued_for_review: boolean }>("convert_pm_intake_to_invoice", {
-        _intake_id: row.id,
-        _participant_id: f.participant_id,
-        _provider_name: f.provider_name.trim(),
-        _provider_abn: f.provider_abn.replace(/\D/g, "") || null,
-        _invoice_number: f.invoice_number.trim(),
-        _invoice_date: f.invoice_date || null,
-        _total: Number(f.total),
-        _tax_amount: Number(f.tax_amount || 0),
-        _support_item_number: f.support_item_number.trim() || null,
-        _due_date: f.due_date || null,
-        _matched_provider_id: null,
-      });
-      if (error) throw new Error(error.message);
-      return data;
-    },
-    onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ["pm_intake_queue", entityId] });
-      qc.invalidateQueries({ queryKey: ["pm_invoice_queue"] });
-      for (const k of ["pm_claims_board", "pm_board_intake", "pm_badges"]) qc.invalidateQueries({ queryKey: [k] });
-      setConfirmRow(null);
-      setForm(null);
-      // Never imply it reached the review queue when it did not — that only happens when the
-      // participant has an active plan-management engagement.
-      toast.success(res?.queued_for_review ? "Added to the claims board — awaiting approval" : "Invoice entered");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
   const reject = useMutation({
     mutationFn: async () => {
       if (!rejectRow) return;
@@ -268,7 +255,9 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
       due_date: row.due_date ?? "",
       total: num(row.total)?.toString() ?? "",
       tax_amount: num(row.tax_amount)?.toString() ?? "0",
-      support_item_number: row.support_item_number ?? "",
+      lines: entryLinesFrom(row.extracted_lines, {
+        item: row.support_item_number, date: row.invoice_date,
+      }),
     });
   }
 
@@ -279,7 +268,9 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
       toast.error(
         row.scan_status === "infected"
           ? "This document was flagged by malware scanning and cannot be opened."
-          : "Couldn't open the document.",
+          : row.source === "email" && row.scan_status !== "clean"
+            ? "This emailed document can be opened once malware scanning has passed it."
+            : `Couldn't open the document${error ? `: ${error.message}` : "."}`,
       );
       return;
     }
@@ -287,15 +278,30 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
   }
 
   const pending = rows.filter((r) => ["received", "extracted", "needs_info"].includes(r.status));
-  const set = (k: keyof ConfirmForm, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
+  const set = (k: Exclude<keyof ConfirmForm, "lines">, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
+  const setLine = (i: number, patch: Partial<EntryLine>) =>
+    setForm((f) => (f ? { ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) } : f));
+  const today = format(new Date(), "yyyy-MM-dd");
+  const check = form ? checkEntry(form.lines, form.total, form.tax_amount, today) : null;
 
   const canSubmit =
-    !!form &&
+    !!form && !!check &&
     !!form.participant_id &&
     !!form.provider_name.trim() &&
     !!form.invoice_number.trim() &&
     !!form.invoice_date &&
-    Number(form.total) > 0;
+    Number(form.total) > 0 &&
+    check.incomplete.length === 0 &&
+    check.matches;
+
+  const submitEntry = () => {
+    if (!confirmRow || !form) return;
+    enter.mutate({
+      intakeId: confirmRow.id, participantId: form.participant_id, providerName: form.provider_name.trim(),
+      providerAbn: form.provider_abn.replace(/\D/g, ""), invoiceNumber: form.invoice_number.trim(), invoiceDate: form.invoice_date,
+      dueDate: form.due_date, total: Number(form.total), tax: Number(form.tax_amount || 0), lines: toLinePayload(form.lines),
+    }, { onSuccess: () => { setConfirmRow(null); setForm(null); setReaderIssues([]); } });
+  };
 
   return (
     <div className="space-y-3">
@@ -322,7 +328,25 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
         </div>
       </div>
 
-      {isLoading ? (
+      <div className="flex flex-wrap items-center gap-2 border-2 border-border px-3 py-2 text-xs">
+        <Mail className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        {mailbox.isLoading ? <span className="text-muted-foreground">Checking email intake…</span>
+        : mailbox.error ? <span className="text-destructive">Couldn’t load your intake address: {(mailbox.error as Error).message}</span>
+        : mailbox.data?.address ? (
+          <>
+            <span>Providers can email invoices to <strong className="select-all">{mailbox.data.address}</strong> — each PDF or photo attached lands here to check.</span>
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => {
+              navigator.clipboard?.writeText(mailbox.data!.address!).then(() => toast.success("Address copied"), () => toast.error("Couldn’t copy — select the address instead"));
+            }}><Copy className="mr-1 h-3 w-3" /> Copy</Button>
+          </>
+        ) : (
+          <span className="text-muted-foreground">Email intake isn’t switched on for the platform yet, so there is no address to give providers — upload invoices here instead.</span>
+        )}
+      </div>
+
+      {queueError ? (
+        <p className="py-8 text-center text-sm text-destructive">Couldn’t load received invoices: {(queueError as Error).message}</p>
+      ) : isLoading ? (
         <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
       ) : rows.length === 0 ? (
         <p className="border-2 border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
@@ -335,9 +359,9 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
           return (
             <PmCard
               key={row.id}
-              kicker={`${row.source === "email" ? "Email" : "Upload"} · ${format(received, isToday(received) ? "HH:mm" : "d MMM")}`}
+              kicker={`${row.source === "email" ? `Email${row.sender_email ? ` from ${row.sender_email}` : ""}${row.sender_verified ? " ✓ verified sender" : " · sender not verified"}` : "Upload"} · ${format(received, isToday(received) ? "HH:mm" : "d MMM")}`}
               title={`${row.provider_name || "Unidentified provider"} — ${row.invoice_number || "no number"}${num(row.total) != null ? ` · ${money(row.total)}` : ""}`}
-              meta={`${row.participant_name || "Participant not yet set"}${row.invoice_date ? ` · dated ${format(parseISO(row.invoice_date), "d MMM yyyy")}` : ""}`}
+              meta={`${row.participant_name || "Participant not yet set"}${row.invoice_date ? ` · dated ${format(parseISO(row.invoice_date), "d MMM yyyy")}` : ""}${row.email_subject ? ` · “${row.email_subject}”` : ""}`}
               body={intakeBody(row)}
               tag={STATUS_LABEL[row.status] ?? row.status}
               tone={STATUS_TONE[row.status] ?? "outline"}
@@ -345,7 +369,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
                 <>
                   {open && (
                     <Button className="min-h-[42px]" onClick={() => openConfirm(row)}>
-                      {row.status === "needs_info" ? "Review flagged details" : "Add to claims board"}
+                      {row.status === "needs_info" || (row.extracted_lines ?? []).some((l) => !l.support_item_number || !l.service_date || l.quantity == null || l.unit_price == null) ? "Review flagged lines" : "Add to claims board"}
                     </Button>
                   )}
                   {row.file_path && row.scan_status !== "infected" && (
@@ -370,10 +394,17 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
 
       {/* Confirm-and-enter */}
       <Dialog open={!!confirmRow} onOpenChange={(o) => { if (!o) { setConfirmRow(null); setForm(null); setReaderIssues([]); } }}>
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Check the invoice before entering it</DialogTitle>
           </DialogHeader>
+          {confirmRow?.source === "email" && !confirmRow.sender_verified && (
+            <p role="alert" className="border-2 border-sidebar-primary/60 px-3 py-2 text-xs">
+              <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
+              The sender{confirmRow.sender_email ? ` (${confirmRow.sender_email})` : ""} couldn’t be verified — anyone can put a provider’s address on an email.
+              Check the invoice and the provider’s bank details with the provider directly before it is paid.
+            </p>
+          )}
 
           {readerIssues.length > 0 && (
             <div className="rounded-md border border-warning/15 bg-warning/15 p-3 space-y-1">
@@ -397,7 +428,9 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
                     ))}
                   </SelectContent>
                 </Select>
-                {pmParticipants.length === 0 && (
+                {participantsError ? (
+                  <p className="text-[11px] text-destructive mt-1">Couldn’t load your participants: {(participantsError as Error).message}</p>
+                ) : pmParticipants.length === 0 && (
                   <p className="text-[11px] text-muted-foreground mt-1">
                     No participants have engaged you for plan management yet, so there is nobody to bill this to.
                   </p>
@@ -418,10 +451,6 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
                   <Input className="h-9" value={form.invoice_number} onChange={(e) => set("invoice_number", e.target.value)} />
                 </div>
                 <div>
-                  <Label className="text-xs">Support item</Label>
-                  <Input className="h-9" value={form.support_item_number} onChange={(e) => set("support_item_number", e.target.value)} placeholder="Optional" />
-                </div>
-                <div>
                   <Label className="text-xs">Invoice date</Label>
                   <Input className="h-9" type="date" value={form.invoice_date} onChange={(e) => set("invoice_date", e.target.value)} />
                 </div>
@@ -439,6 +468,47 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
                 </div>
               </div>
 
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between">
+                  <Label className="text-xs">Lines (before GST)</Label>
+                  <span className="text-[11px] text-muted-foreground">One line per support item and date, as the provider charged it</span>
+                </div>
+                {form.lines.map((l, i) => {
+                  const probs = lineProblems(l, today);
+                  return (
+                    <div key={i} className={`space-y-1.5 border-2 p-2 ${probs.length ? "border-sidebar-primary/60" : "border-border"}`}>
+                      <div className="grid gap-2 sm:grid-cols-[1.6fr_1fr_0.7fr_0.8fr_auto]">
+                        <Input className="h-9" aria-label={`Line ${i + 1} support item`} placeholder="Support item e.g. 04_104_0125_6_1" value={l.support_item_number} onChange={(e) => setLine(i, { support_item_number: e.target.value })} />
+                        <Input className="h-9" aria-label={`Line ${i + 1} service date`} type="date" max={today} value={l.service_date} onChange={(e) => setLine(i, { service_date: e.target.value })} />
+                        <Input className="h-9" aria-label={`Line ${i + 1} quantity`} type="number" min="0" step="0.01" placeholder="Qty / hours" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+                        <Input className="h-9" aria-label={`Line ${i + 1} unit price`} type="number" min="0" step="0.01" placeholder="Unit price" value={l.unit_price} onChange={(e) => setLine(i, { unit_price: e.target.value })} />
+                        <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Remove line ${i + 1}`} disabled={form.lines.length === 1}
+                          onClick={() => setForm((f) => (f ? { ...f, lines: f.lines.filter((_, j) => j !== i) } : f))}>
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <Input className="h-8 max-w-sm text-xs" aria-label={`Line ${i + 1} description`} placeholder="Description (optional)" value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} />
+                        <span className="text-[11px] tabular-nums">
+                          {probs.length ? <span className="text-sidebar-primary">To confirm: {probs.join(", ")}</span> : <>Line {money(lineAmount(l))}</>}
+                          {!l.support_item_number.trim() && !probs.length ? <span className="text-muted-foreground"> · no support item — Validation will flag it</span> : null}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Button variant="outline" className="h-8 text-xs" onClick={() => setForm((f) => (f ? { ...f, lines: [...f.lines, blankEntryLine(f.invoice_date)] } : f))}>
+                    <Plus className="mr-1 h-3.5 w-3.5" /> Add line
+                  </Button>
+                  {check && (
+                    <span className={`text-xs tabular-nums ${check.matches ? "text-muted-foreground" : "font-semibold text-sidebar-primary"}`}>
+                      Lines {money(check.linesTotal)} · invoice before GST {money(check.exGst)}{check.matches ? " ✓" : " — must match"}
+                    </span>
+                  )}
+                </div>
+              </div>
+
               <p className="text-[11px] text-muted-foreground">
                 Entering this creates a payable invoice and sends it for approval. It is checked against invoices already
                 entered for the same provider ABN and number, so a re-sent invoice cannot be paid twice.
@@ -448,11 +518,8 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
 
           <DialogFooter>
             <Button variant="outline" onClick={() => { setConfirmRow(null); setForm(null); }}>Cancel</Button>
-            <Button
-              disabled={!canSubmit || convert.isPending}
-              onClick={() => { if (confirmRow && form) convert.mutate({ row: confirmRow, f: form }); }}
-            >
-              {convert.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+            <Button disabled={!canSubmit || enter.isPending} onClick={submitEntry}>
+              {enter.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
               Enter invoice
             </Button>
           </DialogFooter>
