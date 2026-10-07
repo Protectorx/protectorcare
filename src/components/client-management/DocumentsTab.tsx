@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { insertMutation } from "@/lib/migrate-mutation";
+import { dbRpc } from "@/integrations/supabase/db";
+import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,7 +34,7 @@ export default function DocumentsTab() {
     enabled: !!tenantId,
   });
 
-  const { data: docs = [] } = useQuery({
+  const { data: docs = [], isLoading: docsLoading, isError: docsFailed, refetch: refetchDocs } = useQuery({
     queryKey: ["client_documents", tenantId, clientId],
     queryFn: async () => {
       let q = supabase.from("client_documents").select("*").order("created_at", { ascending: false }).limit(50);
@@ -79,6 +81,26 @@ export default function DocumentsTab() {
       reportSaveSuccess("Document", "requested");
     },
     onError: (e) => reportSaveError(e, { entity: "document request", verb: "send" }),
+  });
+
+  // Share with the participant (and full-access family) in their app. Managers, admins and the
+  // participant's coordinator only; the server audits it and tells them.
+  const share = useMutation({
+    mutationFn: async ({ id, shared }: { id: string; shared: boolean }) => {
+      const { error } = await dbRpc("staff_set_document_shared", { _document_id: id, _shared: shared });
+      if (error) {
+        const map: Record<string, string> = {
+          not_authorised: "Only managers, admins and the participant’s coordinator can share documents.",
+          document_not_shareable: "This document has no file to share yet.",
+        };
+        throw new Error(map[error.message] ?? error.message);
+      }
+    },
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ["client_documents"] });
+      toast.success(v.shared ? "Shared — it’s now in the participant’s app" : "No longer shared in the app");
+    },
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const downloadDoc = async (path: string, name: string) => {
@@ -137,12 +159,19 @@ export default function DocumentsTab() {
               <TableHead>Type</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Date</TableHead>
+              <TableHead title="Visible to the participant (and family with full access) in their app">In client app</TableHead>
               <TableHead className="w-[80px]">Action</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {docs.length === 0 ? (
-              <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">No documents yet</TableCell></TableRow>
+            {docsFailed ? (
+              <TableRow><TableCell colSpan={7} className="text-center py-8 text-destructive">
+                Couldn’t load documents. <Button variant="link" size="sm" onClick={() => refetchDocs()}>Try again</Button>
+              </TableCell></TableRow>
+            ) : docsLoading ? (
+              <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Loading…</TableCell></TableRow>
+            ) : docs.length === 0 ? (
+              <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No documents yet</TableCell></TableRow>
             ) : docs.map((d: any) => (
               <TableRow key={d.id}>
                 <TableCell className="font-medium"><FileText className="h-4 w-4 inline mr-1" />{d.file_name}</TableCell>
@@ -150,6 +179,16 @@ export default function DocumentsTab() {
                 <TableCell><Badge variant="outline">{d.document_type}</Badge></TableCell>
                 <TableCell><Badge variant={d.status === "uploaded" ? "default" : "secondary"}>{d.status}</Badge></TableCell>
                 <TableCell className="text-sm text-muted-foreground">{new Date(d.created_at).toLocaleDateString()}</TableCell>
+                <TableCell>
+                  {d.file_path && d.status !== "requested" ? (
+                    <Switch
+                      checked={!!d.shared_with_client}
+                      disabled={share.isPending}
+                      aria-label={`Share ${d.file_name} in the client app`}
+                      onCheckedChange={(v) => share.mutate({ id: d.id, shared: v })}
+                    />
+                  ) : <span className="text-xs text-muted-foreground">—</span>}
+                </TableCell>
                 <TableCell>
                   {d.file_path && d.status === "uploaded" && (
                     <div className="flex gap-1">

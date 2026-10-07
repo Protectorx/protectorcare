@@ -6,11 +6,14 @@
 //   aged care     → "Statements": itemised service charges, never invoices
 import { useState } from "react";
 import { toast } from "sonner";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { usePortal } from "@/components/mobile/PortalLayout";
-import { mcall, usePortalAction, usePortalBudget, usePortalHome } from "@/hooks/use-mobile-portal";
+import { mcall, portalFn, usePortalAction, usePortalBudget, usePortalHome } from "@/hooks/use-mobile-portal";
 import { budgetSub, dayLabel, downloadText, firstName, groupNote, money, monthName, monthOnly, paceNote, planGroups, portalError, shortDate, statementCsv, type Funding } from "@/lib/mobile-portal";
-import { Bar, LoadFail, Spinner, caps, h1, muted, ruled, rowBtn, sub } from "./ui";
+import { Bar, LoadFail, Spinner, caps, h1, muted, ruled, rowBtn, smallBtn, sub } from "./ui";
+import { statementHtml, statementKindLabel, type StatementRow } from "@/lib/portal-plan";
+import { printHtml } from "@/lib/print-html";
+import { statementResendMessage } from "@/lib/portal-docs";
 
 export default function ClientBudget() {
   const ctx = usePortal();
@@ -34,12 +37,37 @@ export default function ClientBudget() {
   const aged = f === "aged_care";
   const clientFirst = family ? ctx.client?.first_name ?? null : null;
 
+  // Design: "Spend by category & provider · PDF". The PDF is the statement page through the print
+  // sheet (Save as PDF); the CSV stays for spreadsheets. Both come from mportal_statement.
+  const fetchStatement = (m: string) => mcall<{ rows: StatementRow[] }>("mportal_statement", { _month: m });
   const download = async (m: string) => {
     setBusyMonth(m);
     try {
-      const st = await mcall<{ rows: Array<{ date: string; service: string; worker: string | null; hours: number; amount: number | null }> }>("mportal_statement", { _month: m });
+      const st = await fetchStatement(m);
       downloadText(`statement-${m.slice(0, 7)}.csv`, statementCsv(st.rows, f));
       toast(`${monthName(m)} statement downloaded`);
+    } catch (e) { toast.error(portalError(e)); } finally { setBusyMonth(null); }
+  };
+  // Printed from a hidden frame (no pop-up for blockers to refuse); the print sheet saves the PDF.
+  const openPdf = async (m: string) => {
+    setBusyMonth(m);
+    try {
+      const st = await fetchStatement(m);
+      await printHtml(statementHtml({
+        rows: st.rows, withAmounts: f !== "plan_managed", monthLabel: monthName(m), provider,
+        person: ctx.client?.name ?? "", kindLabel: statementKindLabel(f), agedCare: aged,
+      }));
+    } catch (e) { toast.error(portalError(e)); } finally { setBusyMonth(null); }
+  };
+
+  // Desktop design → Portal Requests "Statement re-send — July": emailed to the login's address by
+  // mportal-statement-resend, which files the request and auto-completes it once queued.
+  const emailStatement = async (m: string) => {
+    setBusyMonth(m);
+    try {
+      const r = await portalFn<{ ok?: boolean; delivery_configured?: boolean; emailed_to?: string; request_status?: string }>("mportal-statement-resend", { month: m });
+      const said = statementResendMessage(r);
+      if (said.ok) toast(said.text); else toast.error(said.text);
     } catch (e) { toast.error(portalError(e)); } finally { setBusyMonth(null); }
   };
 
@@ -148,10 +176,15 @@ export default function ClientBudget() {
         <div style={{ ...caps, marginBottom: 6 }}>Statements</div>
         {b.statement_months.length === 0 && <div style={muted}>Monthly statements appear here after the first month of services.</div>}
         {b.statement_months.map((m) => (
-          <button key={m} type="button" onClick={() => download(m)} disabled={busyMonth === m} style={rowBtn}>
-            <div><div style={{ fontSize: 13, fontWeight: 600 }}>{monthName(m)} statement</div><div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 2 }}>{aged ? "Itemised services" : f === "plan_managed" ? "Services by date" : "Services and charges by date"} · CSV</div></div>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flex: "0 0 auto" }}><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></svg>
-          </button>
+          <div key={m} style={{ ...rowBtn, cursor: "default" }}>
+            <div><div style={{ fontSize: 13, fontWeight: 600 }}>{monthName(m)} statement</div><div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 2 }}>{statementKindLabel(f)}</div></div>
+            <div style={{ display: "flex", gap: 6, flex: "0 0 auto" }}>
+              <Link to={`${family ? "/m/f" : "/m/p"}/statement/${m.slice(0, 7)}`} style={{ ...smallBtn, marginTop: 0, textDecoration: "none", display: "inline-flex", alignItems: "center" }} aria-label={`View the ${monthName(m)} statement`}>View</Link>
+              <button type="button" onClick={() => openPdf(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`${monthName(m)} statement as PDF`}>PDF</button>
+              <button type="button" onClick={() => download(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`${monthName(m)} statement as CSV`}>CSV</button>
+              <button type="button" onClick={() => emailStatement(m)} disabled={busyMonth === m} style={{ ...smallBtn, marginTop: 0 }} aria-label={`Email me the ${monthName(m)} statement`}>Email</button>
+            </div>
+          </div>
         ))}
       </div>
 
