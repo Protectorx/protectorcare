@@ -1,12 +1,15 @@
 // Cloudflare Turnstile server-side verification for public forms (demo request, self-serve signup,
-// business registration). Fails CLOSED: no secret configured, Cloudflare unreachable, or a token
-// Cloudflare does not accept → the form is refused with a message the visitor can act on.
+// business registration). OPTIONAL while unconfigured: with TURNSTILE_SECRET_KEY unset the check is
+// skipped (a warning is logged and any client token is ignored) so the public forms stay open; the
+// callers' rate limits still apply. Once the secret is set it enforces automatically and fails CLOSED:
+// a missing token, Cloudflare unreachable, or a token Cloudflare does not accept → the form is refused
+// with a message the visitor can act on.
 // Pure (fetch is injectable) so vitest can exercise it.
 
 export const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 export type TurnstileVerdict =
-  | { ok: true; hostname?: string }
+  | { ok: true; hostname?: string; skipped?: true }
   | { ok: false; status: number; error: string; message: string };
 
 export interface TurnstileOptions {
@@ -22,10 +25,10 @@ const CONTACT = "Please email hello@prtcas.com.au and we'll help directly.";
 
 export async function verifyTurnstile(o: TurnstileOptions): Promise<TurnstileVerdict> {
   if (!o.secret) {
-    return {
-      ok: false, status: 503, error: "captcha_not_configured",
-      message: `This form is temporarily closed because spam protection isn't configured. ${CONTACT}`,
-    };
+    // Not configured yet: skip the check (the token, if any, is ignored). Set TURNSTILE_SECRET_KEY
+    // (and VITE_TURNSTILE_SITE_KEY on the frontend) to enforce it.
+    console.warn("turnstile not configured — check skipped");
+    return { ok: true, skipped: true };
   }
   const token = typeof o.token === "string" ? o.token.trim() : "";
   // Cloudflare tokens are at most 2048 characters.

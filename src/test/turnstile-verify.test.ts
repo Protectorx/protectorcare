@@ -6,11 +6,28 @@ import { verifyTurnstile, TURNSTILE_VERIFY_URL, clientIp } from "../../supabase/
 const reply = (body: unknown, status = 200) =>
   vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
-describe("Turnstile server-side verification (fails closed)", () => {
-  it("no secret configured → 503, the form is closed", async () => {
+describe("Turnstile server-side verification (optional until configured, then fails closed)", () => {
+  it("no secret configured → check skipped with a warning; any client token is ignored", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const secret of [undefined, null, ""]) {
+        for (const token of [undefined, "", "client-sent-token"]) {
+          const f = reply({ success: false });
+          const r = await verifyTurnstile({ secret, token, fetchImpl: f as unknown as typeof fetch });
+          expect(r).toEqual({ ok: true, skipped: true });
+          expect(f).not.toHaveBeenCalled();
+        }
+      }
+      expect(warn).toHaveBeenCalledWith("turnstile not configured — check skipped");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("secret set → a missing token is still refused (enforces automatically)", async () => {
     const f = reply({ success: true });
-    const r = await verifyTurnstile({ secret: undefined, token: "t", fetchImpl: f as unknown as typeof fetch });
-    expect(r).toMatchObject({ ok: false, status: 503, error: "captcha_not_configured" });
+    const r = await verifyTurnstile({ secret: "s", token: undefined, fetchImpl: f as unknown as typeof fetch });
+    expect(r).toMatchObject({ ok: false, status: 400, error: "captcha_required" });
     expect(f).not.toHaveBeenCalled();
   });
 

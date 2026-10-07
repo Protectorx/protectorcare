@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
 import { errorId, fieldA11y } from "@/lib/form-feedback";
 import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
+import { captchaSatisfied } from "@/lib/turnstile";
 
 // One portal, every actor type — but a distinct flow per type, and EVERY onboarding is reviewed
 // and approved by ProtectorCare (the platform owner/operator) before it goes live.
@@ -41,7 +42,8 @@ export default function JoinPortal() {
   const [signup, setSignup] = useState<Kind | null>(initial === "provider" || initial === "pm" || initial === "sc" ? initial : null);
   const [form, setForm] = useState({ legal_name: "", trading_name: "", abn: "", contact_email: "", ndis_registration_id: "" });
   const [submitting, setSubmitting] = useState(false);
-  // Cloudflare Turnstile token (verified by register-business-entity; single-use).
+  // Cloudflare Turnstile token (verified by register-business-entity; single-use). Optional while
+  // VITE_TURNSTILE_SITE_KEY is unset; required once it is.
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const captcha = useRef<TurnstileHandle>(null);
 
@@ -55,7 +57,7 @@ export default function JoinPortal() {
     form.legal_name.trim().length >= 2 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.contact_email) &&
     !abnProblem &&
-    !!captchaToken;
+    captchaSatisfied(captchaToken);
 
   const submit = async () => {
     if (!signup || !canSubmit) return;
@@ -63,7 +65,7 @@ export default function JoinPortal() {
     try {
       // Send the digits, not the spaces and hyphens people paste.
       const payload = { ...form, abn: normalizeAbn(form.abn) };
-      const { data, error } = await supabase.functions.invoke("register-business-entity", { body: { entity_type: signup, ...payload, turnstile_token: captchaToken } });
+      const { data, error } = await supabase.functions.invoke("register-business-entity", { body: { entity_type: signup, ...payload, turnstile_token: captchaToken ?? undefined } });
       // `detail` first: the server sends the sentence a registrant can act on, `error` is the code.
       if (error) throw new Error(await readEdgeError(error, "Registration failed"));
       const failure = data as { error?: string; detail?: string } | null;

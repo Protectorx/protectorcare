@@ -1,6 +1,9 @@
 // Cloudflare Turnstile (bot check) for public forms: demo request, signup, business registration.
 // The site key is public (VITE_TURNSTILE_SITE_KEY); the server verifies every token with
-// TURNSTILE_SECRET_KEY. With no site key the forms stay closed — they never submit unprotected.
+// TURNSTILE_SECRET_KEY. Turnstile is OPTIONAL while unconfigured: with no site key the widget is not
+// rendered, no token is required and the forms submit (the server skips the check while
+// TURNSTILE_SECRET_KEY is unset; rate limits still apply). Once the site key is set the widget renders
+// and a token is required before submit — no code change needed.
 
 export const TURNSTILE_SCRIPT_URL = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 
@@ -19,8 +22,15 @@ export function turnstileSiteKey(): string | null {
   return k ? k : null;
 }
 
-export const TURNSTILE_UNCONFIGURED_MESSAGE =
-  "This form is temporarily closed because spam protection isn't configured. Please email hello@prtcas.com.au and we'll help directly.";
+/** True when the bot check is configured, i.e. the form must collect a Turnstile token before submitting. */
+export function turnstileRequired(): boolean {
+  return turnstileSiteKey() !== null;
+}
+
+/** Whether the captcha part of a form is satisfied: always when unconfigured, otherwise once a token exists. */
+export function captchaSatisfied(token: string | null | undefined): boolean {
+  return !turnstileRequired() || !!token;
+}
 
 let loading: Promise<TurnstileApi> | null = null;
 
