@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tag } from "@/components/workspace/primitives";
 import { useAuth } from "@/contexts/AuthContext";
-import { dbUntyped } from "@/integrations/supabase/db";
+import { dbRpc } from "@/integrations/supabase/db";
 import { useMirrorClients, useSubShifts, useSubWorkers } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
 
@@ -18,7 +18,7 @@ interface Note {
 }
 
 export default function SubCareNotes() {
-  const { tenant } = useAuth();
+  const { user } = useAuth();
   const clients = useMirrorClients();
   const workers = useSubWorkers();
   const ids = useMemo(() => (clients.data ?? []).map((c) => c.id), [clients.data]);
@@ -27,18 +27,13 @@ export default function SubCareNotes() {
   const shiftDate = useMemo(() => new Map((shifts.data ?? []).map((x) => [x.id, x.shift_date])), [shifts.data]);
   const workerNames = useMemo(() => new Map((workers.data ?? []).map((w) => [w.id, w.full_name])), [workers.data]);
 
-  // Notes filed at visit checkout for the subcontractor's own (mirror) clients.
+  // Notes filed at visit checkout for the subcontractor's own clients (its own visits only — legacy
+  // workspace or PRTCAS space alike, resolved server-side).
   const notes = useQuery({
-    queryKey: ["sub-care-notes", tenant?.id, ids],
-    enabled: !!tenant && ids.length > 0,
+    queryKey: ["sub-care-notes", user?.id, ids],
+    enabled: !!user && ids.length > 0,
     queryFn: async (): Promise<Note[]> => {
-      const { data, error } = await dbUntyped
-        .from("shift_notes")
-        .select("id, shift_id, client_id, employee_id, note_type, content, created_at")
-        .eq("tenant_id", tenant!.id)
-        .in("client_id", ids)
-        .order("created_at", { ascending: false })
-        .limit(200);
+      const { data, error } = await dbRpc<Note[]>("get_my_sub_care_notes", { _client_ids: ids });
       if (error) throw error;
       return data ?? [];
     },

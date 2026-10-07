@@ -117,3 +117,19 @@ describe("BR-1 space (owner decision 2: PRTCAS-managed space, no own tenant)", (
     expect(doc).toMatch(/Space rework — what remains/);
   });
 });
+
+describe("space workspace reads (step 1)", () => {
+  it("maps screening state the same way for both kinds of subcontractor", async () => {
+    const { workerScreening } = await import("@/hooks/use-subcontractor-workspace");
+    expect(workerScreening({ screening_state: null, screening_expiry: null }, "2026-10-07")).toBe("none");
+    expect(workerScreening({ screening_state: "pending", screening_expiry: null }, "2026-10-07")).toBe("pending");
+    expect(workerScreening({ screening_state: "cleared", screening_expiry: "2026-10-01" }, "2026-10-07")).toBe("expired");
+    expect(workerScreening({ screening_state: "cleared", screening_expiry: "2027-01-01" }, "2026-10-07")).toBe("current");
+  });
+  it("the workspace hooks read through subcontractor-scoped functions, not tenant tables", () => {
+    const root = resolve(__dirname, "../..");
+    const hooks = readFileSync(resolve(root, "src/hooks/use-subcontractor-workspace.ts"), "utf8");
+    for (const fn of ["get_my_sub_clients", "get_my_sub_shifts", "get_my_sub_workers", "get_my_subcontractor_context"]) expect(hooks).toContain(fn);
+    expect(hooks).not.toMatch(/from\("clients"\)|from\("client_shifts"\)|from\("employees"\)/);
+  });
+});

@@ -13,7 +13,7 @@ import { Tag } from "@/components/workspace/primitives";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   FUNDING_LABEL, agreedService, isBookable, onboardProblems, scopeLabel, todayIso,
-  useMirrorClients, useMyProviderEntity, useSubClientScopes, useSubOnboardingRequests, useSubShifts, useSubmitSubOnboarding, useWithdrawSubOnboarding,
+  useMirrorClients, useMyProviderEntity, useSubContext, useSubClientScopes, useSubOnboardingRequests, useSubShifts, useSubmitSubOnboarding, useWithdrawSubOnboarding,
   type Funding, type OnboardDraft, type SubOnboardingRequest,
 } from "@/hooks/use-subcontractor-workspace";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
@@ -29,6 +29,7 @@ function requestService(r: SubOnboardingRequest): string {
 
 export default function SubClients() {
   const { tenant } = useAuth();
+  const subCtx = useSubContext();
   const navigate = useNavigate();
   const clients = useMirrorClients();
   const requests = useSubOnboardingRequests("mine");
@@ -46,7 +47,7 @@ export default function SubClients() {
   return (
     <SubcontractorShell
       title="My clients"
-      description={`Only the clients ${tenant?.name ?? "you"} brought onboard — other subcontractors’ clients are never visible.`}
+      description={`Only the clients ${subCtx.data?.name ?? tenant?.name ?? "you"} brought onboard — other subcontractors’ clients are never visible.`}
       actions={<Button className="min-h-[42px]" onClick={() => setOnboarding(true)}>+ Onboard client</Button>}
     >
       {/* BR-1 owner rule: in-house coordination unlocks at 5 clients this subcontractor onboarded. */}

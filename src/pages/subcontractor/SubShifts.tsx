@@ -78,7 +78,7 @@ export default function SubShifts() {
           scope={scopeFor.get(selected.id)}
           shifts={shifts.data ?? []}
           workers={workers.data ?? []}
-          tenantId={tenant!.id}
+          tenantId={tenant?.id ?? ""}
           onBack={() => setBook("pick")}
           onDone={() => setBook(null)}
         />

@@ -1,6 +1,8 @@
 // Data for the subcontractor workspace (Desktop design → Subcontractor role).
 //
-// A PRTCAS-approved subcontractor runs its own tenant. Each participant engaged to it appears
+// BR-1 (owner decision 2): a newly approved subcontractor works in a PRTCAS-managed SPACE — no tenant; its
+// clients are the PRTCAS clients allocated to it and its workers/shifts are partitioned by subcontractor.
+// Legacy subcontractors approved earlier run their own tenant. Each participant engaged to one appears
 // there as a MIRROR client (clients.source_participant_id → the participant in the PRTCAS tenant;
 // kept in sync by tg_sync_mirror_engagement / tg_sync_mirror_allocation). Shifts are ordinary
 // client_shifts in the subcontractor's tenant; completing one stages a draft line on that month's
@@ -77,76 +79,67 @@ export function agreedService(shifts: SubShift[], clientId: string) {
     : null;
 }
 
-export function useMirrorClients(enabled = true) {
-  const { tenant } = useAuth();
+/** Which kind of subcontractor the caller runs: a PRTCAS-managed space (BR-1, no tenant) or a legacy
+ *  own-tenant workspace. Null when the caller manages no subcontractor. */
+export interface SubContext { entity_id: string; name: string; mode: "space" | "tenant"; status: string }
+
+export function useSubContext() {
+  const { user } = useAuth();
   return useQuery({
-    queryKey: ["sub-mirror-clients", tenant?.id],
-    enabled: enabled && !!tenant,
-    queryFn: async (): Promise<MirrorClient[]> => {
-      const { data, error } = await dbUntyped
-        .from("clients")
-        .select("id, name, status, segment, city, source_participant_id, latitude, longitude")
-        .eq("tenant_id", tenant!.id)
-        .not("source_participant_id", "is", null)
-        .is("deleted_at", null)
-        .order("name");
+    queryKey: ["sub-context", user?.id],
+    enabled: !!user,
+    staleTime: 60_000,
+    queryFn: async (): Promise<SubContext | null> => {
+      const { data, error } = await dbRpc<SubContext | null>("get_my_subcontractor_context");
       if (error) throw error;
-      return (data ?? []).map((c: { id: string; name: string; status: string | null; segment: string | null; city: string | null; source_participant_id: string; latitude: number | null; longitude: number | null }) => ({
-        id: c.id, name: c.name, status: c.status, segment: c.segment, suburb: c.city, source_participant_id: c.source_participant_id,
-        has_location: c.latitude != null && c.longitude != null,
-      }));
+      return data ?? null;
     },
   });
 }
 
-/** Shifts for mirror clients: the last 60 days (attendance + billing) and everything upcoming. */
-export function useSubShifts(clientIds: string[], enabled = true) {
-  const { tenant } = useAuth();
+// The reads below go through definer functions that resolve the caller's subcontractor server-side, so the
+// same hooks serve a legacy workspace (its own tenant, mirror clients) and a PRTCAS space (no tenant; PRTCAS
+// clients allocated to it, its partitioned workers and shifts) — and never anything else.
+export function useMirrorClients(enabled = true) {
+  const { user } = useAuth();
   return useQuery({
-    queryKey: ["sub-shifts", tenant?.id, clientIds],
-    enabled: enabled && !!tenant && clientIds.length > 0,
-    queryFn: async (): Promise<SubShift[]> => {
-      const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-      const { data, error } = await dbUntyped
-        .from("client_shifts")
-        .select("id, client_id, employee_id, shift_date, start_time, end_time, status, service_type, ndis_support_item_number, segment, is_recurring, recurrence_pattern")
-        .eq("tenant_id", tenant!.id)
-        .in("client_id", clientIds)
-        .gte("shift_date", since)
-        .order("shift_date", { ascending: false })
-        .limit(500);
-      if (error) throw error;
-      return data ?? [];
-    },
+    queryKey: ["sub-mirror-clients", user?.id],
+    enabled: enabled && !!user,
+    queryFn: async (): Promise<MirrorClient[]> => (await rpc<MirrorClient[]>("get_my_sub_clients")) ?? [],
   });
+}
+
+/** Shifts for the subcontractor's clients: the last 60 days (attendance + billing) and everything upcoming. */
+export function useSubShifts(clientIds: string[], enabled = true) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["sub-shifts", user?.id, clientIds],
+    enabled: enabled && !!user && clientIds.length > 0,
+    queryFn: async (): Promise<SubShift[]> => (await rpc<SubShift[]>("get_my_sub_shifts", { _client_ids: clientIds })) ?? [],
+  });
+}
+
+type WorkerRow = { id: string; full_name: string; position: string | null; user_id: string | null; screening_state: string | null; screening_expiry: string | null; check_number: string | null };
+
+/** Screening state recorded from an NDISWSD verification; only `cleared` + unexpired may be rostered. */
+export function workerScreening(r: Pick<WorkerRow, "screening_state" | "screening_expiry">, today = todayIso()): SubWorker["screening"] {
+  if (!r.screening_state) return "none";
+  if (r.screening_state !== "cleared") return "pending";
+  return r.screening_expiry && r.screening_expiry < today ? "expired" : "current";
 }
 
 export function useSubWorkers(enabled = true) {
-  const { tenant } = useAuth();
+  const { user } = useAuth();
   return useQuery({
-    queryKey: ["sub-workers", tenant?.id],
-    enabled: enabled && !!tenant,
+    queryKey: ["sub-workers", user?.id],
+    enabled: enabled && !!user,
     queryFn: async (): Promise<SubWorker[]> => {
-      const [emp, scr] = await Promise.all([
-        dbUntyped.from("employees").select("id, full_name, position, user_id")
-          .eq("tenant_id", tenant!.id).eq("is_active", true).is("deleted_at", null).order("full_name"),
-        dbUntyped.from("screening_records").select("employee_id, state, expiry_date, check_number").eq("tenant_id", tenant!.id),
-      ]);
-      if (emp.error) throw emp.error;
-      if (scr.error) throw scr.error;
-      const byEmp = new Map<string, { state: string; expiry_date: string | null; check_number: string | null }>(
-        (scr.data ?? []).map((r: { employee_id: string; state: string; expiry_date: string | null; check_number: string | null }) => [r.employee_id, r]),
-      );
+      const rows = (await rpc<WorkerRow[]>("get_my_sub_workers")) ?? [];
       const today = todayIso();
-      return (emp.data ?? []).map((e: { id: string; full_name: string; position: string | null; user_id: string | null }) => {
-        const r = byEmp.get(e.id);
-        const screening: SubWorker["screening"] = !r
-          ? "none"
-          : r.state === "cleared"
-            ? (r.expiry_date && r.expiry_date < today ? "expired" : "current")
-            : "pending";
-        return { id: e.id, full_name: e.full_name, position: e.position, screening, screening_expiry: r?.expiry_date ?? null, check_number: r?.check_number ?? null, user_id: e.user_id };
-      });
+      return rows.map((r) => ({
+        id: r.id, full_name: r.full_name, position: r.position, user_id: r.user_id,
+        screening: workerScreening(r, today), screening_expiry: r.screening_expiry, check_number: r.check_number,
+      }));
     },
   });
 }

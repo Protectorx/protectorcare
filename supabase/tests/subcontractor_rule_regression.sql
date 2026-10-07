@@ -17,6 +17,7 @@ declare
   v_c1 uuid; v_mirror uuid; v_tr uuid; v_ends timestamptz; v_cl uuid[] := '{}'; v_cid uuid; v_plain_client uuid;
   v_n int; v_s text; v_j jsonb; i int; r record;
   v_x uuid; v_wk uuid; v_wk2 uuid; v_leg_owner uuid; v_e5 uuid; v_leg uuid; v_ws2 uuid; v_sh uuid; v_tenants int; v_w2 uuid; v_wx uuid;
+  v_cody uuid; v_sh5 uuid;
   fails text := '';
 begin
   -- ---- fixtures ------------------------------------------------------------------------------------
@@ -419,11 +420,52 @@ begin
   insert into public.clients (tenant_id, name, segment, status) values (v_plain, 'Plain Client', 'ndis', 'active') returning id into v_plain_client;
   insert into public.coordinator_assignments (tenant_id, user_id, client_id) values (v_plain, v_plain_admin, v_plain_client);
 
+  -- ---- S12: the /provider-portal workspace reads work for a space (step 1) ----------------------------
+  select id into v_cody from public.employees where user_id = v_wk2 and subcontractor_entity_id = v_e5;
+  insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, subcontractor_entity_id, service_type)
+  values (v_p, v_cl[1], v_cody, current_date + 2, '10:00', '12:00', v_e5, 'Personal care') returning id into v_sh5;
+  insert into public.shift_notes (tenant_id, shift_id, client_id, employee_id, content) values (v_p, v_sh5, v_cl[1], v_cody, 'Visit went well');
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  v_j := public.get_my_subcontractor_context();
+  if v_j->>'mode' <> 'space' or (v_j->>'entity_id')::uuid <> v_e5 then fails := fails || '[S12 context wrong: ' || coalesce(v_j::text,'null') || '] '; end if;
+  select count(*) into v_n from public.get_my_sub_clients() c where c.id = v_cl[1] and c.source_participant_id = v_cl[1];
+  if v_n <> 1 then fails := fails || '[S12b space client list wrong] '; end if;
+  select count(*) into v_n from public.get_my_sub_clients();
+  if v_n <> 1 then fails := fails || '[S12c space sees ' || v_n || ' clients (expected 1)] '; end if;
+  select count(*) into v_n from public.get_my_sub_workers() w where w.id = v_cody;
+  if v_n <> 1 then fails := fails || '[S12d space worker missing] '; end if;
+  select count(*) into v_n from public.get_my_sub_workers();
+  if v_n <> 1 then fails := fails || '[S12e space sees ' || v_n || ' workers (expected 1)] '; end if;
+  select count(*) into v_n from public.get_my_sub_shifts(array[v_cl[1]]);
+  if v_n <> 1 then fails := fails || '[S12f space shifts wrong (' || v_n || ')] '; end if;
+  select count(*) into v_n from public.get_my_sub_care_notes(null);
+  if v_n <> 1 then fails := fails || '[S12g space care notes wrong (' || v_n || ')] '; end if;
+  select count(*) into v_n from public.get_my_subcontractor_visits() v where v.shift_id = v_sh5;
+  if v_n <> 1 then fails := fails || '[S12h space visits wrong] '; end if;
+  select count(*) into v_n from public.get_my_sub_worker_logins();
+  if v_n <> 1 then fails := fails || '[S12i space worker logins wrong] '; end if;
+  -- another space sees none of it
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_sub_shifts(null) s where s.id = v_sh5;
+  select count(*) + v_n into v_n from public.get_my_sub_care_notes(null) n where n.shift_id = v_sh5;
+  select count(*) + v_n into v_n from public.get_my_sub_workers() w where w.id = v_cody;
+  if v_n <> 0 then fails := fails || '[S12j another space sees our workspace data] '; end if;
+  -- a legacy workspace still resolves as one
+  perform set_config('request.jwt.claims', json_build_object('sub', v_leg_owner, 'role', 'authenticated')::text, true);
+  v_j := public.get_my_subcontractor_context();
+  if v_j->>'mode' <> 'tenant' then fails := fails || '[S12k legacy workspace not recognised] '; end if;
+  -- PRTCAS staff aren't a subcontractor
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  if public.get_my_subcontractor_context() is not null then fails := fails || '[S12l PRTCAS staff resolved as a subcontractor] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+
   -- ---- S11: house rules for the functions this migration added -------------------------------------
   select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.prosecdef
      and (p.proname like '%subcontractor%' or p.proname in ('_my_space_entity', '_is_space_admin', 'get_my_space', 'get_my_space_clients',
-          'get_my_space_shifts', 'get_my_space_workers', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
+          'get_my_space_shifts', 'get_my_space_workers', 'get_my_sub_clients', 'get_my_sub_shifts', 'get_my_sub_workers',
+          'get_my_sub_care_notes', 'get_my_sub_worker_logins', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
           'tg_tenant_registrations_subcontractor_unregistered', 'tg_provider_allocations_onboarded', 'recompute_entity_onboarding', 'update_my_onboarding'))
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
   if v_n <> 0 then fails := fails || '[S11 ' || v_n || ' SECURITY DEFINER functions without a pinned search_path] '; end if;
