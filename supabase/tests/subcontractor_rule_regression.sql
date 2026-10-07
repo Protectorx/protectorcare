@@ -17,7 +17,7 @@ declare
   v_c1 uuid; v_mirror uuid; v_tr uuid; v_ends timestamptz; v_cl uuid[] := '{}'; v_cid uuid; v_plain_client uuid;
   v_n int; v_s text; v_j jsonb; i int; r record;
   v_x uuid; v_wk uuid; v_wk2 uuid; v_leg_owner uuid; v_e5 uuid; v_leg uuid; v_ws2 uuid; v_sh uuid; v_tenants int; v_w2 uuid; v_wx uuid;
-  v_cody uuid; v_sh5 uuid;
+  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid;
   fails text := '';
 begin
   -- ---- fixtures ------------------------------------------------------------------------------------
@@ -460,12 +460,66 @@ begin
   if public.get_my_subcontractor_context() is not null then fails := fails || '[S12l PRTCAS staff resolved as a subcontractor] '; end if;
   perform set_config('role', 'postgres', true); reset role;
 
+  -- ---- S13: a space invites its workers; the worker app works for them, PRTCAS-wide parts refused (step 2) --
+  v_sam := gen_random_uuid();
+  insert into auth.users (id,email,encrypted_password,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,aud,role)
+  values (v_sam, 'br1-sam-' || substr(md5(random()::text),1,8) || '@example.test', crypt('x',gen_salt('bf')), now(), '{}'::jsonb, '{}'::jsonb, 'authenticated','authenticated');
+  insert into public.profiles (id, full_name) values (v_sam, 'Sam Space') on conflict (id) do update set tenant_id = null;
+  v_s := public._provision_entity_worker(v_e5, v_sam, 'Sam Space', 'sam.space@example.test', null);
+  if v_s <> 'space_worker' then fails := fails || '[S13 space worker not provisioned: ' || coalesce(v_s,'null') || '] '; end if;
+  select id into v_sam_emp from public.employees where user_id = v_sam and subcontractor_entity_id = v_e5 and tenant_id = v_p and is_active;
+  if v_sam_emp is null then fails := fails || '[S13b space worker row missing] '; end if;
+  if exists (select 1 from public.profiles where id = v_sam and tenant_id is not null) then fails := fails || '[S13c space worker joined a tenant] '; end if;
+  if exists (select 1 from public.user_roles where user_id = v_sam and role = 'employee') then fails := fails || '[S13d space worker given the staff employee role] '; end if;
+  if not exists (select 1 from public.user_roles where user_id = v_sam and role = 'provider') then fails := fails || '[S13e space worker missing the portal role] '; end if;
+  -- worker app session for the space worker
+  insert into public.worker_mobile_sessions (tenant_id, employee_id, session_token_hash, expires_at)
+  values (v_p, v_cody, encode(digest('tok-br1-space', 'sha256'), 'hex'), now() + interval '1 day');
+  perform set_config('role', 'anon', true);
+  select count(*) into v_n from public.worker_mobile_get_today_shifts('tok-br1-space');   -- own shifts: allowed
+  begin
+    perform public.worker_mobile_chat_overview('tok-br1-space');
+    fails := fails || '[S13f space worker reached PRTCAS team chat] ';
+  exception when others then if sqlerrm <> 'not_available_in_subcontractor_space' then fails := fails || '[S13f unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    perform public.worker_mobile_kb_library('tok-br1-space');
+    fails := fails || '[S13g space worker reached the PRTCAS knowledge base] ';
+  exception when others then if sqlerrm <> 'not_available_in_subcontractor_space' then fails := fails || '[S13g unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    perform public.worker_mobile_request_leave('tok-br1-space', 'annual', current_date + 10, current_date + 11, null);
+    fails := fails || '[S13h space worker filed leave with PRTCAS] ';
+  exception when others then if sqlerrm <> 'not_available_in_subcontractor_space' then fails := fails || '[S13h unexpected: ' || sqlerrm || '] '; end if; end;
+  begin
+    perform public.worker_mobile_chat_overview('tok-not-a-session');
+    fails := fails || '[S13i invalid session accepted] ';
+  exception when others then if sqlerrm = 'not_available_in_subcontractor_space' then fails := fails || '[S13i guard masked the session error] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public' and p.proname like 'worker_mobile_%__pre_br1'
+     and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'));
+  if v_n <> 0 then fails := fails || '[S13j ' || v_n || ' unguarded originals still client-callable] '; end if;
+  select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public' and p.proname like 'worker_mobile_%__pre_br1';
+  if v_n < 20 then fails := fails || '[S13k only ' || v_n || ' worker-app functions guarded] '; end if;
+  -- screening is handed to PRTCAS, not recorded by the space
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  perform public.sub_submit_worker_screening(v_sam_emp, '1-ABC-123', current_date + 900);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  begin
+    perform public.sub_submit_worker_screening(v_sam_emp, '1-ABC-123', current_date + 900);
+    fails := fails || '[S13l another space handled our worker''s screening] ';
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[S13l unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.notifications where user_id = v_mgr and title = 'Worker screening to verify';
+  if v_n < 1 then fails := fails || '[S13m PRTCAS not asked to verify the screening] '; end if;
+
   -- ---- S11: house rules for the functions this migration added -------------------------------------
   select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.prosecdef
      and (p.proname like '%subcontractor%' or p.proname in ('_my_space_entity', '_is_space_admin', 'get_my_space', 'get_my_space_clients',
           'get_my_space_shifts', 'get_my_space_workers', 'get_my_sub_clients', 'get_my_sub_shifts', 'get_my_sub_workers',
-          'get_my_sub_care_notes', 'get_my_sub_worker_logins', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
+          'get_my_sub_care_notes', 'get_my_sub_worker_logins', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
           'tg_tenant_registrations_subcontractor_unregistered', 'tg_provider_allocations_onboarded', 'recompute_entity_onboarding', 'update_my_onboarding'))
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
   if v_n <> 0 then fails := fails || '[S11 ' || v_n || ' SECURITY DEFINER functions without a pinned search_path] '; end if;

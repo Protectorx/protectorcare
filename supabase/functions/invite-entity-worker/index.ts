@@ -41,11 +41,13 @@ Deno.serve(async (req) => {
     if (!mem || !["owner", "admin"].includes(mem.role)) return json(403, { error: "Only the business owner can add workers" });
 
     const { data: entity } = await admin.from("business_entities")
-      .select("id, tenant_id, entity_type, onboarding_status, provider_id, own_tenant_id, trading_name, legal_name").eq("id", entityId).maybeSingle();
+      .select("id, tenant_id, entity_type, onboarding_status, provider_id, own_tenant_id, space_activated_at, exited_at, trading_name, legal_name").eq("id", entityId).maybeSingle();
     if (!entity) return json(404, { error: "Entity not found" });
     if (entity.onboarding_status !== "active") return json(400, { error: "Your business must be approved before adding workers" });
-    // Workers belong to the subcontractor's OWN workspace tenant (minted on approval), not the umbrella.
+    // Legacy: workers belong to the subcontractor's OWN workspace tenant. BR-1 space (owner decision 2): no tenant —
+    // the worker is a PRTCAS-held employee partitioned to this subcontractor (_provision_entity_worker space branch).
     const workspaceTenant = entity.own_tenant_id as string | null;
+    const isSpace = entity.entity_type === "provider" && !workspaceTenant && !!entity.space_activated_at && !entity.exited_at;
 
     // 3. Invite / find the worker's auth account
     let uid: string | null = null;
@@ -83,13 +85,13 @@ Deno.serve(async (req) => {
 
     // Existing account → pending invitation (one live invite per entity+email). No roles/membership/
     // tenant change happens until the invitee accepts via accept_entity_worker_invitation.
-    if (!workspaceTenant) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
+    if (!workspaceTenant && !isSpace) return json(400, { error: "Your workspace isn't ready yet — contact ProtectorCare" });
     const { data: existingInv } = await admin.from("entity_worker_invitations").select("id")
       .eq("entity_id", entityId).eq("email", email).eq("status", "pending").maybeSingle();
     let invId = existingInv?.id as string | undefined;
     if (!existingInv) {
       const { data: newInv, error: invErr } = await admin.from("entity_worker_invitations").insert({
-        entity_id: entityId, workspace_tenant_id: workspaceTenant, email, full_name: fullName,
+        entity_id: entityId, workspace_tenant_id: workspaceTenant, email, full_name: fullName,   // null for a space
         worker_role: workerRole, invitee_user_id: uid, invited_by: callerId,
       }).select("id").maybeSingle();
       if (invErr) return json(500, { error: "Could not send invitation", detail: invErr.message });
