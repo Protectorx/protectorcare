@@ -31,3 +31,14 @@ export async function freshTotp(secret: string, minMs = 5000): Promise<string> {
   if (left < minMs) await new Promise((r) => setTimeout(r, left + 250));
   return totp(secret);
 }
+
+const lastWindow = new Map<string, number>();
+/** A code from a 30 s window not used before for this secret (Auth rejects a replayed code). */
+export async function unusedTotp(secret: string, minMs = 5000): Promise<string> {
+  for (;;) {
+    const win = Math.floor(Date.now() / 30_000);
+    const left = 30_000 - (Date.now() % 30_000);
+    if (lastWindow.get(secret) !== win && left >= minMs) { lastWindow.set(secret, win); return totp(secret); }
+    await new Promise((r) => setTimeout(r, left + 250));
+  }
+}

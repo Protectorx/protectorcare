@@ -2,7 +2,7 @@
 import { authFile, landing, sweepNav, test, expect } from "../support/fixtures";
 
 test.describe("coordinator — navigation", () => {
-  test.use({ storageState: authFile("coordinator") });
+  test.use({ role: "coordinator" });
   test("a pure coordinator lands on /coordination", async () => {
     expect(landing("coordinator")).toBe("/coordination");
   });

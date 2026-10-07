@@ -2,7 +2,7 @@
 import { authFile, checkPage, landing, sweepNav, test, expect } from "../support/fixtures";
 
 test.describe("subcontractor — routing and navigation", () => {
-  test.use({ storageState: authFile("subOwner") });
+  test.use({ role: "subOwner" });
   test("an approved subcontractor owner lands on the provider portal", async () => {
     // BUG candidate: invite-entity-member grants 'partner', and Login checks partner before provider.
     expect(landing("subOwner"), "approved subcontractor owner should land on /provider-portal").toMatch(/^\/provider-portal/);

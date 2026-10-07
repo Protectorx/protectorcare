@@ -6,7 +6,7 @@ import { ANON_KEY, API_URL, E2E_PASSWORD } from "../support/env";
 const TABS = ["Dashboard", "Sections", "Shifts", "Participants", "Employees", "Incidents", "Audit log", "Evidence pack", "Result", "History"];
 
 test.describe("auditor portal", () => {
-  test.use({ storageState: authFile("auditor") });
+  test.use({ role: "auditor" });
 
   test("lands on /auditor and every tab renders read-only data", async ({ page, watch }, info) => {
     expect(landing("auditor")).toBe("/auditor");

@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { test as base, expect, type Page, type Response, type TestInfo } from "@playwright/test";
+import { test as base, expect, type Browser, type Page, type Response, type TestInfo } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { API_URL, APP_URL, E2E_PASSWORD } from "./env";
-import { freshTotp } from "./totp";
+import { freshTotp, unusedTotp } from "./totp";
 
 export const STATE_DIR = resolve(process.env.E2E_STATE_DIR || "e2e/.state");
 export const REPORT_DIR = resolve(process.env.E2E_REPORT_DIR || "e2e/.report");
@@ -155,11 +155,37 @@ export async function navLinks(page: Page, scope = "nav, aside, [data-sidebar='s
   return links.filter((l) => l.href && !seen.has(l.href) && seen.add(l.href));
 }
 
-type Fixtures = { watch: PageWatch };
+/** Fixture role → login email key (fixtures.json emails). */
+export const ROLE_EMAIL: Record<string, string> = {
+  prtcasAdmin: "prtcasAdmin", prtcasApprover: "prtcasApprover", tenantAdmin: "tenantAdmin", tenantAdmin2: "tenantAdmin2",
+  manager: "manager", coordinator: "employeeUser", pmUser: "pmUser", scUser: "scUser", subOwner: "subOwner", subWorker: "subWorker",
+  participant: "participant", familyFull: "familyFull", familyCare: "familyCare", auditor: "auditor",
+};
+
+/**
+ * A page signed in as `role` through the real /login form. Every test signs in afresh: the app
+ * rotates the refresh token when it starts (offline sync), so one saved session reused by two browser
+ * contexts gets revoked by Supabase's refresh-token reuse detection.
+ */
+export async function rolePage(browser: Browser, role: string, use: Record<string, unknown> = {}): Promise<Page> {
+  const ctx = await browser.newContext({ ...use, bypassCSP: true, serviceWorkers: "block" });
+  const page = await ctx.newPage();
+  await blockExternal(page);
+  await uiLogin(page, fx().emails[ROLE_EMAIL[role] ?? role]);
+  return page;
+}
+
+async function blockExternal(page: Page) {
+  await page.route(/^https:\/\/(fonts\.(googleapis|gstatic)\.com|challenges\.cloudflare\.com|[^/]*sentry\.io|[^/]*posthog\.com|assets\.calendly\.com)\//, (r) => r.abort());
+}
+
+type Fixtures = { watch: PageWatch; role: string | undefined };
 export const test = base.extend<Fixtures>({
-  page: async ({ page }, use) => {
+  role: [undefined, { option: true }],
+  page: async ({ page, role }, use) => {
     // No external network in the sandbox (and none needed): fail fast instead of waiting on fonts/CDNs.
-    await page.route(/^https:\/\/(fonts\.(googleapis|gstatic)\.com|challenges\.cloudflare\.com|[^/]*sentry\.io|[^/]*posthog\.com|assets\.calendly\.com)\//, (r) => r.abort());
+    await blockExternal(page);
+    if (role) await uiLogin(page, fx().emails[ROLE_EMAIL[role] ?? role]);
     await use(page);
   },
   watch: async ({ page }, use) => { await use(new PageWatch(page)); },
@@ -191,4 +217,65 @@ export async function sweepNav(page: Page, watch: PageWatch, info: TestInfo, por
   }
   await info.attach(`${portal}-nav-sweep`, { body: JSON.stringify(visited, null, 2), contentType: "application/json" });
   return visited;
+}
+
+/** MFA step-up to aal2 through the real /mfa page (TOTP fixture), then return to `back`. */
+export async function stepUpMfa(page: Page, secret: string, back: string) {
+  await page.goto("/mfa");
+  await page.locator("#mfa-code").waitFor({ timeout: 20_000 });
+  await page.locator("#mfa-code").fill(await freshTotp(secret));
+  await page.getByRole("button", { name: /verify/i }).click();
+  await page.waitForURL((u) => !/\/mfa$/.test(u.pathname), { timeout: 30_000 });
+  await page.goto(back);
+  await settle(page);
+}
+
+/**
+ * Device GPS test double: Chromium's emulated geolocation answers only the first fresh fix, so the
+ * app's second getCurrentPosition (taken at the moment of check-in) would time out. Replace the
+ * browser API with a fixed position near the participant's service address.
+ */
+export async function fakeGps(page: Page, lat = -33.8612, lng = 151.2126) {
+  await page.addInitScript(([la, lo]) => {
+    const pos = () => ({ coords: { latitude: la, longitude: lo, accuracy: 8, altitude: null, altitudeAccuracy: null, heading: null, speed: null }, timestamp: Date.now() });
+    const geo = {
+      getCurrentPosition: (ok: (p: unknown) => void) => setTimeout(() => ok(pos()), 50),
+      watchPosition: (ok: (p: unknown) => void) => { setTimeout(() => ok(pos()), 50); return 1; },
+      clearWatch: () => undefined,
+    };
+    Object.defineProperty(navigator, "geolocation", { value: geo, configurable: true });
+  }, [lat, lng]);
+}
+
+export async function pinLogin(page: Page, email: string, pin: string) {
+  await page.goto("/m/login");
+  await page.locator("#wm-email").fill(email);
+  await page.locator("#wm-pw").fill(pin);
+  await page.getByRole("button", { name: /^Sign in$/ }).click();
+  await page.waitForURL(/\/m\/(bio|today)/, { timeout: 30_000 });
+  if (/\/m\/bio/.test(page.url())) await page.getByRole("button", { name: /Skip for now/ }).click({ timeout: 5000 }).catch(() => undefined);
+  await page.waitForURL(/\/m\/today/, { timeout: 30_000 });
+  await settle(page);
+}
+
+
+/** Settings → Security → "Turn on two-factor authentication" with a current code (session becomes aal2). */
+export async function mfaOptIn(page: Page, secret: string) {
+  await page.goto("/settings?tab=security");
+  await settle(page);
+  await page.getByRole("button", { name: "Turn on two-factor authentication" }).click();
+  await page.locator("#mfa-confirm-code").fill(await unusedTotp(secret));
+  await page.getByRole("dialog").getByRole("button", { name: /Turn on/ }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("[data-sonner-toast]").first()).toBeVisible();
+}
+
+/** Settings → Security → "Turn off" with a current code. */
+export async function mfaOptOut(page: Page, secret: string) {
+  await page.goto("/settings?tab=security");
+  await settle(page);
+  await page.getByRole("button", { name: "Turn off" }).click();
+  await page.locator("#mfa-confirm-code").fill(await unusedTotp(secret));
+  await page.getByRole("dialog").getByRole("button", { name: /Turn off MFA/ }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 }

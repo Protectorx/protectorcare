@@ -119,7 +119,7 @@ export async function latestMail(to: string, subject?: RegExp, timeoutMs = 20_00
 
 /** Follow a GoTrue invite/recovery link exactly as the browser would and set the password with the
  *  session it hands back (the /reset-password page does the same with the hash tokens). */
-async function acceptInviteLink(email: string): Promise<void> {
+export async function acceptInviteLink(email: string): Promise<void> {
   const m = await latestMail(email, /invit|confirm|magic|join/i);
   if (!m) throw new Error(`no invite mail for ${email}`);
   const link = (m.HTML + m.Text).match(/https?:\/\/[^\s"'<>]+\/auth\/v1\/verify\?[^\s"'<>]+/)?.[0]?.replace(/&amp;/g, "&");
@@ -279,7 +279,7 @@ export async function seed() {
     if (error) throw new Error(`client geo: ${error.message}`); }
   fx.clientGeo = { latitude: -33.8611, longitude: 151.2125 };
   const { data: client2 } = await (mgr as any).from("clients").insert({
-    tenant_id: tenantId, name: "E2E Sam Second", segment: "ndis", status: "active", plan_management_type: "self_managed", ndis_number: "430999002",
+    tenant_id: tenantId, name: "E2E Sam Second", email: "sam.second@e2e.test", segment: "ndis", status: "active", plan_management_type: "self_managed", ndis_number: "430999002",
   }).select("id").single();
   fx.client2Id = client2?.id;
   log("participants created by manager (PostgREST, like Client Management → New client)", "api");
@@ -287,11 +287,13 @@ export async function seed() {
   const famRows = [
     { tenant_id: tenantId, client_id: client.id, email: EMAILS.familyFull, name: "E2E Karen Fullaccess", relationship: "Mother", is_active: true },
     { tenant_id: tenantId, client_id: client.id, email: EMAILS.familyCare, name: "E2E Ben Careonly", relationship: "Brother", is_active: true },
+    { tenant_id: tenantId, client_id: client2.id, email: "rita.removable@e2e.test", name: "E2E Rita Removable", relationship: "Friend", is_active: true },
   ];
   const { data: fams, error: fErr } = await (mgr as any).from("family_portal_users").insert(famRows).select("id, email");
   if (fErr) throw new Error(`family rows: ${fErr.message}`);
   fx.familyFullId = fams.find((f: any) => f.email === EMAILS.familyFull).id;
   fx.familyCareId = fams.find((f: any) => f.email === EMAILS.familyCare).id;
+  fx.familyRitaId = fams.find((f: any) => f.email === "rita.removable@e2e.test").id;
   log("family contacts added by manager", "api");
 
   // Portal logins via the real staff invite (portal-invite → GoTrue invite mail → set password).
@@ -300,6 +302,7 @@ export async function seed() {
   for (const id of [fx.familyFullId, fx.familyCareId]) await fn(mgr, "portal-invite", { kind: "family", record_id: id });
   await acceptInviteLink(EMAILS.familyFull);
   await acceptInviteLink(EMAILS.familyCare);
+  await fn(mgr, "portal-invite", { kind: "family", record_id: fx.familyRitaId });
   log("participant + 2 family logins (portal-invite → invite mail in Mailpit → verify link → password)", "flow");
 
   // Participant grants full access to one family member (consent RPC as the participant).
@@ -475,7 +478,9 @@ export function wipe() {
     end loop;
     delete from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}';
     delete from public.business_entities where legal_name like 'E2E %';
+    delete from public.applicants where job_position_id in (select id from public.job_positions where title like 'E2E %');
     delete from public.job_positions where title like 'E2E %';
+    delete from public.demo_requests where email like '%@e2e.test';
     delete from auth.users where email like '%@e2e.test';
     -- Public endpoints rate-limit per IP; every E2E request comes from 127.0.0.1, so start each run clean (local DB only).
     delete from public.rate_limit_log; delete from public.rate_limit_counters;

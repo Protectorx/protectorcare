@@ -1,36 +1,7 @@
 // Worker phone app (/m/*) at iPhone 14 size: PIN set-up from an invite, PIN sign-in, Today,
 // geofenced check-in → on shift → shift wizard → done, every Work tab, and the other tabs.
-import type { Page } from "@playwright/test";
-import { checkPage, fx, settle, snap, test, expect } from "../support/fixtures";
+import { checkPage, fakeGps, fx, pinLogin, settle, snap, test, expect } from "../support/fixtures";
 import { sqlJson } from "../support/env";
-
-/**
- * Device GPS test double: Chromium's emulated geolocation answers only the first fresh fix, so the
- * app's second getCurrentPosition (taken at the moment of check-in) would time out. Replace the
- * browser API with a fixed position near the participant's service address.
- */
-export async function fakeGps(page: Page, lat = -33.8612, lng = 151.2126) {
-  await page.addInitScript(([la, lo]) => {
-    const pos = () => ({ coords: { latitude: la, longitude: lo, accuracy: 8, altitude: null, altitudeAccuracy: null, heading: null, speed: null }, timestamp: Date.now() });
-    const geo = {
-      getCurrentPosition: (ok: (p: unknown) => void) => setTimeout(() => ok(pos()), 50),
-      watchPosition: (ok: (p: unknown) => void) => { setTimeout(() => ok(pos()), 50); return 1; },
-      clearWatch: () => undefined,
-    };
-    Object.defineProperty(navigator, "geolocation", { value: geo, configurable: true });
-  }, [lat, lng]);
-}
-
-async function pinLogin(page: Page, email: string, pin: string) {
-  await page.goto("/m/login");
-  await page.locator("#wm-email").fill(email);
-  await page.locator("#wm-pw").fill(pin);
-  await page.getByRole("button", { name: /^Sign in$/ }).click();
-  await page.waitForURL(/\/m\/(bio|today)/, { timeout: 30_000 });
-  if (/\/m\/bio/.test(page.url())) await page.getByRole("button", { name: /Skip for now/ }).click({ timeout: 5000 }).catch(() => undefined);
-  await page.waitForURL(/\/m\/today/, { timeout: 30_000 });
-  await settle(page);
-}
 
 test.describe("worker phone app", () => {
   test.describe.configure({ mode: "serial" });
