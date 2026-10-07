@@ -241,6 +241,7 @@ export default function Payroll() {
   }).length;
 
   const selectedRun = payrollRuns.find((r: any) => r.id === selectedRunId);
+  const taxWarnEntries = runEntries.filter((e: any) => typeof e.breakdown_json?.tax_warning === "string");
 
   return (
     <div className="space-y-6">
@@ -298,7 +299,12 @@ export default function Payroll() {
                         <tbody>
                           {dryRunResult.entries.map((e) => (
                             <tr key={e.employeeId} className="border-t border-border/50">
-                              <td className="py-1">{e.employeeName}</td>
+                              <td className="py-1">
+                                {e.employeeName}
+                                {typeof e.breakdownJson?.tax_warning === "string" && (
+                                  <span className="block text-[11px] text-warning-emphasis">Tax: {e.breakdownJson.tax_warning as string}</span>
+                                )}
+                              </td>
                               <td className="text-right tabular-nums">{e.totalHours.toFixed(1)}</td>
                               <td className="text-right tabular-nums">{(e.leaveHours ?? 0).toFixed(1)}</td>
                               <td className="text-right tabular-nums">${e.grossPay.toFixed(2)}</td>
@@ -442,6 +448,18 @@ export default function Payroll() {
                         )}
                       </div>
                     </div>
+                    {taxWarnEntries.length > 0 && (
+                      <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm flex gap-2">
+                        <AlertTriangle className="h-4 w-4 text-warning-emphasis shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-medium">{taxWarnEntries.length} worker(s) need their tax checked</p>
+                          <p className="text-xs text-muted-foreground">
+                            {taxWarnEntries.map((e: any) => `${e.employees?.full_name || "worker"} (${e.breakdown_json.tax_warning})`).join(", ")}.
+                            {" "}Ask them to complete the TFN declaration in the worker app, or record their paper form from their employee file.
+                          </p>
+                        </div>
+                      </div>
+                    )}
                     {/* Summary row */}
                     <div className="grid grid-cols-4 gap-3 mt-3">
                       {[

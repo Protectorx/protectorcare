@@ -6,6 +6,7 @@ import { rpc } from "@/hooks/use-worker-mobile";
 import { enqueue, isNetworkError, type QueueKind } from "@/lib/worker-queue";
 import { workerMobileError } from "@/lib/worker-mobile";
 import type { PayslipDetail } from "@/lib/worker-work";
+import { swapError, type SwapRow } from "@/lib/shift-swap";
 
 function useToken() { return useWorkerSession().session?.token ?? null; }
 async function call<T>(fn: string, args: Record<string, unknown>): Promise<T> {
@@ -76,5 +77,43 @@ export function useSubmitOrQueue() {
     },
     onSuccess: () => { qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("wm-") }); },
     onError: (e) => toast.error(workerMobileError(e)),
+  });
+}
+
+// ── shift swaps (G21) ────────────────────────────────────────────────────────────────────────────
+export const useSwaps = () => useRpcQuery<SwapRow[]>(["wm-swaps"], "worker_mobile_get_swaps");
+export const useSwapColleagues = (shiftId: string | null) =>
+  useRpcQuery<Array<{ employee_id: string; full_name: string }>>(["wm-swap-colleagues", shiftId], "worker_mobile_swap_colleagues", { _shift_id: shiftId }, !!shiftId);
+export const useSwapReturnOptions = (shiftId: string | null, colleague: string | null) =>
+  useRpcQuery<Array<{ shift_id: string; label: string }>>(["wm-swap-returns", shiftId, colleague], "worker_mobile_swap_return_options", { _shift_id: shiftId, _colleague: colleague }, !!shiftId && !!colleague);
+export function useRequestSwap() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { shiftId: string; target: string; returnShift: string | null; note: string }) =>
+      call<string>("worker_mobile_request_swap", { _session_token: token, _shift_id: v.shiftId, _target_employee_id: v.target, _return_shift_id: v.returnShift, _note: v.note || null }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-swaps"] }); toast("Swap request sent — your colleague accepts first, then your manager decides."); },
+  });
+}
+/** The named colleague accepts (it goes to the manager) or declines (it ends; the requester keeps the shift). */
+export function useAnswerSwap() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; accept: boolean; reason?: string }) =>
+      call<{ id: string; status: string }>("worker_mobile_answer_swap", { _session_token: token, _request_id: v.id, _accept: v.accept, _reason: v.reason?.trim() || null }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["wm-swaps"] });
+      toast(r?.status === "pending_manager" ? "Accepted — your manager decides next. Nothing changes until then." : "Declined — they keep the shift.");
+    },
+  });
+}
+export function useCancelSwap() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => call<void>("worker_mobile_cancel_swap", { _session_token: token, _request_id: id }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wm-swaps"] }); toast("Swap request cancelled"); },
+    onError: (e) => toast.error(swapError((e as Error).message)),
   });
 }

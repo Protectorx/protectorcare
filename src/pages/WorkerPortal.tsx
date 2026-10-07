@@ -15,6 +15,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { WorkerReadinessPanel } from "@/components/worker/WorkerReadinessPanel";
+import { WorkerTaxCard } from "@/components/worker/WorkerTaxCard";
+import { useSetMyDateOfBirth } from "@/hooks/use-worker-readiness";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
@@ -299,6 +302,30 @@ function ChangeRequestDialog({ open, onClose, section, employee, tenantId, userI
 }
 
 /* ─── Worker Profile Sub-Tab (Rewritten) ─── */
+// Date of birth: read-only once on file (identity — a manager corrects it). When it's missing the
+// readiness checklist asks for it, so the worker can fill it in here (set_my_date_of_birth).
+function MyDateOfBirth({ value }: { value: string | null }) {
+  const save = useSetMyDateOfBirth();
+  const [dob, setDob] = useState("");
+  if (value) {
+    return (
+      <div>
+        <Label className="text-xs text-muted-foreground flex items-center gap-1"><Lock className="h-3 w-3" /> Date of birth</Label>
+        <p className="font-medium">{new Date(`${value}T00:00:00`).toLocaleDateString()}</p>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <Label htmlFor="my-dob" className="text-xs text-muted-foreground">Date of birth (missing)</Label>
+      <div className="flex gap-2">
+        <Input id="my-dob" type="date" value={dob} onChange={(e) => setDob(e.target.value)} autoComplete="bday" className="max-w-[12rem]" />
+        <Button size="sm" disabled={!dob || save.isPending} onClick={() => save.mutate(dob)}>{save.isPending ? "Saving…" : "Save"}</Button>
+      </div>
+    </div>
+  );
+}
+
 function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenantId?: string | null; userId?: string }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -410,6 +437,7 @@ function WorkerProfileTab({ employee, tenantId, userId }: { employee: any; tenan
               <Label className="text-xs text-muted-foreground flex items-center gap-1"><Lock className="h-3 w-3" /> Department</Label>
               <p className="font-medium">{employee.department || "—"}</p>
             </div>
+            <MyDateOfBirth value={employee.date_of_birth ?? null} />
             <div>
               <Label className="text-xs text-muted-foreground">Phone</Label>
               {editing ? (
@@ -753,7 +781,7 @@ export default function WorkerPortal() {
     queryFn: async () => {
       const { data, error } = await (dbUntyped
         .from("employees"))
-        .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason")
+        .select("id, full_name, department, phone, email, is_active, address, bank_bsb, bank_account_number_mask, bank_account_name, super_fund_name, super_member_number_mask, super_usi_mask, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, onboarding_status, onboarding_rejection_reason, date_of_birth")
         .eq("user_id", user!.id)
         .maybeSingle();
       if (error) throw error;
@@ -762,21 +790,6 @@ export default function WorkerPortal() {
     enabled: !!user?.id && !!tenantId,
   });
 
-  // Submit onboarding for approval
-  const submitOnboarding = useMutation({
-    mutationFn: async () => {
-      if (!currentEmployee?.id || !tenantId) throw new Error("No employee record");
-      await updateMutation("employees", currentEmployee.id, {
-        onboarding_status: "submitted",
-        onboarding_submitted_at: new Date().toISOString(),
-      }, { tenantId });
-    },
-    onSuccess: () => {
-      toast.success("Submitted for approval — your manager will review shortly");
-      refetchEmployee();
-    },
-    onError: (e: any) => toast.error(e.message ?? "Submit failed"),
-  });
 
   // Fetch assigned shifts — online-first, falling back to the worker-scoped offline cache.
   const { data: myShifts = [] } = useQuery({
@@ -1084,36 +1097,8 @@ export default function WorkerPortal() {
         </Card>
       )}
 
-      {/* Onboarding submission banner */}
-      {currentEmployee && currentEmployee.onboarding_status !== "approved" && currentEmployee.onboarding_status !== "submitted" && (
-        <Card className="border-primary/30 bg-primary/5">
-          <CardContent className="py-4 flex items-start gap-3">
-            <Send className="h-5 w-5 text-primary mt-0.5 shrink-0" />
-            <div className="flex-1 space-y-1">
-              <p className="font-medium text-sm">Finish your onboarding</p>
-              <p className="text-xs text-muted-foreground">
-                Once your bank, super, and emergency contact details are filled in, submit them to your manager for approval.
-              </p>
-              {currentEmployee.onboarding_status === "rejected" && currentEmployee.onboarding_rejection_reason && (
-                <p className="text-xs text-destructive mt-1">
-                  Manager feedback: {currentEmployee.onboarding_rejection_reason}
-                </p>
-              )}
-            </div>
-            <Button size="sm" onClick={() => submitOnboarding.mutate()} disabled={submitOnboarding.isPending}>
-              <Send className="h-3.5 w-3.5 mr-1" /> Submit for approval
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-      {currentEmployee?.onboarding_status === "submitted" && (
-        <Card className="border-warning/15 bg-warning/15">
-          <CardContent className="py-3 flex items-center gap-3">
-            <Timer className="h-4 w-4 text-warning-emphasis" />
-            <p className="text-sm">Your onboarding is awaiting manager approval.</p>
-          </CardContent>
-        </Card>
-      )}
+      {/* Before your first shift: readiness checklist, manager feedback, submit for approval */}
+      {currentEmployee && <WorkerReadinessPanel onOpenTab={setTab} />}
 
       {/* Stats Row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -1410,7 +1395,10 @@ export default function WorkerPortal() {
 
         {/* Profile Tab */}
         <TabsContent value="profile">
-          <WorkerProfileTab employee={currentEmployee} tenantId={tenantId} userId={user?.id} />
+          <div className="space-y-4">
+            <WorkerProfileTab employee={currentEmployee} tenantId={tenantId} userId={user?.id} />
+            {currentEmployee && <WorkerTaxCard defaultName={currentEmployee.full_name} />}
+          </div>
         </TabsContent>
 
         {/* Payslips Tab */}

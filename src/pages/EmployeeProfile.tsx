@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate, Link, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, Plus, Trash2, Pencil, AlertCircle, FileText } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -25,6 +25,7 @@ import {
 import { QualificationDialog } from "@/components/employees/QualificationDialog";
 import { QualificationStatusBadge } from "@/components/employees/QualificationStatusBadge";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { EmployeeDocumentsTab } from "@/components/employees/EmployeeDocumentsTab";
 import { QualificationCheck, useQualificationChecks } from "@/components/employees/QualificationCheck";
 
 const SCHADS_LEVEL_LABELS: Record<number, string> = {
@@ -48,6 +49,8 @@ export default function EmployeeProfile() {
   const navigate = useNavigate();
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
+  const [params] = useSearchParams();
+  const initialTab = ["overview", "qualifications", "documents"].includes(params.get("tab") ?? "") ? params.get("tab")! : "overview";
 
   const { data: employee, isLoading } = useQuery({
     queryKey: ["employee", id],
@@ -159,12 +162,13 @@ export default function EmployeeProfile() {
         </Alert>
       )}
 
-      <Tabs defaultValue="overview">
+      <Tabs defaultValue={initialTab}>
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="qualifications">
             Qualifications {qualifications.length > 0 && <Badge variant="secondary" className="ml-2">{qualifications.length}</Badge>}
           </TabsTrigger>
+          <TabsTrigger value="documents">Documents</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview">
@@ -283,6 +287,10 @@ export default function EmployeeProfile() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="documents">
+          {id && <EmployeeDocumentsTab employeeId={id} />}
         </TabsContent>
       </Tabs>
 
