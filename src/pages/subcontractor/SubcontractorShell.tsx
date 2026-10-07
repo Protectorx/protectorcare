@@ -29,6 +29,7 @@ const SPACE_NAV: ReadonlyArray<{ to: string; label: string }> = [
   { to: "/provider-portal/messages", label: "Messages" },
   { to: "/provider-portal/workers", label: "My workers" },
   { to: "/provider-portal/portals", label: "My portals" },
+  { to: "/provider-portal/coordination", label: "Coordination" },
 ];
 
 /** Frame for the subcontractor workspace sections.

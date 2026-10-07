@@ -269,3 +269,26 @@ export function SubcontractorSpacePanel() {
     </div>
   );
 }
+
+type CaseloadRow = { assignment_id: string; client_id: string; client_name: string; suburb: string | null; start_date: string; end_date: string | null; next_visit: string | null };
+
+/** A space worker who coordinates: their caseload (their own space's clients only). Renders nothing otherwise. */
+export function SpaceCaseloadCard() {
+  const { data = [] } = useQuery({ queryKey: ["space-caseload"], queryFn: async () => (await rpc<CaseloadRow[]>("get_my_space_caseload")) ?? [] });
+  if (data.length === 0) return null;
+  return (
+    <Card data-testid="space-caseload">
+      <CardHeader className="pb-2"><CardTitle className="text-base">My coordination caseload</CardTitle></CardHeader>
+      <CardContent>
+        <ul className="divide-y rounded-md border text-sm">
+          {data.map((r) => (
+            <li key={r.assignment_id} className="flex items-center justify-between gap-2 p-2">
+              <span className="font-medium">{r.client_name}</span>
+              <span className="text-xs text-muted-foreground">{r.suburb ?? "—"} · {r.next_visit ? `next visit ${new Date(r.next_visit).toLocaleDateString("en-AU")}` : "no visit booked"}</span>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}

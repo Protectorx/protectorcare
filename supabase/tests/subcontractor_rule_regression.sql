@@ -17,7 +17,7 @@ declare
   v_c1 uuid; v_mirror uuid; v_tr uuid; v_ends timestamptz; v_cl uuid[] := '{}'; v_cid uuid; v_plain_client uuid;
   v_n int; v_s text; v_j jsonb; i int; r record;
   v_x uuid; v_wk uuid; v_wk2 uuid; v_leg_owner uuid; v_e5 uuid; v_leg uuid; v_ws2 uuid; v_sh uuid; v_tenants int; v_w2 uuid; v_wx uuid;
-  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid; v_claim uuid; v_inv uuid; v_rem uuid; v_cli2 uuid; v_th uuid; v_fam uuid;
+  v_cody uuid; v_sh5 uuid; v_sam uuid; v_sam_emp uuid; v_sh6 uuid; v_run uuid; v_prtcas_emp uuid; v_claim uuid; v_inv uuid; v_rem uuid; v_cli2 uuid; v_th uuid; v_fam uuid; v_asg uuid;
   fails text := '';
 begin
   -- ---- fixtures ------------------------------------------------------------------------------------
@@ -680,6 +680,39 @@ begin
   select count(*) into v_n from public.message_threads where id = v_th and subcontractor_entity_id = v_e5;
   if v_n <> 1 then fails := fails || '[S16n worker thread not partitioned] '; end if;
 
+  -- ---- S17: in-house coordination scoped to the space (step 6) -------------------------------------
+  update public.clients set status = 'active' where id = v_cl[2];   -- back to 5 onboarded
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  v_j := public.get_my_space_coordination();
+  if not (v_j->>'unlocked')::boolean or jsonb_array_length(v_j->'candidates') < 2 then fails := fails || '[S17 space coordination state wrong: ' || v_j::text || '] '; end if;
+  v_asg := public.space_assign_coordinator(v_cl[1], v_sam_emp, null, null, 'Primary coordinator');
+  begin
+    perform public.space_assign_coordinator(v_cl[3], v_sam_emp);
+    fails := fails || '[S17b coordinator assigned to a client not in the space] ';
+  exception when others then if sqlerrm <> 'client_not_yours' then fails := fails || '[S17b unexpected: ' || sqlerrm || '] '; end if; end;
+  v_j := public.get_my_space_coordination();
+  if not exists (select 1 from jsonb_array_elements(v_j->'assignments') x where (x->>'id')::uuid = v_asg) then fails := fails || '[S17c assignment not listed] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_sam, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from public.get_my_space_caseload() c where c.client_id = v_cl[1];
+  if v_n <> 1 then fails := fails || '[S17d space coordinator cannot see their caseload] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
+  begin
+    perform public.space_end_coordinator_assignment(v_asg, 'not mine');
+    fails := fails || '[S17e another space ended our coordinator] ';
+  exception when others then if sqlerrm <> 'assignment_not_yours' then fails := fails || '[S17e unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner2, 'role', 'authenticated')::text, true);
+  perform public.space_end_coordinator_assignment(v_asg, 'Client moved');
+  perform set_config('role', 'postgres', true); reset role;
+  select count(*) into v_n from public.coordinator_assignments where id = v_asg and ended_at is not null;
+  if v_n <> 1 then fails := fails || '[S17f assignment not ended] '; end if;
+  if not public._coordinator_eligible_core(v_p, v_sam) then fails := fails || '[S17g space worker not an eligible coordinator] '; end if;
+  -- PRTCAS's own coordination can't hand a space worker a PRTCAS client outside the space
+  begin
+    insert into public.coordinator_assignments (tenant_id, user_id, client_id) values (v_p, v_sam, v_cl[3]);
+    fails := fails || '[S17h space worker made coordinator of a PRTCAS client] ';
+  exception when others then if sqlerrm not like 'subcontractor_space_partition%' then fails := fails || '[S17h unexpected: ' || sqlerrm || '] '; end if; end;
+
   -- ---- S11: house rules for the functions this migration added -------------------------------------
   select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.prosecdef
@@ -689,7 +722,8 @@ begin
           'tg_payroll_entries_no_space_workers', 'tg_stage_subcontractor_claim', 'accounting_owner_mapping', 'accounting_connection_status',
           'set_accounting_account_mapping', 'get_my_accounting_account_mapping', 'record_subcontractor_remittance_sync',
           'start_subcontractor_worker_thread', 'start_subcontractor_client_thread', 'mportal_send_sub_message', 'worker_mobile_send_message',
-          'set_subcontractor_family_access', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
+          'set_subcontractor_family_access', 'get_my_space_coordination', 'space_assign_coordinator', 'space_end_coordinator_assignment',
+          'get_my_space_caseload', '_coordinator_eligible_core', '_provision_entity_worker', '_worker_mobile_space_guard', '_sub_client_pairs', '_sub_shift_ids', '_sub_worker_ids', '_my_space_worker_ids', '_my_onboarding_subcontractor', '_prtcas_tenant_id', '_is_prtcas_staff', 'provider_register_screen',
           'tg_tenant_registrations_subcontractor_unregistered', 'tg_provider_allocations_onboarded', 'recompute_entity_onboarding', 'update_my_onboarding'))
      and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%');
   if v_n <> 0 then fails := fails || '[S11 ' || v_n || ' SECURITY DEFINER functions without a pinned search_path] '; end if;

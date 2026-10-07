@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
 import { Building2, Users, Loader2, LogOut, ShieldAlert, Banknote, HandCoins } from "lucide-react";
-import { SubcontractorSpacePanel } from "@/components/subcontractor/SubcontractorRulePanels";
+import { SpaceCaseloadCard, SubcontractorSpacePanel } from "@/components/subcontractor/SubcontractorRulePanels";
 import { useSubContext } from "@/hooks/use-subcontractor-workspace";
 
 interface Participant {
@@ -140,6 +140,7 @@ export default function ProviderPortal() {
 
         {/* BR-1: an approved subcontractor's PRTCAS-managed space (no own tenant). Renders nothing otherwise. */}
         {!tenant && <SubcontractorSpacePanel />}
+        {!tenant && <SpaceCaseloadCard />}
         {!tenant && spaceCtx.data?.mode === "space" && (
           <div className="flex justify-end"><Button asChild size="sm"><Link to="/provider-portal/clients">Open my workspace</Link></Button></div>
         )}

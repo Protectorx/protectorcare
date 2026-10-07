@@ -114,7 +114,7 @@ describe("BR-1 space (owner decision 2: PRTCAS-managed space, no own tenant)", (
     expect(doc).toMatch(/"3 no"/);
     expect(doc).toMatch(/"1 yes"/);
     expect(doc).toMatch(/"4 subcontractor"/);
-    expect(doc).toMatch(/Space rework — what remains/);
+    expect(doc).toMatch(/Space rework — status/);
   });
 });
 
@@ -131,5 +131,21 @@ describe("space workspace reads (step 1)", () => {
     const hooks = readFileSync(resolve(root, "src/hooks/use-subcontractor-workspace.ts"), "utf8");
     for (const fn of ["get_my_sub_clients", "get_my_sub_shifts", "get_my_sub_workers", "get_my_subcontractor_context"]) expect(hooks).toContain(fn);
     expect(hooks).not.toMatch(/from\("clients"\)|from\("client_shifts"\)|from\("employees"\)/);
+  });
+});
+
+describe("space rework steps 2-6 are wired", () => {
+  const root = resolve(__dirname, "../..");
+  const read = (p: string) => readFileSync(resolve(root, p), "utf8");
+  it("workers, shifts, money, messages and coordination each have their migration and client wiring", () => {
+    expect(read("supabase/migrations/20261002020900_subcontractor_space_workers.sql")).toContain("'space_worker'");
+    expect(read("supabase/migrations/20261002021000_subcontractor_space_shifts.sql")).toContain("subcontractor_space_worker_not_prtcas_payroll");
+    expect(read("supabase/migrations/20261002021100_subcontractor_space_money.sql")).toContain("accounting_connections_one_owner");
+    expect(read("supabase/migrations/20261002021200_subcontractor_space_messages.sql")).toContain("message_threads add column if not exists subcontractor_entity_id");
+    expect(read("supabase/migrations/20261002021300_subcontractor_space_coordination.sql")).toContain("space_assign_coordinator");
+    expect(read("src/pages/subcontractor/SubShifts.tsx")).toContain("sub_book_shift");
+    expect(read("supabase/functions/_shared/accounting/owner.ts")).toContain("resolveAccountingOwner");
+    expect(read("src/App.tsx")).toContain('path="/provider-portal/coordination"');
+    expect(read("src/lib/payroll-engine.ts")).toContain("subcontractor_entity_id");
   });
 });

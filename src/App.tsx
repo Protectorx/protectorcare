@@ -139,6 +139,7 @@ const SubJobs = lazy(() => import("./pages/subcontractor/SubJobs"));
 const SubMessages = lazy(() => import("./pages/subcontractor/SubMessages"));
 const SubAccounting = lazy(() => import("./pages/subcontractor/SubAccounting"));
 const SubApi = lazy(() => import("./pages/subcontractor/SubApi"));
+const SubCoordination = lazy(() => import("./pages/subcontractor/SubCoordination"));
 const JobBoardApprovals = lazy(() => import("./pages/JobBoardApprovals"));
 const Coordination = lazy(() => import("./pages/Coordination"));
 const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
@@ -649,6 +650,7 @@ const App = () => (
                   <Route path="/provider-portal/messages" element={<PortalMfaGate><LP><SubMessages /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/accounting" element={<PortalMfaGate><LP><SubAccounting /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/api" element={<PortalMfaGate><LP><SubApi /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/coordination" element={<PortalMfaGate><LP><SubCoordination /></LP></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />

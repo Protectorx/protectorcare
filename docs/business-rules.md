@@ -115,21 +115,25 @@ registered NDIS or Agedcare provider, no acception".
 | In-house coordination | Trigger `subcontractor_coordination_unlock` on `coordinator_assignments` and `coordinator_designations` (subcontractor workspaces only). `subcontractor_coordination_status` shows "n of 5" on My clients. |
 | Tests | `supabase/tests/subcontractor_rule_regression.sql` (in `db-regression.yml`) and `src/test/subcontractor-eligibility.test.ts`. |
 
-**Space rework — what remains** (step 1 is done: data model, access, approval, exit, coordination unlock)
+**Space rework — status** (owner decision 2, built in six verified steps)
 
-These still assume the legacy own-tenant workspace. They keep working for legacy subcontractors, but a space
-subcontractor can't use them yet:
-- the `/provider-portal/*` workspace pages (`SubcontractorShell` requires a tenant);
-- worker invitations (`invite-entity-worker` / `_provision_entity_worker` need `own_tenant_id`);
-- the worker phone app;
-- roster writes from the space (a space can read its shifts, but creating or changing them still goes
-  through PRTCAS staff);
-- shift → claim staging (`tg_stage_subcontractor_claim` keys on the subcontractor tenant);
-- subcontractor invoices, remittance and accounting sync (`_sub_draft_invoice`, `accounting-callback`);
-- messages and family access (`get_my_subcontractor_threads`, `set_subcontractor_family_access`).
+| Area | How a space works | Migration |
+|---|---|---|
+| Data model, access, approval, exit | Approval opens a space with no tenant. Workers, shifts and threads are partitioned by `subcontractor_entity_id` in the PRTCAS tenant. Exit creates the tenant, moves owners and copies workers; clients stay with PRTCAS. | `…0700` |
+| `/provider-portal/*` workspace | Subcontractor-scoped read functions (`get_my_sub_clients`, `get_my_sub_shifts`, `get_my_sub_workers`, `get_my_sub_care_notes`, `get_my_sub_worker_logins`, scopes, visits) serve both kinds. `SubcontractorShell` has a space frame. | `…0800` |
+| Workers and the phone app | Invitations create PRTCAS-held, partitioned employees with tenant-less logins (`provider` role). The space owner issues worker-app invites. The app's own-work features work; PRTCAS-wide and PRTCAS-payroll features refuse space workers. Screening goes to PRTCAS to record. | `…0900` |
+| Shifts | `sub_book_shift` / `sub_change_shift` work only for the space's allocated clients and its own workers. A space worker can't work PRTCAS shifts or be paid through PRTCAS payroll. | `…1000` |
+| Claims, invoices, remittance, accounting | Completed space visits stage claims and draft invoices to PRTCAS as before. Accounting connections, OAuth states and account mappings can be owned by the space entity, and the accounting edge functions resolve that owner. | `…1100` |
+| Messages and family access | Space conversations are partitioned in the PRTCAS tenant, covering the client phone portal and the worker app ("my managers" reaches the subcontractor, not PRTCAS). Family access covers the space's clients. | `…1200` |
+| In-house coordination | A space's own workers can coordinate its own clients once unlocked. `/provider-portal/coordination` lets the owner assign and end coordinators. A space coordinator sees their caseload on `/provider-portal`. A space worker can't be given a PRTCAS client. | `…1300` |
 
-For a space, in-house coordinators are the space's own workers, held in the PRTCAS tenant
-(`employees.subcontractor_entity_id`). A `/coordination` screen scoped to the space hasn't been built yet.
+Legacy subcontractors that already have their own workspace tenant keep working as before through the same functions.
+
+Still not covered for a space (legacy own-tenant subcontractors have these through their tenant):
+- **Paying space workers.** There is no payroll, timesheets or payslips module for a space; the subcontractor pays its workers outside the platform. Space workers are excluded from PRTCAS payroll.
+- **Space coordinators can't amend PRTCAS care plans.** PRTCAS's full `/coordination` features (care-plan, goal and funded-support amendments, timeline) are PRTCAS-tenant features; a space coordinator gets a read-only caseload. Letting a space coordinator amend PRTCAS care plans needs an owner decision.
+- **No team chat or knowledge base of the space's own.** Space workers are refused PRTCAS's.
+- **No AI / MCP connection for a space.** "API / MCP connections" is tenant-based.
 
 **What is real and what isn't yet**
 
