@@ -149,3 +149,18 @@ describe("space rework steps 2-6 are wired", () => {
     expect(read("src/lib/payroll-engine.ts")).toContain("subcontractor_entity_id");
   });
 });
+
+describe("space coordinators amend care plans (owner: Yes)", () => {
+  it("sends only changed fields", async () => {
+    const { changedFields } = await import("@/lib/space-coordination");
+    expect(changedFields<Record<string, unknown>>({ a: "x", b: 1, c: null }, { a: "x", b: "2", c: "" })).toEqual({ b: "2" });
+    expect(changedFields({ notes: "old" }, { notes: "" })).toEqual({ notes: "" });
+  });
+  it("the database gates writes to the coordinator's own space clients, keeps the approval chain and never deletes", () => {
+    const sql = readFileSync(resolve(__dirname, "../..", "supabase/migrations/20261002021400_space_coordinator_plan_writes.sql"), "utf8");
+    expect(sql).toContain("pa.participant_id = ca.client_id");
+    expect(sql).toContain("care_plan_review_requires_manager");
+    expect(sql).toContain("current_user_is_auditor()");
+    expect(sql).not.toMatch(/delete from public\.care_plan/);
+  });
+});

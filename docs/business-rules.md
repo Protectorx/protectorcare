@@ -126,12 +126,12 @@ registered NDIS or Agedcare provider, no acception".
 | Claims, invoices, remittance, accounting | Completed space visits stage claims and draft invoices to PRTCAS as before. Accounting connections, OAuth states and account mappings can be owned by the space entity, and the accounting edge functions resolve that owner. | `…1100` |
 | Messages and family access | Space conversations are partitioned in the PRTCAS tenant, covering the client phone portal and the worker app ("my managers" reaches the subcontractor, not PRTCAS). Family access covers the space's clients. | `…1200` |
 | In-house coordination | A space's own workers can coordinate its own clients once unlocked. `/provider-portal/coordination` lets the owner assign and end coordinators. A space coordinator sees their caseload on `/provider-portal`. A space worker can't be given a PRTCAS client. | `…1300` |
+| Care plans by space coordinators | Owner answered "Yes": a space coordinator amends care plans, goals and funded supports for that space's own clients, with the same powers as tenant coordinators. `space_coord_*` functions are gated to the coordinator's own active assignment on a client allocated to their space; auditors are refused. The existing review gate still applies (a coordinator never sets review status, and items under a pending plan stay pending). No deletes; every write is audit-logged. Below 5 onboarded clients, existing assignments keep this access. Editor: "Care plan" on the caseload in `/provider-portal`. | `…1400` |
 
 Legacy subcontractors that already have their own workspace tenant keep working as before through the same functions.
 
 Still not covered for a space (legacy own-tenant subcontractors have these through their tenant):
 - **Paying space workers.** There is no payroll, timesheets or payslips module for a space; the subcontractor pays its workers outside the platform. Space workers are excluded from PRTCAS payroll.
-- **Space coordinators can't amend PRTCAS care plans.** PRTCAS's full `/coordination` features (care-plan, goal and funded-support amendments, timeline) are PRTCAS-tenant features; a space coordinator gets a read-only caseload. Letting a space coordinator amend PRTCAS care plans needs an owner decision.
 - **No team chat or knowledge base of the space's own.** Space workers are refused PRTCAS's.
 - **No AI / MCP connection for a space.** "API / MCP connections" is tenant-based.
 
