@@ -67,8 +67,8 @@ project_id = "vdvjthiuabourrnhmgjr"
   minimum_password_length = 10
   password_requirements = "lower_upper_letters_digits"
 
-# TOTP MFA enrolment is enabled here; app-level ENFORCEMENT for privileged roles lives in
-# src/lib/mfa.ts (MFA_REQUIRED_ROLES) + ProtectedRoute (redirects to /mfa until the session is AAL2).
+# TOTP MFA enrolment is enabled here. MFA is optional (users opt in under Settings → Security); app-level
+# step-up (user enabled MFA, platform_admin, or the tenant mfa_policy) lives in src/lib/mfa.ts + ProtectedRoute.
 # Leaked-password (HaveIBeenPwned) protection + a global "require MFA" toggle are dashboard settings —
 # enable them there to complement this.
 [auth.mfa]

@@ -376,6 +376,10 @@ export default function Profile() {
           </button>
         ))}
       </div>
+      <button type="button" onClick={() => navigate("/m/help")} style={{ ...rowBtn, marginTop: 12, borderTop: "2px solid var(--color-divider)" }}>
+        <span style={{ fontSize: 14, fontWeight: 600 }}>Help &amp; how-to</span>
+        <Chevron style={{ flex: "0 0 auto" }} />
+      </button>
       <div style={{ borderTop: "2px solid var(--color-divider)", marginTop: 20, paddingTop: 12 }}>
         <div style={{ ...smallCaps, marginBottom: 6 }}>Security</div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0" }}>

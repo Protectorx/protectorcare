@@ -123,6 +123,8 @@ jobs:
             document_branding_regression.sql \
             helpdesk_chat_kb_regression.sql \
             owner_decisions_regression.sql \
+            mfa_policy_help_feedback_regression.sql \
+            user_mfa_opt_in_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then

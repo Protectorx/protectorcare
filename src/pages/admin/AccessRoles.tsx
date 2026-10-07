@@ -65,7 +65,7 @@ export default function AccessRoles() {
                 <Button variant="outline" className="min-h-[42px]" disabled={toggle.isPending} onClick={() => toggle.mutate(!data.dual_factor)}>
                   {data.dual_factor ? "Disable dual-factor (not advised)" : "Enable dual-factor"}
                 </Button>
-                {data.dual_factor && aal?.current !== "aal2" && <Link to="/mfa" className="self-center text-xs underline">Disabling needs MFA — verify first</Link>}
+                {data.dual_factor && aal?.current !== "aal2" && <Link to="/settings?tab=security" className="self-center text-xs underline">Disabling needs MFA — turn it on in Settings → Security</Link>}
               </>} />
           </div>
           <DesignTable cols={["Role", "Clients", "Financials", "Rosters", "Audit", "Consent-gated"]}>
