@@ -268,6 +268,10 @@ export async function seed() {
   }).select("id").single();
   if (cErr) throw new Error(`client: ${cErr.message}`);
   fx.clientId = client.id;
+  // Service-address pin (Client → Address) so the worker check-in geofence is exercised.
+  { const { error } = await (mgr as any).from("clients").update({ address: "1 Macquarie St, Sydney NSW 2000", latitude: -33.8611, longitude: 151.2125, geofence_radius_meters: 150 }).eq("id", client.id);
+    if (error) throw new Error(`client geo: ${error.message}`); }
+  fx.clientGeo = { latitude: -33.8611, longitude: 151.2125 };
   const { data: client2 } = await (mgr as any).from("clients").insert({
     tenant_id: tenantId, name: "E2E Sam Second", segment: "ndis", status: "active", plan_management_type: "self_managed", ndis_number: "430999002",
   }).select("id").single();
@@ -387,8 +391,30 @@ export async function seed() {
 export function wipe() {
   assertLocal();
   sql(`do $$
-  declare t uuid;
+  declare t uuid; tr record;
   begin
+    -- Retention / append-only guards (audit_logs, incidents, claims, payroll locks …) rightly refuse
+    -- deletes; the LOCAL fixture wipe suspends them inside this transaction only.
+    for tr in select t2.tgrelid::regclass::text rel, t2.tgname from pg_trigger t2 join pg_proc p on p.oid = t2.tgfoid
+              where not t2.tgisinternal and (t2.tgtype & 8) = 8
+                and (p.prosrc ilike '%append-only%' or p.prosrc ilike '%immutable%' or p.prosrc ilike '%cannot be deleted%'
+                     or t2.tgname ~ '(no_mutate|append_only|immutable|retention|run_lock|close_only)') loop
+      execute format('alter table %s disable trigger %I', tr.rel, tr.tgname);
+    end loop;
+    -- Not every FK to tenants cascades: clear referencing rows in passes, then the tenant itself.
+    for t in select id from public.tenants where name like 'E2E %' loop
+      for pass in 1..10 loop
+        begin delete from public.tenants where id = t; exit; exception when others then null; end;
+        declare r record; begin
+          for r in select c.conrelid::regclass::text tbl, a.attname col from pg_constraint c
+                   join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+                   where c.contype = 'f' and c.confrelid = 'public.tenants'::regclass loop
+            begin execute format('delete from %s where %I = %L', r.tbl, r.col, t); exception when others then null; end;
+          end loop;
+        end;
+      end loop;
+      if exists (select 1 from public.tenants where id = t) then raise notice 'tenant % could not be removed', t; end if;
+    end loop;
     for t in select distinct p.tenant_id from public.profiles p join auth.users u on u.id = p.id
              where u.email like '%@e2e.test' and p.tenant_id is not null and p.tenant_id <> '${PLATFORM_TENANT_ID}'
     loop
@@ -410,6 +436,9 @@ export function wipe() {
     delete from auth.users where email like '%@e2e.test';
     -- Public endpoints rate-limit per IP; every E2E request comes from 127.0.0.1, so start each run clean (local DB only).
     delete from public.rate_limit_log; delete from public.rate_limit_counters;
+    for tr in select t2.tgrelid::regclass::text rel, t2.tgname from pg_trigger t2 where not t2.tgisinternal and t2.tgenabled = 'D' loop
+      execute format('alter table %s enable trigger %I', tr.rel, tr.tgname);
+    end loop;
   end $$;`);
 }
 
