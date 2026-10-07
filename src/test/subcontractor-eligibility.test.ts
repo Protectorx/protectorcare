@@ -96,3 +96,24 @@ describe("the copies of BR-1 stay in step", () => {
     expect(doc).toMatch(/in-house coordination/i);
   });
 });
+
+describe("BR-1 space (owner decision 2: PRTCAS-managed space, no own tenant)", () => {
+  const root = resolve(__dirname, "../..");
+  const read = (p: string) => readFileSync(resolve(root, p), "utf8");
+  it("approval opens a space and never mints a tenant for a care provider; the exit creates it", () => {
+    const sql = read("supabase/migrations/20261002020700_subcontractor_prtcas_space.sql");
+    expect(sql).toContain("perform public.activate_subcontractor_space(_entity_id)");
+    expect(sql).toContain("subcontractor_space_no_tenant");
+    expect(sql).toMatch(/A space subcontractor gets its tenant now/);
+    expect(sql).toContain("clients stay with PRTCAS");
+    expect(sql).toContain("create trigger subcontractor_space_rows");
+  });
+  it("the owner's answers are recorded", () => {
+    const doc = read("docs/business-rules.md");
+    expect(doc).toMatch(/keep prtcas managed space no own tenant/);
+    expect(doc).toMatch(/"3 no"/);
+    expect(doc).toMatch(/"1 yes"/);
+    expect(doc).toMatch(/"4 subcontractor"/);
+    expect(doc).toMatch(/Space rework — what remains/);
+  });
+});

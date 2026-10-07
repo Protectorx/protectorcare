@@ -80,11 +80,24 @@ registered NDIS or Agedcare provider, no acception".
   - Below 5 there are no new coordinator designations and no new or reopened coordination assignments
     in the subcontractor's workspace.
   - **If the count later drops below 5**, existing assignments keep running and nothing new can be added
-    until it is back at 5. Stopping coordination mid-plan because an unrelated client left would harm
-    the client. This is pending the owner's confirmation.
-- The PRTCAS-managed workspace each approved subcontractor gets (`own_tenant_id`) is kept as it is. It is
-  set once, never moved or shared, and is pinned to "unregistered under PRTCAS" until the subcontractor
-  leaves through the 30-day transition.
+    until it is back at 5. Owner confirmed ("1 yes").
+  - "Onboarded" counts only clients the subcontractor onboarded itself. Owner confirmed ("4 subcontractor").
+- **A PRTCAS-managed space, no own tenant.** Owner: "keep prtcas managed space no own tenant".
+  - An approved care-provider subcontractor works in a space inside the PRTCAS tenant.
+  - Approval (`record_onboarding_review`) sets `space_activated_at` and links the NDIS provider. No tenant
+    is created, and the owner stays tenant-less (not a PRTCAS company_admin).
+  - `provision_subcontractor_workspace` refuses to mint a tenant for a care-provider subcontractor.
+  - A tenant is created only at the end of the 30-day exit, on the plan the subcontractor chose. Its
+    owners/admins move there as company_admin and its active workers are copied there. The PRTCAS-held
+    worker rows are deactivated and keep their history.
+- **On exit, clients stay with PRTCAS.** They aren't offered a move to the leaving provider; PRTCAS
+  arranges their supports. Owner: "3 no".
+  - PRTCAS allocations to the provider end.
+  - Upcoming shifts the space was delivering are released (unassigned) for PRTCAS to re-roster.
+  - No client rows are copied to the new tenant.
+- Legacy subcontractors that already had their own workspace tenant (`own_tenant_id`, from before the space
+  model) keep it. It stays set once, never moved or shared, and pinned to "unregistered under PRTCAS" until
+  they leave through the 30-day transition.
 
 **Where it is enforced**
 
@@ -98,8 +111,25 @@ registered NDIS or Agedcare provider, no acception".
 | Adding | `refer_provider_subcontractor` RPC and the `refer-subcontractor` edge function (sends the onboarding invite). UI: "Add a subcontractor" on Admin → Registration. |
 | Signing up | `register-business-entity`: a provider with a registration number, a register match, or a registered login gets `route: "registered_provider"` with their details. Nothing is created and there is no 422. `/join` saves the details and opens `/pricing?registered=1`, and `/signup` is prefilled. |
 | Leaving PRTCAS | `subcontractor_transitions` with `subcontractor_declare_registration`, `verify_subcontractor_transition`, `subcontractor_choose_plan`, `cancel_subcontractor_transition`, and a daily `complete_due_subcontractor_transitions` cron. UI: "Registration — leave PRTCAS" (subcontractor) and "Subcontractors leaving PRTCAS" (PRTCAS staff) on Admin → Registration. |
+| Space (no own tenant) | `20261002020700_subcontractor_prtcas_space.sql`. Partition keys `employees.subcontractor_entity_id` and `client_shifts.subcontractor_entity_id`. Trigger `subcontractor_space_rows` requires: PRTCAS tenant only, an approved subcontractor that hasn't left, the client allocated to it, its own worker, and no moving rows between spaces. Members stay tenant-less: a `client_shifts` read policy keyed on the partition, plus definer RPCs `get_my_space`, `get_my_space_clients` (narrow columns, never the full PRTCAS client row), `get_my_space_workers` and `get_my_space_shifts`. UI: "Your PRTCAS space" on `/provider-portal`, with the coordination unlock and the leave-PRTCAS flow. |
 | In-house coordination | Trigger `subcontractor_coordination_unlock` on `coordinator_assignments` and `coordinator_designations` (subcontractor workspaces only). `subcontractor_coordination_status` shows "n of 5" on My clients. |
 | Tests | `supabase/tests/subcontractor_rule_regression.sql` (in `db-regression.yml`) and `src/test/subcontractor-eligibility.test.ts`. |
+
+**Space rework — what remains** (step 1 is done: data model, access, approval, exit, coordination unlock)
+
+These still assume the legacy own-tenant workspace. They keep working for legacy subcontractors, but a space
+subcontractor can't use them yet:
+- the `/provider-portal/*` workspace pages (`SubcontractorShell` requires a tenant);
+- worker invitations (`invite-entity-worker` / `_provision_entity_worker` need `own_tenant_id`);
+- the worker phone app;
+- roster writes from the space (a space can read its shifts, but creating or changing them still goes
+  through PRTCAS staff);
+- shift → claim staging (`tg_stage_subcontractor_claim` keys on the subcontractor tenant);
+- subcontractor invoices, remittance and accounting sync (`_sub_draft_invoice`, `accounting-callback`);
+- messages and family access (`get_my_subcontractor_threads`, `set_subcontractor_family_access`).
+
+For a space, in-house coordinators are the space's own workers, held in the PRTCAS tenant
+(`employees.subcontractor_entity_id`). A `/coordination` screen scoped to the space hasn't been built yet.
 
 **What is real and what isn't yet**
 

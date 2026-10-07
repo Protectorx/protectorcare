@@ -223,3 +223,49 @@ export function CoordinationUnlockBanner({ entityId }: { entityId: string | null
     </div>
   );
 }
+
+type MySpace = { entity_id: string; name: string; status: string; space_activated_at: string | null; clients: number; workers: number; upcoming_shifts: number };
+type SpaceClient = { client_id: string; name: string; segment: string | null; suburb: string | null; state: string | null; status: string | null; allocated_at: string; has_location: boolean };
+
+/** BR-1 (owner decision 2): an approved subcontractor works in a PRTCAS-managed space — no tenant of its own.
+ *  Shows the space's clients, worker and shift counts, the coordination unlock and the leave-PRTCAS flow.
+ *  Renders nothing for anyone who isn't a space owner/admin. */
+export function SubcontractorSpacePanel() {
+  const { data: space } = useQuery({ queryKey: ["my_space"], queryFn: () => rpc<MySpace | null>("get_my_space") });
+  const { data: clients = [] } = useQuery({
+    queryKey: ["my_space_clients"], enabled: !!space,
+    queryFn: async () => (await rpc<SpaceClient[]>("get_my_space_clients")) ?? [],
+  });
+  if (!space) return null;
+  return (
+    <div className="space-y-4" data-testid="subcontractor-space">
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Your PRTCAS space</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            {space.name} operates inside PRTCAS as a non-registered provider. You see only your own clients, workers and shifts; PRTCAS manages the space.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-3 gap-2 text-center text-sm">
+            <div className="rounded-md border p-2"><p className="text-lg font-semibold">{space.clients}</p><p className="text-xs text-muted-foreground">Clients</p></div>
+            <div className="rounded-md border p-2"><p className="text-lg font-semibold">{space.workers}</p><p className="text-xs text-muted-foreground">Workers</p></div>
+            <div className="rounded-md border p-2"><p className="text-lg font-semibold">{space.upcoming_shifts}</p><p className="text-xs text-muted-foreground">Upcoming shifts</p></div>
+          </div>
+          {clients.length > 0 && (
+            <ul className="divide-y rounded-md border text-sm">
+              {clients.map((c) => (
+                <li key={c.client_id} className="flex items-center justify-between gap-2 p-2">
+                  <span className="font-medium">{c.name}</span>
+                  <span className="text-xs text-muted-foreground">{[c.suburb, c.state].filter(Boolean).join(", ") || "—"}{c.has_location ? "" : " · no service location yet"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <CoordinationUnlockBanner entityId={space.entity_id} />
+        </CardContent>
+      </Card>
+      <SubcontractorTransitionPanel />
+    </div>
+  );
+}

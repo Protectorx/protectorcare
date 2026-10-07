@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
 import { Building2, Users, Loader2, LogOut, ShieldAlert, Banknote, HandCoins } from "lucide-react";
+import { SubcontractorSpacePanel } from "@/components/subcontractor/SubcontractorRulePanels";
 
 interface Participant {
   allocation_id: string;
@@ -134,6 +135,9 @@ export default function ProviderPortal() {
             </Button>
           )}
         </div>
+
+        {/* BR-1: an approved subcontractor's PRTCAS-managed space (no own tenant). Renders nothing otherwise. */}
+        {!tenant && <SubcontractorSpacePanel />}
 
         {isLoading ? (
           <div className="flex justify-center py-16">
