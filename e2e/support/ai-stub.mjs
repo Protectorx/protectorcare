@@ -23,12 +23,19 @@ export const STUB_PLAN = {
   low_confidence_fields: ["date_of_birth"],
 };
 
+// What the stub "reads" off the fixture provider invoice image (e2e/specs/plan-manager.spec.ts).
+export const STUB_INVOICE = {
+  provider_name: "E2E Therapy Co", provider_abn: "51824753556", invoice_number: "E2E-INV-001",
+  invoice_date: "2026-09-30", due_date: "2026-10-14", total: 193.99, tax_amount: 0,
+  support_item_number: "15_056_0128_1_3", participant_name: "Erin Extracted",
+  lines: [{ description: "Therapy session", support_item_number: "15_056_0128_1_3", service_date: "2026-09-29", quantity: 1, unit_price: 193.99 }],
+  confidence: 0.95, notes: "",
+};
+
 function replyFor(body) {
   const text = JSON.stringify(body?.messages ?? body ?? "");
   if (/Extract the details of this Australian NDIS participant plan/i.test(text)) return JSON.stringify(STUB_PLAN);
-  if (/json/i.test(text) && /invoice/i.test(text)) {
-    return JSON.stringify({ provider_name: "E2E Therapy Co", abn: "51824753556", invoice_number: "E2E-INV-001", invoice_date: "2026-09-30", total: 193.99, line_items: [{ description: "Therapy session", support_item_number: "15_056_0128_1_3", quantity: 1, unit_price: 193.99, amount: 193.99 }], confidence: 0.9 });
-  }
+  if (/tax invoice/i.test(text) && /JSON object/i.test(text)) return JSON.stringify(STUB_INVOICE);
   return "E2E stub answer: this is a deterministic reply from the test AI stub.";
 }
 
