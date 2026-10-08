@@ -1,4 +1,5 @@
-// laya-engine — ProtectorCare's proxy to a self-hosted Laya decision server (laya-serve 0.3.20).
+// laya-engine — ProtectorCare's proxy to a self-hosted Laya decision server (laya-serve 0.3.21 behind
+// laya-server/protectorcare_laya.py).
 // verify_jwt=true; service-role callers only (pg_net jobs from public.laya_enqueue, and agent-trigger).
 //
 // This replaces the Oct 3 stub, which returned the same hard-coded "compliance_verified" /

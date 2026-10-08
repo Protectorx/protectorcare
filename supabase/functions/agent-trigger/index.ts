@@ -319,16 +319,17 @@ serveWithSentry("agent-trigger", async (req) => {
           results[agent.id] = { skipped: true, reason: String(engineData.reason ?? "skipped") };
           continue;
         }
-        const rawDecisions: any[] = Array.isArray(engineData?.decisions) ? engineData.decisions : [];
+        const rawDecisions: unknown[] = Array.isArray(engineData?.decisions) ? engineData.decisions : [];
         // A Laya agent may only file Laya's own suggestion types, and only as PENDING approvals. Anything
         // else — a "compliance_verified"-style action — is refused and security-logged, never recorded.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- LLM decisions are normalised field by field below
         const decisions: any[] = [];
         for (const d of rawDecisions) {
           if (!isLaya) { decisions.push(d); continue; }
           const safe = sanitiseLayaAgentDecision(d);
           if (safe) decisions.push(safe);
           else await logSecurity(supabase, tenant_id, "laya_decision_refused", {
-            agent_id: agent.id, action: String(d?.action_type ?? "").slice(0, 80), reason: "not a Laya suggestion type",
+            agent_id: agent.id, action: String((d as { action_type?: unknown } | null)?.action_type ?? "").slice(0, 80), reason: "not a Laya suggestion type",
           }, agent.id, "agent", traceId);
         }
 

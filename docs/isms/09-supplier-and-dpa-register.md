@@ -16,6 +16,7 @@ Every third party that processes PRTCAS data. [CONFIRM: obtain each provider's s
 | SMS (Twilio) | Transactional SMS | Recipient phone | [CONFIRM] | [CONFIRM] | [CONFIRM] |
 | AI provider (Ollama / Anthropic) | Claim-doc + receipt extraction | Document contents at inference | [CONFIRM region / no-retention] | [CONFIRM] | [CONFIRM] |
 | AV provider (ClamAV self-host / Cloudmersive / Scanii) | Malware scanning of uploads | File bytes at scan | [CONFIRM — prefer in-region self-host] | [CONFIRM] | [CONFIRM] |
+| Laya decision server (self-hosted `laya-serve` 0.3.21 in the operator's own cloud account — no third-party API) | Add-only triage suggestions (urgency, possible incident, team, document type); off by default (docs/laya-hosting.md) | Minimised message / note / feedback text at inference (emails, numbers, links, known names replaced); text not stored by ProtectorCare or the server | [CONFIRM — must be an Australian region; the value set in `LAYA_HOST_REGION`] | Cloud provider DPA [CONFIRM] | Cloud provider's [CONFIRM]; weights licence [CONFIRM on the Hugging Face model card] |
 | Stripe | Payments/billing | Billing data | [CONFIRM] | [CONFIRM PCI] | PCI DSS |
 | Basiq / PRODA / CCSS | Banking / NDIS / childcare gov integrations | Financial / claim data | AU | [CONFIRM] | Gov |
 

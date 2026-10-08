@@ -1,6 +1,6 @@
 // @vitest-environment node
 // Laya decisions: the client contract against a stub laya-serve (a real HTTP server on localhost speaking
-// laya-serve 0.3.20's /v1/systemone and /health shapes), the laya-engine handler against a fake
+// laya-serve's /v1/systemone and /health shapes, 0.3.20 and 0.3.21), the laya-engine handler against a fake
 // database, the answer → suggestion mapping and its thresholds, and the rules that make this safe:
 // no simulated decision on any failure path, raise-only priorities, and nothing that can mark a
 // document verified or file a Laya action as done.
@@ -532,6 +532,39 @@ describe("the Oct 3 stub's behaviour cannot come back", () => {
   });
   it("the regression suite is registered in CI", () => {
     expect(read(".github/workflows/db-regression.yml")).toContain("laya_decisions_regression.sql");
+  });
+});
+
+// ═════════════════════════════════════════ hosting kit ═══════════════════════════════════════════
+describe("laya-server hosting kit stays pinned and consistent", () => {
+  it("one laya version everywhere, pinned by sha256, no vendored Laya source", () => {
+    const pin = read("laya-server/laya-pin.txt");
+    const m = pin.match(/^laya==(\d+\.\d+\.\d+) --hash=sha256:([0-9a-f]{64})$/m);
+    expect(m).not.toBeNull();
+    const v = m![1];
+    expect(read("laya-server/protectorcare_laya.py")).toContain(`LAYA_VERSION = "${v}"`);
+    expect(read("laya-server/Dockerfile")).toContain(`laya-${v}.dist-info/licenses/LICENSE`);
+    expect(read("laya-server/Dockerfile")).toMatch(/--require-hashes -r \/tmp\/laya-pin\.txt/);
+    expect(fs.existsSync(path.join(root, "laya"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "laya-server/laya"))).toBe(false);
+  });
+  it("weights are fetched at a full commit SHA and the runtime is offline", () => {
+    expect(read("laya-server/Dockerfile")).toMatch(/ARG LAYA_WEIGHTS_REVISION=[0-9a-f]{40}\n/);
+    expect(read("laya-server/Dockerfile")).toMatch(/HF_HUB_OFFLINE=1/);
+    expect(read("laya-server/fetch_weights.py")).toMatch(/len\(revision\) != 40/);
+  });
+  it("the launcher keys every route but /livez, refuses auto-routing, and serves only checkpoints the client may ask for", () => {
+    const py = read("laya-server/protectorcare_laya.py");
+    expect(py).toMatch(/if api_key and request\.url\.path != "\/livez":/);
+    expect(py).toMatch(/does not auto-route/);
+    expect(py).toMatch(/ALLOWED_MODELS = \("multilingual", "english"\)/);
+    const cfg = readLayaConfig((k) => ({ LAYA_URL: "http://localhost:8000", LAYA_MODEL: "typed-decisions" } as Record<string, string>)[k]);
+    expect(cfg.ok).toBe(false);
+  });
+  it("fly.toml runs in Sydney with a warm machine", () => {
+    const fly = read("laya-server/fly.toml");
+    expect(fly).toMatch(/primary_region = "syd"/);
+    expect(fly).toMatch(/min_machines_running = 1/);
   });
 });
 

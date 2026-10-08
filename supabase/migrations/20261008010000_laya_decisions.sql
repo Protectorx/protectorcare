@@ -1,7 +1,7 @@
 -- Laya decisions (feat/laya-integration). Replaces the Oct 3 "Laya Intelligence Suite" stub — whose
 -- laya-engine returned a hard-coded "compliance_verified" / "price_audit" / "triage_result" for every
 -- request without calling any model — with real, add-only suggestions from a self-hosted Laya server
--- (laya-serve 0.3.20, docs/laya-hosting.md), recorded here and reviewed by people.
+-- (laya-serve 0.3.21, laya-server/ + docs/laya-hosting.md), recorded here and reviewed by people.
 --
 -- Model
 --   laya_settings    one row per tenant: enabled (default OFF), mode ('shadow' records only; 'suggest'

@@ -1,4 +1,5 @@
-// Laya decisions — the client for a self-hosted `laya-serve` (Laya v0.3.20, Apache-2.0,
+// Laya decisions — the client for a self-hosted `laya-serve` (Laya 0.3.21 from PyPI, pinned in
+// laya-server/laya-pin.txt; Apache-2.0,
 // https://github.com/NandhaKishorM/laya) and the mapping from its answers to suggestions and flags.
 //
 // What Laya is, in one paragraph: a 322M–421M-parameter encoder that answers typed questions about a

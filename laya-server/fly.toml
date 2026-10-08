@@ -1,0 +1,35 @@
+# Fly.io, Sydney. TLS is Fly's; the Laya launcher checks the bearer key. See docs/laya-hosting.md.
+#   fly apps create protectorcare-laya
+#   fly secrets set LAYA_API_KEY="$(openssl rand -hex 32)" -a protectorcare-laya
+#   fly deploy --build-arg LAYA_SERVED_MODELS=multilingual -a protectorcare-laya
+app = "protectorcare-laya"
+primary_region = "syd"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  LAYA_THREADS = "4"
+  OMP_NUM_THREADS = "4"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "off"     # a cold start reloads the checkpoint (seconds) — keep one warm
+  auto_start_machines = true
+  min_machines_running = 1
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 8
+    hard_limit = 16
+
+  [[http_service.checks]]
+    grace_period = "180s"
+    interval = "30s"
+    method = "GET"
+    path = "/livez"
+    timeout = "5s"
+
+[[vm]]
+  size = "performance-4x"
+  memory = "8gb"

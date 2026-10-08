@@ -66,7 +66,7 @@ export default function LiveChat() {
   const selectedSession: any = sessions.find((s: any) => s.id === selectedSessionId);
 
   // Laya (Suggest mode only; nothing when the tenant has Laya off for Live Chat). Grouped per chat.
-  const laya = useLayaDecisions("chat_sessions", sessions.map((s: any) => s.id), "context_id");
+  const laya = useLayaDecisions("chat_sessions", sessions.map((s: { id: string }) => s.id), "context_id");
   const layaBySession = new Map<string, LayaDecision[]>();
   for (const d of laya.data ?? []) {
     if (!d.context_id) continue;
