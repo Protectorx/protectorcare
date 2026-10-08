@@ -34,8 +34,9 @@ function ConnectionLine({ st }: { st: LayaStatusReport }) {
       </p>
     );
   }
-  if (!st.healthy || !st.health?.ok) {
-    const why = st.health && !st.health.ok ? st.health.detail : st.health?.ok ? `the server reports “${st.health.status}”` : "no answer";
+  const h = st.health;
+  if (!st.healthy || !h || h.ok === false) {
+    const why = !h ? "no answer" : h.ok === false ? h.detail : `the server reports “${h.status}”`;
     return (
       <p className="flex items-start gap-2 text-sm text-destructive">
         <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -48,8 +49,8 @@ function ConnectionLine({ st }: { st: LayaStatusReport }) {
       <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <span>
         <b>Healthy.</b> {st.host} · region {st.region} · model {st.model}
-        {st.model_loaded ? " (loaded)" : " (loads on first use — the first check waits 7–10 s)"} · health check {st.health.latency_ms} ms
-        {st.health.device ? ` · ${st.health.device}` : ""}
+        {st.model_loaded ? " (loaded)" : " (loads on first use — the first check waits 7–10 s)"} · health check {h.latency_ms} ms
+        {h.device ? ` · ${h.device}` : ""}
       </span>
     </p>
   );
@@ -129,13 +130,13 @@ export function LayaSettingsCard() {
           ) : (
             <ConnectionLine st={st} />
           )}
-          {st?.probe && (st.probe.ok ? (
+          {st?.probe && (st.probe.ok === true ? (
             <p className="text-[12px] text-foreground/70">
               Test decision answered in {st.probe.latency_ms} ms by {st.probe.model}: “is this a test message?” → yes {pct(st.probe.p_true)}.
               (A fixed sentence about no one — it is not stored.)
             </p>
           ) : (
-            <p role="alert" className="text-[12px] text-destructive">Test decision failed: {st.probe.detail}</p>
+            <p role="alert" className="text-[12px] text-destructive">Test decision failed: {st.probe.ok === false ? st.probe.detail : ""}</p>
           ))}
           {!s.ai_module_enabled && (
             <p className="text-[12px] text-warning-emphasis">

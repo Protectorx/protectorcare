@@ -403,7 +403,7 @@ export async function callLaya(
     headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
     body: JSON.stringify({ state, questions, model: cfg.model }),
   }, cfg.timeoutMs);
-  if (!r.ok) return failure("laya_unavailable", r.detail);
+  if (r.ok === false) return failure("laya_unavailable", r.detail);
   const { res, text } = r;
   if (!res.ok) {
     const d = upstreamDetail(text);
@@ -419,7 +419,7 @@ export async function callLaya(
   let body: unknown;
   try { body = JSON.parse(text); } catch { return failure("laya_invalid_response", "the Laya server's answer is not JSON"); }
   const v = validateLayaResponse(body, questions);
-  if (!v.ok) return failure("laya_invalid_response", v.detail);
+  if (v.ok === false) return failure("laya_invalid_response", v.detail);
   const inf = Number.parseFloat(res.headers.get("x-inference-time-ms") ?? "");
   return {
     ok: true,
@@ -441,7 +441,7 @@ export type LayaHealth =
 export async function checkLayaHealth(cfg: LayaConfig, fetchImpl: FetchLike = fetch): Promise<LayaHealth> {
   const started = Date.now();
   const r = await timedFetch(fetchImpl, `${cfg.url}/health`, { method: "GET", headers: authHeaders(cfg) }, Math.min(cfg.timeoutMs, 5_000));
-  if (!r.ok) return failure("laya_unavailable", r.detail);
+  if (r.ok === false) return failure("laya_unavailable", r.detail);
   if (!r.res.ok) {
     return failure("laya_unavailable", r.res.status === 401 || r.res.status === 403
       ? `the Laya server refused our key (HTTP ${r.res.status}) — check LAYA_API_KEY`

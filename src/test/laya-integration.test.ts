@@ -245,7 +245,7 @@ describe("thresholds", () => {
 // ═════════════════════════════════════════ mapping ═══════════════════════════════════════════════
 const answersOf = (schema: keyof typeof LAYA_SCHEMAS, picks: Record<string, number[] | number>) => {
   const v = validateLayaResponse(wireBody(LAYA_SCHEMAS[schema], picks), LAYA_SCHEMAS[schema]);
-  if (!v.ok) throw new Error(v.detail);
+  if (v.ok === false) throw new Error(v.detail);
   return v.answers;
 };
 

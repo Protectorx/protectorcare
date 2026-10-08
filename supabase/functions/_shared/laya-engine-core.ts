@@ -92,14 +92,14 @@ export async function runLayaJob(decisionId: string, deps: LayaEngineDeps): Prom
   if (!isLayaSchemaName(schema) || !isLayaFeature(data.feature)) return await fail("bad_job", "unknown schema or feature", 500);
 
   const cfg = readLayaConfig(deps.env);
-  if (!cfg.ok) return await fail(cfg.code, cfg.detail, 503);
+  if (cfg.ok === false) return await fail(cfg.code, cfg.detail, 503);
 
   const min = minimiseForLaya(typeof data.state === "string" ? data.state : "", namesOf(data.names));
   if (min.text.length < 3) return await fail("no_text", "the record has no text to assess", 200);
 
   const questions = LAYA_SCHEMAS[schema];
   const res = await callLaya(cfg.config, min.text, questions, deps.fetchImpl);
-  if (!res.ok) {
+  if (res.ok === false) {
     log("warn", "laya_call_failed", { decision_id: decisionId, code: res.code, upstream_status: res.upstream_status ?? null });
     return await fail(res.code, res.detail, res.status, { latency_ms: null, model: cfg.config.model });
   }
@@ -149,11 +149,11 @@ export async function decideForAgent(body: Record<string, unknown>, deps: LayaEn
   if (!isLayaSchemaName(schema)) return { status: 200, body: { decisions: [], skipped: true, reason: "no_schema_for_event" } };
 
   const cfg = readLayaConfig(deps.env);
-  if (!cfg.ok) return { status: 503, body: { error: cfg.code, detail: cfg.detail } };
+  if (cfg.ok === false) return { status: 503, body: { error: cfg.code, detail: cfg.detail } };
   const min = minimiseForLaya(typeof data.state === "string" ? data.state : "", namesOf(data.names));
   if (min.text.length < 3) return { status: 200, body: { decisions: [], skipped: true, reason: "no_source_text" } };
   const res = await callLaya(cfg.config, min.text, LAYA_SCHEMAS[schema], deps.fetchImpl);
-  if (!res.ok) return { status: res.status, body: { error: res.code, detail: res.detail } };
+  if (res.ok === false) return { status: res.status, body: { error: res.code, detail: res.detail } };
   let mapped;
   try {
     mapped = mapDecision(schema, res.answers, contextOf(data.context), effectiveThresholds(data.thresholds));
@@ -209,7 +209,7 @@ export async function layaConnectionStatus(
 ): Promise<LayaStatusReport> {
   const checked_at = (opts.now ?? (() => new Date()))().toISOString();
   const cfg = readLayaConfig(env);
-  if (!cfg.ok) {
+  if (cfg.ok === false) {
     return { configured: false, detail: cfg.detail, host: null, region: null, model: null, timeout_ms: null, health: null, healthy: false, model_loaded: null, probe: null, checked_at };
   }
   const c: LayaConfig = cfg.config;
@@ -218,7 +218,7 @@ export async function layaConnectionStatus(
   let probe: LayaStatusReport["probe"] = null;
   if (opts.probe) {
     const r = await callLaya(c, LAYA_PROBE_STATE, LAYA_PROBE_QUESTIONS, opts.fetchImpl);
-    probe = r.ok
+    probe = r.ok === true
       ? { ok: true, latency_ms: r.latency_ms, model: r.model, p_true: (r.answers.is_test as { p_true: number }).p_true }
       : { ok: false, code: r.code, detail: r.detail };
   }
