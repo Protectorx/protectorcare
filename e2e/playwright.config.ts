@@ -20,7 +20,7 @@ const chromiumPath = process.env.E2E_CHROMIUM_PATH || (existsSync("/opt/pw-brows
 const launchOptions = chromiumPath ? { executablePath: chromiumPath } : {};
 
 const DESKTOP_SPECS = /(public|provider-admin|coordinator|plan-manager|support-coordination|subcontractor|prtcas-admin|auditor)\.spec\.ts$/;
-const PHONE_APP_SPECS = /(worker-app|participant-family-app)\.spec\.ts$/;
+const PHONE_APP_SPECS = /(worker-app|participant-family-app|coordinator-app)\.spec\.ts$/;
 const MOBILE_SMOKE_SPECS = /(mobile-layout|public-mobile)\.spec\.ts$/;
 
 // iPhone 14 / Pixel 7 emulation on Chromium (viewport, DPR, UA, touch) — only Chromium is installed.

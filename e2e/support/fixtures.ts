@@ -161,6 +161,12 @@ export const ROLE_EMAIL: Record<string, string> = {
   participant: "participant", familyFull: "familyFull", familyCare: "familyCare", auditor: "auditor",
 };
 
+/** TOTP secret for roles that have an authenticator enrolled (only challenged while their MFA is switched on). */
+export function roleTotp(role: string): string | undefined {
+  const f = fx();
+  return ({ prtcasAdmin: f.prtcasTotp, prtcasApprover: f.prtcasApproverTotp, tenantAdmin: f.tenantAdminTotp, tenantAdmin2: f.tenantAdmin2Totp } as Record<string, string | undefined>)[role];
+}
+
 /**
  * A page signed in as `role` through the real /login form. Every test signs in afresh: the app
  * rotates the refresh token when it starts (offline sync), so one saved session reused by two browser
@@ -170,7 +176,7 @@ export async function rolePage(browser: Browser, role: string, use: Record<strin
   const ctx = await browser.newContext({ ...use, bypassCSP: true, serviceWorkers: "block" });
   const page = await ctx.newPage();
   await blockExternal(page);
-  await uiLogin(page, fx().emails[ROLE_EMAIL[role] ?? role]);
+  await uiLogin(page, fx().emails[ROLE_EMAIL[role] ?? role], { totp: roleTotp(role) });
   return page;
 }
 
@@ -185,7 +191,7 @@ export const test = base.extend<Fixtures>({
   page: async ({ page, role }, provide) => {
     // No external network in the sandbox (and none needed): fail fast instead of waiting on fonts/CDNs.
     await blockExternal(page);
-    if (role) await uiLogin(page, fx().emails[ROLE_EMAIL[role] ?? role]);
+    if (role) await uiLogin(page, fx().emails[ROLE_EMAIL[role] ?? role], { totp: roleTotp(role) });
     await provide(page);
   },
   watch: async ({ page }, provide) => { await provide(new PageWatch(page)); },

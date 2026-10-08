@@ -218,7 +218,11 @@ test.describe("worker phone app — offers and documents", () => {
     await page.goto("/m/work?tab=offers");
     await settle(page);
     await snap(page, info, "worker-offer-received");
-    await page.getByRole("button", { name: "Accept", exact: true }).first().click();
+    // The offer card reads "Fri 16 Oct · 1:00 – 3:00 PM" (other offers may be open at the same time).
+    const d = new Date(`${day}T00:00:00Z`);
+    const when = `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]} ${d.getUTCDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()]} · 1:00 – 3:00 PM`;
+    const offer = page.locator(".card").filter({ hasText: when }).filter({ has: page.getByRole("button", { name: "Accept", exact: true }) }).first();
+    await offer.getByRole("button", { name: "Accept", exact: true }).click();
     await expect(page.getByText(/Accepted — added to Today/).first()).toBeVisible();
     await snap(page, info, "worker-offer-accepted");
     expect(sql(`select coalesce(employee_id::text,'') from public.client_shifts where id = '${decided.shift_id}'`), "shift now rostered to the worker").toBe(f.workers.w1);
