@@ -112,6 +112,12 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = true
   [functions.deliver-webhooks]
     verify_jwt = true
+  # Laya decisions (docs/laya-hosting.md): laya-engine trusts gateway-verified service_role claims
+  # (pg_net jobs + agent-trigger); laya-status verifies the signed-in admin's JWT.
+  [functions.laya-engine]
+    verify_jwt = true
+  [functions.laya-status]
+    verify_jwt = true
 
 # Auth policy pinned in code (was dashboard-only/unversioned — ISO A.8.5, audit item 44).
 [auth]

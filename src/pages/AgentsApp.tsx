@@ -35,10 +35,10 @@ import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { QueryError } from "@/components/QueryError";
 
 const AGENT_ICONS: Record<AgentType, typeof Bot> = {
-  sales: Target, buyer: ShoppingBag, compliance: ShieldCheck, support: Headphones, billing: DollarSign,
+  sales: Target, buyer: ShoppingBag, compliance: ShieldCheck, support: Headphones, billing: DollarSign, laya: Bot,
 };
 const AGENT_COLORS: Record<AgentType, string> = {
-  sales: "text-info", buyer: "text-success", compliance: "text-warning-emphasis", support: "text-primary", billing: "text-destructive",
+  sales: "text-info", buyer: "text-success", compliance: "text-warning-emphasis", support: "text-primary", billing: "text-destructive", laya: "text-primary",
 };
 
 type ChatMessage = { role: "user" | "assistant"; content: string };

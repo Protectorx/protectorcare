@@ -223,6 +223,7 @@ const SocialMarketing = lazy(() => import("./pages/SocialMarketing"));
 const MarketingAutomation = lazy(() => import("./pages/MarketingAutomation"));
 const Elearning = lazy(() => import("./pages/Elearning"));
 const LiveChat = lazy(() => import("./pages/LiveChat"));
+const LayaReview = lazy(() => import("./pages/LayaReview"));
 const SalesAgent = lazy(() => import("./pages/SalesAgent"));
 
 // ── Operations ──
@@ -734,6 +735,8 @@ const App = () => (
                   <Route path="/marketing-automation" element={<ModuleRoute moduleId="marketing-automation" roles={MANAGER_ROLES}><MarketingAutomation /></ModuleRoute>} />
                   <Route path="/elearning" element={<ModuleRoute moduleId="elearning"><Elearning /></ModuleRoute>} />
                   <Route path="/live-chat" element={<ModuleRoute moduleId="live-chat"><LiveChat /></ModuleRoute>} />
+                  {/* Laya decisions review queue (feat/laya-integration) — managers; the RPCs re-check. */}
+                  <Route path="/laya-review" element={<ModuleRoute roles={MANAGER_ROLES}><LayaReview /></ModuleRoute>} />
                   <Route path="/sales-agent" element={<ModuleRoute moduleId="sales-agent" roles={MANAGER_ROLES}><SalesAgent /></ModuleRoute>} />
 
                   {/* ── Operations ── */}

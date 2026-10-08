@@ -18,6 +18,11 @@ import {
 import { cn } from "@/lib/utils";
 import { dbUntyped } from "@/integrations/supabase/db";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { useSearchParams } from "react-router-dom";
+import { useLayaDecisions } from "@/hooks/use-laya";
+import { ChatLayaPanel, sessionOpenFlags } from "@/components/laya/ChatLayaPanel";
+import { LayaFlagChips } from "@/components/laya/LayaDecisionBox";
+import type { LayaDecision } from "@/lib/laya";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; variant: "default" | "secondary" | "outline" }> = {
   active:  { label: "Active",   color: "text-success",  variant: "default" },
@@ -26,9 +31,11 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; variant: "de
 };
 
 export default function LiveChat() {
-  const { tenantId, user } = useAuth();
+  const { tenantId, user, isReadOnly } = useAuth();
   const qc = useQueryClient();
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  // ?session=<id> — the link in a Laya "message may be urgent" notification opens that chat.
+  const [searchParams] = useSearchParams();
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() => searchParams.get("session"));
   const [reply, setReply] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -57,6 +64,14 @@ export default function LiveChat() {
   });
 
   const selectedSession: any = sessions.find((s: any) => s.id === selectedSessionId);
+
+  // Laya (Suggest mode only; nothing when the tenant has Laya off for Live Chat). Grouped per chat.
+  const laya = useLayaDecisions("chat_sessions", sessions.map((s: any) => s.id), "context_id");
+  const layaBySession = new Map<string, LayaDecision[]>();
+  for (const d of laya.data ?? []) {
+    if (!d.context_id) continue;
+    layaBySession.set(d.context_id, [...(layaBySession.get(d.context_id) ?? []), d]);
+  }
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -127,6 +142,13 @@ export default function LiveChat() {
         </CardContent></Card>
       </div>
 
+      {laya.error && (
+        <p role="alert" className="text-sm text-destructive">
+          Couldn't load Laya's urgency flags, so no chat shows one.{" "}
+          <button type="button" className="underline" onClick={() => laya.refetch()}>Try again</button>
+        </p>
+      )}
+
       {/* Main split panel */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4" style={{ minHeight: 480 }}>
         {/* Session list */}
@@ -168,6 +190,7 @@ export default function LiveChat() {
                     <p className="text-xs text-muted-foreground mt-0.5">
                       {new Date(s.started_at).toLocaleString()}
                     </p>
+                    <LayaFlagChips className="mt-1" flags={sessionOpenFlags(layaBySession.get(s.id) ?? []).filter((f) => f !== "churn")} />
                   </button>
                 ))}
               </ScrollArea>
@@ -202,6 +225,8 @@ export default function LiveChat() {
                   </Button>
                 )}
               </div>
+
+              <ChatLayaPanel decisions={layaBySession.get(selectedSession.id) ?? []} canAct={!isReadOnly} />
 
               {/* Messages */}
               <ScrollArea className="flex-1 p-4" style={{ height: 300 }}>

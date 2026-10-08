@@ -4,6 +4,7 @@ import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 import { isServiceRoleAuth, fetchInternalFunction } from "../_shared/service-auth.ts";
 import { aiConfigured } from "../_shared/ai.ts";
+import { LAYA_AGENT_EVENTS, readLayaConfig, sanitiseLayaAgentDecision } from "../_shared/laya.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -20,6 +21,9 @@ const AGENT_EVENT_MAP: Record<string, string[]> = {
     "client_onboarded",
     "care_plan_created",
     "service_requested",
+    // care_plan_pending_review fires from CarePlanUpload when AI extraction
+    // succeeds; buyer-agent can summarise the extracted goals for the admin
+    // review queue (suggestion only, requires_approval=true).
     "care_plan_pending_review",
   ],
   compliance: [
@@ -30,7 +34,7 @@ const AGENT_EVENT_MAP: Record<string, string[]> = {
     "compliance_check_failed",
     "worker_onboarded",
   ],
-  support: ["ticket_created", "ticket_updated", "ticket_escalated", "support_request", "feedback_received", "communication_received"],
+  support: ["ticket_created", "ticket_updated", "ticket_escalated", "support_request", "feedback_received"],
   billing: [
     "invoice_created",
     "payment_received",
@@ -38,9 +42,18 @@ const AGENT_EVENT_MAP: Record<string, string[]> = {
     "shift_completed",
     "service_delivered",
     "timesheet_logged",
+    // Emitted by check-rate-updates daily cron when NDIA/Fair Work/CCS
+    // publish a new schedule. Billing agent should suggest "import these
+    // rates" as a pending_review action so admins don't have to remember
+    // to check the upstream pages.
     "rate_update_available",
   ],
-  laya: ["communication_received", "document_uploaded", "feedback_received"],
+  // Laya agent (agents.type 'laya', created from Settings → Laya decisions → "Agent events"). Runs no
+  // LLM: it goes to laya-engine's decide mode, and every decision it returns is filed as a PENDING
+  // approval for a person (laya_triage_suggestion / laya_document_type_suggestion /
+  // laya_incident_review) — never a completed action. The direct integrations (family chat, helpdesk,
+  // notes, feedback, documents) do not depend on these events; they enqueue from the database.
+  laya: [...LAYA_AGENT_EVENTS],
 };
 
 async function sendToDLQ(
@@ -195,13 +208,18 @@ serveWithSentry("agent-trigger", async (req) => {
       });
     }
 
-    // There ARE active agents for this event, but running one needs a configured AI provider
-    // (Ollama or Anthropic). If neither is set, mark the event handled so it doesn't pile up —
-    // don't leave it 'pending' (that was the root cause of the 6k+ backlog).
-    if (!aiConfigured()) {
+    // There ARE active agents for this event, but running one needs its decision service: a configured
+    // AI provider (Ollama or Anthropic) for the LLM agents, a configured Laya server for a 'laya' agent
+    // (which runs no LLM). If none of the matched agents can run, mark the event handled so it doesn't
+    // pile up — don't leave it 'pending' (that was the root cause of the 6k+ backlog).
+    const llmReady = aiConfigured();
+    const layaReady = readLayaConfig((k) => Deno.env.get(k)).ok;
+    const canRun = (a: { type: string }) => (a.type === "laya" ? layaReady : llmReady);
+    if (!agents.some(canRun)) {
+      const reason = agents.every((a: { type: string }) => a.type === "laya") ? "laya_not_configured" : "ai_not_configured";
       await updateEventStatus(supabase, event_id, "completed");
-      log.info("ai_not_configured_event_skipped", { event_name, tenant_id });
-      return new Response(JSON.stringify({ skipped: true, reason: "ai_not_configured" }), {
+      log.info(`${reason}_event_skipped`, { event_name, tenant_id });
+      return new Response(JSON.stringify({ skipped: true, reason }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -214,6 +232,11 @@ serveWithSentry("agent-trigger", async (req) => {
     let hasFailure = false;
 
     for (const agent of agents) {
+      const isLaya = agent.type === "laya";
+      if (!canRun(agent)) {
+        results[agent.id] = { skipped: true, reason: isLaya ? "laya_not_configured" : "ai_not_configured" };
+        continue;
+      }
       // Circuit breaker
       if (agent.is_paused) {
         results[agent.id] = { skipped: true, reason: "circuit_breaker_paused" };
@@ -260,26 +283,24 @@ serveWithSentry("agent-trigger", async (req) => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 25000);
 
-        let engineResponse;
-
-        // Laya Fast-Path: If the agent is a 'laya' type, route to the specialized decision engine
-        if (agent.type === "laya") {
-          engineResponse = await fetchInternalFunction(supabase, "laya-engine", {
-            state: payload,
-            event_type: event_name,
-            tenant_id: tenant_id,
-          }, { signal: controller.signal });
-        } else {
-          // Standard agent-engine path
-          engineResponse = await fetchInternalFunction(supabase, "agent-engine", {
-            agent_id: agent.id, agent_type: agent.type,
-            trigger_event: event_name,
-            event_payload: { ...payload, _depth: depth },
-            agent_config: agent.config, agent_state: agent.state || {},
-            mode: "orchestrate",
-            execution_trace_id: traceId,
-          }, { signal: controller.signal });
-        }
+        // Vault service token: the runtime key 401s at agent-engine's verify_jwt gateway (laya-engine is
+        // verify_jwt=true too).
+        const engineResponse = isLaya
+          // Laya fast path: no LLM. laya-engine loads the event's source text server-side (the event
+          // payload carries ids, not text) and answers with Laya's real decision or an error
+          // (laya_not_configured / laya_unavailable / laya_invalid_response) — never a simulated one.
+          ? await fetchInternalFunction(supabase, "laya-engine", {
+              mode: "decide", tenant_id, event_type: event_name,
+              payload: { ...payload, _depth: depth }, execution_trace_id: traceId,
+            }, { signal: controller.signal })
+          : await fetchInternalFunction(supabase, "agent-engine", {
+              agent_id: agent.id, agent_type: agent.type,
+              trigger_event: event_name,
+              event_payload: { ...payload, _depth: depth },
+              agent_config: agent.config, agent_state: agent.state || {},
+              mode: "orchestrate",
+              execution_trace_id: traceId,
+            }, { signal: controller.signal });
         clearTimeout(timeout);
 
         if (!engineResponse.ok) {
@@ -293,7 +314,23 @@ serveWithSentry("agent-trigger", async (req) => {
         }
 
         const engineData = await engineResponse.json();
-        const decisions = engineData?.decisions || [];
+        if (isLaya && engineData?.skipped) {
+          // Laya switched off for the tenant, or the event has no text to assess: nothing to file.
+          results[agent.id] = { skipped: true, reason: String(engineData.reason ?? "skipped") };
+          continue;
+        }
+        const rawDecisions: any[] = Array.isArray(engineData?.decisions) ? engineData.decisions : [];
+        // A Laya agent may only file Laya's own suggestion types, and only as PENDING approvals. Anything
+        // else — a "compliance_verified"-style action — is refused and security-logged, never recorded.
+        const decisions: any[] = [];
+        for (const d of rawDecisions) {
+          if (!isLaya) { decisions.push(d); continue; }
+          const safe = sanitiseLayaAgentDecision(d);
+          if (safe) decisions.push(safe);
+          else await logSecurity(supabase, tenant_id, "laya_decision_refused", {
+            agent_id: agent.id, action: String(d?.action_type ?? "").slice(0, 80), reason: "not a Laya suggestion type",
+          }, agent.id, "agent", traceId);
+        }
 
         // Process decisions with scope validation + stable idempotency
         for (const decision of decisions) {
@@ -310,7 +347,11 @@ serveWithSentry("agent-trigger", async (req) => {
           const reasonText = (decision.reason && String(decision.reason).trim())
             || (decision.description && String(decision.description).trim()) || actionType;
           const riskLevel = ["low", "medium", "high", "critical"].includes(decision.priority) ? decision.priority : "medium";
-          const actionCost = pricingMap[actionType] || pricingMap["default"] || 0.02;
+          // A Laya suggestion runs on the operator's own Laya server, not a metered LLM: it is billed
+          // only if agent_pricing names its action type explicitly (no 0.02 default) — owner decision.
+          const actionCost = isLaya
+            ? (Number.isFinite(pricingMap[actionType]) ? pricingMap[actionType] : 0)
+            : (pricingMap[actionType] || pricingMap["default"] || 0.02);
           // Fix #4: Stable idempotency key — event_id based, NOT time-based
           const actionIdempotencyKey = generateIdempotencyKey(stableEventId, agent.id, actionType);
 
@@ -327,7 +368,7 @@ serveWithSentry("agent-trigger", async (req) => {
             continue;
           }
 
-          if (decision.requires_approval || decision.priority === "critical") {
+          if (isLaya || decision.requires_approval || decision.priority === "critical") {
             const { error: apprErr } = await supabase.from("agent_approvals").insert({
               tenant_id, agent_id: agent.id,
               action_type: actionType, action_description: reasonText,
@@ -367,9 +408,11 @@ serveWithSentry("agent-trigger", async (req) => {
             }
           }
 
-          // Only bill if action was successfully inserted (no duplicate)
-          await supabase.from("agent_usage_logs").insert({ tenant_id, agent_id: agent.id, action_type: actionType, cost: actionCost });
-          await supabase.rpc("increment_usage", { _tenant_id: tenant_id, _cost: actionCost });
+          // Only bill if action was successfully inserted (no duplicate), and only a real cost.
+          if (actionCost > 0) {
+            await supabase.from("agent_usage_logs").insert({ tenant_id, agent_id: agent.id, action_type: actionType, cost: actionCost });
+            await supabase.rpc("increment_usage", { _tenant_id: tenant_id, _cost: actionCost });
+          }
 
           await supabase.from("agent_scores").insert({
             tenant_id, agent_id: agent.id,

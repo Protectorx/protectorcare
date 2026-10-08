@@ -26,6 +26,10 @@ import {
 import {
   useHelpdeskAgents, useHelpdeskQueue, useHelpdeskRequesters, useHelpdeskTicket, useLogTicket, usePostTicket, useUpdateTicket,
 } from "@/hooks/use-helpdesk";
+import { useLayaDecisions } from "@/hooks/use-laya";
+import { HelpdeskLayaPanel } from "@/components/laya/HelpdeskLayaPanel";
+import { LayaFlagChips } from "@/components/laya/LayaDecisionBox";
+import { latestBySource, openFlags } from "@/lib/laya";
 
 const FILTERS: Array<{ key: string; label: string }> = [
   { key: "active", label: "Active" },
@@ -50,6 +54,10 @@ export default function Helpdesk() {
   const queue = useHelpdeskQueue(filter, mine);
   const counts = queue.data?.counts;
   const tickets = queue.data?.tickets ?? [];
+  // Laya's open flags per ticket (Suggest mode only; nothing when Laya is off). A failed read is said
+  // above the list — never shown as "no flags".
+  const laya = useLayaDecisions("helpdesk_tickets", tickets.map((t) => t.id));
+  const layaBy = latestBySource(laya.data ?? []);
 
   const select = (id: string | null) => {
     const next = new URLSearchParams(params);
@@ -77,6 +85,11 @@ export default function Helpdesk() {
             { k: "Reply overdue", v: counts ? counts.overdue : "…", sub: "past the first-reply target" },
           ]} />
 
+          {laya.error && (
+            <p role="alert" className="text-[12px] text-destructive">
+              Couldn't load Laya's flags, so the list below shows none. <button type="button" className="underline" onClick={() => laya.refetch()}>Try again</button>
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <div role="tablist" className="flex flex-wrap gap-0 border-b-2 border-border">
               {FILTERS.map((f) => (
@@ -118,6 +131,7 @@ export default function Helpdesk() {
                           <span>· {t.assignee_name ? t.assignee_name : "unassigned"}</span>
                           {(t.priority === "urgent" || t.priority === "high") && <Tag tone={priorityTone(t.priority)}>{PRIORITY_LABEL[t.priority]}</Tag>}
                           {t.response_overdue && <span className="font-semibold text-destructive">Reply overdue</span>}
+                          <LayaFlagChips flags={openFlags(layaBy.get(t.id)).filter((f) => f === "urgent" || f === "safety")} />
                         </div>
                       </button>
                     </li>
@@ -172,6 +186,9 @@ function TicketPanel({ id, readOnly, onClose }: { id: string; readOnly: boolean;
           {!t.has_login && <> · <span className="text-destructive">no login — replies won’t reach them in an app</span></>}
         </div>
         <div className="mt-1 text-[12px] text-foreground/60">{responseLine(t)}</div>
+        <div className="mt-3">
+          <HelpdeskLayaPanel ticket={t} canAct={can} apply={(patch) => update.mutateAsync(patch)} />
+        </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Field label="Status">

@@ -6,7 +6,9 @@ import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 
 // ── Types ──
 
-export type AgentType = "sales" | "buyer" | "compliance" | "support" | "billing";
+// "laya": the Laya decisions agent (agent-trigger fast path, no LLM). Created and paused from Settings →
+// Laya decisions, never by ensureDefaultAgents; everything it files is a pending approval.
+export type AgentType = "sales" | "buyer" | "compliance" | "support" | "billing" | "laya";
 export type AgentStatus = "active" | "paused" | "error";
 
 export interface Agent {
@@ -159,6 +161,13 @@ const AGENT_BEHAVIOURS: Record<AgentType, {
     observeEvents: ["invoice_created", "payment_received", "invoice_overdue", "shift_completed", "service_delivered", "timesheet_logged"],
     systemPrompt: `You are the ProtectorCare Billing Agent. Generate invoices from shifts, reconcile payments, flag overdue accounts, and automate billing workflows.`,
     metrics: ["claim_success_rate", "invoice_accuracy", "collection_rate", "overdue_flagged"],
+  },
+  laya: {
+    observeEvents: ["communication_received", "document_uploaded", "feedback_received"],
+    // Not a prompt: the Laya agent runs no LLM. agent-trigger sends its events to laya-engine, which
+    // asks the organisation's own Laya server typed questions and files suggestions for a person.
+    systemPrompt: "Laya decisions: typed suggestions from the organisation's own Laya server, filed as pending approvals for a person to review. No LLM.",
+    metrics: ["suggestions_filed", "suggestions_accepted"],
   },
 };
 
