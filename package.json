@@ -26,6 +26,9 @@
     "test:jobboard-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/job_board_regression.sql",
     "test:pmclaims-db": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/pm_ndia_claiming_regression.sql",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
+    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "e2e:seed": "esbuild e2e/seed/run.ts --bundle --platform=node --format=esm --packages=external --outfile=e2e/.seed.mjs --log-level=warning && node e2e/.seed.mjs",
+    "e2e:build": "VITE_SUPABASE_URL=${E2E_SUPABASE_URL:-http://127.0.0.1:55621} VITE_SUPABASE_PUBLISHABLE_KEY=${E2E_ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0} VITE_SUPABASE_PROJECT_ID=e2eportals VITE_APP_URL=http://localhost:5199 VITE_TURNSTILE_SITE_KEY= vite build --outDir e2e/.dist",
     "prepare": "husky || true"
   },
   "dependencies": {

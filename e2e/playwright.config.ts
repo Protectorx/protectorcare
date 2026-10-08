@@ -1,8 +1,9 @@
 // Advanced click-through suite: every portal, desktop browser + phone-app viewports.
 //
-//   npm run e2e:stack   (once)  – see e2e/report-summary.md "How to run" for the local Supabase stack
-//   npm run e2e:build           – build the app against the local stack
-//   npm run e2e                 – seed fixtures (local DB only) + run everything
+//   (once) start a local Supabase stack — see e2e/report-summary.md "How to run"
+//   npm run e2e:build   – build the app against the local stack (served by `vite preview` on :5199)
+//   npm run e2e         – seed fixtures (local DB only) + run every project
+//   npm run e2e:seed    – re-seed only;  E2E_SKIP_SEED=1 npm run e2e reuses the last seed
 //
 // Never points at production: support/env.ts refuses non-loopback targets.
 import { defineConfig, devices } from "@playwright/test";

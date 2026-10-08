@@ -34,9 +34,9 @@ export function sql(query: string): string {
   return execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-c", query], { encoding: "utf8" }).trim();
 }
 
-export function sqlJson<T = unknown>(query: string): T {
+export function sqlJson<T = Record<string, unknown>>(query: string): T[] {
   const out = sql(`select coalesce(json_agg(t), '[]'::json) from (${query}) t`);
-  return JSON.parse(out || "[]") as T;
+  return JSON.parse(out || "[]") as T[];
 }
 
 /** Call a PostgREST RPC as a fixture user (password grant) — for staff steps a spec needs as setup. */

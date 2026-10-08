@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { test as base, expect, type Browser, type Page, type Response, type TestInfo } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -182,13 +181,14 @@ async function blockExternal(page: Page) {
 type Fixtures = { watch: PageWatch; role: string | undefined };
 export const test = base.extend<Fixtures>({
   role: [undefined, { option: true }],
-  page: async ({ page, role }, use) => {
+  // (Playwright's fixture callback is named `provide`, not `use`, so the React hooks lint rule leaves it alone.)
+  page: async ({ page, role }, provide) => {
     // No external network in the sandbox (and none needed): fail fast instead of waiting on fonts/CDNs.
     await blockExternal(page);
     if (role) await uiLogin(page, fx().emails[ROLE_EMAIL[role] ?? role]);
-    await use(page);
+    await provide(page);
   },
-  watch: async ({ page }, use) => { await use(new PageWatch(page)); },
+  watch: async ({ page }, provide) => { await provide(new PageWatch(page)); },
 });
 export { expect, APP_URL };
 
@@ -278,4 +278,23 @@ export async function mfaOptOut(page: Page, secret: string) {
   await page.locator("#mfa-confirm-code").fill(await unusedTotp(secret));
   await page.getByRole("dialog").getByRole("button", { name: /Turn off MFA/ }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+/** Soft check: nothing makes the page wider than the phone (Chrome widens the layout viewport instead). */
+export async function noSideScroll(page: Page, info: TestInfo, label: string) {
+  const vw = page.viewportSize()!.width;
+  const m = await page.evaluate((limit) => {
+    const wide: string[] = [];
+    for (const el of Array.from(document.querySelectorAll("body *"))) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.right > limit + 1 && getComputedStyle(el).position !== "fixed") {
+        const id = el.getAttribute("aria-label") || (el.textContent || "").trim().slice(0, 30);
+        wide.push(`${el.tagName.toLowerCase()} right=${Math.round(r.right)} "${id}"`);
+      }
+    }
+    return { iw: window.innerWidth, sw: document.documentElement.scrollWidth, wide: wide.slice(0, 12) };
+  }, vw);
+  const shot = await snap(page, info, `${label}-layout`);
+  if (m.wide.length) await info.attach(`${label}-overflow`, { body: JSON.stringify(m, null, 2), contentType: "application/json" });
+  expect.soft(Math.max(m.iw, m.sw), `${label}: page is wider than the ${vw}px phone screen (sideways scroll) — ${shot}; widest: ${m.wide.slice(0, 3).join(" | ")}`).toBeLessThanOrEqual(vw + 1);
 }
