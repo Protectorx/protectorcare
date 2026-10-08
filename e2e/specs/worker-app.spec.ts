@@ -5,7 +5,6 @@ import { apiRpc, sql, sqlJson } from "../support/env";
 import { tinyPng } from "../support/docs";
 
 test.describe("worker phone app", () => {
-  test.describe.configure({ mode: "serial" });
   test.use({ geolocation: { latitude: -33.8612, longitude: 151.2126 }, permissions: ["geolocation"] });
 
   test("new starter sets a PIN from the invite link", async ({ page, watch }, info) => {
@@ -102,7 +101,6 @@ test.describe("worker phone app", () => {
 });
 
 test.describe("worker phone app — Work hub and profile", () => {
-  test.describe.configure({ mode: "serial" });
 
   test("every Work tab, Messages tabs and Profile sections render", async ({ page, watch }, info) => {
     const f = fx();
