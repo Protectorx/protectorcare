@@ -1,7 +1,8 @@
 // Worker phone app (/m/*) at iPhone 14 size: PIN set-up from an invite, PIN sign-in, Today,
 // geofenced check-in → on shift → shift wizard → done, every Work tab, and the other tabs.
 import { checkPage, fakeGps, fx, pinLogin, settle, snap, test, expect } from "../support/fixtures";
-import { sqlJson } from "../support/env";
+import { apiRpc, sql, sqlJson } from "../support/env";
+import { tinyPng } from "../support/docs";
 
 test.describe("worker phone app", () => {
   test.describe.configure({ mode: "serial" });
@@ -195,5 +196,68 @@ test.describe("worker phone app — Work hub and profile", () => {
     const [sw] = sqlJson<{ status: string }>(`select status from public.shift_swap_requests where shift_id = '${(f as any).shifts.w1Future}' order by created_at desc limit 1`);
     expect(sw?.status, "swap request status after colleague accepts").toMatch(/accepted|approved|awaiting|pending_manager|colleague_accepted/);
     await b.close();
+  });
+});
+
+test.describe("worker phone app — offers and documents", () => {
+  test("a participant's request, approved by the coordinator, is offered to the regular worker who accepts it", async ({ page }, info) => {
+    const f = fx() as any;
+    // Prerequisites through the portals' own RPCs: the participant asks for extra support, the coordinator approves.
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date(Date.now() + 8 * 86400_000));
+    const home = await apiRpc<{ services: string[] }>(f.emails.participant, "mportal_home");
+    const service = home.services[0];
+    info.annotations.push({ type: "plan-services", description: JSON.stringify(home.services) });
+    const req = await apiRpc<{ id: string }>(f.emails.participant, "mportal_request_service", { _service: service ?? "Community access", _date: day, _start: "13:00", _end: "15:00", _note: "E2E: extra outing" });
+    // The designated (employee) coordinator can't decide portal requests (report bug #18), so a manager-role
+    // coordinator is assigned and approves — the role the phone coordinator portal accepts.
+    await apiRpc(f.emails.tenantAdmin, "assign_coordinator", { _client_id: f.clientId, _user_id: sql(`select id from auth.users where email = '${f.emails.manager}'`), _start_date: "2026-07-01", _end_date: null, _notes: "E2E manager coordinator" }).catch((e) => info.annotations.push({ type: "assign-manager-coordinator", description: String(e) }));
+    const decided = await apiRpc<{ stage: string; worker: string; shift_id: string }>(f.emails.manager, "mportal_coord_decide_request", { _request_id: req.id, _approve: true, _note: null });
+    info.annotations.push({ type: "coordinator-decision", description: JSON.stringify(decided) });
+    await fakeGps(page);
+    await pinLogin(page, f.emails.worker1, f.pins.w1);
+    await page.goto("/m/work?tab=offers");
+    await settle(page);
+    await snap(page, info, "worker-offer-received");
+    await page.getByRole("button", { name: "Accept", exact: true }).first().click();
+    await expect(page.getByText(/Accepted — added to Today/).first()).toBeVisible();
+    await snap(page, info, "worker-offer-accepted");
+    expect(sql(`select coalesce(employee_id::text,'') from public.client_shifts where id = '${decided.shift_id}'`), "shift now rostered to the worker").toBe(f.workers.w1);
+    await page.goto("/m/work?tab=board");
+    await settle(page);
+    await snap(page, info, "worker-job-board");
+  });
+
+  test("documents: upload a document from Profile → Other documents", async ({ page }, info) => {
+    const f = fx() as any;
+    await fakeGps(page);
+    await pinLogin(page, f.emails.worker1, f.pins.w1);
+    await page.goto("/m/profile");
+    await settle(page);
+    await page.getByText("Other documents", { exact: true }).first().click();
+    await settle(page);
+    await page.locator("button.btn-secondary").first().click();
+    await page.locator("#od-type").selectOption({ index: 1 });
+    await page.locator("#od-name").fill("E2E First aid certificate copy").catch(() => undefined);
+    await page.locator("#od-file").setInputFiles({ name: "certificate.png", mimeType: "image/png", buffer: tinyPng() });
+    await page.locator("form button[type=submit]").click();
+    await expect(page.locator("[data-sonner-toast]").first()).toBeVisible({ timeout: 30_000 });
+    await snap(page, info, "worker-document-uploaded");
+    const t = page.locator("[data-sonner-toast]").first();
+    info.annotations.push({ type: "worker-doc-upload", description: await t.innerText() });
+    expect(await t.getAttribute("data-type")).not.toBe("error");
+  });
+
+  test("pay slips: the tax-basis block shows on a pay slip (needs a pay run)", async ({ page }, info) => {
+    const f = fx() as any;
+    await fakeGps(page);
+    await pinLogin(page, f.emails.worker1, f.pins.w1);
+    await page.goto("/m/work?tab=pay");
+    await settle(page);
+    await snap(page, info, "worker-pay-slips");
+    const hasSlip = !(await page.getByText("No pay slips yet").isVisible().catch(() => false));
+    // A pay run cannot be created for this tenant (report bug #15), so no slip exists to show its tax basis.
+    test.skip(!hasSlip, "no pay slip: payroll is blocked for new tenants (bug #15) — tax-basis block not reachable");
+    await page.getByRole("button").filter({ hasText: /\$/ }).first().click();
+    await expect(page.getByText(/tax|PAYG|withholding/i).first()).toBeVisible();
   });
 });

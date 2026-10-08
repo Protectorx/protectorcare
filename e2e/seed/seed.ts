@@ -356,6 +356,13 @@ export async function seed() {
   log("coordinator files 2 AI-extracted care plans → pending_review (PostgREST as coordinator)", "api");
   await rpc(mgr, "approve_pending_care_plan", { _care_plan_id: fx.carePlan1 });
   log("manager approves participant 1's plan (approve_pending_care_plan)", "rpc");
+  // Funding set-up for participant 1 (the manager's Funding step): what the participant can request.
+  { const { error } = await (mgr as any).from("funding_buckets").insert([
+      { tenant_id: tenantId, client_id: client.id, segment: "ndis", category_name: "Community access", allocated_amount: 10000, spent_amount: 0, committed_amount: 0, is_active: true, effective_from: "2026-07-01", effective_until: "2027-06-30" },
+      { tenant_id: tenantId, client_id: client.id, segment: "ndis", category_name: "Daily personal activities", allocated_amount: 35800, spent_amount: 0, committed_amount: 0, is_active: true, effective_from: "2026-07-01", effective_until: "2027-06-30" },
+    ]);
+    if (error) throw new Error(`funding buckets: ${error.message}`); }
+  log("funding categories for participant 1 (funding_buckets as manager)", "api");
   // Engagement classification is what makes a plan's shifts billable. No screen or flow in the app sets
   // it (see report bug list), so the seed calls the RPC directly for participant 1's plan.
   await rpc(mgr, "set_engagement_classification", { _care_plan_id: fx.carePlan1, _program: "ndis", _management_type: "plan_managed", _effective_from: "2026-07-01", _reason: "E2E fixture" });
