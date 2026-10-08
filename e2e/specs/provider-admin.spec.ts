@@ -39,7 +39,8 @@ test.describe("provider tenant admin — main actions", () => {
   test("registers: agreements, plan reviews and capacity show the fixture data", async ({ page, watch }, info) => {
     // BUG #3: onboarding said "Demo workspace ready", but the demo seed's shifts were all refused.
     await checkPage(page, watch, info, "/dashboard", "provider-dashboard-demo-banner");
-    const banner = (await page.getByText(/Demo mode active/).first().innerText().catch(() => "")).replace(/\s+/g, " ");
+    const banner = (await page.locator("div", { hasText: /Demo mode active/ }).filter({ hasText: /shifts/ }).last().innerText().catch(() => "")).replace(/\s+/g, " ");
+    info.annotations.push({ type: "demo-banner", description: banner });
     if (banner) expect.soft(banner, "the demo workspace the onboarding reported as ready has shifts and invoices").not.toMatch(/· 0 shifts · 0 invoices/);
     await checkPage(page, watch, info, "/ops/agreements", "provider-agreements-register", { expectText: "E2E Pat Participant" });
     await checkPage(page, watch, info, "/ops/reviews", "provider-plan-reviews", { expectText: "E2E Pat Participant" });

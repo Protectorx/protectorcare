@@ -1,5 +1,5 @@
-// Participant (/m/p) and family (/m/f) phone portals at iPhone 14 size. One serial file because the
-// participant and the legal nominee sign versions of the same service agreement.
+// Participant (/m/p) and family (/m/f) phone portals at iPhone 14 size. One file (run in order) because
+// the participant and the legal nominee sign versions of the same service agreement.
 import type { Page } from "@playwright/test";
 import { checkPage, fx, settle, snap, test, expect } from "../support/fixtures";
 import { apiRpc, sql, sqlJson } from "../support/env";
@@ -24,7 +24,7 @@ async function bottomTabs(page: Page) {
   return page.locator("nav a[href^='/m/'], [role=navigation] a[href^='/m/']").evaluateAll((els) => els.map((e) => e.getAttribute("href")!));
 }
 
-test.describe.configure({ mode: "serial" });
+// Not serial: a recorded bug (soft assertion) must not skip the rest. Tests in a file still run in order.
 
 test.describe("participant phone portal", () => {
   test.beforeEach(async ({ page }) => { await phoneLogin(page, fx().emails.participant, /\/m\/(p|consent)/); });
