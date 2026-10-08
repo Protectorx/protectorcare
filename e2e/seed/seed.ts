@@ -167,6 +167,14 @@ export async function seed() {
          select '${PLATFORM_TENANT_ID}', m, true from unnest(array['dashboard','settings','admin','monitoring','client-management','manager-dashboard','crm','contacts','helpdesk','knowledge','discuss','reporting','finance','email-marketing','recruitment','hr']) m
        on conflict (tenant_id, module_id) do update set is_enabled = true;`);
   log("PRTCAS umbrella tenant flagged is_platform (deployment setting, not in migrations)", "sql");
+  // Deployment secret every environment has: the vault copy of the service-role JWT that internal
+  // function-to-function calls use (_shared/service-auth.ts). Local stacks don't ship it.
+  sql(`do $$ begin
+         if not exists (select 1 from vault.secrets where name = 'service_role_key') then
+           perform vault.create_secret('${SERVICE_KEY}', 'service_role_key');
+         end if;
+       end $$;`);
+  log("vault secret service_role_key (deployment config for internal function calls)", "sql");
 
   // ── 1. PRTCAS platform admin (no self-serve flow can mint one: SQL for the role grant) ──
   const prtcasId = await ensureAuthUser(EMAILS.prtcasAdmin, "E2E PRTCAS Admin");
