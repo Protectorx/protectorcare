@@ -114,6 +114,8 @@ test.describe("worker phone app — Work hub and profile", () => {
       });
     }
     await checkPage(page, watch, info, "/m/messages", "worker-messages", { expectPath: "/m/messages" });
+    // BUG #6: a PIN-only worker sees the raw error code "no_account" next to the friendly explanation.
+    await expect.soft(page.getByText(/no_account/), "worker Messages shows a raw error code").toHaveCount(0);
     for (const t of ["Team chat", "Knowledge"]) {
       await test.step(`Messages › ${t}`, async () => {
         await page.getByRole("button", { name: t, exact: true }).or(page.getByRole("tab", { name: t })).first().click();

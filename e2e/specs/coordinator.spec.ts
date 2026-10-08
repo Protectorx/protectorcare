@@ -36,6 +36,7 @@ test.describe("coordinator — /coordination", () => {
     await dlg.getByRole("button", { name: "Add Goal" }).click();
     await expect(page.getByText("E2E coordinator goal: attend a cooking class")).toBeVisible();
     await snap(page, info, "coordinator-goal-added");
-    expect(Number(sql(`select count(*) from public.care_plan_goals where goal_text = 'E2E coordinator goal: attend a cooking class'`)), "goal saved").toBe(1);
+    // The list updates optimistically; the row lands a moment later.
+    await expect.poll(() => Number(sql(`select count(*) from public.care_plan_goals where goal_text = 'E2E coordinator goal: attend a cooking class'`)), { message: "goal saved", timeout: 15_000 }).toBe(1);
   });
 });

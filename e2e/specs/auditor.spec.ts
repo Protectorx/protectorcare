@@ -11,6 +11,8 @@ test.describe("auditor portal", () => {
   test("lands on /auditor and every tab renders read-only data", async ({ page, watch }, info) => {
     expect(landing("auditor")).toBe("/auditor");
     await checkPage(page, watch, info, "/auditor", "auditor-home", { expectText: /Auditor Portal/, allowApi: /link_my_employee_record/ });
+    // BUG #5 (low): every load fires a write the auditor is refused (link_my_employee_record → 403).
+    expect.soft(watch.apiFailures().filter((i) => /link_my_employee_record/.test(i.url ?? "")).map((i) => i.detail), "auditor page loads fire a refused write").toEqual([]);
     for (const tab of TABS) {
       await test.step(`tab ${tab}`, async () => {
         watch.reset();

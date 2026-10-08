@@ -43,6 +43,10 @@ test.describe("participant phone portal", () => {
     const f = fx() as any;
     await page.goto("/m/p/agreement");
     await settle(page);
+    // BUG #8: every line is priced "$0.00" while the total shown is the plan budget, not the sum of the lines.
+    const zeroLines = await page.getByText(/\/h · \$0\.00/).count();
+    const shotAg = await snap(page, info, "participant-agreement-before-signing");
+    expect.soft(zeroLines, `agreement offered for signature prices ${zeroLines} line(s) at $0.00 — ${shotAg}`).toBe(0);
     await page.locator("#sa-name").fill("Pat");
     await page.getByRole("checkbox").or(page.locator("input[type=checkbox]")).first().check().catch(async () => {
       await page.getByText(/I have read this service agreement/).click();

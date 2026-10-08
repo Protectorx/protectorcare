@@ -31,9 +31,16 @@ test.describe("provider tenant admin — main actions", () => {
     const result = (await page.locator("[data-sonner-toast]").allInnerTexts()).join(" | ");
     info.annotations.push({ type: "intake-result", description: result });
     await expect.poll(() => Number(sql(`select count(*) from auth.users where email = 'sam.second@e2e.test'`)), { message: `client portal invite sent by the chain (${result})`, timeout: 15_000 }).toBe(1);
+    // BUG #14: nothing ever classifies the engagement, so bill_completed_shift answers no_classification for
+    // every shift of this plan (the seed classifies Pat's plan through the RPC to be able to test billing).
+    expect.soft(Number(sql(`select count(*) from public.engagement_classifications where care_plan_id = '${f.carePlan2}'`)), "an approved plan has an engagement classification (else its shifts can never be billed)").toBeGreaterThan(0);
   });
 
   test("registers: agreements, plan reviews and capacity show the fixture data", async ({ page, watch }, info) => {
+    // BUG #3: onboarding said "Demo workspace ready", but the demo seed's shifts were all refused.
+    await checkPage(page, watch, info, "/dashboard", "provider-dashboard-demo-banner");
+    const banner = (await page.getByText(/Demo mode active/).first().innerText().catch(() => "")).replace(/\s+/g, " ");
+    if (banner) expect.soft(banner, "the demo workspace the onboarding reported as ready has shifts and invoices").not.toMatch(/· 0 shifts · 0 invoices/);
     await checkPage(page, watch, info, "/ops/agreements", "provider-agreements-register", { expectText: "E2E Pat Participant" });
     await checkPage(page, watch, info, "/ops/reviews", "provider-plan-reviews", { expectText: "E2E Pat Participant" });
     await checkPage(page, watch, info, "/ops/capacity", "provider-capacity", { expectText: "E2E Wendy Worker" });
@@ -70,6 +77,10 @@ test.describe("provider tenant admin — main actions", () => {
     // Family portal → suspend + reactivate Ben.
     await page.getByRole("tab", { name: "Family portal" }).or(page.getByRole("button", { name: "Family portal" })).first().click();
     await settle(page);
+    // BUG #10: full access (budget, statements, agreement) must be distinguishable from care-only access.
+    const karenRow = (await page.locator("tr", { hasText: "E2E Karen" }).first().innerText()).replace(/\s+/g, " ");
+    const benRow = (await page.locator("tr", { hasText: "E2E Ben Careonly" }).first().innerText()).replace(/\s+/g, " ");
+    expect.soft(karenRow, `family portal: Karen's full access isn't shown (care-only Ben reads "${benRow}")`).toMatch(/full access|budget|statement/i);
     const ben = page.locator("tr", { hasText: "E2E Ben Careonly" });
     await ben.getByRole("button", { name: "Suspend" }).click();
     await expect(page.locator("[data-sonner-toast]").first()).toBeVisible();
@@ -268,6 +279,9 @@ test.describe("provider tenant admin — finance, data and communications", () =
     await dlg.getByRole("button", { name: /Preview \(dry run/ }).click();
     await settle(page);
     await snap(page, info, "provider-payroll-dry-run");
+    // BUG #13: the block message tells the user to "re-run with allowLegacyRates", an option they can't set.
+    const payrollSaid = (await page.locator("[data-sonner-toast], [role=alert]").allInnerTexts()).join(" | ");
+    expect.soft(payrollSaid, "payroll messages don't name internal options").not.toMatch(/allowLegacyRates/);
     expect(Number(sql(`select count(*) from public.payroll_runs where tenant_id = '${fx().tenantId}'`)), "dry run saves nothing").toBe(before);
     const create = dlg.getByRole("button", { name: /Create payroll run/ });
     if (await create.isEnabled()) {
@@ -339,7 +353,11 @@ test.describe("provider tenant admin — finance, data and communications", () =
     const t = page.locator("[data-sonner-toast]").first();
     await expect(t).toBeVisible();
     await snap(page, info, "provider-campaign-send");
-    info.annotations.push({ type: "campaign-send", description: await t.innerText() });
+    const sent = await t.innerText();
+    info.annotations.push({ type: "campaign-send", description: sent });
+    // BUG #11: with SES not configured nothing is delivered — the result must say so, not "Queued N emails".
+    const warned = await page.getByText(/not (be )?delivered|isn.t set up|not configured|no email is being delivered/i).first().isVisible().catch(() => false);
+    expect.soft(warned, `campaign send with SES unconfigured said "${sent}" and no delivery warning`).toBe(true);
   });
 
   test("help assistant widget: guides answer, and the AI stub answers free questions", async ({ page }, info) => {

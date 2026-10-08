@@ -529,6 +529,10 @@ export function wipe() {
     delete from public.participant_engagements where participant_id in (select id from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}');
     delete from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}';
     delete from public.business_entities where legal_name like 'E2E %';
+    -- Provisioned PM/SC/subcontractor workspaces can only go once their business entity has gone.
+    for t in select id from public.tenants where name like 'E2E %' loop
+      begin delete from public.tenants where id = t; exception when others then raise notice 'tenant % still not removed: %', t, sqlerrm; end;
+    end loop;
     delete from public.applicants where job_position_id in (select id from public.job_positions where title like 'E2E %');
     delete from public.job_positions where title like 'E2E %';
     delete from public.demo_requests where email like '%@e2e.test';
