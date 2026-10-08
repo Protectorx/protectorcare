@@ -27,6 +27,10 @@ test.describe("provider tenant admin — main actions", () => {
     await snap(page, info, "provider-care-plan-approved");
     expect(sql(`select review_status from public.care_plans where id = '${f.carePlan2}'`), "plan activated by the manager").toBe("active");
     expect(Number(sql(`select count(*) from public.service_agreements where care_plan_id = '${f.carePlan2}'`)), "agreement drafted from the plan").toBeGreaterThan(0);
+    // The chain also invites the client (email on file) to the client portal.
+    const result = (await page.locator("[data-sonner-toast]").allInnerTexts()).join(" | ");
+    info.annotations.push({ type: "intake-result", description: result });
+    await expect.poll(() => Number(sql(`select count(*) from auth.users where email = 'sam.second@e2e.test'`)), { message: `client portal invite sent by the chain (${result})`, timeout: 15_000 }).toBe(1);
   });
 
   test("registers: agreements, plan reviews and capacity show the fixture data", async ({ page, watch }, info) => {
@@ -48,13 +52,19 @@ test.describe("provider tenant admin — main actions", () => {
   test("portals: invite a client, suspend/reactivate and remove family access", async ({ page, watch }, info) => {
     const f = fx() as any;
     await checkPage(page, watch, info, "/portals", "provider-portals");
-    // Client portal → invite Sam (has an email, no login yet).
+    // Client portal → Sam (has an email). Approving Sam's care plan (intake chain) already invites the
+    // client; when that has happened the row shows the login, otherwise staff invite from here.
     await page.getByRole("tab", { name: "Client portal" }).or(page.getByRole("button", { name: "Client portal" })).first().click();
     await settle(page);
     const sam = page.locator("tr", { hasText: "E2E Sam Second" });
-    await sam.getByRole("button", { name: "Invite" }).click();
-    await expect(page.locator("[data-sonner-toast]").first()).toContainText(/Portal invite sent/);
-    expect(Number(sql(`select count(*) from auth.users where email = 'sam.second@e2e.test'`)), "invited login created").toBe(1);
+    await expect(sam.getByRole("button", { name: /^(Invite|Suspend|Resend)/ }).first()).toBeVisible();
+    if (await sam.getByRole("button", { name: "Invite", exact: true }).isVisible()) {
+      await sam.getByRole("button", { name: "Invite", exact: true }).click();
+      await expect(page.locator("[data-sonner-toast]").first()).toContainText(/Portal invite sent/);
+    } else {
+      info.annotations.push({ type: "client-portal", description: `Sam already invited by the care-plan approval chain: ${(await sam.innerText()).replace(/\s+/g, " ")}` });
+    }
+    expect(Number(sql(`select count(*) from auth.users where email = 'sam.second@e2e.test'`)), "client portal login exists").toBe(1);
     await snap(page, info, "provider-portals-client-invited");
 
     // Family portal → suspend + reactivate Ben.

@@ -507,6 +507,25 @@ export function wipe() {
         end loop;
       end;
     end loop;
+    -- Records the tests create inside the PRTCAS platform tenant through the PM workspace (stub-read invoice
+    -- E2E-INV-…, the stub-read participant "Erin Extracted"): clear their referencing rows, then the records.
+    declare tgt record; r record; begin
+      for tgt in select * from (values
+          ('public.invoices', $q$tenant_id = '${PLATFORM_TENANT_ID}' and invoice_number like 'E2E-%'$q$),
+          ('public.pm_invoice_intake', $q$tenant_id = '${PLATFORM_TENANT_ID}' and (invoice_number like 'E2E-%' or provider_name like 'E2E %')$q$),
+          ('public.clients', $q$tenant_id = '${PLATFORM_TENANT_ID}' and name in ('Erin Extracted')$q$)) v(tbl, cond) loop
+        for pass in 1..3 loop
+          for r in select c.conrelid::regclass::text rtbl, a.attname col from pg_constraint c
+                   join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+                   where c.contype = 'f' and c.confrelid = tgt.tbl::regclass loop
+            begin execute format('delete from %s where %I in (select id from %s where %s)', r.rtbl, r.col, tgt.tbl, tgt.cond);
+            exception when others then null; end;
+          end loop;
+        end loop;
+        begin execute format('delete from %s where %s', tgt.tbl, tgt.cond);
+        exception when others then raise notice 'E2E cleanup of % failed: %', tgt.tbl, sqlerrm; end;
+      end loop;
+    end;
     delete from public.participant_engagements where participant_id in (select id from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}');
     delete from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}';
     delete from public.business_entities where legal_name like 'E2E %';

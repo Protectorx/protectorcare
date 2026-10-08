@@ -3,7 +3,7 @@
 // holds participant records, confirms the onboarding → invoice intake from a provider's invoice photo
 // (stubbed reader) → claims board → statements / remittance.
 import { PageWatch, checkPage, rolePage, settle, snap, sweepNav, test, expect } from "../support/fixtures";
-import { sqlJson } from "../support/env";
+import { sql, sqlJson } from "../support/env";
 import { PLAN_PDF_LINES, textPdf, tinyPng } from "../support/docs";
 
 
@@ -113,15 +113,27 @@ test.describe("plan manager — onboarding, intake, claims", () => {
     }
     await expect(page.getByText("Erin Extracted").first()).toBeVisible();
 
-    // Uploading the same invoice again must be called out as a duplicate, not left silently "pending".
+    // The provider re-sends the same invoice: the second upload must be called out as a duplicate (the
+    // intake has a provider-ABN + invoice-number dedupe index for exactly this), never quietly staged again.
     await page.goto("/entity?s=invoices");
     await settle(page);
+    const rowsBefore = Number(sql(`select count(*) from public.pm_invoice_intake where invoice_number = 'E2E-INV-001' or extraction_status = 'pending'`));
     await page.locator("#pm-invoice-file").setInputFiles({ name: "e2e-therapy-invoice-again.png", mimeType: "image/png", buffer: tinyPng(65) });
-    await page.waitForTimeout(8000);
+    const readToast = page.locator("[data-sonner-toast]").filter({ hasText: /read from the document|couldn.t be read|Couldn.t read|isn.t set up|duplicate|already/i }).first();
+    await expect(readToast).toBeVisible({ timeout: 45_000 });
+    const readSaid = await readToast.innerText();
+    await expect.poll(() => Number(sql(`select count(*) from public.pm_invoice_intake where invoice_number = 'E2E-INV-001' or extraction_status = 'pending'`)), { timeout: 20_000 }).toBeGreaterThan(rowsBefore);
+    const [second] = sqlJson<{ extraction_status: string; invoice_number: string | null }>(`select extraction_status, invoice_number from public.pm_invoice_intake order by created_at desc limit 1`);
+    await page.reload();
     await settle(page);
-    await snap(page, info, "pm-invoice-duplicate-upload");
-    const dupSurfaced = await page.getByText(/duplicate|already (been )?(received|entered|paid)|same invoice/i).first().isVisible().catch(() => false);
-    expect.soft(dupSurfaced, "a second upload of invoice E2E-INV-001 should be flagged as a duplicate").toBe(true);
+    const shotDup = await snap(page, info, "pm-invoice-duplicate-upload");
+    info.annotations.push({ type: "duplicate-upload", description: JSON.stringify({ toast: readSaid, row: second }) });
+    const flagged = await page.getByText(/duplicate of|already (been )?(received|entered|paid|on the claims board)|same invoice|possible duplicate/i).first().isVisible().catch(() => false);
+    expect.soft(flagged, `the re-sent invoice E2E-INV-001 should be flagged as a duplicate (reader said "${readSaid}", row ${JSON.stringify(second)}) — ${shotDup}`).toBe(true);
+    if (/read from the document/i.test(readSaid)) {
+      expect.soft(second?.extraction_status, `reader said "${readSaid}" but nothing was saved on the upload — ${shotDup}`).not.toBe("pending");
+    }
+    expect(Number(sql(`select count(*) from public.invoices where invoice_number = 'E2E-INV-001' and deleted_at is null`)), "the invoice exists once — never entered twice").toBe(1);
     await page.context().close();
   });
 });
