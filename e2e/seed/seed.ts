@@ -431,6 +431,18 @@ export async function seed() {
   }
   log("PRTCAS activates + invites owners (invite-entity-member) and approves (record_onboarding_review)", "flow");
 
+  // An umbrella (PRTCAS) participant who has chosen the E2E PM and SC firms — Client Management →
+  // Participant services records the choice with set_participant_engagement.
+  { const { data: una, error } = await (prtcas as any).from("clients").insert({
+      tenant_id: PLATFORM_TENANT_ID, name: "E2E Una Umbrella", segment: "ndis", status: "active", plan_management_type: "plan_managed", ndis_number: "430999009", date_of_birth: "1979-05-05",
+    }).select("id").single();
+    if (error) throw new Error(`umbrella client: ${error.message}`);
+    fx.umbrellaClientId = una.id;
+    await rpc(prtcas, "set_participant_engagement", { _participant_id: una.id, _entity_id: regs.pm, _service_kind: "pm" });
+    await rpc(prtcas, "set_participant_engagement", { _participant_id: una.id, _entity_id: regs.sc, _service_kind: "sc" });
+  }
+  log("PRTCAS participant engaged with the PM and SC firms (set_participant_engagement)", "rpc");
+
   // Subcontractor's own worker (delegated invite by the subcontractor owner).
   const sub = await signIn(EMAILS.subOwner);
   await fn(sub, "invite-entity-worker", { entity_id: regs.sub, email: EMAILS.subWorker, full_name: "E2E Sol SubWorker", role: "worker" });
@@ -488,6 +500,7 @@ export function wipe() {
         end loop;
       end;
     end loop;
+    delete from public.participant_engagements where participant_id in (select id from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}');
     delete from public.clients where name like 'E2E %' and tenant_id = '${PLATFORM_TENANT_ID}';
     delete from public.business_entities where legal_name like 'E2E %';
     delete from public.applicants where job_position_id in (select id from public.job_positions where title like 'E2E %');
