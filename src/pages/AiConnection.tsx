@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Plug, ShieldCheck, AlertTriangle, Info } from "lucide-react";
+import { describeHelpAssistantAi } from "@/lib/help/ai-model";
 
 type Status = {
   connected: boolean; provider?: string; endpoint_url?: string | null; model?: string | null;
@@ -107,6 +108,7 @@ export default function AiConnection() {
         </p>
         <ul className="mt-1 grid gap-0.5 text-muted-foreground sm:grid-cols-2">
           <li>· The in-app assistant</li>
+          <li>· Help assistant AI answers</li>
           <li>· Automation agents</li>
           <li>· Form generation</li>
           <li>· Receipt scanning</li>
@@ -149,6 +151,9 @@ export default function AiConnection() {
                     {status.model ? <> · model <strong>{status.model}</strong></> : null}
                     {status.endpoint_url ? <> · endpoint <code className="text-xs">{status.endpoint_url}</code></> : null}
                     {status.has_key ? " · key stored" : " · no key stored"}
+                  </p>
+                  <p className="text-muted-foreground">
+                    Help assistant AI answers use this connection · model <strong>{describeHelpAssistantAi(status).model}</strong>
                   </p>
                   {!status.verified_at && (
                     <p className="text-muted-foreground">

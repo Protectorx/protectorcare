@@ -48,6 +48,7 @@ interface WorkerStatus {
 const stateBadge = (d: DocStatus) => {
   switch (d.state) {
     case "missing": return <Badge variant="destructive" className="text-[10px]">Missing</Badge>;
+    case "awaiting_check": return <Badge variant="outline" className="text-[10px]">Uploaded — awaiting check</Badge>;
     case "expired": return <Badge variant="destructive" className="text-[10px]">Expired {d.daysUntil != null ? `${Math.abs(d.daysUntil)}d ago` : ""}</Badge>;
     case "expiring": return <Badge className="bg-warning text-white text-[10px]">Expires in {d.daysUntil}d</Badge>;
     default: return <Badge variant="secondary" className="text-[10px]">Valid</Badge>;
@@ -133,7 +134,7 @@ export default function WorkerComplianceHub({ segment }: { segment?: string } = 
           })),
           { segment: seg },
         );
-        const blocked = result.docs.some((d) => (d.state === "missing" || d.state === "expired") && d.blocksShifts);
+        const blocked = result.docs.some((d) => (d.state === "missing" || d.state === "awaiting_check" || d.state === "expired") && d.blocksShifts);
         const band: WorkerStatus["band"] = blocked ? "blocked" : result.expiring > 0 ? "at_risk" : "ok";
         return { employee: emp, roleLabel: templates[normalizeRole(emp.position)].label, result, band };
       })

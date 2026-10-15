@@ -3,6 +3,7 @@
 // upcoming visits with the notice-window cancellation, the request board, plan at a glance, and for
 // family the wellbeing summary. Family with care-updates-only consent see no money and change nothing.
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { usePortal } from "@/components/mobile/PortalLayout";
 import { usePortalAction, usePortalHome } from "@/hooks/use-mobile-portal";
@@ -75,7 +76,8 @@ export default function ClientHome() {
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><span style={{ fontSize: 12, color: "var(--color-neutral-600)" }}>{w.v}</span><span className={`tag ${w.cls}`}>{w.tag}</span></span>
             </div>
           ))}
-          {h.wellbeing && <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 8, lineHeight: 1.5 }}>Drawn from workers’ wellbeing checks at each visit and the incident register.</div>}
+          {h.wellbeing && <div style={{ fontSize: 11, color: "var(--color-neutral-600)", marginTop: 8, lineHeight: 1.5 }}>Drawn from workers’ wellbeing checks each visit. You’re notified immediately if an incident is reported — for the most serious kinds, the care team decides how you’re told.</div>}
+          {h.wellbeing && <Link to="/m/f/plan" style={{ display: "inline-block", marginTop: 10, fontSize: 13, fontWeight: 600, color: "var(--color-accent-700)", minHeight: 24 }}>{clientFirst}’s plan &amp; goals ›</Link>}
         </div>
       )}
 
@@ -134,7 +136,10 @@ export default function ClientHome() {
 
       {!family && h.buckets.length > 0 && (
         <div style={ruled}>
-          <div style={{ ...caps, marginBottom: 10 }}>Plan at a glance</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
+            <span style={caps}>Plan at a glance</span>
+            <Link to="/m/p/plan" style={{ fontSize: 12, fontWeight: 600, color: "var(--color-accent-700)" }}>Plan &amp; goals ›</Link>
+          </div>
           {planGroups(h.buckets).map((b) => (
             <div key={b.name} style={{ padding: "10px 0", borderBottom: "1px solid var(--color-neutral-300)" }}>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, gap: 8 }}>

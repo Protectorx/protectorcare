@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { submitErrorMessage } from "@/lib/submitForm";
+import { attributedArticle } from "@/lib/public-sales";
 import { ArrowLeft, CheckCircle2, AlertCircle, Paperclip, X } from "lucide-react";
 
 // Full NDIS intake flow — parity with the live marketing site's /referrals/intakes page.
@@ -80,7 +81,8 @@ export default function IntakePage() {
     setState("sending");
     setErrorCode(undefined);
     try {
-      const payload = { formType: "ndis_intake", fields: values, hp, idempotencyKey };
+      // sourceArticle: the Knowledge Hub article read before this intake (referral attribution).
+      const payload = { formType: "ndis_intake", fields: values, hp, idempotencyKey, sourceArticle: attributedArticle() };
       let body: FormData | typeof payload;
       if (file) {
         const fd = new FormData();

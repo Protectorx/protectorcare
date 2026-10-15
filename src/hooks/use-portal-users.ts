@@ -5,7 +5,7 @@ import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   clientRows, coordinatorRows, entityRow, familyRows, workerRows,
-  type ClientLike, type EmployeeLike, type EntityLike, type FamilyLike, type InviteLike, type PortalKey, type PortalUserRow,
+  type ClientLike, type EmployeeLike, type EntityLike, type FamilyLike, type InviteLike, type PortalKey, type PortalUserRow, type WorkerAppStatus,
 } from "@/lib/portal-users";
 
 async function rows<T>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
@@ -36,24 +36,26 @@ async function entities(tenantId: string, type: string, kind: "sc" | "pm" | null
 async function load(tab: PortalKey, tenantId: string): Promise<PortalUserRow[]> {
   switch (tab) {
     case "worker": {
-      const [emps, invites] = await Promise.all([
+      const [emps, invites, app] = await Promise.all([
         rows<EmployeeLike>(dbUntyped.from("employees").select("id, full_name, position, schads_level, user_id, is_active, onboarding_status, email")
           .eq("tenant_id", tenantId).is("deleted_at", null).order("full_name")),
         // The invite table is admin-only (it holds the setup token); this returns status columns
         // to any tenant staff, so a manager sees who is invited too.
         dbRpc<InviteLike[]>("portal_worker_invites").then(({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; }),
+        dbRpc<WorkerAppStatus[]>("portal_worker_app_status").then(({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; }),
       ]);
-      return workerRows(emps, invites);
+      return workerRows(emps, invites, new Date(), new Map(app.map((a) => [a.employee_id, a])));
     }
     case "client": {
-      const [clients, fam] = await Promise.all([
+      const [clients, fam, suspended] = await Promise.all([
         rows<ClientLike>(dbUntyped.from("clients").select("id, name, segment, plan_management_type, user_id, email, status")
           .eq("tenant_id", tenantId).is("deleted_at", null).order("name")),
         rows<{ client_id: string | null }>(dbUntyped.from("family_portal_users").select("client_id").eq("tenant_id", tenantId).eq("is_active", true).is("revoked_at", null)),
+        rows<{ client_id: string | null }>(dbUntyped.from("portal_access_suspensions").select("client_id").eq("tenant_id", tenantId).eq("kind", "client_portal").is("lifted_at", null)),
       ]);
       const counts = new Map<string, number>();
       for (const f of fam) if (f.client_id) counts.set(f.client_id, (counts.get(f.client_id) ?? 0) + 1);
-      return clientRows(clients, counts);
+      return clientRows(clients, counts, new Set(suspended.map((x) => x.client_id).filter((x): x is string => !!x)));
     }
     case "family": {
       const [fam, clients] = await Promise.all([

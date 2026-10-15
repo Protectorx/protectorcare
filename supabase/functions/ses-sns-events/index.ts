@@ -8,7 +8,8 @@
 // https://sns.<region>.amazonaws.com/...pem). A SubscriptionConfirmation is confirmed by visiting its
 // SubscribeURL. A Notification carrying a permanent bounce or a complaint adds each recipient to
 // suppressed_emails, which send-transactional-email and process-email-queue both honour, and records a
-// 'bounced' / 'complained' row in email_send_log. Database failures answer 500 so SNS retries.
+// 'bounced' / 'complained' row in email_send_log attributed to the sending tenant (record_email_feedback,
+// which also applies the per-tenant reputation guard). Database failures answer 500 so SNS retries.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import {
@@ -97,14 +98,26 @@ serveWithSentry("ses-sns-events", async (req) => {
     console.error("ses-sns-events: suppression write failed", supErr.message);
     return text(500, "suppression write failed");
   }
-  const { error: logErr } = await db.from("email_send_log").insert(fb.suppress.map((email) => ({
-    message_id: fb.sesMessageId ?? msg.MessageId,
-    template_name: "ses-feedback",
-    recipient_email: email,
-    status: fb.kind === "bounce" ? "bounced" : "complained",
-    metadata,
-  })));
-  if (logErr) console.error("ses-sns-events: feedback log write failed (suppression recorded)", logErr.message);
+  // Feedback row, attributed to the sending tenant (by the SES MessageId stored when it was sent, else
+  // the tenant_id message tag), deduplicated per message + recipient, and the tenant's 7-day bounce /
+  // complaint rates re-evaluated — record_email_feedback pauses the tenant's sending domain when over
+  // the limits (20261001030000). A failure here answers 500 so SNS redelivers; the suppression upsert
+  // above is idempotent and the feedback row is deduplicated, so a retry does not double count.
+  const { data: fbResult, error: logErr } = await db.rpc("record_email_feedback", {
+    p_ses_message_id: fb.sesMessageId ?? msg.MessageId,
+    p_kind: fb.kind,
+    p_recipients: fb.suppress,
+    p_metadata: metadata,
+    p_tag_tenant: fb.tenantTag,
+  });
+  if (logErr) {
+    console.error("ses-sns-events: feedback record failed (suppression recorded)", logErr.message);
+    return text(500, "feedback record failed");
+  }
+  const evaluation = (fbResult as { evaluation?: { paused?: boolean; already?: boolean } } | null)?.evaluation;
+  if (evaluation?.paused && !evaluation.already) {
+    console.warn("ses-sns-events: tenant sending domain auto-paused", (fbResult as { tenant_id?: string }).tenant_id);
+  }
 
   return text(200, `suppressed ${fb.suppress.length}`);
 });

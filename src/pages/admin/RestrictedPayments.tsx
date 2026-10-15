@@ -2,6 +2,7 @@
 // payment guardrail). Payees under restriction; plan-manager payment runs refuse them. A release
 // takes a request and, while the dual-factor override is on, a second Tier 2 approver — both at
 // MFA level. Every step is audit-logged by the RPCs.
+import { QueryError } from "@/components/QueryError";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
@@ -42,7 +43,7 @@ export default function RestrictedPayments() {
   const [viewing, setViewing] = useState<Restriction | null>(null);
 
   // The invoices a restriction is holding — the evidence behind the held value on each card.
-  const { data: held = [], isLoading: heldLoading } = useQuery({
+  const { data: held = [], isLoading: heldLoading, error: heldError } = useQuery({
     queryKey: ["restricted_held_invoices", viewing?.id],
     queryFn: async () => {
       const { data, error } = await dbRpc<HeldInvoice[]>("list_restricted_held_invoices", { _restriction_id: viewing!.id });
@@ -52,7 +53,7 @@ export default function RestrictedPayments() {
     enabled: !!viewing,
   });
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["payment_restrictions", tenantId],
     queryFn: async () => {
       const { data, error } = await dbRpc<Restriction[]>("list_payment_restrictions");
@@ -104,11 +105,11 @@ export default function RestrictedPayments() {
       />
       {needsMfa && (
         <p className="border-l-2 border-primary pl-3 text-xs text-foreground/70">
-          Releasing a payment needs your second factor. <Link to="/mfa" className="underline">Verify with MFA</Link> before you request or approve a release.
+          Releasing a payment needs a session verified with two-factor authentication. <Link to="/settings?tab=security" className="underline">Turn MFA on in Settings → Security</Link> (or sign in again with your code) before you request or approve a release.
         </p>
       )}
 
-      {isLoading ? <Loading /> : rows.length === 0 ? (
+      {error ? <QueryError what="payment restrictions" error={error} onRetry={() => void refetch()} retrying={isFetching} /> : isLoading ? <Loading /> : rows.length === 0 ? (
         <p className="border-2 border-dashed border-border p-8 text-center text-sm text-muted-foreground">No payees are under payment restriction.</p>
       ) : (
         <div className="flex max-w-4xl flex-col gap-3">
@@ -159,7 +160,7 @@ export default function RestrictedPayments() {
             <DialogTitle>Held — {viewing?.payee_name}</DialogTitle>
             <DialogDescription>Invoices from this ABN received and not yet in a payment run. They go out on the next run once the restriction is released.</DialogDescription>
           </DialogHeader>
-          {heldLoading ? <Loading /> : (
+          {heldError ? <QueryError compact what="held invoices" error={heldError} /> : heldLoading ? <Loading /> : (
             <DesignTable cols={["Invoice", "Date", "Participant", "Amount", "Status"]} empty={held.length === 0 ? <TableEmpty>Nothing held.</TableEmpty> : null}>
               {held.map((h) => (
                 <tr key={h.intake_id}>

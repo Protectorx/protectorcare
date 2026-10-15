@@ -68,7 +68,7 @@ export default function EntityPortal() {
     enabled: !!user,
   });
 
-  const { data: participants = [] } = useEntityParticipants(!!user);
+  const { data: participants = [], error: participantsError } = useEntityParticipants(!!user);
 
   // Until the entity is approved, the portal IS the onboarding form (compliance pack).
   const { data: onboarding } = useQuery({
@@ -117,7 +117,7 @@ export default function EntityPortal() {
       if (error) throw new Error(error.message);
     },
     onSuccess: () => {
-      for (const key of ["pm_invoice_queue", "pm_claims_board", "pm_badges", "pm_risk_flags", "pm_payees", "pm_payable"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["pm_invoice_queue", "pm_claims_board", "pm_badges", "pm_risk_flags", "pm_payees", "pm_payable", "pm_invoice_funds", "pm_coordinator_release"]) qc.invalidateQueries({ queryKey: [key] });
       setApproveFor(null); setReason(""); toast.success("Decision recorded");
     },
     onError: (e: Error) => toast.error(pmClaimError(e)),
@@ -227,7 +227,8 @@ export default function EntityPortal() {
       )}
 
       {section.id === "statements" && (
-        <PmStatementsSection participants={pmPicker} selected={pmPid} onSelect={setSelectedPid} firmName={pmMemberEntity ? (pmMemberEntity.trading_name || pmMemberEntity.legal_name) : brandName} />
+        <PmStatementsSection participants={pmPicker} selected={pmPid} onSelect={setSelectedPid} firmName={pmMemberEntity ? (pmMemberEntity.trading_name || pmMemberEntity.legal_name) : brandName}
+          entityId={pmMemberEntity?.entity_id ?? null} participantsError={participantsError as Error | null} />
       )}
 
       {section.id === "submissions" && <PmSubmissionsSection entityId={pmEntity?.entity_id ?? null} canAct={!!pmEntity} />}

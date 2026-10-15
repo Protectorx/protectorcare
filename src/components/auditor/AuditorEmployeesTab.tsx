@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { QueryError } from "@/components/QueryError";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,6 +12,7 @@ import { QUALIFICATION_LABELS, type QualificationType } from "@/hooks/use-employ
 import { QualificationStatusBadge } from "@/components/employees/QualificationStatusBadge";
 import { worstStatus, QUALIFICATION_STATUS_CONFIG } from "@/lib/qualification-status";
 import { dbRpc } from "@/integrations/supabase/db";
+import { AuditorEmployeeDocuments } from "@/components/auditor/AuditorEmployeeDocuments";
 
 interface AuditorEmployee {
   id: string;
@@ -35,7 +37,7 @@ interface AuditorQual {
 export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToken?: string | null }) {
   const [openId, setOpenId] = useState<string | null>(null);
 
-  const { data: employees, isLoading } = useQuery({
+  const { data: employees, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["auditor-employees", tenantId],
     queryFn: async () => {
       const { data, error } = await dbRpc("list_tenant_employees_for_auditor", {
@@ -47,7 +49,7 @@ export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToke
     enabled: !!tenantId,
   });
 
-  const { data: qualsByEmp } = useQuery({
+  const { data: qualsByEmp, error: qualsError } = useQuery({
     queryKey: ["auditor-employees-quals-summary", tenantId, employees?.map((e) => e.id)],
     queryFn: async () => {
       const map: Record<string, AuditorQual[]> = {};
@@ -71,8 +73,11 @@ export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToke
     );
   }
 
+  if (error) return <QueryError what="employees" error={error} onRetry={() => void refetch()} retrying={isFetching} />;
+
   return (
     <>
+      {qualsError && <QueryError compact what="qualification summaries" error={qualsError} />}
       <Card>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -95,10 +100,12 @@ export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToke
                       <td className="p-3 font-medium">{e.full_name}</td>
                       <td className="p-3">{e.schads_level ? `Level ${e.schads_level}` : "—"}</td>
                       <td className="p-3">
-                        <Badge variant="secondary">{quals.length}</Badge>
+                        {qualsError ? <span className="text-xs text-destructive">—</span> : <Badge variant="secondary">{quals.length}</Badge>}
                       </td>
                       <td className="p-3">
-                        {status === null ? (
+                        {qualsError ? (
+                          <span className="text-xs text-destructive">Not loaded</span>
+                        ) : status === null ? (
                           <span className="text-xs text-muted-foreground">No quals recorded</span>
                         ) : (
                           <Badge variant="outline" className={QUALIFICATION_STATUS_CONFIG[status].className}>
@@ -131,7 +138,7 @@ export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToke
         <SheetContent side="right" className="w-full sm:max-w-xl overflow-y-auto">
           <SheetHeader>
             <SheetTitle>
-              {employees?.find((e) => e.id === openId)?.full_name ?? "Employee"} — Qualifications
+              {employees?.find((e) => e.id === openId)?.full_name ?? "Employee"} — Qualifications & documents
             </SheetTitle>
           </SheetHeader>
           <div className="mt-4 space-y-2">
@@ -178,10 +185,11 @@ export function AuditorEmployeesTab({ tenantId }: { tenantId: string; accessToke
                 </div>
               </div>
             ))}
-            {(qualsByEmp?.[openId ?? ""] ?? []).length === 0 && (
+            {!qualsError && (qualsByEmp?.[openId ?? ""] ?? []).length === 0 && (
               <p className="text-sm text-muted-foreground text-center py-8">No qualifications recorded.</p>
             )}
           </div>
+          {openId && <AuditorEmployeeDocuments employeeId={openId} />}
         </SheetContent>
       </Sheet>
     </>

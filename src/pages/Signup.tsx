@@ -7,6 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { passwordSchema } from "@/lib/password-schema";
 import { getSignupRedirectUrl } from "@/lib/auth-config";
 import { planCodeSchema } from "@/lib/plan-schemas";
+import { readSignupPrefill } from "@/lib/subcontractor-eligibility";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,7 +16,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Loader2, Boxes, CheckCircle } from "lucide-react";
 import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
-import { turnstileSiteKey } from "@/lib/turnstile";
+import { captchaSatisfied } from "@/lib/turnstile";
 
 const TERMS_VERSION = "v1";
 const PRIVACY_VERSION = "v1";
@@ -38,7 +39,6 @@ export default function Signup() {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const captcha = useRef<TurnstileHandle>(null);
-  const captchaConfigured = !!turnstileSiteKey();
 
   // Capture ?plan=<code> from URL or fall back to sessionStorage (set by /pricing).
   useEffect(() => {
@@ -61,10 +61,15 @@ export default function Signup() {
     formState: { errors },
   } = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
+    // A registered provider routed from /join (BR-1) keeps the details they already typed.
+    defaultValues: (() => {
+      const p = readSignupPrefill();
+      return p ? { companyName: p.trading_name || p.legal_name, email: p.contact_email } : undefined;
+    })(),
   });
 
   const onSubmit = async (data: SignupFormData) => {
-    if (!captchaToken) { setError("Please complete the verification check."); return; }
+    if (!captchaSatisfied(captchaToken)) { setError("Please complete the verification check."); return; }
     setIsLoading(true);
     setError(null);
 
@@ -84,7 +89,7 @@ export default function Signup() {
           terms_version: TERMS_VERSION,
           privacy_version: PRIVACY_VERSION,
           redirect_to: getSignupRedirectUrl(),
-          turnstile_token: captchaToken,
+          turnstile_token: captchaToken ?? undefined,
           ...(selectedPlan ? { selected_plan_code: selectedPlan } : {}),
         },
       });
@@ -214,7 +219,7 @@ export default function Signup() {
             <TurnstileWidget ref={captcha} action="signup" onToken={setCaptchaToken} />
           </CardContent>
           <CardFooter className="flex flex-col gap-4">
-            <Button type="submit" className="w-full" disabled={isLoading || !agreedToTerms || !captchaConfigured || !captchaToken}>
+            <Button type="submit" className="w-full" disabled={isLoading || !agreedToTerms || !captchaSatisfied(captchaToken)}>
               {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Create account
             </Button>

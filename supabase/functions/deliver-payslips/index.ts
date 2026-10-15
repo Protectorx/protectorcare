@@ -82,6 +82,8 @@ serveWithSentry("deliver-payslips", async (req) => {
 
   const { data: tenant } = await admin.from("tenants").select("name, legal_name, abn").eq("id", tenantId).maybeSingle();
   const tenantName = tenant?.name || "ProtectorCare";
+  const { data: branding, error: brandErr } = await admin.rpc("_tenant_branding", { _tenant: tenantId });
+  if (brandErr) console.error("payslip branding unavailable", brandErr.message);
 
   let entriesQuery = admin
     .from("payroll_entries")
@@ -117,7 +119,7 @@ serveWithSentry("deliver-payslips", async (req) => {
       if (recent.status === "in_flight") { results.push({ entry_id: e.id, status: "already_queued", message_id: recent.messageId }); continue; }
     }
 
-    const html = buildPayslipHtml(payslipDataFromEntry({ entry: e, run, tenant, employee: emp }));
+    const html = buildPayslipHtml(payslipDataFromEntry({ entry: e, run, tenant, employee: emp, branding: brandErr ? null : branding }));
     const r = await enqueueTrackedEmail(admin, {
       to: email,
       from: `${tenantName} <noreply@${SENDER_DOMAIN}>`,

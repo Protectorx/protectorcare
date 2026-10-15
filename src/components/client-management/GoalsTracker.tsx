@@ -13,6 +13,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { toast } from "sonner";
 import { Plus, CheckCircle2, Clock, XCircle } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { QueryError } from "@/components/QueryError";
+import { coordinationErrorMessage } from "@/lib/coordination";
 
 interface GoalForm {
   goal_text: string;
@@ -53,8 +55,21 @@ export default function GoalsTracker({ carePlanId }: { carePlanId: string }) {
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<GoalForm>(emptyGoal);
 
-  const { data: goals = [], isLoading } = useQuery({
+  // A goal added to a plan still awaiting manager approval waits with it (tg_clinical_plan_review_gate
+  // refuses an 'active' goal there for anyone but a manager).
+  const { data: planReview } = useQuery({
+    queryKey: ["care_plan_review_status", carePlanId],
+    enabled: !!carePlanId,
+    queryFn: async (): Promise<string | null> => {
+      const { data, error } = await supabase.from("care_plans").select("review_status").eq("id", carePlanId).maybeSingle();
+      if (error) throw error;
+      return (data as { review_status?: string | null } | null)?.review_status ?? null;
+    },
+  });
+
+  const { data: goals = [], isLoading, error: goalsError, refetch: refetchGoals, isFetching: goalsFetching } = useQuery({
     queryKey: ["care_plan_goals", carePlanId],
+    meta: { errorInline: true },
     queryFn: async () => {
       const { data, error } = await supabase
         .from("care_plan_goals")
@@ -87,17 +102,21 @@ export default function GoalsTracker({ carePlanId }: { carePlanId: string }) {
           throw new Error("Goal not updated — you don't have permission to change this care plan.");
         }
       } else {
-        await insertMutation("care_plan_goals", payload);
+        await insertMutation("care_plan_goals", {
+          ...payload,
+          review_status: planReview === "pending_review" ? "pending_review" : "active",
+        });
       }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["care_plan_goals", carePlanId] });
+      qc.invalidateQueries({ queryKey: ["coordinator-caseload"] });
       toast.success(editId ? "Goal updated" : "Goal added");
       setOpen(false);
       setEditId(null);
       setForm(emptyGoal);
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(coordinationErrorMessage(e, { entity: "goal" })),
   });
 
   const markStatus = useMutation({
@@ -191,7 +210,9 @@ export default function GoalsTracker({ carePlanId }: { carePlanId: string }) {
         </CardContent>
       </Card>
 
-      {isLoading ? (
+      {goalsError ? (
+        <QueryError what="goals" error={goalsError} onRetry={() => void refetchGoals()} retrying={goalsFetching} />
+      ) : isLoading ? (
         <p className="text-center text-muted-foreground py-8">Loading goals…</p>
       ) : goals.length === 0 ? (
         <p className="text-center text-muted-foreground py-8">No goals yet. Add the first goal above.</p>
@@ -215,6 +236,9 @@ export default function GoalsTracker({ carePlanId }: { carePlanId: string }) {
                         </span>
                       )}
                     </div>
+                    {g.review_status === "pending_review" && (
+                      <Badge variant="outline" className="mt-1 text-xs">Awaiting manager approval</Badge>
+                    )}
                     {g.progress_notes && (
                       <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{g.progress_notes}</p>
                     )}

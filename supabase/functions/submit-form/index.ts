@@ -19,8 +19,9 @@ const corsHeaders = {
 const FORM_TYPES = new Set([
   "enquiry", "reimbursement", "provider_invoice", "provider_registration", "feedback",
   "privacy_complaint", "incident", "plan_review", "whistleblower",
-  "participant_referral", "ndis_intake",
+  "participant_referral", "ndis_intake", "job_application",
 ]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // NDIS-plan upload (ndis_intake only): private bucket, service-role writes, staff-only reads.
 const UPLOAD_BUCKET = "intake-uploads";
@@ -34,6 +35,10 @@ const UPLOAD_CONTENT_TYPES: Record<string, string> = {
 // Form types that may carry a supporting document: the NDIS plan (ndis_intake) and claim evidence
 // (reimbursement receipt, provider invoice/bill, plan-review document) which the AI claim-check reads.
 const UPLOAD_FORM_TYPES = new Set(["ndis_intake", "reimbursement", "provider_invoice", "plan_review"]);
+// The provider invoice form is the invoice itself: the document is required (G3).
+const FILE_REQUIRED_FORM_TYPES = new Set(["provider_invoice"]);
+// Knowledge Hub referral attribution (G12): the article a visitor read before a referral/intake.
+const ARTICLE_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,159}$/;
 const FEEDBACK_TYPES = new Set(["compliment", "feedback", "complaint"]);
 const INVOLVEMENT = new Set(["participant", "family_or_carer", "provider", "worker", "member_of_public", "other"]);
 
@@ -126,6 +131,7 @@ Deno.serve(async (req) => {
 
     // File uploads are accepted for the NDIS intake form and claim forms; validate before any insert.
     if (uploadFile && !UPLOAD_FORM_TYPES.has(formType)) uploadFile = null;
+    if (!uploadFile && FILE_REQUIRED_FORM_TYPES.has(formType)) return json({ error: "file_required" }, 400);
     let uploadExt = "";
     let uploadBytes: Uint8Array | null = null;
     if (uploadFile) {
@@ -146,9 +152,21 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
 
-    // Resolve the canonical PRTCAS platform tenant.
-    const { data: tenantRow } = await supabase.from("tenants").select("id").eq("is_platform", true).maybeSingle();
-    const tenantId = tenantRow?.id as string | undefined;
+    // Tenant: a job application belongs to the organisation that published the position (careers
+    // page, owner decision 1 Oct); every other form goes to the canonical PRTCAS platform tenant.
+    let tenantId: string | undefined;
+    const positionId = formType === "job_application" ? String(fields.position_id || "") : "";
+    if (formType === "job_application") {
+      if (!UUID_RE.test(positionId)) return json({ error: "invalid_position" }, 400);
+      if (!fields.name || !email) return json({ error: "name_and_email_required" }, 400);
+      const { data: posTenant, error: posErr } = await supabase.rpc("svc_careers_position_tenant", { _position_id: positionId });
+      if (posErr) { console.error("[submit-form] position lookup", posErr.code); return json({ error: "server_error" }, 500); }
+      if (!posTenant) return json({ error: "position_closed" }, 410);
+      tenantId = posTenant as string;
+    } else {
+      const { data: tenantRow } = await supabase.from("tenants").select("id").eq("is_platform", true).maybeSingle();
+      tenantId = tenantRow?.id as string | undefined;
+    }
     if (!tenantId) { console.error("[submit-form] no platform tenant flagged"); return json({ error: "server_error" }, 500); }
 
     const ipHeader = req.headers.get("x-forwarded-for") || "";
@@ -210,6 +228,16 @@ Deno.serve(async (req) => {
       } catch { /* best-effort match */ }
     }
 
+    // Knowledge Hub attribution: kept only when it names a published public article.
+    let sourceArticle: string | null = null;
+    const articleIn = clampStr(body.sourceArticle).toLowerCase();
+    if (articleIn && ARTICLE_SLUG_RE.test(articleIn)) {
+      const { data: art, error: artErr } = await supabase.from("knowledge_articles").select("id")
+        .eq("slug", articleIn).eq("is_public", true).eq("is_published", true).is("deleted_at", null).maybeSingle();
+      if (artErr) console.error("[submit-form] article attribution lookup", artErr.code);
+      else if (art?.id) sourceArticle = articleIn;
+    }
+
     // ── everything else → form_submissions (intake + approval queue) ──
     const idempotencyKey = clampStr(body.idempotencyKey) || null;
     const insertRow: Record<string, unknown> = {
@@ -220,6 +248,7 @@ Deno.serve(async (req) => {
       payload: fields,
       status: "received",
       idempotency_key: idempotencyKey,
+      source_article_slug: sourceArticle,
       ip,
       user_agent: userAgent || null,
     };
@@ -228,7 +257,19 @@ Deno.serve(async (req) => {
 
     if (subErr) {
       // Duplicate idempotency key → treat as already-received (double submit).
-      if ((subErr as { code?: string }).code === "23505") return json({ ok: true, deduped: true });
+      if ((subErr as { code?: string }).code === "23505") {
+        // A job application is only "received" if the first attempt reached the pipeline. If its key
+        // could not be released after a failed apply, don't confirm a duplicate of a failure.
+        if (formType === "job_application" && idempotencyKey) {
+          const { data: prior } = await supabase.from("form_submissions").select("id").eq("idempotency_key", idempotencyKey).maybeSingle();
+          const { count: failed, error: evErr } = prior?.id
+            ? await supabase.from("submission_events").select("id", { count: "exact", head: true })
+                .eq("submission_id", prior.id).eq("event_type", "apply_failed")
+            : { count: 1, error: null };
+          if (evErr || (failed ?? 0) > 0) return json({ error: "server_error" }, 500);
+        }
+        return json({ ok: true, deduped: true });
+      }
       console.error("[submit-form] form_submissions insert", (subErr as { code?: string }).code);
       return json({ error: "server_error" }, 500);
     }
@@ -240,8 +281,36 @@ Deno.serve(async (req) => {
       detail: { form_type: formType },
     });
 
-    // NDIS-plan attachment: store under an unguessable per-submission path, then record the
-    // storage path in the submission payload. Non-fatal — the submission stands without it.
+    // Job application → an applicant on the position in that organisation's Recruitment pipeline; its
+    // admins and managers are notified. A failure here is reported, not swallowed: the applicant must
+    // not be told "received" when the application never reached the pipeline.
+    if (formType === "job_application") {
+      const { error: appErr } = await supabase.rpc("svc_careers_apply", {
+        _position_id: positionId, _name: fields.name, _email: email, _phone: fields.phone || null,
+        _message: fields.message || null, _resume_link: fields.resume_link || null, _submission_id: submissionId,
+      });
+      if (appErr) {
+        console.error("[submit-form] svc_careers_apply", appErr.code, appErr.message);
+        await supabase.from("submission_events").insert({
+          tenant_id: tenantId, submission_id: submissionId, event_type: "apply_failed", actor: "system",
+          detail: { error: appErr.message },
+        });
+        // Release the idempotency key: the form keeps the same key across retries, so leaving it on
+        // this row would send the applicant's "Try again" down the duplicate path and tell them
+        // "sent" although no applicant was created.
+        const { error: relErr } = await supabase.from("form_submissions")
+          .update({ idempotency_key: null }).eq("id", submissionId);
+        if (relErr) console.error("[submit-form] release idempotency key", relErr.code);
+        return json({ error: (appErr.message || "").includes("position_closed") ? "position_closed" : "server_error" },
+                    (appErr.message || "").includes("position_closed") ? 410 : 500);
+      }
+      return json({ ok: true, id: submissionId });
+    }
+
+    // NDIS-plan / claim attachment: store under an unguessable per-submission path, then record the
+    // storage path in the submission payload. The submission stands without it, but the response says
+    // attachment: "failed" so the form tells the submitter to send the file another way.
+    let attachment: "stored" | "failed" | "none" = "none";
     if (uploadFile && uploadExt && uploadBytes) {
       const isPlan = formType === "ndis_intake";
       const path = `${isPlan ? "ndis-intake" : "claims"}/${submissionId}/${crypto.randomUUID()}.${uploadExt}`;
@@ -250,11 +319,18 @@ Deno.serve(async (req) => {
         .upload(path, uploadBytes, { contentType: UPLOAD_CONTENT_TYPES[uploadExt] });
       if (upErr) {
         console.error("[submit-form] upload failed (non-fatal)", (upErr as { message?: string }).message);
+        attachment = "failed";
+        await supabase.from("submission_events").insert({
+          tenant_id: tenantId, submission_id: submissionId, event_type: "attachment_failed", actor: "system",
+          detail: { reason: "storage_upload_failed" },
+        });
       } else {
         const key = isPlan ? "plan_file" : "claim_file";
         fields[key] = path;
         fields[`${key}_name`] = clampStr(uploadFile.name).slice(0, 120);
-        await supabase.from("form_submissions").update({ payload: fields }).eq("id", submissionId);
+        const { error: linkErr } = await supabase.from("form_submissions").update({ payload: fields }).eq("id", submissionId);
+        attachment = linkErr ? "failed" : "stored";
+        if (linkErr) console.error("[submit-form] attachment link failed", linkErr.code);
         // Quarantine record — the file is NOT servable to staff/AI until scan-upload marks it 'clean'.
         await supabase.from("upload_scans").insert({
           bucket: UPLOAD_BUCKET, path, tenant_id: tenantId, submission_id: submissionId,
@@ -293,7 +369,7 @@ Deno.serve(async (req) => {
       if (rErr) console.error("[submit-form] reimbursement insert (non-fatal)", (rErr as { code?: string }).code);
     }
 
-    return json({ ok: true, id: submissionId });
+    return json({ ok: true, id: submissionId, attachment });
   } catch (e) {
     console.error("[submit-form] unhandled", (e as Error)?.message);
     return json({ error: "server_error" }, 500);

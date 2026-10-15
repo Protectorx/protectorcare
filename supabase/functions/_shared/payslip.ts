@@ -43,6 +43,42 @@ export interface PayslipData {
   /** Non-taxable reimbursements added to net pay (e.g. km travel). */
   reimbursements?: Record<string, number>;
   superFundName?: string | null;
+  /** How PAYG was worked out, as the payroll engine recorded it (breakdown_json.taxBasis). */
+  taxBasis?: string | null;
+  /** The provider's logo — only passed when the provider is verified (see payslipLogo). */
+  logoUrl?: string | null;
+}
+
+/**
+ * The pay slip's tax line from the basis the payroll engine recorded (src/lib/payg-tax.ts basisOf /
+ * calculateWithholding): residency, tax-free threshold, study loan, TFN applied for, or no TFN quoted
+ * (flat rate). Null when the entry predates the engine recording it — nothing is guessed.
+ */
+export function payslipTaxBasis(basis: unknown): { text: string; advice: string | null } | null {
+  if (typeof basis !== "string" || !basis.trim()) return null;
+  const b = basis.trim();
+  const text = b.charAt(0).toUpperCase() + b.slice(1);
+  if (/^no TFN quoted/i.test(b)) {
+    return { text, advice: "No tax file number was quoted, so tax was withheld at the flat no-TFN rate. Give your employer your TFN and normal rates apply from your next pay." };
+  }
+  if (/^no TFN declaration on file/i.test(b)) {
+    return { text, advice: "Complete your tax file number declaration so your tax is worked out on your own details." };
+  }
+  if (/TFN applied for/i.test(b)) {
+    return { text, advice: "You've applied for a TFN: normal rates apply for 28 days from when you applied. Give your employer your TFN before then, or the no-TFN rate applies." };
+  }
+  return { text, advice: null };
+}
+
+/** The logo for the header: verified providers only, https only (it is fetched by mail clients). */
+export function payslipLogo(branding: { logo_url?: unknown; verified?: unknown } | null | undefined): string | null {
+  if (!branding || branding.verified !== true || typeof branding.logo_url !== "string") return null;
+  try {
+    const u = new URL(branding.logo_url.trim());
+    return u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface PayslipLine { date: string; description: string; hours: number | null; rate: number | null; amount: number }
@@ -150,6 +186,12 @@ export function buildPayslipHtml(d: PayslipData): string {
   }).join("");
 
   const employer = d.employerLegalName && d.employerLegalName !== d.tenantName ? `${d.employerLegalName} (trading as ${d.tenantName})` : d.tenantName;
+  const tb = payslipTaxBasis(d.taxBasis);
+  const taxBasisBlock = tb
+    ? "    <div style=\"margin-top:8px;padding:8px;background:#f9fafb;border:1px solid #e5e7eb\"><div class=\"field-label\">Tax worked out as</div><div style=\"font-weight:600\">" + e(tb.text) + "</div>" +
+      (tb.advice ? "<div style=\"font-size:11px;color:#6b7280;margin-top:2px\">" + e(tb.advice) + "</div>" : "") + "</div>"
+    : "";
+  const logo = d.logoUrl ? "<img src=\"" + e(d.logoUrl) + "\" alt=\"" + e(d.tenantName) + " logo\" style=\"max-height:48px;max-width:180px;display:block;margin-bottom:6px\">" : "";
 
   return [
     "<!DOCTYPE html>",
@@ -176,7 +218,7 @@ export function buildPayslipHtml(d: PayslipData): string {
     "<body>",
     "  <div class=\"header\">",
     "    <div>",
-    "      <div class=\"company\">" + e(employer) + "</div>",
+    "      " + logo + "<div class=\"company\">" + e(employer) + "</div>",
     "      <div style=\"color:#6b7280;margin-top:4px\">" + (d.employerAbn ? "ABN " + e(d.employerAbn) : "ABN not recorded") + "</div>",
     "    </div>",
     "    <div style=\"text-align:right\">",
@@ -204,6 +246,7 @@ export function buildPayslipHtml(d: PayslipData): string {
     "  <div class=\"section\">",
     "    <div class=\"section-title\">Pay summary</div>",
     "    <table>" + summaryRows + "</table>",
+    taxBasisBlock,
     "  </div>",
     "  <div class=\"footer\">",
     "    Issued by " + e(employer) + " on " + new Date().toLocaleDateString("en-AU") + ".<br>",
@@ -241,9 +284,11 @@ export function payslipDataFromEntry(input: {
   // deno-lint-ignore no-explicit-any
   entry: any; run: any;
   tenant: { name?: string | null; legal_name?: string | null; abn?: string | null } | null;
+  /** _tenant_branding(tenant) — the logo is used only when the provider is verified. */
+  branding?: { logo_url?: unknown; verified?: unknown } | null;
   employee: { full_name?: string | null; department?: string | null; schads_level?: number | null; super_fund_name?: string | null } | null;
 }): PayslipData {
-  const { entry, run, tenant, employee } = input;
+  const { entry, run, tenant, employee, branding } = input;
   // deno-lint-ignore no-explicit-any
   const b = (entry?.breakdown_json as any) || {};
   const paid = run?.approved_at ? new Date(run.approved_at).toISOString().slice(0, 10) : null;
@@ -271,5 +316,7 @@ export function payslipDataFromEntry(input: {
     salarySacrificePct: Number(b.salarySacrificePct) || 0,
     reimbursements: b.reimbursements && typeof b.reimbursements === "object" ? b.reimbursements : {},
     superFundName: employee?.super_fund_name ?? null,
+    taxBasis: typeof b.taxBasis === "string" ? b.taxBasis : null,
+    logoUrl: payslipLogo(branding),
   };
 }

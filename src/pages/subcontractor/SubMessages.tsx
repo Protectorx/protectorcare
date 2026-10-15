@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
 import {
-  messageWhen, threadFrom, useSendSubMessage, useStartWorkerThread, useSubThreadMessages, useSubThreads, useSubWorkers, type SubThread,
+  messageWhen, threadFrom, useSendSubMessage, useStartClientThread, useStartWorkerThread, useSubPortalUsers, useSubThreadMessages, useSubThreads, useSubWorkers, type SubThread,
 } from "@/hooks/use-subcontractor-workspace";
 import { cn } from "@/lib/utils";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
@@ -108,21 +108,26 @@ function ThreadDialog({ thread, onClose }: { thread: SubThread; onClose: () => v
 
 const PRTCAS = "prtcas";
 
-// A new conversation: with PRTCAS operations (an existing one is reopened) or one of your workers
-// who has signed in to the worker app.
+// A new conversation: with PRTCAS operations (an existing one is reopened), one of your workers
+// who has signed in to the worker app, or one of your clients who has a portal login.
+const CLIENT = "client:";
 function NewMessageDialog({ prtcas, onOpenThread, onClose }: { prtcas: SubThread | null; onOpenThread: (t: SubThread) => void; onClose: () => void }) {
   const { user } = useAuth();
   const workers = useSubWorkers();
   const startWorker = useStartWorkerThread();
+  const startClient = useStartClientThread();
+  const portalUsers = useSubPortalUsers();
   const sendPrtcas = useSendSubMessage();
   const [to, setTo] = useState(PRTCAS);
   const [body, setBody] = useState("");
   const reachable = (workers.data ?? []).filter((w) => w.user_id && w.user_id !== user?.id);
-  const pending = startWorker.isPending || sendPrtcas.isPending;
+  const clients = (portalUsers.data ?? []).filter((u) => u.kind === "client" && (u.status === "active" || u.status === "invited"));
+  const pending = startWorker.isPending || startClient.isPending || sendPrtcas.isPending;
 
   const send = () => {
     const text = body.trim();
     if (to === PRTCAS) sendPrtcas.mutate({ threadId: prtcas?.id ?? null, body: text }, { onSuccess: onClose });
+    else if (to.startsWith(CLIENT)) startClient.mutate({ mirrorClientId: to.slice(CLIENT.length), body: text }, { onSuccess: onClose });
     else startWorker.mutate({ employeeId: to, body: text }, { onSuccess: onClose });
   };
 
@@ -131,7 +136,7 @@ function NewMessageDialog({ prtcas, onOpenThread, onClose }: { prtcas: SubThread
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>New message</DialogTitle>
-          <DialogDescription>Workers read and reply in the worker app; PRTCAS operations reply from their messaging centre.</DialogDescription>
+          <DialogDescription>Workers read and reply in the worker app, clients in their portal; PRTCAS operations reply from their messaging centre.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-1.5">
           <Label>To</Label>
@@ -139,9 +144,14 @@ function NewMessageDialog({ prtcas, onOpenThread, onClose }: { prtcas: SubThread
             <SelectTrigger aria-label="To"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={PRTCAS}>PRTCAS operations</SelectItem>
+              {clients.map((c) => <SelectItem key={c.client_id} value={`${CLIENT}${c.client_id}`}>{c.client_name} (client)</SelectItem>)}
               {reachable.map((w) => <SelectItem key={w.id} value={w.id}>{w.full_name} (worker)</SelectItem>)}
             </SelectContent>
           </Select>
+          {portalUsers.isError && <p className="text-xs text-destructive">Couldn’t load your clients’ portal logins — only PRTCAS and workers are listed.</p>}
+          {!portalUsers.isLoading && !portalUsers.isError && clients.length === 0 && (
+            <p className="text-xs text-muted-foreground">None of your clients has a portal login yet, so they can’t be messaged here.</p>
+          )}
           {to === PRTCAS && prtcas && (
             <button type="button" className="text-left text-xs underline" onClick={() => onOpenThread(prtcas)}>Open your conversation with PRTCAS</button>
           )}

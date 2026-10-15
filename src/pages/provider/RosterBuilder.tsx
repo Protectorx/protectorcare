@@ -18,6 +18,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { addDays, flagCounts, flagsByShift, mondayOf, publishError, type RosterFlag } from "@/lib/roster";
 import { shiftTag, time12 as t12 } from "@/lib/provider-workspace";
 import { fetchEffectiveHolidays } from "@/lib/holidays";
+import { ShiftSwapRequests } from "@/components/provider/ShiftSwapRequests";
 
 interface WeekShift {
   id: string; shift_date: string; start_time: string | null; end_time: string | null; status: string; title: string | null;
@@ -115,6 +116,7 @@ export default function RosterBuilder() {
         <span className="ml-auto text-xs text-foreground/60">{counts.block} blocking · {counts.warn} warning{counts.warn === 1 ? "" : "s"} · <Link to="/client-management?tab=rostering" className="underline">Add or edit shifts</Link></span>
       </div>
 
+      <ShiftSwapRequests readOnly={!!isReadOnly} />
       {holidays.error && (
         <p role="alert" className="text-xs text-destructive">{(holidays.error as Error).message} Public-holiday tags below may be missing.</p>
       )}

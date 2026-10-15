@@ -51,6 +51,22 @@ export interface SubscriptionPlanRow {
   features: string[];
   is_public: boolean;
   display_order: number;
+  /** Stripe price ids (public columns). A cycle without a price id cannot be bought or switched to. */
+  stripe_price_monthly_id?: string | null;
+  stripe_price_annual_id?: string | null;
+}
+
+/**
+ * Whether a plan can be billed on this cycle: it needs a listed price AND a Stripe price id —
+ * stripe-checkout / stripe-change-plan refuse the change ("plan_not_purchasable") without one.
+ */
+export function cycleAvailable(
+  p: Pick<SubscriptionPlanRow, "monthly_price_cents" | "annual_price_cents" | "stripe_price_monthly_id" | "stripe_price_annual_id">,
+  cycle: "monthly" | "annual",
+): boolean {
+  return cycle === "annual"
+    ? p.annual_price_cents != null && !!p.stripe_price_annual_id
+    : p.monthly_price_cents != null && !!p.stripe_price_monthly_id;
 }
 
 /** Format AUD cents → "$149" (no decimals when whole dollar). */

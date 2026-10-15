@@ -11,7 +11,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { TurnstileWidget, type TurnstileHandle } from "@/components/security/TurnstileWidget";
-import { turnstileSiteKey } from "@/lib/turnstile";
+import { captchaSatisfied } from "@/lib/turnstile";
 
 const demoSchema = z.object({
   name: z.string().trim().min(1, "Full name is required").max(100),
@@ -24,10 +24,31 @@ const demoSchema = z.object({
 
 type DemoForm = z.infer<typeof demoSchema>;
 
+export type DemoRequestMode = "demo" | "contact_sales";
+
 interface DemoRequestModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** "contact_sales": the Pricing page's Enterprise enquiry — goes to PRTCAS sales as a lead, no demo access email. */
+  mode?: DemoRequestMode;
+  /** Plan the visitor is asking about (e.g. "enterprise"); recorded on the lead. */
+  plan?: "starter" | "professional" | "business" | "enterprise";
 }
+
+const DEMO_MODE_COPY: Record<DemoRequestMode, { title: string; description: string; submit: string; messagePlaceholder: string }> = {
+  demo: {
+    title: "Book a Demo",
+    description: "Fill in your details and we'll email you access to explore ProtectorCare.",
+    submit: "Book Demo & Get Access",
+    messagePlaceholder: "Tell us about your needs...",
+  },
+  contact_sales: {
+    title: "Contact sales",
+    description: "Tell us about your organisation and our sales team will contact you about Enterprise.",
+    submit: "Send to sales",
+    messagePlaceholder: "Sites, number of workers, SSO or governance needs…",
+  },
+};
 
 async function edgeErrorBody(error: unknown, data: unknown): Promise<{ error?: string; message?: string }> {
   try {
@@ -36,29 +57,38 @@ async function edgeErrorBody(error: unknown, data: unknown): Promise<{ error?: s
   } catch { return {}; }
 }
 
-export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) {
+export function DemoRequestModal({ open, onOpenChange, mode = "demo", plan }: DemoRequestModalProps) {
+  const copy = DEMO_MODE_COPY[mode];
   const [loading, setLoading] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const captcha = useRef<TurnstileHandle>(null);
-  const captchaConfigured = !!turnstileSiteKey();
   const { register, handleSubmit, formState: { errors }, reset } = useForm<DemoForm>({
     resolver: zodResolver(demoSchema),
   });
 
   const onSubmit = async (data: DemoForm) => {
-    if (!captchaToken) { setFormError("Please complete the verification check."); return; }
+    if (!captchaSatisfied(captchaToken)) { setFormError("Please complete the verification check."); return; }
     setLoading(true);
     setFormError(null);
     try {
       // Stored server-side only after the Turnstile token is verified (submit-demo-request).
       const { data: saved, error: saveErr } = await supabase.functions.invoke("submit-demo-request", {
-        body: { ...data, message: data.message || "", turnstile_token: captchaToken },
+        body: { ...data, message: data.message || "", turnstile_token: captchaToken ?? undefined, source: mode, plan_interest: plan ?? null },
       });
       const requestId = (saved as { id?: string } | null)?.id;
       if (saveErr || !requestId) {
         const b = await edgeErrorBody(saveErr, saved);
         setFormError(b.message || "We couldn't submit your request. Please try again.");
+        return;
+      }
+
+      // Contact sales: the server created the lead in the PRTCAS CRM (it fails the request otherwise),
+      // so the enquiry is with sales. No demo-access email for a sales enquiry.
+      if (mode === "contact_sales") {
+        toast.success(`Thanks — our sales team has your enquiry and will contact you at ${data.email}.`);
+        reset();
+        onOpenChange(false);
         return;
       }
 
@@ -95,8 +125,8 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Book a Demo</DialogTitle>
-          <DialogDescription>Fill in your details and we'll email you access to explore ProtectorCare.</DialogDescription>
+          <DialogTitle>{copy.title}</DialogTitle>
+          <DialogDescription>{copy.description}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 mt-2">
           <div className="space-y-1.5">
@@ -121,13 +151,13 @@ export function DemoRequestModal({ open, onOpenChange }: DemoRequestModalProps) 
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="demo-message">Message (optional)</Label>
-            <Textarea id="demo-message" placeholder="Tell us about your needs..." rows={3} {...register("message")} />
+            <Textarea id="demo-message" placeholder={copy.messagePlaceholder} rows={3} {...register("message")} />
           </div>
           <TurnstileWidget ref={captcha} action="demo_request" onToken={setCaptchaToken} />
           {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
-          <Button type="submit" className="w-full" disabled={loading || !captchaConfigured || !captchaToken}>
+          <Button type="submit" className="w-full" disabled={loading || !captchaSatisfied(captchaToken)}>
             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Book Demo & Get Access
+            {copy.submit}
           </Button>
         </form>
       </DialogContent>

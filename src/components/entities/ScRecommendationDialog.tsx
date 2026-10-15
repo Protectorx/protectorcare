@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { supabase } from "@/integrations/supabase/client";
@@ -41,7 +42,7 @@ export default function ScRecommendationDialog({ participantId, participantName,
   const [ai, setAi] = useState<Assessment | null>(null);
   const [reasoningAtCheck, setReasoningAtCheck] = useState<string | null>(null);
 
-  const { data: providers = [], isLoading: lpr } = useQuery({
+  const { data: providers = [], isLoading: lpr, error: providersError, refetch: refetchProviders } = useQuery({
     queryKey: ["selectable_providers"],
     queryFn: async () => { const { data, error } = await dbRpc<Provider[]>("list_selectable_providers"); if (error) throw new Error(error.message); return data ?? []; },
     enabled: open,
@@ -118,6 +119,7 @@ export default function ScRecommendationDialog({ participantId, participantName,
             <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter providers…" className="h-8" />
             <ScrollArea className="h-40 rounded-md border">
               {lpr ? <div className="py-8 flex justify-center"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
+              : providersError ? <div className="p-2"><QueryError compact what="providers" error={providersError} onRetry={() => refetchProviders()} /></div>
               : filtered.length === 0 ? <p className="px-3 py-6 text-center text-xs text-muted-foreground">No providers found.</p>
               : filtered.map((p) => (
                 <label key={p.provider_id} className="flex items-center gap-2 px-3 py-1.5 hover:bg-muted/50 cursor-pointer text-sm">

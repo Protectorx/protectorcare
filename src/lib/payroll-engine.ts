@@ -10,7 +10,7 @@ import {
   type SchadsPayResult, type SchadsRate, type SleepoverActiveBands,
 } from "@/lib/schads-engine";
 import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
-import { calculatePAYGTax } from "@/lib/payg-tax";
+import { calculateWithholding, type TaxDeclaration } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { addKmToPayroll } from "@/lib/km-reimbursement";
 
@@ -377,6 +377,14 @@ export async function generateSchadsPayrollRun(
     }
   }
 
+  // BR-1 space: a PRTCAS subcontractor's workers are PRTCAS-held employee rows (employees.subcontractor_entity_id)
+  // but are paid by their subcontractor — never through PRTCAS payroll (payroll_entries refuses them too).
+  if (byEmployee.size) {
+    const { data: spaceRows } = await dbUntyped.from("employees").select("id")
+      .in("id", [...byEmployee.keys()]).not("subcontractor_entity_id", "is", null);
+    for (const r of (spaceRows ?? []) as { id: string }[]) byEmployee.delete(r.id);
+  }
+
   // Only NOW is an empty period a genuine no-op: no attendance, no paid
   // leave, and no cancellation obligations.
   if (byEmployee.size === 0) {
@@ -392,6 +400,16 @@ export async function generateSchadsPayrollRun(
     const { data: vs } = await supabase.from("employees").select("id, voluntary_super_pct").in("id", [...byEmployee.keys()]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     for (const r of (vs ?? []) as any[]) sacrificePct.set(r.id, Number(r.voluntary_super_pct ?? 0));
+  }
+  // Each worker's current TFN declaration decides how their pay is withheld. A failed read stops the
+  // run rather than silently withholding everyone at resident rates.
+  const taxDecl = new Map<string, TaxDeclaration>();
+  if (byEmployee.size) {
+    const { data: decls, error: declErr } = await dbUntyped.from("employee_tax_declarations")
+      .select("employee_id, tfn_status, residency, claims_tax_free_threshold, has_study_loan, declared_at, tfn_applied_at")
+      .in("employee_id", [...byEmployee.keys()]).is("superseded_at", null);
+    if (declErr) throw new Error(`Couldn't read TFN declarations: ${declErr.message}`);
+    for (const d of (decls ?? []) as Array<TaxDeclaration & { employee_id: string }>) taxDecl.set(d.employee_id, d);
   }
 
   for (const [, emp] of byEmployee) {
@@ -591,7 +609,7 @@ export async function generateSchadsPayrollRun(
     }
 
     totalGross = Math.round(totalGross * 100) / 100;
-    const pay = applySalarySacrifice(totalGross, sacrificePct.get(emp.employeeId) ?? 0, superRate, periodsPerYear);
+    const pay = applySalarySacrifice(totalGross, sacrificePct.get(emp.employeeId) ?? 0, superRate, periodsPerYear, taxDecl.get(emp.employeeId) ?? null);
     const tax = pay.tax;
     const superAmt = pay.superTotal;
     const net = pay.net;
@@ -612,6 +630,8 @@ export async function generateSchadsPayrollRun(
         schadsLevel: emp.schadsLevel,
         payPoint: emp.schadsPayPoint,
         taxMethod: "PAYG_FY2025-26",
+        taxBasis: pay.taxBasis,
+        ...(pay.taxWarning ? { tax_warning: pay.taxWarning } : {}),
         periodsPerYear,
         superRate,
         salarySacrificePct: pay.sacrificePct,
@@ -929,12 +949,13 @@ export const SALARY_SACRIFICE_OPTIONS = [0, 5, 10, 20] as const;
  * full (pre-sacrifice) gross — employers can't reduce SG because of a sacrifice arrangement.
  * Concessional-cap tracking is the worker's responsibility and isn't enforced here.
  */
-export function applySalarySacrifice(gross: number, pct: number, superRate: number, periodsPerYear: number) {
+export function applySalarySacrifice(gross: number, pct: number, superRate: number, periodsPerYear: number, decl: TaxDeclaration | null = null) {
   const sacrificePct = (SALARY_SACRIFICE_OPTIONS as readonly number[]).includes(pct) ? pct : 0;
   const r2 = (n: number) => Math.round(n * 100) / 100;
   const sacrifice = r2(gross * sacrificePct / 100);
   const taxable = r2(gross - sacrifice);
-  const tax = calculatePAYGTax(taxable, periodsPerYear);
+  const w = calculateWithholding(taxable, periodsPerYear, decl);
+  const tax = w.tax;
   const sg = r2(gross * superRate);
-  return { sacrificePct, sacrifice, taxable, tax, sg, superTotal: r2(sg + sacrifice), net: r2(taxable - tax) };
+  return { sacrificePct, sacrifice, taxable, tax, sg, superTotal: r2(sg + sacrifice), net: r2(taxable - tax), taxBasis: w.basis, taxWarning: w.warning };
 }

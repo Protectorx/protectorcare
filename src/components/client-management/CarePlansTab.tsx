@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { validateRequired, hasErrors, reportFieldErrors, reportSaveError, reportSaveSuccess, fieldA11y, errorId, type FieldErrors } from "@/lib/form-feedback";
 import { Plus, Pencil, Target, DollarSign, Printer } from "lucide-react";
 import GoalsTracker from "./GoalsTracker";
+import CarePlanSupportsEditor from "./CarePlanSupportsEditor";
 import FundsManagement from "./FundsManagement";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -49,7 +50,14 @@ const emptyForm: CarePlanForm = {
 
 const AUD = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 2 });
 
-export default function CarePlansTab({ segment }: { segment?: string } = {}) {
+/**
+ * Care plans. On /client-management (managers) it lists every plan in the tenant. The coordinator
+ * workspace passes `clientId` (one participant) and `coordinatorMode`: the list and the dialog are
+ * scoped to that client, the plan's budget is read-only and no funding is initialised (funding
+ * buckets stay a manager decision — RLS refuses a coordinator's funding write), and there is no
+ * Funding view here (the workspace shows funding read-only).
+ */
+export default function CarePlansTab({ segment, clientId, coordinatorMode = false }: { segment?: string; clientId?: string; coordinatorMode?: boolean } = {}) {
   const { tenantId, user } = useAuth();
   // The programme this tab is opened in drives the labels and the default plan type.
   // A plan being EDITED keeps the type stored on the row.
@@ -72,31 +80,33 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
   const [filterClient, setFilterClient] = useState("");
 
   const { data: clients = [] } = useQuery({
-    queryKey: ["clients", tenantId],
+    queryKey: ["clients", tenantId, clientId ?? "all"],
     queryFn: async () => {
-      const { data, error } = await (dbUntyped
+      let q = (dbUntyped
         .from("clients"))
         .select("id, name")
         .eq("tenant_id", tenantId!)
-        .is("deleted_at", null)
-        .order("name");
+        .is("deleted_at", null);
+      if (clientId) q = q.eq("id", clientId);
+      const { data, error } = await q.order("name");
       if (error) throw error;
       return data;
     },
     enabled: !!tenantId,
   });
 
-  const [selectedClientId, setSelectedClientId] = useState<string>("");
+  const [selectedClientId, setSelectedClientId] = useState<string>(clientId ?? "");
 
   const { data: plans = [], isLoading, error: plansError, refetch: refetchPlans, isFetching: plansFetching } = useQuery({
-    queryKey: ["care_plans", tenantId],
+    queryKey: ["care_plans", tenantId, clientId ?? "all"],
     meta: { errorInline: true },
     queryFn: async () => {
-      const { data, error } = await supabase
+      let q = supabase
         .from("care_plans")
         .select("*")
-        .eq("tenant_id", tenantId!)
-        .order("created_at", { ascending: false });
+        .eq("tenant_id", tenantId!);
+      if (clientId) q = q.eq("client_id", clientId);
+      const { data, error } = await q.order("created_at", { ascending: false });
       if (error) throw error;
       return data as any[];
     },
@@ -106,7 +116,7 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
   const save = useMutation({
     mutationFn: async () => {
       if (!selectedClientId) throw new Error("Please select a client");
-      const payload = {
+      const payload: Record<string, unknown> = {
         client_id: selectedClientId,
         plan_type: form.plan_type,
         ndis_number: form.ndis_number || null,
@@ -121,6 +131,11 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
         created_by: user?.id,
         updated_at: new Date().toISOString(),
       };
+      // A coordinator amends the plan, not its money: the budget stays as the manager set it.
+      if (coordinatorMode) {
+        delete payload.total_budget;
+        if (editId) delete payload.created_by;
+      }
       if (editId) {
         // RLS refuses an edit by matching zero rows, not with an error (care plans are written by
         // managers, company admins and the client's assigned support coordinator) — never report
@@ -139,6 +154,9 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
         // gate downstream passed vacuously and nothing could ever be committed or debited
         // against the plan. Same default category split the funding engine defines.
         const budget = parseFloat(form.total_budget) || 0;
+        if (coordinatorMode && created?.id) {
+          return { fundingWarning: "Plan saved. A manager sets up this plan's budget and funding." };
+        }
         if (created?.id && budget > 0) {
           const { initializeFundingFromCarePlan } = await import("@/lib/funding-engine");
           try {
@@ -155,13 +173,14 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
     },
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["care_plans"] });
+      qc.invalidateQueries({ queryKey: ["coordinator-caseload"] });
       reportSaveSuccess("Care plan", editId ? "updated" : "created");
-      if (result?.fundingWarning) toast.warning(result.fundingWarning);
+      if (result?.fundingWarning) (coordinatorMode ? toast.info : toast.warning)(result.fundingWarning);
       setOpen(false);
       setEditId(null);
       setForm({ ...emptyForm, plan_type: viewSegment });
       setErrors({});
-      setSelectedClientId("");
+      setSelectedClientId(clientId ?? "");
     },
     onError: (e) => reportSaveError(e, { entity: "care plan", verb: editId ? "update" : "create" }),
   });
@@ -217,6 +236,7 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
           ← Back to Care Plans
         </Button>
         <GoalsTracker carePlanId={selectedPlanId} />
+        <CarePlanSupportsEditor carePlanId={selectedPlanId} />
       </div>
     );
   }
@@ -235,13 +255,15 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
-        <Input
-          placeholder="Filter by client…"
-          value={filterClient}
-          onChange={(e) => setFilterClient(e.target.value)}
-          className="max-w-sm"
-        />
-        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm({ ...emptyForm, plan_type: viewSegment }); setErrors({}); setSelectedClientId(""); } }}>
+        {clientId ? <span /> : (
+          <Input
+            placeholder="Filter by client…"
+            value={filterClient}
+            onChange={(e) => setFilterClient(e.target.value)}
+            className="max-w-sm"
+          />
+        )}
+        <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setEditId(null); setForm({ ...emptyForm, plan_type: viewSegment }); setErrors({}); setSelectedClientId(clientId ?? ""); } }}>
           <DialogTrigger asChild>
             <Button><Plus className="h-4 w-4 mr-2" />New Care Plan</Button>
           </DialogTrigger>
@@ -251,7 +273,7 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
             </DialogHeader>
             <div className="grid gap-3">
               <div>
-                <Select value={selectedClientId} onValueChange={(v) => { setSelectedClientId(v); clearError("client_id"); }}>
+                <Select value={selectedClientId} disabled={!!clientId} onValueChange={(v) => { setSelectedClientId(v); clearError("client_id"); }}>
                   <SelectTrigger {...fieldA11y(errors, "client_id", "care-plan-client")}><SelectValue placeholder="Select client *" /></SelectTrigger>
                   <SelectContent emptyText="No clients yet — add a client in the Clients tab first">
                     {clients.map((c: any) => (
@@ -296,6 +318,7 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
                 <Input
                   placeholder="0.00"
                   type="number"
+                  disabled={coordinatorMode}
                   min="0"
                   step="0.01"
                   inputMode="decimal"
@@ -305,7 +328,9 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
                   onChange={(e) => set("total_budget", e.target.value)}
                   {...fieldA11y(errors, "total_budget", "care-plan-budget")}
                 />
-                {errors.total_budget
+                {coordinatorMode
+                  ? <p className="text-xs text-muted-foreground mt-1">A manager sets up the plan's budget and funding.</p>
+                  : errors.total_budget
                   ? <p id={errorId("care-plan-budget")} className="text-xs text-destructive mt-1">{errors.total_budget}</p>
                   : <p className="text-xs text-muted-foreground mt-1">
                       {Number(form.total_budget) > 0
@@ -378,15 +403,20 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
                     <Badge variant={p.status === "active" ? "default" : "secondary"} className="capitalize">
                       {p.status.replace("_", " ")}
                     </Badge>
+                    {p.review_status === "pending_review" && (
+                      <Badge variant="outline" className="ml-1 whitespace-nowrap">Awaiting manager approval</Badge>
+                    )}
                   </TableCell>
                   <TableCell>
                     <div className="flex gap-1">
-                      <Button variant="ghost" size="icon" title="Goals" onClick={() => { setSelectedPlanId(p.id); setView("goals"); }}>
+                      <Button variant="ghost" size="icon" title="Goals & supports" aria-label="Goals & supports" onClick={() => { setSelectedPlanId(p.id); setView("goals"); }}>
                         <Target className="h-4 w-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" title="Funding" onClick={() => { setSelectedPlanId(p.id); setView("funds"); }}>
-                        <DollarSign className="h-4 w-4" />
-                      </Button>
+                      {!coordinatorMode && (
+                        <Button variant="ghost" size="icon" title="Funding" onClick={() => { setSelectedPlanId(p.id); setView("funds"); }}>
+                          <DollarSign className="h-4 w-4" />
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="icon"
@@ -396,7 +426,7 @@ export default function CarePlansTab({ segment }: { segment?: string } = {}) {
                       >
                         <Printer className="h-4 w-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" onClick={() => openEdit(p)}>
+                      <Button variant="ghost" size="icon" title="Edit plan" aria-label="Edit plan" onClick={() => openEdit(p)}>
                         <Pencil className="h-4 w-4" />
                       </Button>
                     </div>

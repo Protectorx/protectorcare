@@ -2,7 +2,8 @@ import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { submitPortalRequest } from "@/lib/portal-requests";
+import { PortalRequestPanel } from "@/components/family-portal/PortalRequestPanel";
+import { CareAppCard, PortalBrandMark } from "@/components/family-portal/CareAppCard";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -208,36 +209,6 @@ export default function FamilyPortal() {
 
   const [feedbackForm, setFeedbackForm] = useState({ shiftId: "", rating: "positive", comment: "" });
 
-  // Read-only portal: families don't edit data — they file a request the care
-  // team reviews. Only available once logged in (needs an authenticated tenant).
-  const [requestForm, setRequestForm] = useState<{ type: "update_details" | "service" | "additional_hours"; details: string; hours: string }>(
-    { type: "update_details", details: "", hours: "" }
-  );
-  const submitRequest = useMutation({
-    mutationFn: async () => {
-      const fu = (portalData as any)?.family_user;
-      if (!fu?.tenant_id) throw new Error("We couldn't identify your client record");
-      if (!requestForm.details.trim() && requestForm.type !== "additional_hours") throw new Error("Please describe your request");
-      const payload: Record<string, unknown> =
-        requestForm.type === "additional_hours" ? { hours: requestForm.hours }
-        : requestForm.type === "service" ? { service: requestForm.details }
-        : { fields: { note: requestForm.details } };
-      await submitPortalRequest({
-        tenantId: fu.tenant_id,
-        clientId: fu.client_id ?? null,
-        requesterRole: "family",
-        requestType: requestForm.type,
-        payload,
-        message: requestForm.details || `Requested ${requestForm.hours} additional hours/week`,
-      });
-    },
-    onSuccess: () => {
-      toast.success("Request submitted — the care team will review it.");
-      setRequestForm({ type: "update_details", details: "", hours: "" });
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
   // Landing (not logged in and no token)
   if (!loggedIn && !accessToken) {
     return (
@@ -369,10 +340,14 @@ export default function FamilyPortal() {
       <header className="border-b bg-card sticky top-0 z-40">
         <div className="mx-auto max-w-4xl px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded-lg bg-primary flex items-center justify-center">
-              <Shield className="h-3.5 w-3.5 text-primary-foreground" />
-            </div>
-            <span className="font-bold text-foreground">Protector & Care</span>
+            {loggedIn ? <PortalBrandMark fallback="Protector & Care" /> : (
+              <>
+                <div className="h-7 w-7 rounded-lg bg-primary flex items-center justify-center">
+                  <Shield className="h-3.5 w-3.5 text-primary-foreground" />
+                </div>
+                <span className="font-bold text-foreground">Protector & Care</span>
+              </>
+            )}
             <Badge variant="outline" className="text-[10px]">Family Portal</Badge>
           </div>
           <div className="flex items-center gap-3">
@@ -456,6 +431,7 @@ export default function FamilyPortal() {
 
               {/* Overview */}
               <TabsContent value="overview">
+                {loggedIn && <div className="mb-4"><CareAppCard /></div>}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <Card>
                     <CardContent className="pt-4 pb-3 text-center">
@@ -471,7 +447,7 @@ export default function FamilyPortal() {
                   </Card>
                   <Card>
                     <CardContent className="pt-4 pb-3 text-center">
-                      <p className="text-2xl font-bold">{carePlans.length}</p>
+                      <p className="text-2xl font-bold">{familyUser?.access_decided === false ? "—" : carePlans.length}</p>
                       <p className="text-xs text-muted-foreground">Care Plans</p>
                     </CardContent>
                   </Card>
@@ -565,7 +541,13 @@ export default function FamilyPortal() {
 
               {/* Care Information */}
               <TabsContent value="care">
-                {carePlans.length === 0 ? (
+                {familyUser?.access_decided === false ? (
+                  <Card><CardContent className="py-12 text-center text-muted-foreground">
+                    <FileText className="h-10 w-10 mx-auto mb-3 opacity-50" />
+                    <p>Care information is shared once {clients[0]?.name?.split(" ")[0] || "the participant"} has chosen what to share with you.</p>
+                    <p className="text-xs mt-1">Until then you can see visit times.</p>
+                  </CardContent></Card>
+                ) : carePlans.length === 0 ? (
                   <Card><CardContent className="py-12 text-center text-muted-foreground">
                     <FileText className="h-10 w-10 mx-auto mb-3 opacity-50" />
                     <p>No care plans uploaded yet</p>
@@ -711,47 +693,7 @@ export default function FamilyPortal() {
 
               {loggedIn && (
                 <TabsContent value="requests">
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="text-sm flex items-center gap-2"><Send className="h-4 w-4" /> Submit a Request</CardTitle>
-                      <CardDescription>
-                        This portal is read-only. To change details or ask for a service, send a request — the care team reviews and actions it.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                      <div>
-                        <Label className="text-xs">Request type</Label>
-                        <Select value={requestForm.type} onValueChange={(v) => setRequestForm((p) => ({ ...p, type: v as any }))}>
-                          <SelectTrigger><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="update_details">Update a detail</SelectItem>
-                            <SelectItem value="service">Request a service</SelectItem>
-                            <SelectItem value="additional_hours">Request additional hours</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      {requestForm.type === "additional_hours" && (
-                        <div>
-                          <Label className="text-xs">Hours per week</Label>
-                          <Input type="number" min="1" value={requestForm.hours} onChange={(e) => setRequestForm((p) => ({ ...p, hours: e.target.value }))} placeholder="e.g. 4" />
-                        </div>
-                      )}
-                      <div>
-                        <Label className="text-xs">
-                          {requestForm.type === "update_details" ? "What should be updated?" : requestForm.type === "service" ? "What service do you need?" : "Notes (optional)"}
-                        </Label>
-                        <Textarea
-                          value={requestForm.details}
-                          onChange={(e) => setRequestForm((p) => ({ ...p, details: e.target.value }))}
-                          placeholder={requestForm.type === "update_details" ? "e.g. Update the contact phone number to…" : requestForm.type === "service" ? "e.g. Physiotherapy on Tuesdays" : "Any extra context for the team"}
-                          rows={3}
-                        />
-                      </div>
-                      <Button className="w-full" disabled={submitRequest.isPending} onClick={() => submitRequest.mutate()}>
-                        {submitRequest.isPending ? "Submitting…" : "Submit Request"}
-                      </Button>
-                    </CardContent>
-                  </Card>
+                  <PortalRequestPanel />
                 </TabsContent>
               )}
             </Tabs>

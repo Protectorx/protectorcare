@@ -24,6 +24,9 @@ const CHECKOUT_ERRORS: Record<string, string> = {
   subscription_not_active: "Your subscription isn't active — update your payment details in the billing portal first.",
   payment_failed: "The pro-rata charge was declined, so the upgrade wasn't applied. Update your card in the billing portal and try again.",
   contact_sales: "Enterprise is a tailored agreement — our sales team will be in touch.",
+  invalid_interval: "Choose monthly or annual billing.",
+  invalid_billing_cycle: "Choose monthly or annual billing.",
+  trial_not_active: "Your trial has ended — add payment details to change plans.",
 };
 
 async function functionError(error: unknown, data: unknown): Promise<string> {
@@ -34,12 +37,15 @@ async function functionError(error: unknown, data: unknown): Promise<string> {
   } catch { return ""; }
 }
 
-export interface PlanChangeResult { mode: "upgraded" | "scheduled" | "unchanged"; plan_code: string; effective_at?: string }
+export type BillingCycle = "monthly" | "annual";
+export interface PlanChangeResult { mode: "upgraded" | "scheduled" | "unchanged"; plan_code: string; interval?: "month" | "year"; effective_at?: string }
 
 /** Change the plan of the tenant's live Stripe subscription in place (stripe-change-plan):
  *  upgrades now with a pro-rata charge, downgrades at the end of the cycle. */
-export async function changeStripePlan(planCode: string): Promise<PlanChangeResult> {
-  const { data, error } = await supabase.functions.invoke("stripe-change-plan", { body: { plan_code: planCode } });
+export async function changeStripePlan(planCode: string, cycle?: BillingCycle): Promise<PlanChangeResult> {
+  const body: Record<string, string> = { plan_code: planCode };
+  if (cycle) body.interval = cycle === "annual" ? "year" : "month";
+  const { data, error } = await supabase.functions.invoke("stripe-change-plan", { body });
   if (error || (data as { error?: string } | null)?.error) {
     const code = await functionError(error, data);
     throw new Error(CHECKOUT_ERRORS[code] || code || (error as Error | null)?.message || "Could not change plan");

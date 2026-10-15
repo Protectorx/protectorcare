@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { edgeFunctionMessage } from "@/lib/edge-function-error";
+import { whenImagesReady } from "@/lib/print-images";
 
 export type PrintableDocumentType =
   // Server-rendered HTML branches (DB rows → A4 HTML)
@@ -85,9 +86,10 @@ export function usePrintDocument() {
           w.document.write(data.html);
           w.document.close();
           w.focus();
-          setTimeout(() => {
+          // Wait for the white-label logo (if any) so it is on the printed page.
+          void whenImagesReady(w.document).then(() => setTimeout(() => {
             try { w.print(); } catch { /* user may have closed the tab */ }
-          }, 250);
+          }, 250));
           return;
         }
 

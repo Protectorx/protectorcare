@@ -8,6 +8,9 @@ import { recordAiFeedback } from "@/lib/ai-learning";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { Tag } from "@/components/workspace/primitives";
 import { DesignTable } from "@/components/admin/design";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { parseAmountToCents, paymentErrorMessage, paidToast, validatePayment } from "@/lib/public-sales";
 
 const CLAIM_TYPES = new Set(["reimbursement", "provider_invoice", "plan_review"]);
 
@@ -15,8 +18,12 @@ const CLAIM_TYPES = new Set(["reimbursement", "provider_invoice", "plan_review"]
  * Staff-facing inbox for public form-engine submissions (P1). Managers+ read via RLS
  * (form_submissions_staff_read) and advance the lifecycle through the
  * form_submission_transition RPC. Reimbursement/invoice approvals flow to
- * 'queued_for_payment' — the payment execution step is downstream (not built here).
+ * 'queued_for_payment'; finance (company admin) then records the payment made — amount, date and
+ * reference — through form_submission_mark_paid, which marks it paid, audit-logs it and notifies the
+ * submitter. 'paid' is final. Money moves outside the platform (bank transfer); this records it.
  */
+
+interface Payment { amount_cents: number; paid_on: string; reference: string; notify_email: string; notify_in_app: boolean; }
 
 interface Reimbursement { claimable_amount_cents: number | null; status: string | null; receipt_number: string | null; }
 interface Submission {
@@ -27,7 +34,16 @@ interface Submission {
   payload: Record<string, unknown>;
   submitted_at: string;
   reimbursements?: Reimbursement[] | null;
+  source_article_slug?: string | null;
+  submission_payments?: Payment[] | Payment | null;
 }
+
+function paymentOf(sub: Submission): Payment | null {
+  const p = sub.submission_payments;
+  return Array.isArray(p) ? (p[0] ?? null) : (p ?? null);
+}
+const sydneyToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date());
+const sydneyDate = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date(iso));
 
 const TYPE_LABEL: Record<string, string> = {
   enquiry: "Enquiry",
@@ -39,6 +55,7 @@ const TYPE_LABEL: Record<string, string> = {
   plan_review: "Plan review",
   whistleblower: "Whistleblower",
   participant_referral: "Participant referral",
+  job_application: "Job application",
   ndis_intake: "NDIS intake",
 };
 
@@ -75,7 +92,9 @@ function nextActions(sub: Submission): { label: string; status: string; variant?
         ? [{ label: "Queue for payment", status: "queued_for_payment" }, { label: "Close", status: "closed", variant: "outline" }]
         : [{ label: "Close", status: "closed", variant: "outline" }];
     case "queued_for_payment":
-      return [{ label: "Mark paid", status: "paid" }];
+      return []; // paid only through the payment form (amount, date, reference)
+    case "paid":
+      return []; // final
     default:
       return [{ label: "Reopen", status: "in_review", variant: "outline" }];
   }
@@ -119,7 +138,7 @@ export default function SubmissionsInbox() {
         };
       })
         .from("form_submissions")
-        .select("id, form_type, status, submitted_by_email, payload, submitted_at, reimbursements(claimable_amount_cents, status, receipt_number)")
+        .select("id, form_type, status, submitted_by_email, payload, submitted_at, source_article_slug, reimbursements(claimable_amount_cents, status, receipt_number), submission_payments(amount_cents, paid_on, reference, notify_email, notify_in_app)")
         .order("submitted_at", { ascending: false })
         .limit(200);
       if (error) throw error;
@@ -136,10 +155,44 @@ export default function SubmissionsInbox() {
       if (error) throw error;
     },
     onSuccess: () => { toast.success("Submission updated"); qc.invalidateQueries({ queryKey: ["form-submissions"] }); },
-    onError: (e: unknown) => toast.error((e as Error)?.message === "forbidden" ? "You don't have permission to do that." : "Couldn't update the submission."),
+    onError: (e: unknown) => {
+      const m = (e as { message?: string })?.message ?? "";
+      toast.error(["forbidden", "already_paid", "use_mark_paid", "not_payable"].includes(m) ? paymentErrorMessage(m) : "Couldn't update the submission.");
+    },
   });
 
-  const { data: feedback, isLoading: fbLoading } = useQuery({
+  // ── Payment step: queued_for_payment → paid (finance records amount, date, reference) ──
+  const [payFor, setPayFor] = useState<string | null>(null);
+  const [pay, setPay] = useState({ amount: "", paidOn: sydneyToday(), reference: "", note: "" });
+  const [payError, setPayError] = useState<string | null>(null);
+  const startPay = (sub: Submission) => {
+    const reimb = sub.reimbursements?.[0];
+    const fromForm = typeof sub.payload?.amount === "string" ? String(sub.payload.amount).replace(/[^0-9.]/g, "") : "";
+    setPay({ amount: reimb?.claimable_amount_cents ? (reimb.claimable_amount_cents / 100).toFixed(2) : fromForm, paidOn: sydneyToday(), reference: "", note: "" });
+    setPayError(null);
+    setPayFor(sub.id);
+  };
+  const markPaid = useMutation({
+    mutationFn: async (sub: Submission) => {
+      const invalid = validatePayment(pay, sydneyToday(), sydneyDate(sub.submitted_at));
+      if (invalid) throw new Error(invalid);
+      const { data, error } = await (supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => Promise<{ data: Record<string, unknown> | null; error: { message: string } | null }>)(
+        "form_submission_mark_paid",
+        { _submission_id: sub.id, _amount_cents: parseAmountToCents(pay.amount), _paid_on: pay.paidOn, _reference: pay.reference.trim(), _note: pay.note.trim() || null });
+      if (error) throw new Error(paymentErrorMessage(error.message));
+      if (!data?.ok) throw new Error(paymentErrorMessage(null));
+      return data as { notify_email?: string; notify_in_app?: boolean; email_to?: string | null };
+    },
+    onSuccess: (r) => {
+      const t = paidToast(r);
+      if (t.tone === "success") toast.success(t.text); else toast.warning(t.text);
+      setPayFor(null);
+      qc.invalidateQueries({ queryKey: ["form-submissions"] });
+    },
+    onError: (e: Error) => setPayError(e.message),
+  });
+
+  const { data: feedback, isLoading: fbLoading, isError: fbError } = useQuery({
     queryKey: ["feedback-submissions"],
     queryFn: async (): Promise<Feedback[]> => {
       const { data, error } = await (supabase as any)
@@ -222,7 +275,7 @@ export default function SubmissionsInbox() {
     <div>
       <ModuleHeader
         title="Form Submissions"
-        description="Submissions from public and portal forms — enquiries, referrals, reimbursements, invoices, incidents. Approve reimbursements and invoices to queue them for payment."
+        description="Submissions from public and portal forms — enquiries, referrals, reimbursements, invoices, incidents. Approve reimbursements and invoices to queue them for payment, then record the payment once it's made."
         actions={
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} /> Refresh
@@ -238,6 +291,8 @@ export default function SubmissionsInbox() {
       {view === "feedback" ? (
         fbLoading ? (
           <div className="mt-16 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
+        ) : fbError ? (
+          <div role="alert" className="mt-10 rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">Couldn't load feedback. You may not have permission, or there was a network error — this is a loading error, not an empty list.</div>
         ) : (feedback ?? []).length === 0 ? (
           <div className="mt-10 flex flex-col items-center rounded-lg border border-border bg-secondary/30 p-12 text-center">
             <Inbox className="h-8 w-8 text-muted-foreground" /><p className="mt-3 text-sm text-muted-foreground">No feedback or complaints yet.</p>
@@ -316,6 +371,10 @@ export default function SubmissionsInbox() {
                   <span className="ml-auto text-xs text-muted-foreground">{fmtDate(sub.submitted_at)}</span>
                 </div>
 
+                {sub.source_article_slug && (
+                  <p className="mt-2 text-xs text-muted-foreground">Came from Knowledge Hub article <a className="text-primary hover:underline" href={`/knowledge/${sub.source_article_slug}`} target="_blank" rel="noreferrer">/{sub.source_article_slug}</a></p>
+                )}
+
                 {sub.submitted_by_email && (
                   <p className="mt-3 text-sm"><span className="text-muted-foreground">From:</span>{" "}
                     <a href={`mailto:${sub.submitted_by_email}`} className="font-medium text-primary hover:underline">{sub.submitted_by_email}</a>
@@ -382,6 +441,44 @@ export default function SubmissionsInbox() {
                     })()}
                   </div>
                 )}
+
+                {(() => {
+                  const p = paymentOf(sub);
+                  if (!p) return null;
+                  return (
+                    <div className="mt-4 rounded-lg border border-success/30 bg-success/5 p-3 text-sm">
+                      <p className="font-medium">Paid {fmtMoney(p.amount_cents)} on {new Date(`${p.paid_on}T00:00:00`).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" })} · ref {p.reference}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {p.notify_email === "queued" ? "Confirmation email queued to the submitter." : p.notify_email === "failed" ? "The confirmation email couldn't be queued." : "No email on file — the submitter wasn't emailed."}
+                        {p.notify_in_app ? " Notified in the app." : ""}
+                      </p>
+                    </div>
+                  );
+                })()}
+
+                {sub.status === "queued_for_payment" && (payFor === sub.id ? (
+                  <form className="mt-4 rounded-lg border border-border bg-card p-3" onSubmit={(e) => { e.preventDefault(); markPaid.mutate(sub); }}>
+                    <p className="text-sm font-semibold">Record payment</p>
+                    <p className="text-xs text-muted-foreground">Record the payment once it has been made (e.g. by bank transfer). The submitter is notified.</p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                      <div className="space-y-1"><Label htmlFor={`pay-amt-${sub.id}`} className="text-xs">Amount paid (AUD)</Label>
+                        <Input id={`pay-amt-${sub.id}`} inputMode="decimal" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} placeholder="265.68" /></div>
+                      <div className="space-y-1"><Label htmlFor={`pay-date-${sub.id}`} className="text-xs">Payment date</Label>
+                        <Input id={`pay-date-${sub.id}`} type="date" max={sydneyToday()} value={pay.paidOn} onChange={(e) => setPay({ ...pay, paidOn: e.target.value })} /></div>
+                      <div className="space-y-1"><Label htmlFor={`pay-ref-${sub.id}`} className="text-xs">Payment reference</Label>
+                        <Input id={`pay-ref-${sub.id}`} maxLength={120} value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder="Bank transfer reference" /></div>
+                    </div>
+                    <div className="mt-3 space-y-1"><Label htmlFor={`pay-note-${sub.id}`} className="text-xs">Internal note (optional)</Label>
+                      <Input id={`pay-note-${sub.id}`} maxLength={1000} value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></div>
+                    {payError && <p role="alert" className="mt-2 text-sm text-destructive">{payError}</p>}
+                    <div className="mt-3 flex gap-2">
+                      <Button type="submit" size="sm" disabled={markPaid.isPending}>{markPaid.isPending && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}Mark paid</Button>
+                      <Button type="button" size="sm" variant="outline" onClick={() => setPayFor(null)}>Cancel</Button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="mt-4"><Button size="sm" onClick={() => startPay(sub)}>Record payment…</Button></div>
+                ))}
 
                 <div className="mt-4 flex flex-wrap gap-2">
                   {(sub.form_type === "ndis_intake" || sub.form_type === "participant_referral") && sub.status !== "closed" && (

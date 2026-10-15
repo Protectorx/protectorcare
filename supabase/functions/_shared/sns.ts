@@ -120,15 +120,19 @@ export interface SesFeedback {
   /** Addresses to add to the suppression list (permanent bounces and complaints only). */
   suppress: string[];
   sesMessageId: string | null;
+  /** The tenant_id message tag (SES event publishing carries the tags we sent), when present. */
+  tenantTag: string | null;
   detail: Record<string, unknown>;
 }
 
 /** Parse the SES event inside an SNS Notification (SES notifications or event publishing). */
 export function parseSesFeedback(message: string): SesFeedback {
   let ev: Record<string, any>;
-  try { ev = JSON.parse(message); } catch { return { kind: "other", suppress: [], sesMessageId: null, detail: {} }; }
+  try { ev = JSON.parse(message); } catch { return { kind: "other", suppress: [], sesMessageId: null, tenantTag: null, detail: {} }; }
   const type = String(ev.notificationType ?? ev.eventType ?? "");
   const sesMessageId = (ev.mail?.messageId as string) ?? null;
+  const tagVals = ev.mail?.tags?.tenant_id;
+  const tenantTag = Array.isArray(tagVals) && tagVals.length > 0 ? String(tagVals[0]) : null;
   const lower = (xs: Array<{ emailAddress?: string }> | undefined) =>
     Array.from(new Set((xs ?? []).map((r) => String(r.emailAddress ?? "").trim().toLowerCase()).filter(Boolean)));
   if (type === "Bounce") {
@@ -138,6 +142,7 @@ export function parseSesFeedback(message: string): SesFeedback {
       kind: "bounce",
       suppress: permanent ? lower(b.bouncedRecipients) : [],
       sesMessageId,
+      tenantTag,
       detail: { bounce_type: b.bounceType ?? null, bounce_sub_type: b.bounceSubType ?? null, feedback_id: b.feedbackId ?? null },
     };
   }
@@ -147,8 +152,9 @@ export function parseSesFeedback(message: string): SesFeedback {
       kind: "complaint",
       suppress: lower(c.complainedRecipients),
       sesMessageId,
+      tenantTag,
       detail: { complaint_feedback_type: c.complaintFeedbackType ?? null, feedback_id: c.feedbackId ?? null },
     };
   }
-  return { kind: "other", suppress: [], sesMessageId, detail: { type } };
+  return { kind: "other", suppress: [], sesMessageId, tenantTag, detail: { type } };
 }

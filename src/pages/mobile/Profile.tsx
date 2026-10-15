@@ -10,22 +10,30 @@ import { useWorkerSession } from "@/contexts/WorkerSessionContext";
 import { usePaySettings, useSetVoluntarySuper } from "@/hooks/use-worker-mobile";
 import { usePaymentSummaries, useWorkerProfile, type ProfileQual } from "@/hooks/use-worker-profile";
 import { biometricEnrolled, disableBiometric, enrolBiometric, platformAuthenticatorAvailable } from "@/lib/biometric-unlock";
-import { complianceSummary, employmentLabel, fyLabel, qualLabel, qualRow, suburbOf } from "@/lib/worker-profile";
+import { complianceSummary, docRow, employmentLabel, fyLabel, qualLabel, qualRow, suburbOf } from "@/lib/worker-profile";
 import { money } from "@/lib/worker-work";
 import { SUPER_OPTIONS } from "@/lib/worker-mobile";
 import { BankForm, SuperForm } from "@/components/mobile/BankSuperForms";
 import { smallCaps, LoadError } from "@/components/mobile/ds";
+import { TaxDeclarationForm } from "@/components/worker/TaxDeclarationForm";
+import { OtherDocumentUpload } from "@/components/mobile/OtherDocumentUpload";
+import { useMobileAddQualification, useMobileSubmitTax, useMobileTaxDeclaration, useMobileUpdateContact, useMobileUpdateDetails } from "@/hooks/use-worker-readiness";
+import { RESIDENCY_LABEL, TFN_STATUS_LABEL } from "@/lib/worker-readiness";
+import { QUALIFICATION_LABELS } from "@/hooks/use-employee-qualifications";
 
-type Section = "details" | "summaries" | "bank" | "emergency" | "quals" | "docs";
-const MENU: Array<[Section, string]> = [["details", "My details"], ["summaries", "Payment summaries"], ["bank", "Bank & super"], ["emergency", "Emergency contacts"], ["quals", "Qualifications"], ["docs", "Other documents"]];
-const TITLES: Record<Section, string> = { details: "My details", summaries: "Payment summaries", bank: "Bank & super", emergency: "Emergency contacts", quals: "Qualifications", docs: "Other documents" };
+type Section = "details" | "summaries" | "bank" | "tax" | "emergency" | "quals" | "docs";
+const MENU: Array<[Section, string]> = [["details", "My details"], ["summaries", "Payment summaries"], ["bank", "Bank & super"], ["tax", "Tax declaration"], ["emergency", "Emergency contacts"], ["quals", "Qualifications"], ["docs", "Other documents"]];
+const TITLES: Record<Section, string> = { details: "My details", summaries: "Payment summaries", bank: "Bank & super", tax: "Tax declaration", emergency: "Emergency contacts", quals: "Qualifications", docs: "Other documents" };
 const NOTES: Partial<Record<Section, string>> = {
   details: "To change legal name or bank-verified details, contact People & Culture.",
   summaries: "Income statements are finalised through the ATO — this is a read-only summary.",
   bank: "Changes to bank or super details go to your manager for approval and take effect from the next pay run.",
   quals: "Upload renewals from your phone — your coordinator is notified automatically.",
+  docs: "Upload a licence, insurance, rego, visa or signed contract — your manager is notified and ticks it off.",
+  tax: "Your tax file number declaration decides how much tax comes out of your pay. A new declaration replaces the old one from your next pay run.",
 };
-const ALLOWED = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"];
+const QUAL_OPTIONS = (Object.entries(QUALIFICATION_LABELS) as Array<[string, string]>).sort((a, b) => a[1].localeCompare(b[1]));
+const ALLOWED = ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif"];
 
 const rowBtn: React.CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, width: "100%", padding: "13px 0", background: "none", border: 0, borderBottom: "1px solid var(--color-neutral-300)", cursor: "pointer", minHeight: 44, fontFamily: "var(--font-body)", color: "var(--color-text)" };
 const Chevron = ({ style }: { style?: React.CSSProperties }) => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={style}><path d="m9 18 6-6-6-6" /></svg>;
@@ -45,7 +53,15 @@ export default function Profile() {
   const setSuper = useSetVoluntarySuper();
   const [watchOpen, setWatchOpen] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [editing, setEditing] = useState<"bank" | "super" | null>(null);
+  const [editing, setEditing] = useState<"bank" | "super" | "tax" | "contact" | "address" | "personal" | "addqual" | "adddoc" | null>(null);
+  const tax = useMobileTaxDeclaration();
+  const submitTax = useMobileSubmitTax();
+  const contact = useMobileUpdateContact();
+  const details = useMobileUpdateDetails();
+  const [pd, setPd] = useState({ phone: "", email: "", dob: "" });
+  const addQual = useMobileAddQualification();
+  const [ec, setEc] = useState({ name: "", relationship: "", phone: "", address: "" });
+  const [nq, setNq] = useState<{ type: string; expiry: string; number: string; file: File | null }>({ type: "", expiry: "", number: "", file: null });
   const [bioOk, setBioOk] = useState<boolean | null>(null);
   const [bioOn, setBioOn] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -87,7 +103,7 @@ export default function Profile() {
   const startUpload = (q?: ProfileQual) => {
     if (!q && p.qualifications.length > 1) { setPicking(true); return; }
     const pick = q ?? p.qualifications[0];
-    if (!pick) { toast("Your manager adds the qualifications you need — none are on your file yet."); return; }
+    if (!pick) { setEditing("addqual"); return; }
     target.current = pick.id; setPicking(false); file.current?.click();
   };
   const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -113,31 +129,41 @@ export default function Profile() {
     { k: "Employer contribution", v: `${(p.employer_super * 100).toFixed(1)}%` },
   ] : sec === "emergency" ? (p.emergency.name
     ? [{ k: p.emergency.name, v: [p.emergency.relationship, p.emergency.phone].filter(Boolean).join(" · ") || "—" }]
-    : [{ k: "No emergency contact", v: "Ask your manager to add one" }])
+    : [{ k: "No emergency contact", v: "Add one below" }])
     : sec === "quals" ? p.qualifications.flatMap((q) => {
       const r = qualRow(q);
       const out: Row[] = [{ k: qualLabel(q.type), v: r.v, tag: r.tag, cls: r.cls }];
       if (q.ai_read) out.push({ k: "↳ AI read from upload", v: q.ai_read.expiry_date ? `expires ${dmy(q.ai_read.expiry_date)}` : "no expiry found", tag: q.verified ? "Verified" : "Awaiting manager check", cls: q.verified ? "tag-neutral" : "tag-outline" });
       return out;
     })
-    : sec === "docs" ? p.documents.map((d) => ({ k: d.name, v: d.expiry_date ? `to ${dmy(d.expiry_date)}` : d.issued_date ? `issued ${dmy(d.issued_date)}` : d.status ?? "On file" }))
+    : sec === "tax" ? (tax.data ? [
+      { k: "Tax file number", v: tax.data.tfn_status === "provided" ? tax.data.tfn_mask ?? "On file" : TFN_STATUS_LABEL[tax.data.tfn_status] },
+      { k: "Residency", v: RESIDENCY_LABEL[tax.data.residency] },
+      ...(tax.data.residency === "resident" ? [{ k: "Tax-free threshold", v: tax.data.claims_tax_free_threshold ? "Claimed here" : "Not claimed here" }] : []),
+      { k: "Study loan", v: tax.data.has_study_loan ? "Yes" : "No" },
+      { k: "Signed", v: `${tax.data.signed_name} · ${dmy(tax.data.declared_at)}` },
+    ] : [])
+    : sec === "docs" ? p.documents.map((d) => ({ k: d.name, ...docRow(d, p.today) }))
     : [];
 
   if (sec) {
-    const canUpload = sec === "quals";
+    const canUpload = sec === "quals" || sec === "docs";
     return (
       <div data-screen-label="Profile">
         <button type="button" className="btn btn-ghost" onClick={() => { setSec(null); setEditing(null); setPicking(false); }} style={{ minHeight: 40, marginBottom: 10 }}>← Employee file</button>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <div style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 700 }}>{TITLES[sec]}</div>
           {canUpload && (
-            <button type="button" className="btn btn-secondary" disabled={upload.isPending} onClick={() => startUpload()} style={{ minHeight: 40, flex: "0 0 auto", display: "inline-flex", gap: 6, alignItems: "center" }}>
-              {upload.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>}Upload
+            <button type="button" className="btn btn-secondary" disabled={sec === "quals" ? upload.isPending : editing === "adddoc"} onClick={() => (sec === "docs" ? setEditing("adddoc") : startUpload())} style={{ minHeight: 40, flex: "0 0 auto", display: "inline-flex", gap: 6, alignItems: "center" }}>
+              {sec === "quals" && upload.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>}Upload
             </button>
           )}
         </div>
         <input ref={file} type="file" accept={ALLOWED.join(",")} onChange={onFile} style={{ display: "none" }} />
-        {canUpload && (
+        {sec === "docs" && editing === "adddoc" && session && (
+          <div style={{ marginTop: 12 }}><OtherDocumentUpload token={session.token} onDone={() => setEditing(null)} /></div>
+        )}
+        {sec === "quals" && (
           <>
             <div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 4 }}>Upload renewals for expiring or expired documents — AI reads the dates and files them to your employee record. Your manager ticks off the details.</div>
             <div style={{ border: "2px solid var(--color-divider)", background: "var(--color-neutral-100)", marginTop: 10 }}>
@@ -167,7 +193,11 @@ export default function Profile() {
         )}
         <div style={{ marginTop: 12 }}>
           {sec === "summaries" && summaries.isLoading && <div style={{ display: "flex", justifyContent: "center", padding: 16 }}><Loader2 className="h-5 w-5 animate-spin" /></div>}
-          {rows.length === 0 && !summaries.isLoading && <div style={{ fontSize: 13, color: "var(--color-neutral-600)", padding: "11px 0" }}>Nothing on file yet.</div>}
+          {sec === "tax" && tax.isLoading && <div style={{ display: "flex", justifyContent: "center", padding: 16 }}><Loader2 className="h-5 w-5 animate-spin" /></div>}
+          {sec === "tax" && tax.isError && <LoadError what="your tax declaration" onRetry={() => tax.refetch()} busy={tax.isFetching} />}
+          {rows.length === 0 && !summaries.isLoading && !(sec === "tax" && (tax.isLoading || tax.isError)) && (
+            <div style={{ fontSize: 13, color: "var(--color-neutral-600)", padding: "11px 0" }}>{sec === "tax" ? "No tax file number declaration yet — complete it below before your first pay." : "Nothing on file yet."}</div>
+          )}
           {rows.map((r, i) => (
             <div key={`${r.k}-${i}`} style={{ display: "flex", justifyContent: "space-between", gap: 16, padding: "11px 0", borderBottom: "1px solid var(--color-neutral-300)", fontSize: 13 }}>
               <span style={{ color: "var(--color-neutral-600)" }}>{r.k}</span>
@@ -175,6 +205,108 @@ export default function Profile() {
             </div>
           ))}
         </div>
+        {sec === "tax" && !tax.isLoading && !tax.isError && (
+          <div style={{ marginTop: 14 }}>
+            {editing === "tax" || !tax.data ? (
+              <TaxDeclarationForm defaultName={p.full_name} pending={submitTax.isPending} onSubmit={(f) => submitTax.mutate(f, { onSuccess: () => setEditing(null) })} />
+            ) : (
+              <button type="button" className="btn btn-secondary btn-block" onClick={() => setEditing("tax")} style={{ minHeight: 44 }}>Make a new declaration</button>
+            )}
+          </div>
+        )}
+        {sec === "emergency" && (
+          <div style={{ marginTop: 14 }}>
+            {editing === "contact" ? (
+              <form style={{ display: "flex", flexDirection: "column", gap: 10 }} onSubmit={(e) => { e.preventDefault(); contact.mutate({ address: null, name: ec.name, relationship: ec.relationship, phone: ec.phone }, { onSuccess: () => setEditing(null) }); }}>
+                <div className="field"><label htmlFor="ec-name">Name</label><input id="ec-name" className="input" value={ec.name} onChange={(e) => setEc({ ...ec, name: e.target.value })} autoComplete="off" /></div>
+                <div className="field"><label htmlFor="ec-rel">Relationship</label><input id="ec-rel" className="input" value={ec.relationship} onChange={(e) => setEc({ ...ec, relationship: e.target.value })} placeholder="e.g. Sister" /></div>
+                <div className="field"><label htmlFor="ec-phone">Phone</label><input id="ec-phone" className="input" value={ec.phone} onChange={(e) => setEc({ ...ec, phone: e.target.value })} inputMode="tel" /></div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="submit" className="btn btn-primary" disabled={contact.isPending} style={{ flex: 1, minHeight: 44 }}>{contact.isPending ? "Saving…" : "Save contact"}</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)} style={{ minHeight: 44 }}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+              <button type="button" className="btn btn-secondary btn-block" style={{ minHeight: 44 }}
+                onClick={() => { setEc({ name: p.emergency.name ?? "", relationship: p.emergency.relationship ?? "", phone: p.emergency.phone ?? "", address: "" }); setEditing("contact"); }}>
+                {p.emergency.name ? "Change emergency contact" : "Add emergency contact"}
+              </button>
+            )}
+            <div style={{ fontSize: 12, color: "var(--color-neutral-600)", marginTop: 10 }}>One contact is kept on file. It’s shared with your manager for use in an emergency only.</div>
+          </div>
+        )}
+        {sec === "details" && (
+          <div style={{ marginTop: 14 }}>
+            {editing === "address" ? (
+              <form style={{ display: "flex", flexDirection: "column", gap: 10 }} onSubmit={(e) => { e.preventDefault(); contact.mutate({ address: ec.address, name: null, relationship: null, phone: null }, { onSuccess: () => setEditing(null) }); }}>
+                <div className="field"><label htmlFor="addr">Home address</label><input id="addr" className="input" value={ec.address} onChange={(e) => setEc({ ...ec, address: e.target.value })} autoComplete="street-address" /></div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="submit" className="btn btn-primary" disabled={contact.isPending || ec.address.trim().length < 5} style={{ flex: 1, minHeight: 44 }}>{contact.isPending ? "Saving…" : "Save address"}</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)} style={{ minHeight: 44 }}>Cancel</button>
+                </div>
+              </form>
+            ) : editing === "personal" ? (
+              <form style={{ display: "flex", flexDirection: "column", gap: 10 }} onSubmit={(e) => {
+                e.preventDefault();
+                const phone = pd.phone.trim() && pd.phone.trim() !== (p.phone ?? "") ? pd.phone.trim() : null;
+                const email = pd.email.trim() && pd.email.trim().toLowerCase() !== (p.email ?? "").toLowerCase() ? pd.email.trim() : null;
+                const dob = !p.date_of_birth && pd.dob ? pd.dob : null;
+                if (!phone && !email && !dob) { setEditing(null); return; }
+                details.mutate({ phone, email, dob }, { onSuccess: () => setEditing(null) });
+              }}>
+                <div className="field"><label htmlFor="pd-phone">Mobile</label><input id="pd-phone" className="input" value={pd.phone} onChange={(e) => setPd({ ...pd, phone: e.target.value })} inputMode="tel" autoComplete="tel" /></div>
+                <div className="field"><label htmlFor="pd-email">Email</label><input id="pd-email" type="email" className="input" value={pd.email} onChange={(e) => setPd({ ...pd, email: e.target.value })} autoComplete="email" /></div>
+                {!p.date_of_birth && (
+                  <div className="field"><label htmlFor="pd-dob">Date of birth</label><input id="pd-dob" type="date" className="input" value={pd.dob} onChange={(e) => setPd({ ...pd, dob: e.target.value })} autoComplete="bday" /></div>
+                )}
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="submit" className="btn btn-primary" disabled={details.isPending} style={{ flex: 1, minHeight: 44 }}>{details.isPending ? "Saving…" : "Save details"}</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)} style={{ minHeight: 44 }}>Cancel</button>
+                </div>
+                {p.date_of_birth && <div style={{ fontSize: 12, color: "var(--color-neutral-600)" }}>Your date of birth is on file — ask your manager if it’s wrong.</div>}
+              </form>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <button type="button" className="btn btn-secondary btn-block" onClick={() => { setPd({ phone: p.phone ?? "", email: p.email ?? "", dob: "" }); setEditing("personal"); }} style={{ minHeight: 44 }}>
+                  {p.date_of_birth && p.phone && p.email ? "Change mobile or email" : "Add missing details"}
+                </button>
+                <button type="button" className="btn btn-secondary btn-block" onClick={() => { setEc({ ...ec, address: p.address ?? "" }); setEditing("address"); }} style={{ minHeight: 44 }}>Change address</button>
+              </div>
+            )}
+          </div>
+        )}
+        {sec === "quals" && (
+          <div style={{ marginTop: 14 }}>
+            {editing === "addqual" ? (
+              <form style={{ display: "flex", flexDirection: "column", gap: 10 }} onSubmit={(e) => {
+                e.preventDefault();
+                const f = nq.file;
+                if (!f) { toast.error("Choose the certificate file"); return; }
+                if (f.size > 10 * 1024 * 1024) { toast.error("File too large — max 10MB"); return; }
+                if (!ALLOWED.includes(f.type)) { toast.error("Use a PDF or a photo (JPG, PNG, HEIC)"); return; }
+                addQual.mutate({ type: nq.type, expiry: nq.expiry, number: nq.number }, {
+                  onSuccess: (id) => { upload.mutate({ qualId: id, f }); setEditing(null); setNq({ type: "", expiry: "", number: "", file: null }); },
+                });
+              }}>
+                <div className="field"><label htmlFor="nq-type">Qualification</label>
+                  <select id="nq-type" className="input" value={nq.type} onChange={(e) => setNq({ ...nq, type: e.target.value })}>
+                    <option value="">Choose…</option>
+                    {QUAL_OPTIONS.filter(([k]) => !p.qualifications.some((q) => q.type === k)).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                  </select>
+                </div>
+                <div className="field"><label htmlFor="nq-exp">Expiry date</label><input id="nq-exp" type="date" className="input" value={nq.expiry} onChange={(e) => setNq({ ...nq, expiry: e.target.value })} /></div>
+                <div className="field"><label htmlFor="nq-num">Certificate number (optional)</label><input id="nq-num" className="input" value={nq.number} onChange={(e) => setNq({ ...nq, number: e.target.value })} autoComplete="off" /></div>
+                <div className="field"><label htmlFor="nq-file">Certificate file</label><input id="nq-file" type="file" accept={ALLOWED.join(",")} onChange={(e) => setNq({ ...nq, file: e.target.files?.[0] ?? null })} /></div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="submit" className="btn btn-primary" disabled={addQual.isPending || upload.isPending || !nq.type || !nq.expiry || !nq.file} style={{ flex: 1, minHeight: 44 }}>{addQual.isPending ? "Adding…" : "Add and upload"}</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)} style={{ minHeight: 44 }}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+              <button type="button" className="btn btn-ghost" onClick={() => setEditing("addqual")} style={{ minHeight: 44, paddingLeft: 0 }}>+ Add a qualification that isn’t listed</button>
+            )}
+          </div>
+        )}
         {sec === "bank" && (
           <div style={{ borderTop: "2px solid var(--color-divider)", marginTop: 16, paddingTop: 12 }}>
             <div style={{ ...smallCaps, marginBottom: 4 }}>Extra super contribution</div>
@@ -244,10 +376,18 @@ export default function Profile() {
           </button>
         ))}
       </div>
+      <button type="button" onClick={() => navigate("/m/help")} style={{ ...rowBtn, marginTop: 12, borderTop: "2px solid var(--color-divider)" }}>
+        <span style={{ fontSize: 14, fontWeight: 600 }}>Help &amp; how-to</span>
+        <Chevron style={{ flex: "0 0 auto" }} />
+      </button>
       <div style={{ borderTop: "2px solid var(--color-divider)", marginTop: 20, paddingTop: 12 }}>
         <div style={{ ...smallCaps, marginBottom: 6 }}>Security</div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0" }}>
-          <span style={{ fontSize: 14 }}>App PIN</span><span className="tag tag-neutral">Set ····</span>
+          <span style={{ fontSize: 14 }}>App PIN</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <span className="tag tag-neutral">Set ····</span>
+            <button type="button" className="btn btn-ghost" onClick={() => navigate("/m/pin")} style={{ minHeight: 40 }}>Change</button>
+          </span>
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderTop: "1px solid var(--color-neutral-300)" }}>
           <span style={{ fontSize: 14 }}>Fingerprint unlock</span>

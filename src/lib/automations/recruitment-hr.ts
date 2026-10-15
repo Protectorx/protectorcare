@@ -1,88 +1,23 @@
-import { supabase } from "@/integrations/supabase/client";
-import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
-import { toast } from "sonner";
-import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { dbRpc } from "@/integrations/supabase/db";
+
+export interface HireResult { employee_id: string; full_name: string; email: string | null; created: boolean; has_login: boolean }
 
 /**
- * Recruitment → HR: When an applicant is hired, auto-create an Employee record.
+ * Recruitment → HR: hire an applicant. The server (hire_applicant) marks the applicant hired,
+ * creates the employee — or links the existing one with the same email — records the link on the
+ * applicant, links a matching login, and audit-logs it, all in one transaction. Failures throw so
+ * the caller can tell the manager; nothing is reported as done unless it was.
  */
 export async function onApplicantHired(
   tenantId: string,
   userId: string,
-  applicant: { id: string; name: string; email?: string | null; phone?: string | null; job_position_id?: string | null }
-) {
-  try {
-    // Check if employee already exists for this applicant
-    const { data: existing } = await (dbUntyped
-      .from("employees"))
-      .select("id")
-      .eq("tenant_id", tenantId)
-      .ilike("full_name", applicant.name)
-      .is("deleted_at", null)
-      .limit(1);
-
-    if (existing && existing.length > 0) return;
-
-    // Get department from job position if available
-    let department: string | null = null;
-    let jobTitle: string | null = null;
-    if (applicant.job_position_id) {
-      const { data: pos } = await supabase
-        .from("job_positions")
-        .select("title, department")
-        .eq("id", applicant.job_position_id)
-        .single();
-      if (pos) {
-        department = pos.department;
-        jobTitle = pos.title;
-      }
-    }
-
-    const { data: employee, error } = await supabase
-      .from("employees")
-      .insert({
-        tenant_id: tenantId,
-        full_name: applicant.name,
-        email: applicant.email || null,
-        phone: applicant.phone || null,
-        department: department,
-        position: jobTitle,
-        hire_date: new Date().toISOString().split("T")[0],
-        is_active: true,
-      })
-      .select("id, full_name, email")
-      .single();
-
-    if (error) {
-      console.error("Failed to auto-create employee:", error);
-      return;
-    }
-
-    // Auto-link: if a login in this tenant has the same email, link it so the worker portal works
-    // straight away. Server-side (link_employee_to_user: manager+, same tenant, audit-logged) —
-    // the old client-side email lookup was revoked from signed-in users, so it never linked anyone.
-    if (employee.email) {
-      const { data: linked, error: linkErr } = await dbRpc<string | null>("link_employee_to_user", { _employee_id: employee.id });
-      if (linkErr) console.warn("Auto-link failed (non-fatal — the worker can still self-link):", linkErr.message);
-      else if (linked) toast.success(`Worker portal auto-linked for ${employee.full_name}`);
-    }
-
-    logAuditAction(tenantId, userId, "created", "employee", employee.id, null, {
-      source: "recruitment_hired_automation",
-      applicant_id: applicant.id,
-    });
-
-    triggerWorkflow("employee_added", tenantId, {
-      id: employee.id,
-      full_name: employee.full_name,
-      applicant_id: applicant.id,
-    }, userId);
-
-    toast.success(`Employee "${employee.full_name}" auto-created from hired applicant`, {
-      action: { label: "View", onClick: () => (window.location.href = "/hr") },
-    });
-  } catch (err) {
-    console.error("Recruitment→HR automation failed:", err);
+  applicant: { id: string; name?: string; email?: string | null; phone?: string | null; job_position_id?: string | null }
+): Promise<HireResult> {
+  const { data, error } = await dbRpc<HireResult>("hire_applicant", { _applicant_id: applicant.id });
+  if (error || !data) throw new Error(error?.message ?? "Hiring didn't complete");
+  if (data.created) {
+    triggerWorkflow("employee_added", tenantId, { id: data.employee_id, full_name: data.full_name, applicant_id: applicant.id }, userId);
   }
+  return data;
 }

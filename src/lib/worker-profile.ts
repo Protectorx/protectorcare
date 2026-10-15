@@ -1,6 +1,6 @@
 // Worker design → Profile (employee file): wording for qualifications, compliance and details.
 import { format, parseISO } from "date-fns";
-import type { ProfileQual, WorkerProfile } from "@/hooks/use-worker-profile";
+import type { ProfileDoc, ProfileQual, WorkerProfile } from "@/hooks/use-worker-profile";
 import { QUALIFICATION_LABELS, type QualificationType } from "@/hooks/use-employee-qualifications";
 
 export const qualLabel = (type: string) => QUALIFICATION_LABELS[type as QualificationType] ?? type.replace(/_/g, " ");
@@ -24,6 +24,18 @@ export function qualRow(q: Pick<ProfileQual, "expiry_date" | "days" | "has_file"
   if (q.days <= 31) return { v: `exp ${d(q.expiry_date)}`, tag: `${q.days} day${q.days === 1 ? "" : "s"}`, cls: "tag-accent" };
   if (q.days <= 90) return { v: `exp ${d(q.expiry_date)}`, tag: "Expiring", cls: "tag-outline" };
   return { v: `to ${d(q.expiry_date)}`, tag: "Valid", cls: "tag-neutral" };
+}
+
+/** The value and tag for an "Other documents" row. A worker's upload stays "Awaiting manager check"
+ *  until a manager ticks it off; a failed virus scan is said plainly rather than hidden. */
+export function docRow(doc: Pick<ProfileDoc, "expiry_date" | "issued_date" | "status" | "verified" | "source" | "scan">, today: string): { v: string; tag?: string; cls?: string } {
+  const v = doc.expiry_date ? (doc.expiry_date < today ? `expired ${d(doc.expiry_date)}` : `to ${d(doc.expiry_date)}`)
+    : doc.issued_date ? `issued ${d(doc.issued_date)}` : "On file";
+  if (doc.scan === "infected") return { v, tag: "Failed virus scan", cls: "tag-accent" };
+  if (doc.expiry_date && doc.expiry_date < today) return { v, tag: "Expired", cls: "tag-accent" };
+  if (!doc.verified && (doc.status === "pending_review" || doc.source === "worker_mobile")) return { v, tag: "Awaiting manager check", cls: "tag-outline" };
+  if (doc.verified) return { v, tag: "Checked", cls: "tag-neutral" };
+  return { v };
 }
 
 /** "4 valid · 2 expiring · 0 action needed" and the soonest expiry line. */

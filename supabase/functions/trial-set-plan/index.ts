@@ -43,10 +43,13 @@ serveWithSentry("trial-set-plan", async (req) => {
   const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
   if (!tenantId) return json({ error: "No tenant" }, 403);
 
-  let body: { plan_code?: string };
+  let body: { plan_code?: string; billing_cycle?: string };
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
   const planCode = String(body.plan_code || "");
   const tenantPlan = TRIAL_PLANS[planCode];
+  if (body.billing_cycle != null && body.billing_cycle !== "monthly" && body.billing_cycle !== "annual") {
+    return json({ error: "invalid_billing_cycle" }, 400);
+  }
   if (!tenantPlan) return json({ error: "plan_not_switchable", detail: "Enterprise is contact-sales; other codes are unknown." }, 400);
 
   const { data: status } = await admin.rpc("tenant_trial_status", { _tenant_id: tenantId });
@@ -71,12 +74,13 @@ serveWithSentry("trial-set-plan", async (req) => {
 
   // One subscriptions row per tenant (same rule as payments-webhook).
   const { data: existing } = await admin
-    .from("subscriptions").select("id, stripe_subscription_id").eq("tenant_id", tenantId).eq("is_platform_billing", true)
+    .from("subscriptions").select("id, stripe_subscription_id, billing_cycle").eq("tenant_id", tenantId).eq("is_platform_billing", true)
     .order("created_at", { ascending: true }).limit(1).maybeSingle();
   const payload = {
     plan_code: tenantPlan === "free" ? null : planCode,
     status: "trialing",
-    billing_cycle: "monthly",
+    // The cycle chosen now is the one checkout bills after the trial (annual = 2 months free).
+    billing_cycle: body.billing_cycle ?? (existing?.billing_cycle === "annual" ? "annual" : "monthly"),
     trial_ends_at: tenant?.trial_ends_at ?? null,
     updated_at: new Date().toISOString(),
   };

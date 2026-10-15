@@ -177,8 +177,21 @@ begin
   if v_cnt <> 1 then fails := fails || '[Q5 queue row wrong] '; end if;
   v_j := public.verify_audit_chain(v_t, 10);
   if (v_j ? 'ok') is not true then fails := fails || '[Q6 PRTCAS chain verify ' || coalesce(v_j::text, 'null') || '] '; end if;
+  -- Audit exports are approval-gated since 20260930040100 (see auditor_admin_gaps_regression): run
+  -- this one with the dual-factor policy off, where a request is approved on creation. Exports need
+  -- an MFA (aal2) session in both modes (20261002050300).
+  perform set_config('role', 'postgres', true); reset role;
+  insert into public.platform_policies (key, value, updated_at) values ('dual_factor_override', 'false'::jsonb, now())
+  on conflict (key) do update set value = excluded.value;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  perform public.prtcas_request_audit_export(v_t, 'screening_audit', null, null, 'regression check');
   select count(*) into v_cnt from public.prtcas_screening_audit(v_t);
   if v_cnt <> 0 then fails := fails || '[Q7 screening rows ' || v_cnt || '] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  update public.platform_policies set value = 'true'::jsonb where key = 'dual_factor_override';
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_pa, 'role', 'authenticated')::text, true);
   v_j := public.prtcas_audit_pack(v_t, current_date - 90, current_date);
   if not (v_j ? 'workers_current') then fails := fails || '[Q8 pack ' || coalesce(v_j::text, 'null') || '] '; end if;
 

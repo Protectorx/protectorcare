@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { QueryError } from "@/components/QueryError";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,7 @@ type Req = { id: string; client_id: string; participant_name: string | null; fam
 export default function FamilyRequestsPanel() {
   const qc = useQueryClient();
 
-  const { data: reqs = [], isLoading } = useQuery({
+  const { data: reqs = [], isLoading, error, refetch } = useQuery({
     queryKey: ["entity_family_requests"],
     queryFn: async (): Promise<Req[]> => { const { data, error } = await dbRpc<Req[]>("get_entity_family_requests"); if (error) throw error; return data ?? []; },
   });
@@ -36,6 +37,8 @@ export default function FamilyRequestsPanel() {
       <CardContent>
         {isLoading ? (
           <div className="flex justify-center py-4"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+        ) : error ? (
+          <QueryError compact what="family access requests" error={error} onRetry={() => refetch()} />
         ) : reqs.length === 0 ? (
           <p className="text-sm text-muted-foreground py-1">No pending family access requests.</p>
         ) : (

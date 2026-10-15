@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
@@ -27,19 +28,19 @@ export default function ParticipantEngagementsTab() {
   const qc = useQueryClient();
   const refer = useReferToSc();
 
-  const { data: clients = [], isLoading: lc } = useQuery({
+  const { data: clients = [], isLoading: lc, error: clientsError, refetch: refetchClients } = useQuery({
     queryKey: ["pe_clients", tenant?.id],
     queryFn: async (): Promise<Client[]> => { const { data, error } = await dbUntyped.from("clients").select("id, name").eq("tenant_id", tenant!.id).is("deleted_at", null).order("name").limit(200);
     if (error) throw error; return (data ?? []) as Client[]; },
     enabled: !!tenant,
   });
-  const { data: entities = [] } = useQuery({
+  const { data: entities = [], error: entitiesError, refetch: refetchEntities } = useQuery({
     queryKey: ["pe_entities", tenant?.id],
     queryFn: async (): Promise<Entity[]> => { const { data, error } = await dbUntyped.from("business_entities").select("id, entity_type, legal_name, trading_name").eq("tenant_id", tenant!.id).eq("status", "active").order("legal_name");
     if (error) throw error; return (data ?? []) as Entity[]; },
     enabled: !!tenant,
   });
-  const { data: engagements = [], isLoading: le } = useQuery({
+  const { data: engagements = [], isLoading: le, error: engagementsError, refetch: refetchEngagements } = useQuery({
     queryKey: ["pe_engagements", tenant?.id],
     queryFn: async (): Promise<Engagement[]> => { const { data, error } = await dbUntyped.from("participant_engagements").select("participant_id, entity_id, service_kind").eq("tenant_id", tenant!.id).eq("status", "active");
     if (error) throw error; return (data ?? []) as Engagement[]; },
@@ -76,6 +77,10 @@ export default function ParticipantEngagementsTab() {
   });
 
   if (lc || le) return <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  const loadError = clientsError ?? entitiesError ?? engagementsError;
+  if (loadError) {
+    return <QueryError what="participant PM / SC choices" error={loadError} onRetry={() => { void refetchClients(); void refetchEntities(); void refetchEngagements(); }} />;
+  }
 
   return (
     <div className="space-y-4">

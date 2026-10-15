@@ -2,6 +2,7 @@
 // app header, worker app, portals, invoices and statements. Branding shows to workers and clients
 // only once the provider's registration is verified (the mobile invite and login read the same
 // fields), so the verification tag here is the real state, not a label.
+import { QueryError } from "@/components/QueryError";
 import { useEffect, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,7 +31,7 @@ export default function WhiteLabel() {
   const [logo, setLogo] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
-  const { data: brand, isLoading } = useQuery({
+  const { data: brand, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["tenant_branding", tenantId],
     queryFn: async () => {
       const { data, error } = await dbRpc<Branding>("get_tenant_branding");
@@ -47,7 +48,7 @@ export default function WhiteLabel() {
       if (error) throw new Error(rpcMessage(error.message));
     },
     onSuccess: () => {
-      toast.success("Branding saved — audit-logged. The app header picks up the new name on your next page load.");
+      toast.success("Branding saved — audit-logged. The logo shows in the app header now; the new name appears on your next page load.");
       qc.invalidateQueries({ queryKey: ["tenant_branding"] });
     },
     onError: (e: Error) => toast.error(e.message),
@@ -85,7 +86,7 @@ export default function WhiteLabel() {
     <div className="space-y-5">
       <Helmet><title>White-label — ProtectorCare</title></Helmet>
       <ModuleHeader title="White-label" description="The tenant provider’s brand runs the whole experience — app, portals, documents." />
-      {isLoading ? <Loading /> : (
+      {error ? <QueryError what="your branding" error={error} onRetry={() => void refetch()} retrying={isFetching} /> : isLoading ? <Loading /> : (
         <div className="grid max-w-[900px] items-start gap-6 md:grid-cols-[360px_1fr]">
           <div>
             <SectionLabel>Provider logo</SectionLabel>

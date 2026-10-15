@@ -2,11 +2,15 @@
 // runs and who can reach it: Portal Requests plus the Worker, Client, Family, Support Coordinator,
 // Plan Manager and Subcontractor portals. Tabs are query-driven (?tab=) so they deep-link.
 import { Link, useSearchParams } from "react-router-dom";
+import { QueryError } from "@/components/QueryError";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { Tag, type TagTone } from "@/components/workspace/primitives";
 import { WorkerMobileInviteButton } from "@/components/employees/WorkerMobileInviteButton";
@@ -21,6 +25,7 @@ import { PmOnboardingInbox } from "@/components/portals/PmOnboardingInbox";
 import { SubOnboardingInbox } from "@/components/portals/SubOnboardingInbox";
 import { cn } from "@/lib/utils";
 import { useProviderNavCounts } from "@/hooks/use-provider-workspace";
+import { portalAccessError, portalAccessToast, type PortalAccessAction, type PortalAccessKind } from "@/lib/portal-access";
 
 type TabKey = "requests" | PortalKey;
 
@@ -194,7 +199,7 @@ function PortalTable({ portal, rows }: { portal: PortalKey; rows: PortalUserRow[
 
 function RowAction({ portal, row }: { portal: PortalKey; row: PortalUserRow }) {
   const qc = useQueryClient();
-  const { hasRole } = useAuth();
+  const { hasRole, isReadOnly } = useAuth();
   const isManager = hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin");
 
   const inviteClient = useMutation({
@@ -215,7 +220,14 @@ function RowAction({ portal, row }: { portal: PortalKey; row: PortalUserRow }) {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // Worker app / client portal access can be suspended or removed without touching the record (G18).
+  const accessKind: PortalAccessKind | null = portal === "worker" ? "worker_app" : portal === "client" ? "client_portal" : null;
+  if (accessKind && isManager && !isReadOnly && row.portalSuspended) {
+    return <AccessActions kind={accessKind} row={row} actions={["reactivate", "remove"]} />;
+  }
   if (portal === "worker" && row.status !== "Suspended") {
+    if (row.status === "Active" && isManager && !isReadOnly && row.appSetUp) return <AccessActions kind="worker_app" row={row} actions={["suspend", "remove"]} />;
+    if (row.status === "Active" && isManager && !isReadOnly && row.appSetUp === false) return <WorkerMobileInviteButton employeeId={row.refId} size="sm" />;
     if (row.status === "Active" || !isManager) return null;
     if (row.access.startsWith("No email")) return <Link to="/hr" className="text-xs underline">Add an email</Link>;
     return <WorkerMobileInviteButton employeeId={row.refId} size="sm" />;
@@ -224,6 +236,7 @@ function RowAction({ portal, row }: { portal: PortalKey; row: PortalUserRow }) {
     if (row.status === "No access" && isManager && !row.access.startsWith("No email")) {
       return <Button size="sm" variant="outline" disabled={inviteClient.isPending} onClick={() => inviteClient.mutate()}>Invite</Button>;
     }
+    if (row.status === "Active" && isManager && !isReadOnly) return <AccessActions kind="client_portal" row={row} actions={["suspend", "remove"]} />;
     return <Link to="/client-management" className="text-xs underline">Client records</Link>;
   }
   if (portal === "family" && isManager && !row.access.startsWith("Revoked")) {
@@ -236,12 +249,59 @@ function RowAction({ portal, row }: { portal: PortalKey; row: PortalUserRow }) {
   return null;
 }
 
+const REMOVE_COPY: Record<PortalAccessKind, string> = {
+  worker_app: "Signs the worker out of the app on every phone and deletes their PIN. Their employee record, shifts and pay stay as they are. To give access back, send a new app invite.",
+  client_portal: "Unlinks the client’s portal login. The client record, plan and services stay as they are. To give access back, send a new portal invite.",
+};
+
+function AccessActions({ kind, row, actions }: { kind: PortalAccessKind; row: PortalUserRow; actions: PortalAccessAction[] }) {
+  const qc = useQueryClient();
+  const run = useMutation({
+    mutationFn: async (action: PortalAccessAction) => {
+      const { data, error } = await supabase.rpc("set_portal_access" as never, { _kind: kind, _subject_id: row.refId, _action: action } as never);
+      if (error) throw new Error(error.message);
+      return String(data ?? "");
+    },
+    onSuccess: (result) => {
+      const t = portalAccessToast(kind, row.name, result);
+      if (t.ok) toast.success(t.text); else toast.info(t.text);
+      qc.invalidateQueries({ queryKey: ["portal-users"] });
+    },
+    onError: (e: Error) => toast.error(portalAccessError(e.message)),
+  });
+  return (
+    <div className="flex justify-end gap-1.5">
+      {actions.includes("reactivate") && (
+        <Button size="sm" variant="outline" disabled={run.isPending} onClick={() => run.mutate("reactivate")}>Reactivate</Button>
+      )}
+      {actions.includes("suspend") && (
+        <Button size="sm" variant="outline" disabled={run.isPending} onClick={() => run.mutate("suspend")}>Suspend</Button>
+      )}
+      {actions.includes("remove") && (
+        <AlertDialog>
+          <AlertDialogTrigger asChild><Button size="sm" variant="outline" disabled={run.isPending}>Remove</Button></AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Remove {row.name}’s {kind === "worker_app" ? "worker app" : "portal"} access?</AlertDialogTitle>
+              <AlertDialogDescription>{REMOVE_COPY[kind]}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={() => run.mutate("remove")}>Remove access</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+    </div>
+  );
+}
+
 /** The design's "+ Invite to <portal>" head action: everyone on this portal who can be invited now,
  *  each with the same invite the row carries (worker app invite / client portal invite). */
 function InviteDialog({ portal }: { portal: "worker" | "client" }) {
   const { hasRole, isReadOnly } = useAuth();
   const isManager = hasRole("manager") || hasRole("company_admin") || hasRole("platform_admin");
-  const { data: rows = [], isLoading } = usePortalUsers(portal);
+  const { data: rows = [], isLoading, error } = usePortalUsers(portal);
   const invitable = rows.filter((r) => r.status === "No access" || r.status === "Invited");
   if (!isManager || isReadOnly) return null;
   const label = META[portal].title.toLowerCase();
@@ -258,6 +318,7 @@ function InviteDialog({ portal }: { portal: "worker" | "client" }) {
           </DialogDescription>
         </DialogHeader>
         {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p>
+          : error ? <QueryError compact what="who can be invited" error={error} />
           : invitable.length === 0 ? <p className="text-sm text-muted-foreground">Everyone here already has access.</p>
           : (
             <div className="max-h-[50vh] overflow-y-auto border-2 border-border">

@@ -11,7 +11,8 @@ import { Tag, type TagTone } from "@/components/workspace/primitives";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { supabase } from "@/integrations/supabase/client";
-import { useMyProviderEntity, useSubWorkers, type SubWorker } from "@/hooks/use-subcontractor-workspace";
+import { useMyProviderEntity, useSubContext, useSubWorkers, type SubWorker } from "@/hooks/use-subcontractor-workspace";
+import { dbRpc } from "@/integrations/supabase/db";
 import { SectionState, SubcontractorShell } from "./SubcontractorShell";
 
 const SCREENING: Record<SubWorker["screening"], { label: string; tone: TagTone }> = {
@@ -33,6 +34,19 @@ export default function SubWorkers() {
   const entity = useMyProviderEntity();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ email: "", full_name: "" });
+  const ctx = useSubContext();
+  const isSpace = ctx.data?.mode === "space";
+  // BR-1 space: PRTCAS records screening (umbrella compliance); the subcontractor hands over the check.
+  const [screenFor, setScreenFor] = useState<SubWorker | null>(null);
+  const [screen, setScreen] = useState({ check: "", expiry: "" });
+  const submitScreening = useMutation({
+    mutationFn: async () => {
+      const { error } = await dbRpc("sub_submit_worker_screening", { _employee_id: screenFor!.id, _check_number: screen.check.trim(), _expiry: screen.expiry });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => { toast.success("Sent to PRTCAS to verify and record"); setScreenFor(null); setScreen({ check: "", expiry: "" }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   // Subcontractors invite their own workers without PRTCAS approval; screening still gates rostering.
   const invite = useMutation({
@@ -74,6 +88,7 @@ export default function SubWorkers() {
               <TableHead>Role</TableHead>
               <TableHead>Screening</TableHead>
               <TableHead>Status</TableHead>
+              {isSpace && <TableHead />}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -87,6 +102,11 @@ export default function SubWorkers() {
                     {[w.check_number, w.screening_expiry ? `to ${new Date(`${w.screening_expiry}T00:00:00`).toLocaleDateString("en-AU", { month: "short", year: "numeric" })}` : null].filter(Boolean).join(" · ") || "—"}
                   </TableCell>
                   <TableCell><Tag tone={st.tone}>{st.label}</Tag></TableCell>
+                  {isSpace && (
+                    <TableCell className="text-right">
+                      {w.screening !== "current" && <Button variant="outline" className="h-[34px] px-2.5 text-xs" onClick={() => setScreenFor(w)}>Send screening to PRTCAS</Button>}
+                    </TableCell>
+                  )}
                 </TableRow>
               );
             })}
@@ -99,6 +119,21 @@ export default function SubWorkers() {
           </p>
         )}
       </SectionState>
+
+      <Dialog open={!!screenFor} onOpenChange={(o) => { if (!o) setScreenFor(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Worker screening — {screenFor?.full_name}</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">PRTCAS verifies the check in the NDIS Worker Screening Database and records it. The worker can be rostered once it's recorded as cleared.</p>
+          <div className="space-y-3">
+            <div className="space-y-1"><Label htmlFor="sc-num">NDISWSD check number</Label><Input id="sc-num" value={screen.check} onChange={(e) => setScreen((x) => ({ ...x, check: e.target.value }))} /></div>
+            <div className="space-y-1"><Label htmlFor="sc-exp">Expiry date</Label><Input id="sc-exp" type="date" value={screen.expiry} onChange={(e) => setScreen((x) => ({ ...x, expiry: e.target.value }))} /></div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setScreenFor(null)}>Cancel</Button>
+            <Button disabled={!screen.check.trim() || !screen.expiry || submitScreening.isPending} onClick={() => submitScreening.mutate()}>Send to PRTCAS</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

@@ -16,6 +16,7 @@ import { usePlanSwitch, SALES_MAILTO } from "@/hooks/use-plan-switch";
 import { formatAud, type PlanCode, type SubscriptionPlanRow } from "@/lib/plan-schemas";
 import { groupedTierModules, newAtTier, quoteSwitch, switchDirection, tierForCode, tierModules } from "@/lib/plan-change";
 import { cn } from "@/lib/utils";
+import { QueryError } from "@/components/QueryError";
 
 const perUnit = (p: SubscriptionPlanRow, cycle: "monthly" | "annual") =>
   p.billing_unit === "worker" ? (cycle === "annual" ? "/worker/yr" : "/worker/mo") : cycle === "annual" ? "/yr" : "/mo";
@@ -48,7 +49,7 @@ export default function AppsModules() {
     enabled: !!tenant?.id,
   });
   // Connect your API/MCP add-on — the tenant's real connection state.
-  const { data: ai } = useQuery({
+  const { data: ai, error: aiError } = useQuery({
     queryKey: ["ai-connection-status"],
     queryFn: async () => {
       const { data, error } = await dbRpc<{ connected: boolean }>("ai_connection_status");
@@ -129,6 +130,7 @@ export default function AppsModules() {
         </div>
       )}
 
+      {(ps.plansError || ps.subError) && <QueryError compact what="plans and your subscription" error={ps.plansError ?? ps.subError} onRetry={ps.retry} />}
       <div className="grid grid-cols-1 border-2 border-border sm:grid-cols-2 xl:grid-cols-4" data-testid="plan-cards">
         {ps.plansLoading && <div className="p-4 text-sm text-muted-foreground">Loading plans…</div>}
         {publicPlans.map((p, i) => {
@@ -201,7 +203,7 @@ export default function AppsModules() {
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-start gap-1.5">
-          <Tag tone={ai?.connected ? "accent" : "neutral"}>{ai?.connected ? "Connected — runs on your keys" : "Not connected"}</Tag>
+          <Tag tone={ai?.connected ? "accent" : aiError ? "outline" : "neutral"}>{aiError ? "Status couldn't load" : ai?.connected ? "Connected — runs on your keys" : "Not connected"}</Tag>
           <Button size="sm" variant="outline" asChild>
             <Link to="/settings/ai-connection">{ai?.connected ? "Manage connection" : "Connect API/MCP — free"}</Link>
           </Button>

@@ -2,8 +2,10 @@ import { useState, useRef, useEffect } from "react";
 import { useTenantSubscription } from "@/hooks/use-plan-switch";
 import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationWizard";
 import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
+import { MfaSettingsCard, TenantMfaPolicyCard } from "@/components/security/MfaSettingsCard";
+import { HelpAssistantAiCard } from "@/components/help/HelpAssistantAiCard";
 import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { useI18n, SUPPORTED_LOCALES } from "@/lib/i18n";
 import { NotificationPreferences } from "@/components/NotificationPreferences";
@@ -50,7 +52,7 @@ export default function SettingsPage() {
   const isAdmin = hasRole("company_admin") || hasRole("platform_admin");
   const fileRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
-  const { settings, updateSettings } = useTenantSettings();
+  const { settings, updateSettings, settingsError } = useTenantSettings();
 
   const [fullName, setFullName] = useState(profile?.full_name || "");
   const [saving, setSaving] = useState(false);
@@ -239,6 +241,7 @@ export default function SettingsPage() {
               </Button>
             </CardContent>
           </Card>
+          {tenant && <HelpAssistantAiCard canManageAi={hasRole("company_admin") || hasRole("platform_admin")} />}
         </TabsContent>
 
         {/* Security Tab */}
@@ -253,7 +256,10 @@ export default function SettingsPage() {
               </Button>
               </CardContent>
             </Card>
-            <DemoDataCard />
+            <MfaSettingsCard />
+            {(hasRole("company_admin") || hasRole("platform_admin")) && tenant && <TenantMfaPolicyCard />}
+            {/* seed-demo-data refuses production (404), so the card would be a dead control there. */}
+            {!import.meta.env.PROD && <DemoDataCard />}
           </TabsContent>
 
         {/* Company Tab */}
@@ -289,6 +295,7 @@ export default function SettingsPage() {
         {/* Customize Tab */}
         {isAdmin && (
           <TabsContent value="customize" className="mt-4 space-y-4">
+            {settingsError && <QueryError compact what="your workspace settings (changes are blocked until they load)" error={settingsError} />}
             {/* Number Format & Prefixes */}
             <Card>
               <CardHeader>
@@ -377,28 +384,56 @@ export default function SettingsPage() {
               </CardContent>
             </Card>
 
-            {/* Compliance reminders (Bundle D pending) */}
+            {/* Qualification expiry reminders — run_qualification_expiry_reminders (daily). */}
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Qualification Expiry Reminders</CardTitle>
                 <CardDescription>
-                  Email admins and the affected employee 30, 7, and 0 days before any qualification expires.
+                  Every day, workers get an in-app reminder 90, 30 and 7 days before a qualification expires and on the day; managers are
+                  told in-app from 30 days. Switch on to also email the worker.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                <div className="flex items-start justify-between gap-4 opacity-60">
+                <div className="flex items-start justify-between gap-4">
                   <div className="space-y-1">
-                    <Label>Send reminders</Label>
+                    <Label htmlFor="expiry-emails">Email workers too</Label>
                     <p className="text-xs text-muted-foreground">
-                      Email reminders coming soon — we're finishing the email delivery pipeline. Reminders are logged to the audit trail today and will start sending once available.
+                      Emails go through the platform email queue — check <Link to="/settings/integrations" className="underline">Integrations status</Link> that outbound email is live.
                     </p>
                   </div>
-                  <input
-                    type="checkbox"
-                    disabled
-                    checked={Boolean((settings as any).expiry_reminders_enabled)}
-                    className="mt-1 h-4 w-4"
+                  <Switch
+                    id="expiry-emails"
+                    disabled={!!settingsError || updateSettings.isPending}
+                    checked={Boolean(settings.expiry_reminders_enabled)}
+                    onCheckedChange={(v) => updateSettings.mutate({ expiry_reminders_enabled: v }, { onSuccess: () => toast.success(v ? "Expiry emails on" : "Expiry emails off") })}
                   />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Approval SLA — _approval_sla_hours() / escalate-overdue-approvals */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Approval response time</CardTitle>
+                <CardDescription>
+                  Requests on the Approvals and Requests pages get a due time this many hours after they are raised; overdue ones are
+                  escalated and the people who can approve them are reminded. Applies to requests raised after you change it.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number" min={1} max={9999} className="w-28" aria-label="Approval SLA in hours"
+                    defaultValue={settings.approval_sla_hours ?? 48}
+                    key={`sla-${settings.approval_sla_hours ?? 48}`}
+                    disabled={!!settingsError}
+                    onBlur={(e) => {
+                      const h = Math.floor(Number(e.target.value));
+                      if (!Number.isFinite(h) || h < 1 || h > 9999) { toast.error("Enter between 1 and 9,999 hours."); return; }
+                      if (h !== (settings.approval_sla_hours ?? 48)) updateSettings.mutate({ approval_sla_hours: h }, { onSuccess: () => toast.success(`Approvals escalate after ${h} h`) });
+                    }}
+                  />
+                  <span className="text-sm text-muted-foreground">hours (default 48)</span>
                 </div>
               </CardContent>
             </Card>

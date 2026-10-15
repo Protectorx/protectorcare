@@ -30,6 +30,7 @@ function sesClient(): AwsClient {
 async function sendSesEmail(input: {
   to: string; from: string; subject: string; html?: string; text?: string;
   replyTo?: string; headers?: Record<string, string>; configurationSet?: string;
+  tags?: Record<string, string>;
 }): Promise<{ messageId: string }> {
   const region = sesRegion();
   const url = `https://email.${region}.amazonaws.com/v2/email/outbound-emails`;
@@ -47,6 +48,11 @@ async function sendSesEmail(input: {
   };
   if (input.replyTo) payload.ReplyToAddresses = [input.replyTo];
   if (input.configurationSet) payload.ConfigurationSetName = input.configurationSet;
+  // Message tags travel with SES event publishing (bounce / complaint via the configuration set's SNS
+  // destination), so ses-sns-events can attribute feedback to the tenant.
+  if (input.tags && Object.keys(input.tags).length > 0) {
+    payload.EmailTags = Object.entries(input.tags).map(([Name, Value]) => ({ Name, Value }));
+  }
   let res: Response;
   try {
     res = await sesClient().fetch(url, {
@@ -65,6 +71,50 @@ async function sendSesEmail(input: {
   let status = res.status;
   if (status === 400 && /throttl|TooManyRequests/i.test(errText)) status = 429;
   throw new SesError(`SES send failed (${res.status}): ${errText.slice(0, 500)}`, status);
+}
+
+// Tenant sending domains (20261001030000). resolve_email_sender() decides, at send time, whether a
+// message carrying a tenant_id goes from the tenant's verified domain, from the platform sender, or is
+// HELD (CRM mail of a paused tenant). formatFromHeader mirrors _shared/email-domain.ts — keep in sync.
+const PLATFORM_LABEL_RE = /^(billing_grace_|trial-ending$)/
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function utf8Base64(s: string): string {
+  const bytes = new TextEncoder().encode(s)
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin)
+}
+function formatFromHeader(name: string | null | undefined, address: string): string {
+  const clean = String(name ?? '').replace(/[\r\n<>]/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!clean) return address
+  if (/^[\x20-\x7e]*$/.test(clean)) return `"${clean.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" <${address}>`
+  return `=?UTF-8?B?${utf8Base64(clean)}?= <${address}>`
+}
+// Platform-sender guard (mirrors platformFromHeader in _shared/email-domain.ts — keep in sync). SES
+// will send from ANY identity verified in the account, including every tenant's domain, so a From
+// that is not the platform's own domain is only ever used when resolve_email_sender chose the
+// tenant's verified domain for that same tenant. Otherwise the address is replaced with the
+// platform sender (display name kept), so no producer bug can send as another organisation.
+const PLATFORM_SENDER_ADDRESS = 'noreply@notify.prtcas.com.au'
+const PLATFORM_FROM_DOMAINS = ['prtcas.com.au', 'protectorcare.com.au']
+function platformFromHeader(from: unknown): { from: string; rewritten: boolean } {
+  const raw = String(from ?? '').trim()
+  const m = raw.match(/<([^<>\s@]+@[^<>\s@]+)>$/) ?? raw.match(/^([^<>\s@"]+@[^<>\s@"]+)$/)
+  const domain = m ? m[1].split('@')[1].toLowerCase() : ''
+  if (domain && PLATFORM_FROM_DOMAINS.some((p) => domain === p || domain.endsWith(`.${p}`))) {
+    return { from: raw, rewritten: false }
+  }
+  const name = raw.includes('<') ? raw.slice(0, raw.lastIndexOf('<')).trim().replace(/^"(.*)"$/, '$1').replace(/\\(.)/g, '$1') : ''
+  return { from: formatFromHeader(name, PLATFORM_SENDER_ADDRESS), rewritten: true }
+}
+interface ResolvedSender {
+  mode: 'tenant' | 'platform' | 'hold'
+  reason: string
+  domain_id?: string
+  from_name?: string
+  from_address?: string
+  reply_to?: string | null
+  configuration_set?: string | null
 }
 
 const MAX_RETRIES = 5
@@ -438,6 +488,55 @@ Deno.serve(async (req) => {
         continue
       }
 
+      // Sender for tenant-originated mail (auth mail always stays on the platform sender).
+      const tenantId = typeof payload.tenant_id === 'string' && UUID_RE.test(payload.tenant_id) ? payload.tenant_id : null
+      let fromHeader = payload.from as string
+      let replyTo = typeof payload.reply_to === 'string' && payload.reply_to ? payload.reply_to : undefined
+      let configurationSet = Deno.env.get('SES_CONFIGURATION_SET') || undefined
+      let senderKind: 'tenant' | 'platform' = 'platform'
+      // Platform notices that carry a tenant_id only for bookkeeping (billing-grace reminders about the
+      // tenant's ProtectorCare subscription) stay on the platform sender.
+      const category = typeof payload.email_category === 'string'
+        ? payload.email_category
+        : (typeof payload.label === 'string' && PLATFORM_LABEL_RE.test(payload.label) ? 'platform' : 'transactional')
+      if (tenantId && queue !== 'auth_emails') {
+        const { data: senderData, error: senderErr } = await supabase.rpc('resolve_email_sender', {
+          p_tenant_id: tenantId,
+          p_category: category,
+        })
+        if (senderErr || !senderData) {
+          // Never guess the sender: leave it queued (it becomes visible again and is retried).
+          console.error('Sender lookup failed — leaving message queued', { queue, msg_id: msg.msg_id, error: senderErr })
+          continue
+        }
+        const sender = senderData as ResolvedSender
+        if (sender.mode === 'hold') {
+          const { error: holdErr } = await supabase.rpc('hold_tenant_email', {
+            p_tenant_id: tenantId, p_queue: queue, p_payload: payload, p_domain_id: sender.domain_id ?? null,
+          })
+          if (holdErr) {
+            console.error('Could not hold message for paused domain — leaving it queued', { queue, msg_id: msg.msg_id, error: holdErr })
+            continue
+          }
+          const { error: holdDelErr } = await supabase.rpc('delete_email', { queue_name: queue, message_id: msg.msg_id })
+          if (holdDelErr) console.error('Failed to delete held message from queue', { queue, msg_id: msg.msg_id, error: holdDelErr })
+          continue
+        }
+        if (sender.mode === 'tenant' && sender.from_address) {
+          fromHeader = formatFromHeader(sender.from_name, sender.from_address)
+          if (sender.configuration_set) configurationSet = sender.configuration_set
+          senderKind = 'tenant'
+        }
+        if (!replyTo && sender.reply_to) replyTo = sender.reply_to
+      }
+      if (senderKind === 'platform') {
+        const guarded = platformFromHeader(fromHeader)
+        if (guarded.rewritten) {
+          console.warn('From address is not on the platform domain — sending from the platform sender', { queue, msg_id: msg.msg_id, from: fromHeader })
+          fromHeader = guarded.from
+        }
+      }
+
       try {
         // RFC 8058 one-click unsubscribe headers, handled by handle-email-unsubscribe. Non-auth mail
         // from producers that did not mint a token gets one here.
@@ -454,24 +553,30 @@ Deno.serve(async (req) => {
           unsubHeaders['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click'
         }
 
-        await sendSesEmail({
+        const sent = await sendSesEmail({
           to: payload.to,
-          from: payload.from,
+          from: fromHeader,
           subject: payload.subject,
           html: payload.html,
           text: payload.text,
+          replyTo,
           headers: unsubHeaders,
-          configurationSet: Deno.env.get('SES_CONFIGURATION_SET') || undefined,
+          configurationSet,
+          tags: tenantId ? { tenant_id: tenantId } : undefined,
         })
 
         // Log success — with the idempotency key, so send-transactional-email's dedupe and the
-        // guard above can recognise a repeat of this email.
+        // guard above can recognise a repeat of this email — and with the tenant + SES MessageId so a
+        // later bounce / complaint is attributed to the tenant (reputation guard).
         const { error: sentLogError } = await supabase.from('email_send_log').insert({
           message_id: payload.message_id,
           template_name: payload.label || queue,
           recipient_email: payload.to,
           status: 'sent',
           idempotency_key: idempotencyKey,
+          tenant_id: tenantId,
+          provider_message_id: sent.messageId || null,
+          sender_kind: senderKind,
         })
         if (sentLogError) {
           console.error('Sent email but could not log it', { queue, msg_id: msg.msg_id, error: sentLogError })

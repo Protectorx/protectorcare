@@ -2,6 +2,7 @@
 // affect the platform (NDIA pricing, Commission practice alerts, award determinations): record
 // each one, then acknowledge it once the platform has actioned it. Acknowledgement is audit-logged.
 // Tenants' own incident notices to regulators live under Reportable incidents.
+import { QueryError } from "@/components/QueryError";
 import { useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,7 +26,7 @@ export default function RegulatoryNotices() {
   const [adding, setAdding] = useState(false);
   const [f, setF] = useState({ source: "", effective: "", title: "", detail: "" });
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["platform_regulatory_notices"],
     queryFn: async () => {
       const { data, error } = await dbUntyped.from("platform_regulatory_notices")
@@ -66,7 +67,7 @@ export default function RegulatoryNotices() {
         description="Notices affecting the platform — acknowledge to confirm they’ve been actioned."
         actions={<Button className="min-h-[42px]" onClick={() => setAdding(true)}>+ Record notice</Button>}
       />
-      {isLoading ? <Loading /> : sorted.length === 0 ? (
+      {error ? <QueryError what="regulatory notices" error={error} onRetry={() => void refetch()} retrying={isFetching} /> : isLoading ? <Loading /> : sorted.length === 0 ? (
         <p className="border-2 border-dashed border-border p-8 text-center text-sm text-muted-foreground">No regulatory notices recorded.</p>
       ) : (
         <div className="flex max-w-4xl flex-col gap-3">

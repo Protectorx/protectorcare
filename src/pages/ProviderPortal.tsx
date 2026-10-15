@@ -1,7 +1,8 @@
 import { Fragment, useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery } from "@tanstack/react-query";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { AppLayout } from "@/components/AppLayout";
 import { dbRpc } from "@/integrations/supabase/db";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -15,6 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import FamilyRequestsPanel from "@/components/entities/FamilyRequestsPanel";
 import { Building2, Users, Loader2, LogOut, ShieldAlert, Banknote, HandCoins } from "lucide-react";
+import { SpaceCaseloadCard, SubcontractorSpacePanel } from "@/components/subcontractor/SubcontractorRulePanels";
+import { useSubContext } from "@/hooks/use-subcontractor-workspace";
 
 interface Participant {
   allocation_id: string;
@@ -68,6 +71,7 @@ const planLabels: Record<string, string> = {
 export default function ProviderPortal() {
   const { user, signOut, isLoading: authLoading, tenant, roles } = useAuth();
   const [careLogFor, setCareLogFor] = useState<{ id: string; name: string } | null>(null);
+  const spaceCtx = useSubContext();
   // Post-approval subcontractors have their own tenant → render inside the full app shell; pre-approval
   // (tenant-less) providers keep the standalone portal.
   const Shell: any = tenant ? AppLayout : Fragment;
@@ -82,7 +86,7 @@ export default function ProviderPortal() {
     enabled: !!user?.id,
   });
 
-  const { data: claims = [] } = useQuery({
+  const { data: claims = [], error: claimsError, refetch: refetchClaims } = useQuery({
     queryKey: ["my_subcontractor_claims", user?.id],
     queryFn: async (): Promise<Array<{ id: string; participant_name: string; shift_date: string | null; hours: number | null; service_type: string | null; status: string; remittance_amount: number | null; remittance_status: string | null }>> => {
       const { data, error } = await dbRpc<any[]>("get_my_subcontractor_claims");
@@ -133,6 +137,13 @@ export default function ProviderPortal() {
             </Button>
           )}
         </div>
+
+        {/* BR-1: an approved subcontractor's PRTCAS-managed space (no own tenant). Renders nothing otherwise. */}
+        {!tenant && <SubcontractorSpacePanel />}
+        {!tenant && <SpaceCaseloadCard />}
+        {!tenant && spaceCtx.data?.mode === "space" && (
+          <div className="flex justify-end"><Button asChild size="sm"><Link to="/provider-portal/clients">Open my workspace</Link></Button></div>
+        )}
 
         {isLoading ? (
           <div className="flex justify-center py-16">
@@ -214,7 +225,9 @@ export default function ProviderPortal() {
               <CardTitle className="text-base font-semibold flex items-center gap-2"><HandCoins className="h-4 w-4" /> Delivery claims</CardTitle>
             </CardHeader>
             <CardContent>
-              {claims.length === 0 ? (
+              {claimsError ? (
+                <QueryError compact what="your delivery claims" error={claimsError} onRetry={() => refetchClaims()} />
+              ) : claims.length === 0 ? (
                 <p className="text-center text-sm text-muted-foreground py-8">No delivery claims yet. Complete a shift for an engaged participant and it's staged for ProtectorCare to review and remit.</p>
               ) : (
                 <div className="overflow-x-auto">

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { Shield, Check, HelpCircle, ArrowRight, Sparkles, Menu } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +23,9 @@ import { LandingFooter } from "@/components/landing/LandingFooter";
 import { useSubscriptionPlans } from "@/hooks/use-subscription-plans";
 import { formatAud, type BillingCycle, type PlanCode } from "@/lib/plan-schemas";
 import { PricingComparisonMatrix } from "@/components/pricing/PricingComparisonMatrix";
+import { DemoRequestModal } from "@/components/landing/DemoRequestModal";
+import { QueryError } from "@/components/QueryError";
+import { readSignupPrefill } from "@/lib/subcontractor-eligibility";
 
 const PLAN_TAGLINES: Record<PlanCode, string> = {
   starter: "For small care teams delivering, documenting and claiming",
@@ -75,7 +78,14 @@ const FAQS: Array<{ q: string; a: string }> = [
 export default function Pricing() {
   const [cycle, setCycle] = useState<BillingCycle>("monthly");
   const navigate = useNavigate();
-  const { data: plans = [], isLoading } = useSubscriptionPlans();
+  // BR-1: a registered provider sent here from /join (not a subcontractor) — their details are kept for sign-up.
+  const [search] = useSearchParams();
+  const fromJoin = search.get("registered") === "1";
+  const prefill = useMemo(() => (fromJoin ? readSignupPrefill() : null), [fromJoin]);
+  const { data: plans = [], isLoading, error: plansError, refetch: refetchPlans, isFetching: plansFetching } = useSubscriptionPlans();
+  const [demoOpen, setDemoOpen] = useState(false);
+  // Enterprise "Contact sales" opens the same Turnstile-protected form in sales mode (a lead for PRTCAS).
+  const [salesOpen, setSalesOpen] = useState(false);
 
   // Stable rendering order Starter -> Growth -> Business -> Enterprise. multi_segment is retired
   // (is_public=false) and is excluded both by omission here and by the is_public guard, so a
@@ -89,8 +99,7 @@ export default function Pricing() {
 
   const startTrial = (code: PlanCode) => {
     if (code === "enterprise") {
-      window.location.href =
-        "mailto:hello@prtcas.com.au?subject=Enterprise%20enquiry";
+      setSalesOpen(true);
       return;
     }
     // Stash the plan so the OnboardingWizard can record it after atomic-onboard succeeds.
@@ -170,6 +179,15 @@ export default function Pricing() {
             From A$7 per worker per month, minimum 5 workers. Unlimited participants. No per-claim fees.
             Built for Australian NDIS and aged care providers.
           </p>
+          {fromJoin && (
+            <div className="mt-6 rounded-md border border-primary/30 bg-primary/5 p-3 text-left text-sm" role="status" data-testid="registered-provider-route">
+              <p className="font-semibold text-foreground">You're a registered provider — choose a plan for your own tenancy</p>
+              <p className="mt-1 text-muted-foreground">
+                Registered NDIS and aged care providers don't join as PRTCAS subcontractors; they work under their own registration.
+                {prefill ? ` We've kept ${prefill.legal_name}'s details for sign-up.` : ""}
+              </p>
+            </div>
+          )}
           <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
             <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> 30-day free trial, no card to start</span>
             <span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4 text-primary" /> Switch plans freely during the trial</span>
@@ -216,6 +234,8 @@ export default function Pricing() {
         <div className="mx-auto max-w-6xl">
           {isLoading ? (
             <div className="text-center text-muted-foreground py-20">Loading plans…</div>
+          ) : plansError ? (
+            <QueryError what="our plans and prices" error={plansError} onRetry={() => refetchPlans()} retrying={plansFetching} />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6" data-testid="tier-grid">
               <TooltipProvider>
@@ -319,7 +339,7 @@ export default function Pricing() {
                           onClick={() => startTrial(plan.code)}
                           data-testid={`plan-cta-${plan.code}`}
                         >
-                          {isEnterprise ? "Book a call" : "Start free trial"}
+                          {isEnterprise ? "Contact sales" : "Start free trial"}
                           <ArrowRight className="ml-1 h-4 w-4" />
                         </Button>
                       </CardContent>
@@ -415,14 +435,16 @@ export default function Pricing() {
             <Button asChild size="lg" className="rounded-full">
               <Link to="/signup">Start free trial</Link>
             </Button>
-            <Button asChild size="lg" variant="outline" className="rounded-full">
-              <a href="mailto:hello@prtcas.com.au?subject=Demo%20request">Book a 20-min demo</a>
+            <Button size="lg" variant="outline" className="rounded-full" onClick={() => setDemoOpen(true)}>
+              Book a demo
             </Button>
           </div>
         </div>
       </section>
 
       <LandingFooter />
+      <DemoRequestModal open={demoOpen} onOpenChange={setDemoOpen} />
+      <DemoRequestModal open={salesOpen} onOpenChange={setSalesOpen} mode="contact_sales" plan="enterprise" />
     </div>
   );
 }

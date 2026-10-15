@@ -140,8 +140,10 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
   if (roles.includes("partner") && !tenant) {
     return <Navigate to="/entity" replace />;
   }
-  // Subcontractor providers: same lifecycle — provider portal until approved, full app once their own
-  // tenant is minted. The self-provision route (atomic-onboard) is still guarded server-side.
+  // Subcontractor providers: tenant-less, they use the provider portal. Since BR-1 (owner decision 2) an
+  // approved care-provider subcontractor gets a PRTCAS-managed space there — no tenant of its own — so it
+  // stays on /provider-portal; only legacy subcontractors approved before that have an own tenant. The
+  // self-provision route (atomic-onboard) is still guarded server-side.
   if (roles.includes("provider") && !tenant) {
     return <Navigate to="/provider-portal" replace />;
   }

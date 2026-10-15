@@ -46,13 +46,13 @@ export default function DocumentComplianceManager() {
       const exp = new Date(d.expiry_date);
       return d.expiry_date && exp >= today && differenceInDays(exp, today) <= 30;
     }
-    if (filter === "valid") return !d.expiry_date || new Date(d.expiry_date) >= today;
+    if (filter === "valid") return d.status !== "pending_review" && (!d.expiry_date || new Date(d.expiry_date) >= today);
     return true;
   });
 
   const stats = {
     total: documents.length,
-    valid: documents.filter((d: any) => !d.expiry_date || new Date(d.expiry_date) >= today).length,
+    valid: documents.filter((d: any) => d.status !== "pending_review" && (!d.expiry_date || new Date(d.expiry_date) >= today)).length,
     expiring: documents.filter((d: any) => {
       if (!d.expiry_date) return false;
       const days = differenceInDays(new Date(d.expiry_date), today);
@@ -66,6 +66,8 @@ export default function DocumentComplianceManager() {
   const complianceRate = safePercent(stats.valid, stats.total);
 
   const getStatusBadge = (doc: any) => {
+    // A worker's phone upload counts only once a manager ticks it off on the employee file.
+    if (doc.status === "pending_review" && !doc.verified_at) return <Badge variant="outline">Awaiting check</Badge>;
     if (!doc.expiry_date) return <Badge variant="outline">No Expiry</Badge>;
     const days = differenceInDays(new Date(doc.expiry_date), today);
     if (days < 0) return <Badge variant="destructive">Expired {Math.abs(days)}d ago</Badge>;

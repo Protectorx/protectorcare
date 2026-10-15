@@ -19,6 +19,8 @@ import { AppLayout } from "@/components/AppLayout";
 import { ScrollToTop } from "@/components/ScrollToTop";
 import { TrialGate } from "@/components/TrialGate";
 import { Loader2 } from "lucide-react";
+import { useCoordinationAccess } from "@/hooks/use-coordination";
+import { employeeHomeRoute } from "@/lib/coordination";
 
 // Eagerly loaded (critical path — small, no code splitting needed)
 import Landing from "./pages/Landing";
@@ -43,18 +45,27 @@ const MobileMessages = lazy(() => import("./pages/mobile/Messages"));
 const MobileOnboarding = lazy(() => import("./pages/mobile/Onboarding"));
 const MobileBiometric = lazy(() => import("./pages/mobile/Biometric"));
 const MobileProfile = lazy(() => import("./pages/mobile/Profile"));
+const MobileHelp = lazy(() => import("./pages/mobile/Help"));
 const MobileCheckIn = lazy(() => import("./pages/mobile/CheckIn"));
 const MobileOnShift = lazy(() => import("./pages/mobile/OnShift"));
 const MobileCompleteShift = lazy(() => import("./pages/mobile/CompleteShift"));
 const MobileShiftDone = lazy(() => import("./pages/mobile/ShiftDone"));
 // Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs).
 import { PortalLayout } from "@/components/mobile/PortalLayout";
+import { HelpAssistant } from "@/components/help/HelpAssistant";
 const PortalConsent = lazy(() => import("./pages/mobile/portal/Consent"));
 const PortalClientHome = lazy(() => import("./pages/mobile/portal/ClientHome"));
 const PortalClientNotes = lazy(() => import("./pages/mobile/portal/ClientNotes"));
 const PortalClientBudget = lazy(() => import("./pages/mobile/portal/ClientBudget"));
 const PortalClientMessages = lazy(() => import("./pages/mobile/portal/ClientMessages"));
 const PortalSettings = lazy(() => import("./pages/mobile/portal/Settings"));
+const PortalPlan = lazy(() => import("./pages/mobile/portal/Plan"));
+const PortalInbox = lazy(() => import("./pages/mobile/portal/Inbox"));
+const PortalSpeakUp = lazy(() => import("./pages/mobile/portal/SpeakUp"));
+const PortalDocuments = lazy(() => import("./pages/mobile/portal/Documents"));
+const PortalAgreement = lazy(() => import("./pages/mobile/portal/Agreement"));
+const PortalStatement = lazy(() => import("./pages/mobile/portal/Statement"));
+const PortalHelp = lazy(() => import("./pages/mobile/portal/Help"));
 const PortalCoordHome = lazy(() => import("./pages/mobile/portal/CoordHome"));
 const PortalCoordCaseload = lazy(() => import("./pages/mobile/portal/CoordCaseload"));
 const PortalCoordCase = lazy(() => import("./pages/mobile/portal/CoordCase"));
@@ -93,7 +104,10 @@ const DataMigration = lazy(() => import("./pages/DataMigration"));
 const DataExchange = lazy(() => import("./pages/DataExchange"));
 const Maintenance = lazy(() => import("./pages/Maintenance"));
 const DataRecycle = lazy(() => import("./pages/DataRecycle"));
-const ModulePlaceholder = lazy(() => import("./pages/ModulePlaceholder"));
+const Helpdesk = lazy(() => import("./pages/Helpdesk"));
+const SupportRequests = lazy(() => import("./pages/SupportRequests"));
+const TeamChat = lazy(() => import("./pages/TeamChat"));
+const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
 const Install = lazy(() => import("./pages/Install"));
 
 // ── Care Operations ──
@@ -105,6 +119,8 @@ const Esign = lazy(() => import("./pages/Esign"));
 const ShiftProfitability = lazy(() => import("./pages/ShiftProfitability"));
 const LocationsPage = lazy(() => import("./pages/Locations"));
 const AiConnectionPage = lazy(() => import("./pages/AiConnection"));
+const EmailDomainPage = lazy(() => import("./pages/EmailDomain"));
+const TenantEmailDomainsPage = lazy(() => import("./pages/admin/TenantEmailDomains"));
 const FundingPeriodsPage = lazy(() => import("./pages/FundingPeriods"));
 const SilHousesPage = lazy(() => import("./pages/SilHouses"));
 const OpsInboxPage = lazy(() => import("./pages/OpsInbox"));
@@ -133,7 +149,9 @@ const SubJobs = lazy(() => import("./pages/subcontractor/SubJobs"));
 const SubMessages = lazy(() => import("./pages/subcontractor/SubMessages"));
 const SubAccounting = lazy(() => import("./pages/subcontractor/SubAccounting"));
 const SubApi = lazy(() => import("./pages/subcontractor/SubApi"));
+const SubCoordination = lazy(() => import("./pages/subcontractor/SubCoordination"));
 const JobBoardApprovals = lazy(() => import("./pages/JobBoardApprovals"));
+const Coordination = lazy(() => import("./pages/Coordination"));
 const TimesheetApprovals = lazy(() => import("./pages/TimesheetApprovals"));
 const ProfileChangeApprovals = lazy(() => import("./pages/ProfileChangeApprovals"));
 // PRTCAS NDIS public marketing site
@@ -172,6 +190,8 @@ const AuditLogPage = lazy(() => import("./pages/admin/AuditLog"));
 const AuditEvidence = lazy(() => import("./pages/admin/AuditEvidence"));
 const RegulatoryNotices = lazy(() => import("./pages/admin/RegulatoryNotices"));
 const RoiTelemetry = lazy(() => import("./pages/admin/RoiTelemetry"));
+const TenantBilling = lazy(() => import("./pages/admin/TenantBilling"));
+const SalesEnquiries = lazy(() => import("./pages/admin/SalesEnquiries"));
 const Childcare = lazy(() => import("./pages/Childcare"));
 const ChildcareBilling = lazy(() => import("./pages/ChildcareBilling"));
 
@@ -318,6 +338,10 @@ function MobileRedirector() {
     if (path.startsWith("/sign/")) return;
     if (path.startsWith("/accept-invite")) return;
     if (["/family", "/family-portal", "/client", "/entity", "/auditor", "/auditor-portal", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
+    // The coordinator workspace is responsive and is the only home of a coordinator who has no
+    // support-worker record: hijacking it to /worker would bounce straight back (WorkerPortal sends
+    // such a user to /coordination) — a redirect loop on phones.
+    if (path === "/coordination" || path.startsWith("/coordination/")) return;
     // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
     if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services","/ndis","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs","/refer","/referrals","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/request-plan-review","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p + "/"))) return;
     if (forceDesktop) return;
@@ -361,7 +385,12 @@ function DashboardHome() {
   const { roles } = useAuth();
   const notStaff = !roles.some((r) => r === "manager" || r === "company_admin" || r === "platform_admin");
   const isEmployeeOnly = roles.length > 0 && roles.includes("employee") && notStaff;
-  if (isEmployeeOnly) return <Navigate to="/worker" replace />;
+  const { data: coordination, isLoading: coordinationLoading } = useCoordinationAccess();
+  if (isEmployeeOnly && coordinationLoading) {
+    return <div className="flex h-[60vh] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>;
+  }
+  // Coordinators who don't also deliver shifts land on Coordination; everyone else on /worker.
+  if (isEmployeeOnly) return <Navigate to={employeeHomeRoute(coordination)} replace />;
   // Auditors are read-only compliance reviewers — send them to their purpose-built portal, not the
   // ops dashboard (its direct tenant queries 403 under the auditor RPC-based access model). Same
   // backstop shape as the employee case: covers the post-login role-loading race, where
@@ -392,7 +421,7 @@ function AppStoreRoute() {
 // sends a tenant-less partner to /entity and a tenant-less provider to /provider-portal, so wrapping
 // them in it would be an infinite redirect. The side effect was that they also skipped the MFA
 // step-up — and an APPROVED plan manager / support coordinator / provider owner holds company_admin,
-// which is in MFA_REQUIRED_ROLES. So a privileged account could work at AAL1 simply by navigating
+// which WAS in MFA_REQUIRED_ROLES (now optional — src/lib/mfa.ts). So an account due a step-up could work at AAL1 simply by navigating
 // straight to its portal URL instead of the dashboard.
 //
 // This applies the MFA check ALONE and leaves portal routing to the portals themselves. mfaRequired
@@ -443,6 +472,8 @@ const App = () => (
               <AuthProvider>
                 <WorkerSessionProvider>
                 <MobileRedirector />
+                {/* Floating "how do I…?" help assistant on signed-in desktop pages (src/lib/help). */}
+                <HelpAssistant />
                 <ScrollToTop />
                 <Routes>
                   {/* ── Mobile worker app ── */}
@@ -459,6 +490,7 @@ const App = () => (
                     <Route path="messages" element={<LP><MobileMessages /></LP>} />
                     <Route path="setup-details" element={<Navigate to="/m/profile" replace />} />
                     <Route path="profile" element={<LP><MobileProfile /></LP>} />
+                    <Route path="help" element={<LP><MobileHelp /></LP>} />
                     <Route path="qualifications" element={<Navigate to="/m/profile?sec=quals" replace />} />
                     <Route path="shift/:id/checkin" element={<LP><MobileCheckIn /></LP>} />
                     <Route path="shift/:id/on" element={<LP><MobileOnShift /></LP>} />
@@ -469,14 +501,27 @@ const App = () => (
                   <Route element={<PortalMfaGate><PortalLayout /></PortalMfaGate>}>
                     <Route path="/m/consent" element={<LP><PortalConsent /></LP>} />
                     <Route path="/m/me" element={<LP><PortalSettings /></LP>} />
+                    <Route path="/m/inbox" element={<LP><PortalInbox /></LP>} />
+                    <Route path="/m/p/plan" element={<LP><PortalPlan /></LP>} />
+                    <Route path="/m/f/plan" element={<LP><PortalPlan /></LP>} />
+                    <Route path="/m/p/speak" element={<LP><PortalSpeakUp /></LP>} />
+                    <Route path="/m/f/speak" element={<LP><PortalSpeakUp /></LP>} />
+                    <Route path="/m/p/docs" element={<LP><PortalDocuments /></LP>} />
+                    <Route path="/m/f/docs" element={<LP><PortalDocuments /></LP>} />
+                    <Route path="/m/p/agreement" element={<LP><PortalAgreement /></LP>} />
+                    <Route path="/m/f/agreement" element={<LP><PortalAgreement /></LP>} />
+                    <Route path="/m/p/statement/:month" element={<LP><PortalStatement /></LP>} />
+                    <Route path="/m/f/statement/:month" element={<LP><PortalStatement /></LP>} />
                     <Route path="/m/p" element={<LP><PortalClientHome /></LP>} />
                     <Route path="/m/p/notes" element={<LP><PortalClientNotes /></LP>} />
                     <Route path="/m/p/budget" element={<LP><PortalClientBudget /></LP>} />
                     <Route path="/m/p/messages" element={<LP><PortalClientMessages /></LP>} />
+                    <Route path="/m/p/help" element={<LP><PortalHelp /></LP>} />
                     <Route path="/m/f" element={<LP><PortalClientHome /></LP>} />
                     <Route path="/m/f/notes" element={<LP><PortalClientNotes /></LP>} />
                     <Route path="/m/f/budget" element={<LP><PortalClientBudget /></LP>} />
                     <Route path="/m/f/messages" element={<LP><PortalClientMessages /></LP>} />
+                    <Route path="/m/f/help" element={<LP><PortalHelp /></LP>} />
                     <Route path="/m/c" element={<LP><PortalCoordHome /></LP>} />
                     <Route path="/m/c/caseload" element={<LP><PortalCoordCaseload /></LP>} />
                     <Route path="/m/c/case/:id" element={<LP><PortalCoordCase /></LP>} />
@@ -583,6 +628,9 @@ const App = () => (
                   <Route path="/portals" element={<ModuleRoute roles={MANAGER_ROLES}><Portals /></ModuleRoute>} />
                   {/* Any signed-in tenant user; get_job_board_approvals returns only participants they coordinate. */}
                   <Route path="/job-board-approvals" element={<ModuleRoute><JobBoardApprovals /></ModuleRoute>} />
+                  {/* Coordinator workspace: any signed-in tenant user, whatever their app role — every read and
+                      write behind it is gated server-side on an ACTIVE coordinator assignment. */}
+                  <Route path="/coordination" element={<ModuleRoute moduleId="client-management"><Coordination /></ModuleRoute>} />
                   <Route path="/workflows" element={<ModuleRoute moduleId="workflows" roles={MANAGER_ROLES}><Workflows /></ModuleRoute>} />
 
                   {/* ── Care Operations ── */}
@@ -600,7 +648,9 @@ const App = () => (
                   <Route path="/admin/audit-log" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><AuditLogPage /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/admin/audit-reports" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><AuditEvidence /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/admin/regulatory-notices" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><RegulatoryNotices /></PrtcasOnly></ModuleRoute>} />
+                  <Route path="/admin/sales-enquiries" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><SalesEnquiries /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/admin/roi" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><RoiTelemetry /></PrtcasOnly></ModuleRoute>} />
+                  <Route path="/admin/tenant-billing" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><TenantBilling /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/group-reporting" element={<ModuleRoute moduleId="franchise" roles={["platform_admin", "company_admin"]}><GroupReportingPage /></ModuleRoute>} />
                   <Route path="/forms" element={<ModuleRoute moduleId="ai-forms" roles={["platform_admin", "company_admin", "manager"]}><FormBuilderPage /></ModuleRoute>} />
                   <Route path="/funding-periods" element={<ModuleRoute moduleId="funding-periods" roles={["platform_admin", "company_admin", "manager"]}><FundingPeriodsPage /></ModuleRoute>} />
@@ -609,6 +659,9 @@ const App = () => (
                   <Route path="/api-integrations" element={<ModuleRoute moduleId="admin" roles={["platform_admin", "company_admin"]}><ApiIntegrationsPage /></ModuleRoute>} />
                   {/* Connect your API/MCP is free on every plan (pricing page) — admin-gated, not module-gated. */}
                   <Route path="/settings/ai-connection" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><AiConnectionPage /></ModuleRoute>} />
+                  {/* Own sending domain on Amazon SES (feat/tenant-email-domains) — admin-gated; the RPCs re-check. */}
+                  <Route path="/settings/email-domain" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><EmailDomainPage /></ModuleRoute>} />
+                  <Route path="/admin/email-domains" element={<ModuleRoute roles={["platform_admin"]}><TenantEmailDomainsPage /></ModuleRoute>} />
                   <Route path="/locations" element={<ModuleRoute moduleId="locations" roles={["platform_admin", "company_admin", "manager"]}><LocationsPage /></ModuleRoute>} />
                   <Route path="/finance/profitability" element={<ModuleRoute moduleId="reporting" roles={["platform_admin", "company_admin", "manager"]}><ShiftProfitability /></ModuleRoute>} />
                   <Route path="/esign" element={<ModuleRoute moduleId="usign" roles={["platform_admin", "company_admin", "manager"]}><Esign /></ModuleRoute>} />
@@ -628,6 +681,7 @@ const App = () => (
                   <Route path="/provider-portal/messages" element={<PortalMfaGate><LP><SubMessages /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/accounting" element={<PortalMfaGate><LP><SubAccounting /></LP></PortalMfaGate>} />
                   <Route path="/provider-portal/api" element={<PortalMfaGate><LP><SubApi /></LP></PortalMfaGate>} />
+                  <Route path="/provider-portal/coordination" element={<PortalMfaGate><LP><SubCoordination /></LP></PortalMfaGate>} />
                   <Route path="/admin/ndis-providers" element={<ProtectedRoute requiredRoles={["platform_admin"]}><LP><NdisProviderAdmin /></LP></ProtectedRoute>} />
                   <Route path="/admin/submissions" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><SubmissionsInbox /></ModuleRoute>} />
                   <Route path="/admin/billing-ops" element={<ModuleRoute roles={["platform_admin", "company_admin", "manager"]}><BillingOps /></ModuleRoute>} />
@@ -710,10 +764,13 @@ const App = () => (
                   <Route path="/data-exchange" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><DataExchange /></ModuleRoute>} />
                   <Route path="/data-recycle" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><DataRecycle /></ModuleRoute>} />
                   <Route path="/maintenance" element={<ModuleRoute roles={MANAGER_ROLES}><Maintenance /></ModuleRoute>} />
-                  {/* Coming-soon modules appear in the sidebar but had no route → 404. Route to the placeholder. */}
-                  <Route path="/discuss" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
-                  <Route path="/knowledge-base" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
-                  <Route path="/helpdesk" element={<ModuleRoute><ModulePlaceholder /></ModuleRoute>} />
+                  {/* Team Chat and the Knowledge Base are for staff and workers; the Helpdesk desk is managers'. Each
+                      RPC re-checks role, tenant and module server-side. */}
+                  <Route path="/discuss" element={<ModuleRoute moduleId="discuss" roles={["platform_admin", "company_admin", "manager", "employee"]}><TeamChat /></ModuleRoute>} />
+                  <Route path="/knowledge-base" element={<ModuleRoute moduleId="knowledge" roles={["platform_admin", "company_admin", "manager", "employee", "viewer"]}><KnowledgeBase /></ModuleRoute>} />
+                  <Route path="/helpdesk" element={<ModuleRoute moduleId="helpdesk" roles={MANAGER_ROLES}><Helpdesk /></ModuleRoute>} />
+                  {/* Worker support for organisations without the Helpdesk module: not module-gated (owner decision 1 Oct). */}
+                  <Route path="/support-requests" element={<ModuleRoute roles={MANAGER_ROLES}><SupportRequests /></ModuleRoute>} />
                   <Route path="/install" element={<ProtectedRoute requiredRoles={["company_admin", "platform_admin"]}><LP><Install /></LP></ProtectedRoute>} />
 
                   <Route path="*" element={<NotFound />} />

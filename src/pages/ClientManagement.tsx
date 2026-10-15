@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useUrlTab } from "@/hooks/use-url-tab";
 import { useQuery } from "@tanstack/react-query";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCoordinatorSession } from "@/hooks/use-coordinator-session";
@@ -18,6 +19,7 @@ import ShiftsTab from "@/components/client-management/ShiftsTab";
 import ComplianceChecklistManager from "@/components/compliance/ComplianceChecklistManager";
 import ComplianceDashboard from "@/components/compliance/ComplianceDashboard";
 import CarePlansTab from "@/components/client-management/CarePlansTab";
+import CoordinatorAssignmentsBoard from "@/components/coordination/CoordinatorAssignmentsBoard";
 import ClientContactsTab from "@/components/client-management/ClientContactsTab";
 import ConsentTab from "@/components/client-management/ConsentTab";
 import ClinicalTab from "@/components/client-management/ClinicalTab";
@@ -105,6 +107,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "clinical_bookings", label: "Clinic Bookings", icon: CalendarClock },
       { id: "change_requests", label: "Change Requests", icon: GitPullRequestArrow },
       { id: "care_plans", label: "Care Plans", icon: Heart },
+      { id: "coordinators", label: "Coordinators", icon: Users2 },
       { id: "review_queue", label: "AI Review Queue", icon: Sparkles },
       { id: "plan_reviews", label: "Plan Reviews", icon: CalendarClock },
       { id: "incidents", label: "Incidents", icon: AlertTriangle },
@@ -193,6 +196,14 @@ export default function ClientManagement() {
     "Admin & Billing": false,
   });
 
+  // Follow the URL's ?tab= on every navigation (a "Take me there" link while this page is already
+  // open doesn't remount it) and expand the menu group that holds that tab.
+  useUrlTab((t) => {
+    setActiveTab(t);
+    const group = NAV_GROUPS.find((g) => g.items.some((i) => i.id === t));
+    if (group) setOpenGroups((prev) => (prev[group.title] ? prev : { ...prev, [group.title]: true }));
+  });
+
   // Track coordinator time when viewing client-specific tabs
   const clientContextTabs = ["clients", "care_plans", "incidents", "emar", "notes"];
   const isClientContext = clientContextTabs.includes(activeTab);
@@ -245,6 +256,7 @@ export default function ClientManagement() {
       );
       case "clients": return <ClientsTab segment={legacySegment} />;
       case "care_plans": return <CarePlansTab segment={legacySegment} />;
+      case "coordinators": return <CoordinatorAssignmentsBoard />;
       case "review_queue": return <ClientReviewQueue />;
       case "plan_reviews": return <PlanReviewsTab />;
       case "note_review": return <NoteQualityReview />;

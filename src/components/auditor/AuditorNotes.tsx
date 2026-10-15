@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { QueryError } from "@/components/QueryError";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -67,7 +68,7 @@ function ResponseBlock({ note, locked, onReviewed }: { note: AuditNote; locked: 
 /** Section-by-section checklist. One note + finding per fixed audit section; locked once the result is submitted. */
 export function AuditorSectionsTab({ assignmentId, locked }: { assignmentId: string; locked: boolean }) {
   const qc = useQueryClient();
-  const { data: notes = [], isLoading } = useAuditNotes(assignmentId);
+  const { data: notes = [], isLoading, error: notesError, refetch, isFetching } = useAuditNotes(assignmentId);
   const [edit, setEdit] = useState<Record<string, { finding: string; text: string }>>({});
 
   const save = useMutation({
@@ -92,6 +93,8 @@ export function AuditorSectionsTab({ assignmentId, locked }: { assignmentId: str
   });
 
   if (isLoading) return <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
+  // A failed read must not look like "no notes yet" — that invites duplicate section notes.
+  if (notesError) return <QueryError what="your section notes" error={notesError} onRetry={() => void refetch()} retrying={isFetching} />;
 
   return (
     <div className="space-y-3">

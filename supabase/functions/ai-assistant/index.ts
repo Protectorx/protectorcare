@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { chatFor } from "../_shared/tenant-ai.ts";
+import { chatFor, platformAnthropic } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { HELP_AI_MAX_TOKENS, HELP_AI_MODEL, buildHelpAiMessages, parseHelpAiReply, redactForAi, sanitiseCatalogue } from "../_shared/help-guide-ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -41,7 +42,7 @@ serveWithSentry("ai-assistant", async (req) => {
     const { data: tenantId, error: tenantErr } = await adminClient.rpc("get_user_tenant_id", {
       _user_id: user.id,
     });
-    if (tenantErr || !tenantId) {
+    if (tenantErr) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -54,24 +55,85 @@ serveWithSentry("ai-assistant", async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
 
-    const { data: billingCheck, error: billingErr } = await adminClient.rpc("check_billing_limit", {
-      _tenant_id: tenantId,
-    });
-    if (billingErr || !billingCheck?.allowed) {
-      return rateLimited();
-    }
-
-    const { data: rateResult, error: rateErr } = await adminClient.rpc("atomic_rate_check", {
-      _key: "ai-assistant",
-      _tenant_id: tenantId,
-      _window_seconds: 60,
-      _max_count: 30,
-    });
-    if (rateErr || !rateResult?.allowed) {
-      return rateLimited();
-    }
-
     const body = await req.json();
+
+    // G9 — tenant-less ENTITY callers (a support-coordination or other entity firm's member, whose
+    // login deliberately has no profile tenant) may use ONLY plan extraction for their "Onboard
+    // client" form. Their requests run on the platform AI connection (never a tenant's own key),
+    // are not counted against any tenant's AI allowance, and are rate limited per entity (10/min).
+    let entityId: string | null = null;
+    if (!tenantId) {
+      const { data: membership } = await adminClient.from("business_entity_members")
+        .select("entity_id, business_entities!inner(tenant_id, status)")
+        .eq("user_id", user.id).eq("active", true).limit(1).maybeSingle();
+      const ent = membership as { entity_id: string; business_entities: { tenant_id: string; status: string } } | null;
+      if (!ent || ent.business_entities?.status !== "active" || body?.mode !== "plan_extraction") {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      entityId = ent.entity_id;
+      const { data: rate, error: rErr } = await adminClient.rpc("atomic_rate_check", {
+        _key: `ai-assistant:entity:${entityId}`, _tenant_id: ent.business_entities.tenant_id, _window_seconds: 60, _max_count: 10,
+      });
+      if (rErr || !rate?.allowed) return rateLimited();
+    } else {
+      const { data: billingCheck, error: billingErr } = await adminClient.rpc("check_billing_limit", {
+        _tenant_id: tenantId,
+      });
+      if (billingErr || !billingCheck?.allowed) {
+        return rateLimited();
+      }
+
+      const { data: rateResult, error: rateErr } = await adminClient.rpc("atomic_rate_check", {
+        _key: "ai-assistant",
+        _tenant_id: tenantId,
+        _window_seconds: 60,
+        _max_count: 30,
+      });
+      if (rateErr || !rateResult?.allowed) {
+        return rateLimited();
+      }
+    }
+
+    // Help assistant AI mode: the model only PICKS guide ids from the caller's curated guide index;
+    // the browser renders the library's own verified steps. Only for tenants with the AI Assistant
+    // module switched on (the tenant's AI setting), and only guide metadata + a redacted question
+    // ever reach the model.
+    if (body?.mode === "help_guide") {
+      const json = (status: number, payload: Record<string, unknown>) =>
+        new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      // Read-only auditors don't get AI (the client hides it too; this is the server-side rule).
+      const { data: audRole, error: roleErr } = await adminClient
+        .from("user_roles").select("role").eq("user_id", user.id).eq("role", "auditor").maybeSingle();
+      if (roleErr) return json(503, { error: "Couldn't check your access.", code: "role_unreadable" });
+      if (audRole) return json(403, { error: "AI answers aren't available on read-only access.", code: "auditor_read_only" });
+      const { data: aiModule, error: modErr } = await adminClient
+        .from("tenant_modules").select("is_enabled")
+        .eq("tenant_id", tenantId).eq("module_id", "ai").maybeSingle();
+      if (modErr) return json(503, { error: "Couldn't check whether AI is switched on for your organisation.", code: "ai_setting_unreadable" });
+      if (!aiModule?.is_enabled) return json(403, { error: "AI answers are switched off for your organisation.", code: "ai_disabled" });
+      const catalogue = sanitiseCatalogue(body?.catalogue);
+      const question = typeof body?.question === "string" ? redactForAi(body.question) : "";
+      if (!catalogue || question.length < 2) return json(400, { error: "invalid_help_request" });
+      // The tenant's own AI connection (if any) is used as-is; otherwise ProtectorCare's Anthropic key
+      // runs Claude Haiku 4.5 (falling back to the platform's default provider only when no Anthropic
+      // key is configured).
+      const res = await chatFor(adminClient, tenantId, {
+        model: HELP_AI_MODEL,
+        max_tokens: HELP_AI_MAX_TOKENS,
+        response_format: { type: "json_object" },
+        messages: buildHelpAiMessages(question, catalogue),
+        stream: false,
+      }, { platformProvider: platformAnthropic() ? "anthropic" : undefined });
+      if (!res.ok) {
+        console.error("help_guide AI error:", res.status, (await res.text()).slice(0, 300));
+        return json(503, { error: "AI answers are unavailable right now — the guide search still works.", code: "ai_provider_error", provider_status: res.status });
+      }
+      const out = await res.json();
+      return json(200, { guide_ids: parseHelpAiReply(out?.choices?.[0]?.message?.content, catalogue) });
+    }
 
     // Input validation & length caps.
     // Without these, a malicious or buggy caller can submit a 10MB
@@ -142,12 +204,14 @@ serveWithSentry("ai-assistant", async (req) => {
       // couldn't parse. Net effect: every note scored 0 and reviewers "agreed" with a fabricated
       // number. Callers now send { message, mode: "note_quality" } and get a JSON reply.
       note_quality: "You are a care note quality assessor for NDIS/aged-care progress notes. Score the note in the user message from 0-100 based on: specificity, objectivity, professional language, actionable detail, and relevance to care delivery. The message may end with a 'LEARN FROM PAST' block of supervisor corrections — apply them. Return ONLY a raw JSON object with no markdown code fences and no surrounding prose: {\"score\": <number>, \"feedback\": \"<brief feedback>\"}.",
+      // Plan extraction (G9 Onboard client): the instruction and schema are in the user message.
+      plan_extraction: "You extract structured data from Australian NDIS and aged-care plans and referrals. Follow the user's schema exactly, use only values that appear in the document, and reply with a single raw JSON object — no markdown, no prose.",
       security_review: "You are a ProtectorCare security analyst. Review security logs, access patterns, and system events to identify risks. Summarize threat levels, anomalies, and recommended actions. Be concise and prioritize critical issues.",
     };
 
     const systemPrompt = systemPrompts[mode] || systemPrompts.chat;
 
-    const response = await chatFor(adminClient, tenantId, {
+    const response = await chatFor(adminClient, entityId ? null : tenantId, {
       model: "google/gemini-3-flash-preview",
       messages: [
         { role: "system", content: systemPrompt },

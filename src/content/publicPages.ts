@@ -209,7 +209,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
     sections: [
       {
         heading: "Open roles",
-        body: ["Browse our current job listings across care coordination, clinical, finance, digital and operations teams."],
+        body: ["Browse the roles we have open right now — the list comes straight from our recruitment team, so a filled or closed role comes off it straight away."],
       },
       {
         heading: "Don't see a fit?",
@@ -451,7 +451,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
       submitLabel: "Submit invoice details",
       successTitle: "Invoice details received",
       successMessage: "A support coordinator will review your invoice and, once approved, it'll be queued for payment. We'll be in touch if a line needs clarifying.",
-      note: "Please also email your PDF/attachment invoice to hello@prtcas.com.au — file upload is coming soon.",
+      attachmentFailedMessage: "Your invoice details were received, but the invoice file didn't upload. Please email it to hello@prtcas.com.au quoting your invoice number.",
       fields: [
         { name: "provider_name", label: "Your business name", required: true },
         { name: "abn", label: "ABN", required: true },
@@ -462,6 +462,7 @@ export const PUBLIC_PAGES: Record<string, PageContent> = {
         { name: "amount", label: "Invoice total (AUD)", placeholder: "$0.00" },
         { name: "item_number", label: "NDIS support item number" },
         { name: "notes", label: "Line items / description", type: "textarea", required: true },
+        { name: "invoice_file", label: "Invoice (PDF or image)", type: "file", required: true, accept: ".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,application/pdf,image/*", help: "PDF, Word or image, up to 10MB. It's virus-scanned before our team opens it." },
       ],
     },
   },

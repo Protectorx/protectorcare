@@ -20,6 +20,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 import { callerIsAuditor } from "../_shared/auditor-guard.ts";
+import { canOpenWorkerUpload, documentComplianceBucket, WORKER_DOCUMENT_BUCKET } from "../_shared/worker-document.ts";
+import { brandHeaderHtml, docBrand, type DocBrand } from "./branding.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -95,7 +97,8 @@ async function clientPii(
   return { ndis_number: row?.ndis_number ?? null, aged_care_number: row?.aged_care_number ?? null };
 }
 
-function wrap(title: string, tenantName: string, body: string): string {
+function wrap(title: string, brand: DocBrand, body: string): string {
+  const tenantName = brand.name;
   const now = new Date().toLocaleDateString("en-AU", { day: "2-digit", month: "long", year: "numeric" });
   return `<!DOCTYPE html>
 <html lang="en-AU">
@@ -104,7 +107,7 @@ function wrap(title: string, tenantName: string, body: string): string {
 </head>
 <body>
 <div class="header">
-  <div><div class="company">${esc(tenantName)}</div><div class="doc-type">${esc(title)}</div></div>
+  <div>${brandHeaderHtml(brand)}<div class="doc-type">${esc(title)}</div></div>
   <div style="text-align:right"><div class="badge">PROTECTORCARE</div><div style="font-size:10px;color:#6b7280;margin-top:6px">Printed: ${esc(now)}</div></div>
 </div>
 ${body}
@@ -126,7 +129,7 @@ function auditorWatermark(html: string, lines: string[], tag: string): string {
 
 // ─── Builders ────────────────────────────────────────────────────────
 
-async function invoiceHtml(db: any, id: string, tenantId: string, tenantName: string) {
+async function invoiceHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
   const { data: inv, error } = await db.from("invoices")
     .select("*, partners(name, email, phone, city, state)")
     .eq("id", id).eq("tenant_id", tenantId).single();
@@ -173,10 +176,10 @@ ${inv.notes ? `<div class="section"><div class="section-title">Notes</div><p sty
   <div><div class="sign-label">Authorised by</div><div class="sign-box"></div><div class="sign-label">Name &amp; Signature / Date</div></div>
   <div><div class="sign-label">Received by</div><div class="sign-box"></div><div class="sign-label">Name &amp; Signature / Date</div></div>
 </div>`;
-  return { html: wrap(`Invoice ${inv.invoice_number}`, tenantName, body), title: `Invoice ${inv.invoice_number}` };
+  return { html: wrap(`Invoice ${inv.invoice_number}`, brand, body), title: `Invoice ${inv.invoice_number}` };
 }
 
-async function carePlanHtml(db: any, id: string, tenantId: string, tenantName: string) {
+async function carePlanHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
   const { data: plan, error } = await db.from("care_plans")
     .select("*, clients(name, date_of_birth, segment, address, city, state, phone, email), care_plan_goals(*), care_plan_supports(*)")
     .eq("id", id).eq("tenant_id", tenantId).single();
@@ -229,10 +232,10 @@ async function carePlanHtml(db: any, id: string, tenantId: string, tenantName: s
   <div><div class="sign-label">Participant / Guardian Signature</div><div class="sign-box"></div><div class="sign-label">Name &amp; Date</div></div>
   <div><div class="sign-label">Provider Representative</div><div class="sign-box"></div><div class="sign-label">Name, Role &amp; Date</div></div>
 </div>`;
-  return { html: wrap(`NDIS Care Plan — ${c.name ?? ""}`, tenantName, body), title: `Care Plan — ${c.name ?? ""}` };
+  return { html: wrap(`NDIS Care Plan — ${c.name ?? ""}`, brand, body), title: `Care Plan — ${c.name ?? ""}` };
 }
 
-async function incidentHtml(db: any, id: string, tenantId: string, tenantName: string) {
+async function incidentHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
   const { data: inc, error } = await db.from("incidents")
     .select("*, clients(name, date_of_birth)")
     .eq("id", id).eq("tenant_id", tenantId).single();
@@ -269,10 +272,10 @@ ${inc.resolution_notes ? `<div class="section"><div class="section-title">Resolu
   <div><div class="sign-label">Manager Review</div><div class="sign-box"></div><div class="sign-label">Name &amp; Date</div></div>
   <div><div class="sign-label">NDIS Commission Notified</div><div class="sign-box"></div><div class="sign-label">Reference &amp; Date</div></div>
 </div>`;
-  return { html: wrap(`Incident Report — ${c.name ?? "Unknown"}`, tenantName, body), title: `Incident Report` };
+  return { html: wrap(`Incident Report — ${c.name ?? "Unknown"}`, brand, body), title: `Incident Report` };
 }
 
-async function shiftReportHtml(db: any, id: string, tenantId: string, tenantName: string) {
+async function shiftReportHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
   const { data: shift, error } = await db.from("client_shifts")
     .select("*, clients(name), employees(full_name, position, schads_level)")
     .eq("id", id).eq("tenant_id", tenantId).single();
@@ -328,7 +331,7 @@ ${note ? `<div class="section"><div class="section-title">Progress Note</div><p 
   <div><div class="sign-label">Support Worker Signature</div><div class="sign-box"></div><div class="sign-label">Name &amp; Date</div></div>
   <div><div class="sign-label">Participant / Guardian Signature</div><div class="sign-box"></div><div class="sign-label">Name &amp; Date</div></div>
 </div>`;
-  return { html: wrap(`Shift Report — ${c.name ?? "Unknown"}`, tenantName, body), title: `Shift Report` };
+  return { html: wrap(`Shift Report — ${c.name ?? "Unknown"}`, brand, body), title: `Shift Report` };
 }
 
 // ── Stored-PDF flow ───────────────────────────────────────────────
@@ -339,27 +342,74 @@ ${note ? `<div class="section"><div class="section-title">Progress Note</div><p 
 //
 // Same tenant-guard + audit-row contract as the HTML builders. The
 // signed URL has a short TTL so even a leaked log line goes stale.
-const STORED_TABLES: Record<string, { bucket: string; tenantCol: string; pathCol: string; titleCol: string }> = {
+// document_compliance rows say which bucket their file is in (file_bucket): staff uploads stay in
+// compliance-docs, a worker's phone uploads are in worker-documents (20261002040300). A worker upload
+// opens only for staff of the tenant or the worker it belongs to — the bucket's own storage rule — or,
+// read-only, for a Tier 1 auditor with a live assignment on that tenant (owner decision on PR #44,
+// 20261002040500): auditor_open_worker_document, called with the auditor's own JWT, checks the
+// assignment the auditor portal uses and logs every open to audit_logs before anything is signed.
+const STORED_TABLES: Record<string, { bucket: string; bucketCol?: string; tenantCol: string; pathCol: string; titleCol: string }> = {
   client_document:     { bucket: "files",            tenantCol: "tenant_id", pathCol: "file_path", titleCol: "file_name" },
-  document_compliance: { bucket: "compliance-docs",  tenantCol: "tenant_id", pathCol: "file_path", titleCol: "document_name" },
+  document_compliance: { bucket: "compliance-docs",  bucketCol: "file_bucket", tenantCol: "tenant_id", pathCol: "file_path", titleCol: "document_name" },
 };
+
+async function callerMayOpenWorkerUpload(
+  db: any, userId: string, tenantId: string, rowEmployeeId: string | null, isLiveAuditor: boolean,
+): Promise<boolean> {
+  const { data: roles, error: rErr } = await db.from("user_roles").select("role").eq("user_id", userId)
+    .in("role", ["manager", "company_admin", "platform_admin"]);
+  if (rErr) throw new Error("role_lookup_failed");
+  const { data: emps, error: eErr } = await db.from("employees").select("id").eq("user_id", userId).eq("tenant_id", tenantId);
+  if (eErr) throw new Error("employee_lookup_failed");
+  return canOpenWorkerUpload({
+    isStaff: (roles ?? []).length > 0,
+    isLiveAuditor,
+    callerEmployeeIds: (emps ?? []).map((e: { id: string }) => e.id),
+    rowEmployeeId,
+  });
+}
+
+/** Tier 1 auditor opening a document_compliance file: the database checks the live assignment
+ *  (tenant, module) with the auditor's own JWT and logs the open. Any refusal is a plain "denied". */
+async function auditorMayOpenDocument(userClient: any, id: string, tenantId: string): Promise<boolean> {
+  const { data, error } = await userClient.rpc("auditor_open_worker_document", { _document_id: id });
+  if (error || !data) return false;
+  return (data as { tenant_id?: string }).tenant_id === tenantId;
+}
 
 async function storedDocumentUrl(
   db: any,
   table: string,
   id: string,
   tenantId: string,
+  userId: string,
+  auditor: { isAuditor: boolean; userClient: any },
 ): Promise<{ url: string; title: string }> {
   const spec = STORED_TABLES[table];
   if (!spec) throw new Error("unsupported_stored_table");
 
+  const extra = spec.bucketCol ? `, ${spec.bucketCol}, employee_id` : "";
   const { data: row, error } = await db
     .from(table)
-    .select(`id, ${spec.tenantCol}, ${spec.pathCol}, ${spec.titleCol}`)
+    .select(`id, ${spec.tenantCol}, ${spec.pathCol}, ${spec.titleCol}${extra}`)
     .eq("id", id)
     .eq(spec.tenantCol, tenantId)
     .maybeSingle();
   if (error || !row) throw new Error("document_not_found_or_denied");
+
+  const bucket = spec.bucketCol ? documentComplianceBucket((row as any)[spec.bucketCol]) : spec.bucket;
+  if (!bucket) throw new Error("document_not_found_or_denied");
+  // A Tier 1 auditor opens worker documents only through their live assignment, and every open is
+  // logged (read-only: nothing here writes the document).
+  let isLiveAuditor = false;
+  if (auditor.isAuditor && table === "document_compliance") {
+    isLiveAuditor = await auditorMayOpenDocument(auditor.userClient, id, tenantId);
+    if (!isLiveAuditor) throw new Error("document_not_found_or_denied");
+  }
+  if (bucket === WORKER_DOCUMENT_BUCKET
+      && !(await callerMayOpenWorkerUpload(db, userId, tenantId, (row as any).employee_id ?? null, isLiveAuditor))) {
+    throw new Error("document_not_found_or_denied");
+  }
 
   const path = (row as any)[spec.pathCol] as string | null;
   if (!path) throw new Error("document_has_no_file");
@@ -371,7 +421,7 @@ async function storedDocumentUrl(
   }
 
   const { data: signed, error: signErr } = await db.storage
-    .from(spec.bucket)
+    .from(bucket)
     .createSignedUrl(path, 600); // 10 min
   if (signErr || !signed?.signedUrl) throw new Error("could_not_sign_url");
 
@@ -381,7 +431,7 @@ async function storedDocumentUrl(
   };
 }
 
-async function clientProfileHtml(db: any, id: string, tenantId: string, tenantName: string) {
+async function clientProfileHtml(db: any, id: string, tenantId: string, brand: DocBrand) {
   const { data: client, error } = await db.from("clients")
     .select("*, client_contacts(*), care_plans(id, plan_type, status, plan_start_date, plan_end_date, total_budget)")
     .eq("id", id).eq("tenant_id", tenantId).single();
@@ -428,7 +478,7 @@ async function clientProfileHtml(db: any, id: string, tenantId: string, tenantNa
   <table><thead><tr><th>Type</th><th>Status</th><th>Start</th><th>End</th><th>Budget</th></tr></thead>
   <tbody>${planRows}</tbody></table>
 </div>`;
-  return { html: wrap(`Client Profile — ${client.name}`, tenantName, body), title: `Client Profile — ${client.name}` };
+  return { html: wrap(`Client Profile — ${client.name}`, brand, body), title: `Client Profile — ${client.name}` };
 }
 
 // ─── Handler ─────────────────────────────────────────────────────────
@@ -469,6 +519,12 @@ serveWithSentry("print-document", async (req: Request) => {
 
     const { data: tenant } = await db.from("tenants").select("name").eq("id", profile.tenant_id).maybeSingle();
     const tenantName = tenant?.name || "ProtectorCare";
+    // White-label (G14): the organisation's logo goes on the document once it is verified. Read with the
+    // caller's own token so the server resolves their organisation. If it can't be read the document
+    // still prints under the organisation's name (never another organisation's logo) and it is logged.
+    const { data: branding, error: brandErr } = await anon.rpc("get_document_branding", {});
+    if (brandErr) log.warn("branding unavailable — printing name only", { msg: brandErr.message });
+    const brand = docBrand(tenantName, brandErr ? null : branding);
 
     // Stored-PDF flow returns a signed URL; HTML flows return rendered html.
     // The hook on the client side branches on which key is present.
@@ -477,14 +533,15 @@ serveWithSentry("print-document", async (req: Request) => {
       | { url: string; title: string };
 
     switch (type) {
-      case "invoice":         result = await invoiceHtml(db, id, profile.tenant_id, tenantName); break;
-      case "care_plan":       result = await carePlanHtml(db, id, profile.tenant_id, tenantName); break;
-      case "incident_report": result = await incidentHtml(db, id, profile.tenant_id, tenantName); break;
-      case "shift_report":    result = await shiftReportHtml(db, id, profile.tenant_id, tenantName); break;
-      case "client_profile":  result = await clientProfileHtml(db, id, profile.tenant_id, tenantName); break;
+      case "invoice":         result = await invoiceHtml(db, id, profile.tenant_id, brand); break;
+      case "care_plan":       result = await carePlanHtml(db, id, profile.tenant_id, brand); break;
+      case "incident_report": result = await incidentHtml(db, id, profile.tenant_id, brand); break;
+      case "shift_report":    result = await shiftReportHtml(db, id, profile.tenant_id, brand); break;
+      case "client_profile":  result = await clientProfileHtml(db, id, profile.tenant_id, brand); break;
       case "client_document":
       case "document_compliance":
-        result = await storedDocumentUrl(db, type, id, profile.tenant_id);
+        result = await storedDocumentUrl(db, type, id, profile.tenant_id, user.id,
+          { isAuditor: await callerIsAuditor(db, user.id), userClient: anon });
         break;
       default:
         return json(400, { error: `unknown document type: ${type}` });

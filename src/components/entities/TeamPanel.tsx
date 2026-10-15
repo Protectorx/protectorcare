@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { QueryError } from "@/components/QueryError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { dbRpc } from "@/integrations/supabase/db";
 import { supabase } from "@/integrations/supabase/client";
@@ -23,7 +24,7 @@ export default function TeamPanel({ entityId, entityType }: { entityId: string; 
   const [form, setForm] = useState({ email: "", full_name: "" });
   const isProvider = entityType === "provider";
 
-  const { data: team = [], isLoading } = useQuery({
+  const { data: team = [], isLoading, error: teamError, refetch: refetchTeam } = useQuery({
     queryKey: ["my_team", entityId],
     queryFn: async () => {
       const { data, error } = await dbRpc<Worker[]>("get_my_team");
@@ -54,7 +55,7 @@ export default function TeamPanel({ entityId, entityType }: { entityId: string; 
   });
 
   type Inv = { id: string; email: string; full_name: string | null; worker_role: string | null; status: string; invited_at: string; expires_at: string };
-  const { data: invites = [] } = useQuery({
+  const { data: invites = [], error: invitesError } = useQuery({
     queryKey: ["entity_invitations", entityId],
     queryFn: async () => { const { data, error } = await dbRpc<Inv[]>("get_entity_worker_invitations", { _entity_id: entityId }); if (error) throw new Error(error.message); return data ?? []; },
   });
@@ -93,6 +94,7 @@ export default function TeamPanel({ entityId, entityType }: { entityId: string; 
       </CardHeader>
       <CardContent className="p-0 divide-y">
         {isLoading ? <div className="py-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+        : teamError ? <div className="p-3"><QueryError compact what="your team" error={teamError} onRetry={() => refetchTeam()} /></div>
         : team.length === 0 ? <p className="px-4 py-6 text-center text-sm text-muted-foreground">No team members yet. Invite your first worker.</p>
         : team.map((w) => (
           <div key={w.ref_id} className="flex items-center justify-between gap-3 px-4 py-2.5">
@@ -105,6 +107,7 @@ export default function TeamPanel({ entityId, entityType }: { entityId: string; 
             )}
           </div>
         ))}
+        {invitesError && <div className="p-3"><QueryError compact what="pending invitations" error={invitesError} /></div>}
         {pending.length > 0 && (
           <div className="px-4 py-2.5 bg-muted/30">
             <p className="text-[11px] font-medium text-muted-foreground mb-1.5">Awaiting acceptance ({pending.length})</p>

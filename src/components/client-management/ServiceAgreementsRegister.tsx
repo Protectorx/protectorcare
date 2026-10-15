@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Loader2, FileSignature, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { formatDate } from "@/lib/display-format";
+import { nomineeTypeLabel } from "@/lib/legal-nominee";
 import {
   agreementActions, agreementError, lineAmount, linesTotal, STATUS_LABEL, THRESHOLD_LABEL,
   type AgreementLine, type RegisterRow,
@@ -35,12 +36,25 @@ export default function ServiceAgreementsRegister() {
   const [varying, setVarying] = useState<RegisterRow | null>(null);
   const [signing, setSigning] = useState<RegisterRow | null>(null);
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, isError, refetch } = useQuery({
     queryKey: ["service_agreements", tenantId],
     queryFn: async () => {
       const { data, error } = await dbRpc("service_agreement_register", {});
       if (error) throw new Error(error.message);
       return (data ?? []) as RegisterRow[];
+    },
+    enabled: !!tenantId,
+  });
+
+  // Agreements the participant accepted in the care app (typed name + confirmation): the audit
+  // trail that stands in for a signed PDF.
+  const { data: acceptances, isError: acceptancesFailed } = useQuery({
+    queryKey: ["service_agreement_acceptances", tenantId],
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("service_agreement_acceptances")
+        .select("agreement_id, typed_name, accepted_at, ip, snapshot_sha256, accepted_role, nominee_type, on_behalf_of_name").limit(1000);
+      if (error) throw new Error(error.message);
+      return new Map(((data ?? []) as Array<{ agreement_id: string; typed_name: string; accepted_at: string; ip: string | null; snapshot_sha256: string; accepted_role: string; nominee_type: string | null; on_behalf_of_name: string | null }>).map((x) => [x.agreement_id, x]));
     },
     enabled: !!tenantId,
   });
@@ -103,6 +117,8 @@ export default function ServiceAgreementsRegister() {
         <CardContent>
           {isLoading ? (
             <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          ) : isError ? (
+            <div className="py-8 text-center text-sm text-destructive">Couldn’t load the agreements. <Button size="sm" variant="link" onClick={() => refetch()}>Try again</Button></div>
           ) : shown.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No agreements here yet. Approving a care plan drafts one.</p>
           ) : (
@@ -133,6 +149,16 @@ export default function ServiceAgreementsRegister() {
                         <td className="py-2 pr-3">
                           <Badge variant={r.status === "signed" ? "default" : "outline"}>{STATUS_LABEL[r.status]}</Badge>
                           {r.open_variation_id && <div className="mt-1 text-xs text-muted-foreground">Variation in progress</div>}
+                          {(() => {
+                            const acc = acceptances?.get(r.id);
+                            if (acc) return (
+                              <div className="mt-1 text-xs text-muted-foreground" title={`Record hash ${acc.snapshot_sha256}`}>
+                                Accepted in the app by {acc.typed_name}{acc.accepted_role === "nominee" ? ` (${nomineeTypeLabel(acc.nominee_type)}, on behalf of ${acc.on_behalf_of_name ?? "the participant"})` : ""} · {new Date(acc.accepted_at).toLocaleString()}{acc.ip ? ` · IP ${acc.ip}` : ""}
+                              </div>
+                            );
+                            if (acceptancesFailed && r.status === "signed" && !r.signed_document_id) return <div className="mt-1 text-xs text-destructive">Couldn’t load the acceptance record.</div>;
+                            return null;
+                          })()}
                         </td>
                         <td className="py-2 pr-3 text-right tabular-nums">{money(r.total_value)}</td>
                         <td className="py-2 pr-3">

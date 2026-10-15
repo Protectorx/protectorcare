@@ -13,7 +13,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, UserPlus, Printer, KeyRound, Loader2, Receipt } from "lucide-react";
+import { Plus, Pencil, Trash2, UserPlus, Printer, KeyRound, Loader2, Receipt, UserCog } from "lucide-react";
 import { insertMutation, updateMutation, softDeleteMutation } from "@/lib/migrate-mutation";
 import { emitEvent } from "@/lib/event-bus";
 import { validateClientForm } from "@/lib/validation/client-schema";
@@ -21,6 +21,7 @@ import { fieldErrorsFromZod, firstError, reportSaveError, reportSaveSuccess, fie
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { edgeFunctionFailed, edgeFunctionMessage } from "@/lib/edge-function-error";
 import AssignWorkerDialog from "./AssignWorkerDialog";
+import { ClientCoordinatorsDialog } from "@/components/coordination/ClientCoordinatorsDialog";
 import { QueryError } from "@/components/QueryError";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { ParticipantSubmissionsPanel } from "./ParticipantSubmissionsPanel";
@@ -83,6 +84,7 @@ export default function ClientsTab({ segment }: { segment?: string }) {
   const [assignOpen, setAssignOpen] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [submissionsClientId, setSubmissionsClientId] = useState<string | null>(null);
+  const [coordinatorsFor, setCoordinatorsFor] = useState<{ id: string; name: string } | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<ClientForm>(emptyForm);
 
@@ -479,6 +481,10 @@ export default function ClientsTab({ segment }: { segment?: string }) {
                     <Button variant="ghost" size="icon" onClick={() => { setSelectedClientId(c.id); setAssignOpen(true); }}>
                       <UserPlus className="h-4 w-4" />
                     </Button>
+                    <Button variant="ghost" size="icon" title="Coordinators" aria-label={`Coordinators for ${c.name}`}
+                      onClick={() => setCoordinatorsFor({ id: c.id, name: c.name })}>
+                      <UserCog className="h-4 w-4" />
+                    </Button>
                     <Button variant="ghost" size="icon" title="Claims & plan reviews"
                       onClick={() => setSubmissionsClientId(c.id)}>
                       <Receipt className="h-4 w-4" />
@@ -556,6 +562,15 @@ export default function ClientsTab({ segment }: { segment?: string }) {
           {submissionsClientId && <ParticipantSubmissionsPanel clientId={submissionsClientId} />}
         </DialogContent>
       </Dialog>
+
+      {coordinatorsFor && (
+        <ClientCoordinatorsDialog
+          open={!!coordinatorsFor}
+          onOpenChange={(o) => { if (!o) setCoordinatorsFor(null); }}
+          clientId={coordinatorsFor.id}
+          clientName={coordinatorsFor.name}
+        />
+      )}
 
       {selectedClientId && (
         <AssignWorkerDialog

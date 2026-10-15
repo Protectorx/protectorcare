@@ -6,8 +6,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CheckCircle2, AlertCircle } from "lucide-react";
 import { submitForm, submitErrorMessage } from "@/lib/submitForm";
+import { checkAttachment } from "@/lib/public-sales";
 
-export type FieldType = "text" | "email" | "tel" | "number" | "date" | "textarea" | "select" | "checkbox";
+export type FieldType = "text" | "email" | "tel" | "number" | "date" | "textarea" | "select" | "checkbox" | "file";
 
 export interface FormField {
   name: string;
@@ -20,6 +21,7 @@ export interface FormField {
   options?: { value: string; label: string }[];
   defaultValue?: string;  // pre-fills the field (used with `hidden` to fix a value, e.g. feedback_type)
   hidden?: boolean;       // value is submitted but the field isn't rendered
+  accept?: string;        // file fields: the input's accept list
 }
 
 export interface FormConfig {
@@ -29,7 +31,10 @@ export interface FormConfig {
   successTitle?: string;
   successMessage: string;
   note?: string;
+  /** Shown instead of successMessage when the details were saved but the attached file wasn't. */
+  attachmentFailedMessage?: string;
 }
+
 
 const inputCls =
   "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
@@ -41,6 +46,10 @@ export function IntakeForm({ config }: { config: FormConfig }) {
   const [hp, setHp] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [errorCode, setErrorCode] = useState<string | undefined>();
+  const [file, setFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [attachmentFailed, setAttachmentFailed] = useState(false);
+  const fileField = config.fields.find((f) => f.type === "file" && !f.hidden);
   const idempotencyKey = useMemo(
     () => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${config.type}-${Date.now()}`),
     [config.type],
@@ -51,10 +60,13 @@ export function IntakeForm({ config }: { config: FormConfig }) {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (state === "sending") return;
+    if (fileField?.required && !file) { setFileError("Attach the document."); return; }
+    if (fileError) return;
     setState("sending");
     setErrorCode(undefined);
-    const res = await submitForm(config.type, values, { hp, idempotencyKey });
+    const res = await submitForm(config.type, values, { hp, idempotencyKey, file });
     if (res.ok) {
+      setAttachmentFailed(!!file && res.attachment === "failed");
       setState("sent");
     } else {
       setErrorCode(res.error);
@@ -70,6 +82,12 @@ export function IntakeForm({ config }: { config: FormConfig }) {
           <div>
             <h2 className="text-lg font-semibold">{config.successTitle ?? "Thank you — we've received it"}</h2>
             <p className="mt-1 text-sm text-muted-foreground">{config.successMessage}</p>
+            {attachmentFailed && (
+              <p role="alert" className="mt-3 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{config.attachmentFailedMessage ?? "Your details were received, but the attached file didn't upload. Please email it to hello@prtcas.com.au quoting your details."}</span>
+              </p>
+            )}
             <div className="mt-4 flex flex-wrap gap-3">
               <Button asChild variant="outline" size="sm"><Link to="/">Back to home</Link></Button>
               <Button asChild variant="ghost" size="sm"><Link to="/contact">Contact us</Link></Button>
@@ -92,6 +110,19 @@ export function IntakeForm({ config }: { config: FormConfig }) {
           const id = `f-${f.name}`;
           const type = f.type ?? "text";
           if (f.hidden) return null;
+          if (type === "file") {
+            return (
+              <div key={f.name} className="space-y-1.5">
+                <Label htmlFor={id}>
+                  {f.label}{f.required && <span className="ml-0.5 text-destructive" aria-hidden="true">*</span>}
+                </Label>
+                <Input id={id} type="file" required={f.required} accept={f.accept}
+                  onChange={(e) => { const picked = e.target.files?.[0] ?? null; const err = checkAttachment(picked); setFileError(err); setFile(err ? null : picked); }} />
+                {f.help && <p className="text-xs text-muted-foreground">{f.help}</p>}
+                {fileError && <p role="alert" className="text-xs text-destructive">{fileError}</p>}
+              </div>
+            );
+          }
           if (type === "checkbox") {
             return (
               <div key={f.name} className="flex items-start gap-2">

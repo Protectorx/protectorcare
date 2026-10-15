@@ -3,7 +3,7 @@
 // STAGED CONFIG the operator must confirm to their QBO chart of accounts: the income account used for
 // the default item, and the AU tax code (QBO_TAX_CODE) — flagged, not guessed.
 // deno-lint-ignore-file no-explicit-any
-import { AccountingAdapter, AccountingEnv, InvoiceInput, OrgRef, Tokens, callbackUri, isoDate, isGstFree } from "./core.ts";
+import { AccountingAdapter, AccountingEnv, InvoiceInput, OrgRef, PostResult, RemittanceInput, Tokens, callbackUri, isoDate, isGstFree, providerError, round2 } from "./core.ts";
 
 const AUTH = "https://appcenter.intuit.com/connect/oauth2";
 const TOKEN = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer";
@@ -45,6 +45,35 @@ async function resolveItem(accessToken: string, realmId: string): Promise<string
   if (!c.ok) return null;
   return (await c.json().catch(() => null))?.Item?.Id ?? null;
 }
+
+/** The account's QBO Id from what the subcontractor mapped: an account number (AcctNum), a name, or the Id itself. */
+async function resolveAccount(accessToken: string, realmId: string, ref: string): Promise<string | null> {
+  const v = ref.trim();
+  for (const field of ["AcctNum", "Name"]) {
+    const q = await qapi(accessToken, realmId, `/query?query=${encodeURIComponent(`select Id from Account where ${field} = '${esc(v)}'`)}`);
+    if (q.ok) { const id = (await q.json().catch(() => null))?.QueryResponse?.Account?.[0]?.Id; if (id) return id; }
+  }
+  if (/^\d+$/.test(v)) {
+    const r = await qapi(accessToken, realmId, `/account/${v}`);
+    if (r.ok) return (await r.json().catch(() => null))?.Account?.Id ?? null;
+  }
+  return null;
+}
+/** The invoice's customer (PRTCAS) as QBO recorded it. */
+async function invoiceCustomer(accessToken: string, realmId: string, invoiceId: string): Promise<string | null> {
+  const r = await qapi(accessToken, realmId, `/invoice/${invoiceId}`);
+  if (!r.ok) return null;
+  return (await r.json().catch(() => null))?.Invoice?.CustomerRef?.value ?? null;
+}
+/** A "PRTCAS retention" service item whose account is the mapped expense account. */
+async function resolveRetentionItem(accessToken: string, realmId: string, accountId: string): Promise<{ id: string | null; error?: string }> {
+  const q = await qapi(accessToken, realmId, `/query?query=${encodeURIComponent("select Id from Item where Name = 'PRTCAS retention'")}`);
+  if (q.ok) { const id = (await q.json().catch(() => null))?.QueryResponse?.Item?.[0]?.Id; if (id) return { id }; }
+  const c = await qapi(accessToken, realmId, "/item", { method: "POST", body: JSON.stringify({ Name: "PRTCAS retention", Type: "Service", IncomeAccountRef: { value: accountId } }) });
+  if (!c.ok) return { id: null, error: await providerError(c, "QuickBooks retention item") };
+  return { id: (await c.json().catch(() => null))?.Item?.Id ?? null };
+}
+const withRequestId = (path: string, key: string) => `${path}${path.includes("?") ? "&" : "?"}requestid=${encodeURIComponent(key.slice(0, 50))}`;
 
 export const quickbooksAdapter: AccountingAdapter = {
   provider: "quickbooks",
@@ -117,5 +146,57 @@ export const quickbooksAdapter: AccountingAdapter = {
       if (Number(iv.Balance) === 0 && Number(iv.TotalAmt) > 0) out[id] = "paid";
     }
     return out;
+  },
+  // Payment of what PRTCAS paid, linked to the invoice, deposited to the mapped bank account.
+  // `requestid` makes QuickBooks return the original result if the same request is replayed.
+  async postRemittancePayment(_env, accessToken, conn, r: RemittanceInput): Promise<PostResult> {
+    const realmId = conn.external_org_id;
+    const [customerId, bankId] = await Promise.all([
+      invoiceCustomer(accessToken, realmId, r.invoice_external_id),
+      resolveAccount(accessToken, realmId, r.bank_account),
+    ]);
+    if (!customerId) return { ok: false, error: `QuickBooks: invoice ${r.invoice_number} not found` };
+    if (!bankId) return { ok: false, error: `QuickBooks: bank account "${r.bank_account}" not found` };
+    const amt = round2(r.paid_amount);
+    const res = await qapi(accessToken, realmId, withRequestId("/payment", r.idempotency_key), { method: "POST", body: JSON.stringify({
+      CustomerRef: { value: customerId }, TotalAmt: amt, TxnDate: isoDate(r.date), DepositToAccountRef: { value: bankId },
+      PaymentRefNum: `PRTCAS ${r.invoice_number}`.slice(0, 21),
+      Line: [{ Amount: amt, LinkedTxn: [{ TxnId: r.invoice_external_id, TxnType: "Invoice" }] }],
+    }) });
+    if (!res.ok) return { ok: false, error: await providerError(res, "QuickBooks payment") };
+    const id = (await res.json().catch(() => null))?.Payment?.Id ?? null;
+    return id ? { ok: true, id } : { ok: false, error: "QuickBooks payment: no Id returned" };
+  },
+  // The retention as a credit memo on the "PRTCAS retention" item (coded to the mapped expense
+  // account), applied to the invoice by a zero-total payment linking both.
+  async postRemittanceRetention(_env, accessToken, conn, r: RemittanceInput, existingCreditId): Promise<PostResult> {
+    const realmId = conn.external_org_id;
+    const customerId = await invoiceCustomer(accessToken, realmId, r.invoice_external_id);
+    if (!customerId) return { ok: false, id: existingCreditId ?? null, error: `QuickBooks: invoice ${r.invoice_number} not found` };
+    const amt = round2(r.retention_amount);
+    let creditId = existingCreditId ?? null;
+    if (!creditId) {
+      const accountId = await resolveAccount(accessToken, realmId, r.retention_account);
+      if (!accountId) return { ok: false, error: `QuickBooks: retention account "${r.retention_account}" not found` };
+      const item = await resolveRetentionItem(accessToken, realmId, accountId);
+      if (!item.id) return { ok: false, error: item.error ?? "QuickBooks: could not set up the retention item" };
+      const cm = await qapi(accessToken, realmId, withRequestId("/creditmemo", `${r.idempotency_key}-ret`), { method: "POST", body: JSON.stringify({
+        CustomerRef: { value: customerId }, TxnDate: isoDate(r.date), DocNumber: `RET-${r.invoice_number}`.slice(0, 21),
+        Line: [{ DetailType: "SalesItemLineDetail", Amount: amt, Description: `PRTCAS retention (18%) — ${r.invoice_number}`,
+                 SalesItemLineDetail: { ItemRef: { value: item.id }, Qty: 1, UnitPrice: amt, TaxCodeRef: { value: "NON" } } }],
+      }) });
+      if (!cm.ok) return { ok: false, error: await providerError(cm, "QuickBooks retention credit") };
+      creditId = (await cm.json().catch(() => null))?.CreditMemo?.Id ?? null;
+      if (!creditId) return { ok: false, error: "QuickBooks retention credit: no Id returned" };
+    }
+    const apply = await qapi(accessToken, realmId, withRequestId("/payment", `${r.idempotency_key}-apply`), { method: "POST", body: JSON.stringify({
+      CustomerRef: { value: customerId }, TotalAmt: 0, TxnDate: isoDate(r.date),
+      Line: [
+        { Amount: amt, LinkedTxn: [{ TxnId: r.invoice_external_id, TxnType: "Invoice" }] },
+        { Amount: amt, LinkedTxn: [{ TxnId: creditId, TxnType: "CreditMemo" }] },
+      ],
+    }) });
+    if (!apply.ok) return { ok: false, id: creditId, error: await providerError(apply, "QuickBooks retention apply") };
+    return { ok: true, id: creditId };
   },
 };

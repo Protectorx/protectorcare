@@ -25,18 +25,17 @@ interface Entity { id: string; entity_type: string; legal_name: string; trading_
  * Which entity types are claiming to be on the NDIS register, and therefore must carry the
  * registration id that claim refers to.
  *
- *   provider        — the repo's own onboarding-completeness rule already says so:
- *                     recompute_entity_onboarding() requires
- *                     `entity_type <> 'provider' OR ndis_registration_id IS NOT NULL`
- *                     (supabase/migrations/20260721030000_subcontractor_onboarding_phase_a.sql).
  *   plan_management — plan management is a registration group; it can only be delivered by a
  *                     registered provider, so a plan manager without a registration id is either
- *                     mis-recorded or not allowed to hold the money.
+ *                     mis-recorded or not allowed to hold the money. (Whether PM/SC firms are bound
+ *                     by BR-1 is pending the owner's decision — docs/business-rules.md.)
  *
- * Support coordination may legitimately be unregistered, so the id stays optional there — but a
- * value typed into the box still has to be a real one, not whitespace.
+ * Provider (care) subcontractors are the opposite: BR-1 says they are NEVER registered, and the
+ * database refuses a registration on them (business_entities_provider_never_registered). Support
+ * coordination may legitimately be unregistered, so the id stays optional there — but a value typed
+ * into the box still has to be a real one, not whitespace.
  */
-const NDIS_REGISTRATION_REQUIRED = new Set(["provider", "plan_management"]);
+const NDIS_REGISTRATION_REQUIRED = new Set(["plan_management"]);
 const claimsNdisRegistration = (entityType: string) => NDIS_REGISTRATION_REQUIRED.has(entityType);
 
 /**

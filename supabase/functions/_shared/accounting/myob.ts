@@ -3,7 +3,7 @@
 // default income account. STAGED CONFIG the operator confirms: MYOB_CF_TOKEN (base64 file
 // user:pass) if the company file is credentialed, and the income account allocation.
 // deno-lint-ignore-file no-explicit-any
-import { AccountingAdapter, AccountingEnv, InvoiceInput, OrgRef, Tokens, callbackUri, isoDate } from "./core.ts";
+import { AccountingAdapter, AccountingEnv, InvoiceInput, OrgRef, PostResult, RemittanceInput, Tokens, callbackUri, isGuid, isoDate, providerError, round2 } from "./core.ts";
 
 const AUTH = "https://secure.myob.com/oauth2/account/authorize";
 const TOKEN = "https://secure.myob.com/oauth2/v1/authorize";
@@ -44,6 +44,27 @@ async function resolveIncomeAccount(e: AccountingEnv, accessToken: string, uri: 
   if (!r.ok) return null;
   return (await r.json().catch(() => null))?.Items?.[0]?.UID ?? null;
 }
+
+/** Account UID from what the subcontractor mapped: a UID, or the account's display id (e.g. 1-1110). */
+async function resolveAccount(e: AccountingEnv, accessToken: string, uri: string, ref: string): Promise<string | null> {
+  const v = ref.trim();
+  if (isGuid(v)) return v;
+  const r = await fetch(`${uri}/GeneralLedger/Account?$filter=${encodeURIComponent(`DisplayID eq '${esc(v)}'`)}`, { headers: headers(e, accessToken) });
+  if (!r.ok) return null;
+  return (await r.json().catch(() => null))?.Items?.[0]?.UID ?? null;
+}
+async function invoiceCustomer(e: AccountingEnv, accessToken: string, uri: string, invoiceUid: string): Promise<string | null> {
+  const r = await fetch(`${uri}/Sale/Invoice/Service/${invoiceUid}`, { headers: headers(e, accessToken) });
+  if (!r.ok) return null;
+  return (await r.json().catch(() => null))?.Customer?.UID ?? null;
+}
+/** MYOB has no idempotency header: an earlier attempt is found by the key we wrote into its memo. */
+async function findByMemo(e: AccountingEnv, accessToken: string, uri: string, path: string, memoField: string, key: string): Promise<string | null> {
+  const r = await fetch(`${uri}${path}?$filter=${encodeURIComponent(`${memoField} eq '${esc(key)}'`)}&$top=1`, { headers: headers(e, accessToken) });
+  if (!r.ok) return null;
+  return (await r.json().catch(() => null))?.Items?.[0]?.UID ?? null;
+}
+const uidFromLocation = (r: Response) => { const loc = r.headers.get("Location"); return loc ? loc.split("/").pop() ?? null : null; };
 
 export const myobAdapter: AccountingAdapter = {
   provider: "myob",
@@ -111,5 +132,53 @@ export const myobAdapter: AccountingAdapter = {
       if (iv && (iv.Status === "Closed" || Number(iv.BalanceDueAmount) === 0)) out[id] = "paid";
     }
     return out;
+  },
+  // Customer payment of what PRTCAS paid, applied to the invoice, into the mapped bank account.
+  async postRemittancePayment(e, accessToken, conn, r: RemittanceInput): Promise<PostResult> {
+    const uri = cfUri(conn);
+    const prior = await findByMemo(e, accessToken, uri, "/Sale/CustomerPayment", "Memo", r.idempotency_key);
+    if (prior) return { ok: true, id: prior };
+    const [customerUID, bankUID] = await Promise.all([
+      invoiceCustomer(e, accessToken, uri, r.invoice_external_id),
+      resolveAccount(e, accessToken, uri, r.bank_account),
+    ]);
+    if (!customerUID) return { ok: false, error: `MYOB: invoice ${r.invoice_number} not found` };
+    if (!bankUID) return { ok: false, error: `MYOB: bank account "${r.bank_account}" not found` };
+    const amt = round2(r.paid_amount);
+    const res = await fetch(`${uri}/Sale/CustomerPayment`, { method: "POST", headers: headers(e, accessToken), body: JSON.stringify({
+      DepositTo: "Account", Account: { UID: bankUID }, Customer: { UID: customerUID }, Date: isoDate(r.date),
+      AmountReceived: amt, Memo: r.idempotency_key,
+      Invoices: [{ UID: r.invoice_external_id, AmountApplied: amt, Type: "Invoice" }],
+    }) });
+    if (!res.ok && res.status !== 201) return { ok: false, error: await providerError(res, "MYOB payment") };
+    const id = uidFromLocation(res);
+    return id ? { ok: true, id } : { ok: false, error: "MYOB payment: no UID returned" };
+  },
+  // The retention as a negative service sale (a credit) coded to the mapped expense account,
+  // settled against the invoice.
+  async postRemittanceRetention(e, accessToken, conn, r: RemittanceInput, existingCreditId): Promise<PostResult> {
+    const uri = cfUri(conn);
+    const customerUID = await invoiceCustomer(e, accessToken, uri, r.invoice_external_id);
+    if (!customerUID) return { ok: false, id: existingCreditId ?? null, error: `MYOB: invoice ${r.invoice_number} not found` };
+    const amt = round2(r.retention_amount);
+    const memo = `${r.idempotency_key}-ret`;
+    let creditId = existingCreditId ?? await findByMemo(e, accessToken, uri, "/Sale/Invoice/Service", "JournalMemo", memo);
+    if (!creditId) {
+      const accUID = await resolveAccount(e, accessToken, uri, r.retention_account);
+      if (!accUID) return { ok: false, error: `MYOB: retention account "${r.retention_account}" not found` };
+      const c = await fetch(`${uri}/Sale/Invoice/Service`, { method: "POST", headers: headers(e, accessToken), body: JSON.stringify({
+        Customer: { UID: customerUID }, Date: isoDate(r.date), JournalMemo: memo, Status: "Open",
+        Lines: [{ Type: "Transaction", Description: `PRTCAS retention (18%) — ${r.invoice_number}`, Total: -amt, Account: { UID: accUID } }],
+      }) });
+      if (!c.ok && c.status !== 201) return { ok: false, error: await providerError(c, "MYOB retention credit") };
+      creditId = uidFromLocation(c);
+      if (!creditId) return { ok: false, error: "MYOB retention credit: no UID returned" };
+    }
+    const settle = await fetch(`${uri}/Sale/CreditSettlement`, { method: "POST", headers: headers(e, accessToken), body: JSON.stringify({
+      Customer: { UID: customerUID }, CreditFromInvoice: { UID: creditId }, Date: isoDate(r.date), Memo: `${r.idempotency_key}-settle`,
+      Lines: [{ Sale: { UID: r.invoice_external_id }, AmountApplied: amt, Type: "Invoice" }],
+    }) });
+    if (!settle.ok && settle.status !== 201) return { ok: false, id: creditId, error: await providerError(settle, "MYOB retention settlement") };
+    return { ok: true, id: creditId };
   },
 };

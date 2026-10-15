@@ -134,9 +134,14 @@ async function openAiCompatVision(
  *
  * A tenant whose connection fails gets THEIR error, never a quiet retry on the platform key.
  */
-export async function chatFor(svc: any, tenantId: string | null | undefined, body: any): Promise<Response> {
+export async function chatFor(
+  svc: any, tenantId: string | null | undefined, body: any,
+  /** Platform leg only (no tenant connection): force a provider instead of the env default. A tenant's
+   *  own connection always wins over this. */
+  opts?: { platformProvider?: "anthropic" | "ollama" },
+): Promise<Response> {
   const conn = tenantId ? await resolveTenantAi(svc, tenantId) : null;
-  if (!conn) return await chatCompletions(body);
+  if (!conn) return await chatCompletions(body, opts?.platformProvider ? { provider: opts.platformProvider } : undefined);
 
   const res = await chatCompletions(body, { tenant: conn });
 

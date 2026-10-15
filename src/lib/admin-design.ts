@@ -26,8 +26,10 @@ export function noticeWindow(priority: 1 | 2 | null): string {
 const RPC_ERRORS: Record<string, string> = {
   not_authorised: "You don't have permission to do that.",
   prtcas_only: "Only PRTCAS platform admins can do that.",
-  mfa_required: "Verify with your second factor (MFA) first, then try again.",
-  second_approver_required: "A second Tier 2 approver must approve the release — not the person who requested it.",
+  mfa_required: "This needs a session verified with two-factor authentication. Turn MFA on in Settings → Security (or sign in again with your code), then try again.",
+  second_approver_required: "A second Tier 2 approver must approve this — not the person who requested or first approved it.",
+  payment_request_required: "Request the payment first — a second Tier 2 approver then pays it.",
+  dual_factor_off: "Dual approval is off — mark it paid directly.",
   already_restricted: "That ABN is already under restriction.",
   invalid_abn: "An ABN has 11 digits.",
   missing_fields: "Fill in every field.",
@@ -46,10 +48,57 @@ const RPC_ERRORS: Record<string, string> = {
   already_acknowledged: "Already acknowledged.",
   invalid_period: "Check the period dates.",
   not_found: "Not found — it may have been changed by someone else.",
+  export_needs_approval: "This export needs an approved request — ask a second PRTCAS operator to approve it.",
+  reason_required: "Give a reason (at least 3 characters).",
+  not_pending: "This request has already been decided.",
+  request_expired: "This request lapsed after 7 days without a decision — raise a new one.",
+  invalid_export_kind: "Unknown export type.",
+  period_too_large: "More than 50,000 entries in that period — choose a shorter period.",
+  invalid_state: "Pick a valid state.",
+  message_required: "Write a status message of at least 10 characters.",
 };
+
+/** Matching rule for an audit export request (the server checks the same fields). */
+export type AuditExportKind = "evidence_pack" | "shift_sample" | "screening_audit" | "audit_log";
+export type AuditExportRequest = {
+  id: string; tenant_id: string; tenant_name: string; kind: AuditExportKind; period_from: string | null; period_to: string | null;
+  reason: string; requested_by: string; requested_by_name: string; requested_at: string; status: "pending" | "approved" | "declined" | "expired";
+  decided_by_name: string | null; decided_at: string | null; decision_note: string | null; auto_approved: boolean;
+  expires_at: string | null; export_count: number; last_export_at: string | null; mine: boolean; can_decide: boolean; usable: boolean;
+};
+export const EXPORT_KIND_LABEL: Record<AuditExportKind, string> = {
+  evidence_pack: "Compliance evidence pack", shift_sample: "Shift-record sample (n=50)",
+  screening_audit: "Screening & qualification audit", audit_log: "Audit log",
+};
+export function matchingExportRequest(
+  rows: AuditExportRequest[], tenant: string, kind: AuditExportKind, from: string | null, to: string | null,
+): AuditExportRequest | undefined {
+  const dated = kind !== "screening_audit";
+  return rows.find((r) => r.mine && r.tenant_id === tenant && r.kind === kind
+    && (dated ? r.period_from === from && r.period_to === to : r.period_from == null && r.period_to == null)
+    && (r.status === "pending" || r.usable));
+}
 export function rpcMessage(msg?: string | null): string {
   const m = (msg ?? "").trim();
   return RPC_ERRORS[m] ?? (m || "Something went wrong.");
+}
+
+// ── Tier 2 dual approval (20261002050000) ────────────────────────────────────────────────────
+/** What the current user can do with an unpaid remittance under the Tier 2 rule. */
+export type RemittancePayStep = "pay" | "request" | "approve" | "awaiting_other";
+export function remittancePayStep(o: { dual: boolean; requestedBy: string | null | undefined; me: string | null | undefined }): RemittancePayStep {
+  if (!o.dual) return "pay";
+  if (!o.requestedBy) return "request";
+  return o.requestedBy === o.me ? "awaiting_other" : "approve";
+}
+
+/** What the current user can do with a pending profile change under the Tier 2 rule. */
+export type ProfileChangeStep = "approve" | "first_approval" | "second_approval" | "awaiting_other";
+export function profileChangeStep(o: { section: string; dual: boolean; firstApprovedBy: string | null | undefined; me: string | null | undefined }): ProfileChangeStep {
+  const sensitive = o.section === "bank" || o.section === "super";
+  if (!sensitive || !o.dual) return "approve";
+  if (!o.firstApprovedBy) return "first_approval";
+  return o.firstApprovedBy === o.me ? "awaiting_other" : "second_approval";
 }
 
 // ── AI & automations register ────────────────────────────────────────────────────────────────

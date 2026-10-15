@@ -100,15 +100,59 @@ jobs:
             pm_ndia_claiming_regression.sql \
             pm_subcontractor_redirect_regression.sql \
             sc_workspace_regression.sql \
+            sc_design_regression.sql \
             pm_workspace_regression.sql \
+            pm_design_regression.sql \
             billing_row_guard_regression.sql \
             portal_access_regression.sql \
             past_due_grace_regression.sql \
             ndis_lookup_regression.sql \
             employee_link_regression.sql \
             api_webhooks_regression.sql \
+            integrations_audit_regression.sql \
             nfr_gates_regression.sql \
+            auditor_portal_regression.sql \
+            mobile_portals_regression.sql \
+            subcontractor_design_regression.sql \
+            provider_workspace_regression.sql \
             worker_mobile_volatility_guard.sql \
+            coordinator_workspace_regression.sql \
+            participant_family_gaps_regression.sql \
+            participant_family_review_regression.sql \
+            participant_docs_agreement_regression.sql \
+            pm_gaps_regression.sql \
+            pm_gaps_review_regression.sql \
+            pm_inbound_email_admin_regression.sql \
+            worker_onboarding_readiness_regression.sql \
+            worker_gaps_round4_regression.sql \
+            auditor_admin_gaps_regression.sql \
+            tier2_dual_approval_regression.sql \
+            document_branding_regression.sql \
+            helpdesk_chat_kb_regression.sql \
+            owner_decisions_regression.sql \
+            mfa_policy_help_feedback_regression.sql \
+            user_mfa_opt_in_regression.sql \
+            tenant_email_domains_regression.sql \
+            email_campaign_sending_regression.sql \
+            shift_import_regression.sql \
+            public_sales_regression.sql \
+            sub_accounting_sync_regression.sql \
+            gaps_sub_sc_regression.sql \
+            subcontractor_rule_regression.sql \
+            admin_prtcas_design_regression.sql \
+            audit_money_security_regression.sql \
+            automations_regression.sql \
+            weekly_invoices_regression.sql \
+            schads_pay_parity_regression.sql \
+            payroll_lock_regression.sql \
+            clinical_holiday_writes_regression.sql \
+            resend_sms_trial_regression.sql \
+            honest_ui_regression.sql \
+            payroll_tenant_holidays_regression.sql \
+            weekly_invoice_revisions_regression.sql \
+            shift_charge_reconciliation_regression.sql \
+            billing_grace_regression.sql \
+            release_review_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then

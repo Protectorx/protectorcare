@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
@@ -5,6 +6,7 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { PublicLayout } from "@/components/public/PublicLayout";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Clock } from "lucide-react";
+import { isOrganicReferrer, rememberArticle } from "@/lib/public-sales";
 
 const SITE = "https://prtcas.com.au";
 
@@ -23,7 +25,7 @@ type Article = {
 export default function KnowledgeArticle() {
   const { slug } = useParams<{ slug: string }>();
 
-  const { data: article, isLoading } = useQuery({
+  const { data: article, isLoading, isError, refetch } = useQuery({
     queryKey: ["public_knowledge_article", slug],
     queryFn: async () => {
       const { data, error } = await dbRpc<Article[]>("get_public_knowledge_article", { _slug: slug });
@@ -33,8 +35,36 @@ export default function KnowledgeArticle() {
     enabled: !!slug,
   });
 
+  // Knowledge Hub metrics (G12): one view per page load for a published article — the server counts it
+  // only for a published public article and rate-limits per IP. Fire-and-forget: a failed beacon never
+  // affects the reader. Also remember the article so a referral/intake sent later is attributed to it.
+  const counted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!article?.slug || counted.current === article.slug) return;
+    counted.current = article.slug;
+    rememberArticle(article.slug);
+    const organic = typeof document !== "undefined" && isOrganicReferrer(document.referrer);
+    void dbRpc<boolean>("knowledge_article_record_view", { _slug: article.slug, _organic: organic }).catch(() => undefined);
+  }, [article?.slug]);
+
   if (isLoading) {
     return <PublicLayout><div className="flex justify-center py-32"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div></PublicLayout>;
+  }
+
+  if (isError) {
+    return (
+      <PublicLayout>
+        <Helmet><title>Knowledge Hub — Protector &amp; Care</title><meta name="robots" content="noindex" /></Helmet>
+        <div role="alert" className="mx-auto max-w-3xl px-4 py-24 text-center">
+          <h1 className="text-2xl font-bold">We couldn't load this article</h1>
+          <p className="mt-2 text-muted-foreground">Something went wrong on our side or with your connection. Please try again.</p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Button onClick={() => refetch()}>Try again</Button>
+            <Button asChild variant="outline"><Link to="/knowledge">Back to Knowledge Hub</Link></Button>
+          </div>
+        </div>
+      </PublicLayout>
+    );
   }
 
   if (!article) {

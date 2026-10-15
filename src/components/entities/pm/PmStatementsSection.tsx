@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { downloadCsv, toCsv } from "@/lib/csv";
 import { periodOptions, planStart, statementBlocks, type StatementData } from "@/lib/pm-statement";
 import { ParticipantPicker, type PickerParticipant } from "@/components/entities/sc/ParticipantPicker";
+import { deliveryLabel, useSendStatement, useStatementSends } from "@/hooks/use-pm-gaps";
+import { whenImagesReady } from "@/lib/print-images";
 
 const aud = (n: number) => Number(n).toLocaleString("en-AU", { style: "currency", currency: "AUD" });
 
@@ -20,8 +22,13 @@ async function fetchStatement(participantId: string, from: string | null, to: st
   return data;
 }
 
-export function PmStatementsSection({ participants, selected, onSelect, firmName }: {
+type DocBranding = { name: string; logo_url: string | null; show_logo: boolean };
+
+export function PmStatementsSection({ participants, selected, onSelect, firmName, entityId, participantsError }: {
   participants: PickerParticipant[]; selected: string | null; onSelect: (id: string) => void; firmName: string;
+  /** The plan-management firm sending statements (any active member may send); its verified logo heads the statement (G14). */
+  entityId: string | null;
+  participantsError?: Error | null;
 }) {
   const periods = periodOptions();
   const [periodKey, setPeriodKey] = useState(periods[0].key);
@@ -44,6 +51,23 @@ export function PmStatementsSection({ participants, selected, onSelect, firmName
     },
   });
 
+  // White-label: the firm's logo, only when its own organisation is verified (get_document_branding).
+  const branding = useQuery({
+    queryKey: ["document_branding", entityId],
+    enabled: !!entityId,
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await dbRpc<DocBranding>("get_document_branding", { _entity_id: entityId });
+      if (error) throw new Error(error.message);
+      return data;
+    },
+  });
+  const logo = branding.data?.show_logo && branding.data.logo_url?.startsWith("https://") ? branding.data.logo_url : null;
+
+  const sends = useStatementSends(entityId, selected);
+  const send = useSendStatement(entityId);
+
+  if (participantsError) return <p className="text-sm text-destructive">Couldn’t load your participants: {participantsError.message}</p>;
   if (participants.length === 0) return <p className="text-sm text-muted-foreground">No plan-managed participants yet.</p>;
   const name = participants.find((p) => p.id === selected)?.name ?? "Participant";
   const d = showing ? statement.data : null;
@@ -58,7 +82,7 @@ export function PmStatementsSection({ participants, selected, onSelect, firmName
       <body>${html}</body></html>`);
     w.document.close();
     w.focus();
-    w.print();
+    void whenImagesReady(w.document).then(() => w.print());
   };
 
   const csv = () => {
@@ -92,6 +116,7 @@ export function PmStatementsSection({ participants, selected, onSelect, firmName
             <>
               <div ref={previewRef}>
                 <div className="border-t-2 border-foreground pt-3">
+                  {logo && <img src={logo} alt={`${firmName} logo`} style={{ maxHeight: 44, maxWidth: 160, objectFit: "contain", display: "block", marginBottom: 6 }} />}
                   <div className="text-[11px] uppercase tracking-[0.14em] text-sidebar-primary">{firmName} · Participant statement</div>
                   <div className="mt-1.5 text-2xl font-bold">Statement — {d.participant.name ?? name}</div>
                   <div className="mt-1 text-xs text-muted-foreground">
@@ -125,11 +150,38 @@ export function PmStatementsSection({ participants, selected, onSelect, firmName
                   </div>
                 )}
               </div>
+              {branding.error && <p className="mt-3 text-xs text-destructive">Couldn't load your firm's logo ({(branding.error as Error).message}) — the statement prints under the firm's name only.</p>}
               <div className="mt-5 flex flex-wrap gap-2.5">
+                <Button className="min-h-[42px]" disabled={!entityId || send.isPending}
+                  onClick={() => selected && send.mutate({ participantId: selected, from: d.period.from, to: d.period.to })}>
+                  {send.isPending ? "Sending…" : "Email to participant"}
+                </Button>
                 <Button variant="outline" className="min-h-[42px]" onClick={print}>Print / save as PDF</Button>
                 <Button variant="ghost" className="min-h-[42px]" onClick={csv}>Download CSV</Button>
               </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">Emailed to the address on the participant’s record, and kept here as sent. The participant app doesn’t show plan-managed statements.</p>
             </>
+          )}
+        </div>
+      )}
+
+      {selected && entityId && (
+        <div className="mt-6 max-w-[760px]">
+          <h2 className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Sent to {name}</h2>
+          {sends.isLoading ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          : sends.error ? <p className="text-sm text-destructive">Couldn’t load sent statements: {(sends.error as Error).message}</p>
+          : (sends.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No statements sent yet.</p>
+          : (
+            <div className="divide-y border-2 border-border">
+              {(sends.data ?? []).map((x) => (
+                <div key={x.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]">
+                  <span>{format(parseISO(x.period_from), "d MMM yyyy")} – {format(parseISO(x.period_to), "d MMM yyyy")} · to {x.sent_to_email}</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {format(parseISO(x.sent_at), "d MMM yyyy, h:mm a")}{x.sent_by_name ? ` · ${x.sent_by_name}` : ""} · {deliveryLabel(x.delivery_status)}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

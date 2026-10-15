@@ -24,6 +24,11 @@ export interface TenantSettings {
   default_deal_stage: string;
   default_project_status: string;
   default_task_priority: string;
+
+  // Automations (read by the server): qualification-expiry emails to workers, and the hours an
+  // approval request may wait before it escalates (default 48).
+  expiry_reminders_enabled?: boolean;
+  approval_sla_hours?: number;
 }
 
 const DEFAULT_SETTINGS: TenantSettings = {
@@ -48,7 +53,7 @@ export function useTenantSettings() {
   const queryClient = useQueryClient();
   const demo = isDemo();
 
-  const { data: settings = DEFAULT_SETTINGS, isLoading } = useQuery({
+  const { data: settings = DEFAULT_SETTINGS, isLoading, error: settingsError, isSuccess } = useQuery({
     queryKey: ["tenant_settings", tenant?.id],
     queryFn: async () => {
       if (!tenant) return DEFAULT_SETTINGS;
@@ -68,6 +73,9 @@ export function useTenantSettings() {
   const updateSettings = useMutation({
     mutationFn: async (newSettings: Partial<TenantSettings>) => {
       if (!tenant) throw new Error("No tenant");
+      // The whole settings object is written back, so writing on top of defaults after a failed
+      // read would wipe every saved setting. Refuse until the real settings have loaded.
+      if (!isSuccess) throw new Error("Your settings haven't loaded yet — nothing was saved. Refresh and try again.");
       const merged = { ...settings, ...newSettings };
       const { error } = await supabase
         .from("tenant_settings")
@@ -118,6 +126,7 @@ export function useTenantSettings() {
   return {
     settings: resolved,
     isLoading,
+    settingsError,
     updateSettings,
     formatCurrency,
     formatDate,
