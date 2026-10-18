@@ -7,13 +7,7 @@ import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
 import { mfaReason, mfaStepRequired, normaliseMfaOptIn, normaliseTenantMfaPolicy, type Aal, type MfaOptIn } from "@/lib/mfa";
-import { AuthBootstrapError, isNoProfileRow, startsNewSession, withRetry } from "@/lib/auth-bootstrap";
-
-// Routes where a "session_expired" redirect would loop or be wrong.
-const PUBLIC_AUTH_PATHS = new Set([
-  "/", "/login", "/signup", "/reset-password", "/forgot-password",
-  "/auth/callback", "/family", "/family-portal", "/auditor",
-]);
+import { AuthBootstrapError, isNoProfileRow, redirectsOnSessionLoss, startsNewSession, withRetry } from "@/lib/auth-bootstrap";
 
 type AppRole = "platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client" | "partner" | "provider";
 
@@ -166,9 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (
             wasAuthenticated &&
             typeof window !== "undefined" &&
-            !PUBLIC_AUTH_PATHS.has(window.location.pathname) &&
-            !window.location.pathname.startsWith("/family") &&
-            !window.location.pathname.startsWith("/auditor")
+            redirectsOnSessionLoss(window.location.pathname)
           ) {
             const next = encodeURIComponent(
               window.location.pathname + window.location.search,
