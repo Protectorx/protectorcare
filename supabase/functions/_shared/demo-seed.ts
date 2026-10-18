@@ -1,22 +1,106 @@
 // @ts-nocheck
 // Australian-localized end-to-end demo data seeder.
 // Every row is tagged is_demo_data=true so it can be cleanly removed via
-// the seed-demo-data edge function (action: "clear"). All inserts are
-// wrapped in try/catch and per-table errors are returned so silent
-// failures are impossible.
+// the seed-demo-data edge function (action: "clear"). Per-table errors are
+// returned AND the callers (atomic-onboard, seed-demo-data) report them and
+// record the outcome (tenant_settings.settings.demo_seed) so the app never
+// says "Demo workspace ready" over a workspace the seed could not fill.
+//
+// The demo rows go through the SAME database gates as real ones (E2E #3: every
+// demo shift used to be refused by the roster qualification gate and the
+// error was discarded):
+//   * the active demo workers carry labelled DEMO qualifications (number
+//     "DEMO-SAMPLE-…", a note saying it is not a real check) — removed with the
+//     worker by "Clear demo data" (ON DELETE CASCADE);
+//   * shifts are rostered only to ACTIVE workers; the two pending-onboarding
+//     workers stay unrostered (and unqualified), as they would be for real;
+//   * dates and times are the tenant's local wall clock, and attendance is
+//     stamped at the rostered instant in the tenant's timezone (the check-in
+//     window gate refused UTC-stamped check-ins);
+//   * an invoice in a status that needs a source (sent / overdue) is linked to
+//     a completed demo shift and priced from it; unlinked samples are draft or
+//     paid (invoices_source_required).
 
-const daysFromNow = (n: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return d.toISOString();
+/** Today's date (YYYY-MM-DD) on the wall clock of `tz`, shifted by `offsetDays`. */
+export function localDateIn(tz: string, offsetDays = 0, now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(now);
+  const g = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  const d = new Date(Date.UTC(g("year"), g("month") - 1, g("day") + offsetDays));
+  return d.toISOString().slice(0, 10);
+}
+
+/** The UTC instant (ISO string) of wall-clock `date` + `time` in `tz` (DST-correct). */
+export function zonedIso(date: string, time: string, tz: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const [hh, mi, ss] = time.split(":").map((x) => Number(x ?? 0));
+  const wall = Date.UTC(y, m - 1, d, hh, mi || 0, ss || 0);
+  const offsetAt = (instant: number) => {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }).formatToParts(new Date(instant));
+    const g = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+    return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour") % 24, g("minute"), g("second")) - instant;
+  };
+  let guess = wall - offsetAt(wall);
+  guess = wall - offsetAt(guess); // second pass settles a DST boundary
+  return new Date(guess).toISOString();
+}
+
+/** Plain-language names for the tables the seed fills (used in failure messages). */
+export const DEMO_TABLE_LABELS: Record<string, string> = {
+  partners: "partners", crm_contacts: "CRM contacts", crm_deals: "deals", clients: "clients",
+  client_contacts: "client contacts", client_consents: "consents", referrals: "referrals",
+  care_plans: "care plans", care_plan_goals: "care plan goals", care_plan_supports: "care plan supports",
+  funding_buckets: "funding", budget_ledger: "budget ledger", client_intake_progress: "intake progress",
+  employees: "workers", employee_qualifications: "worker qualifications", client_shifts: "shifts",
+  client_notes: "client notes", client_attendance: "attendance", shift_completion_steps: "shift completion records",
+  products: "products", invoices: "invoices", projects: "projects", tasks: "tasks", incidents: "incidents",
+  knowledge_articles: "knowledge articles",
 };
-const dateOnly = (n: number) => daysFromNow(n).slice(0, 10);
 
-async function safeInsert(supabase: any, table: string, rows: any[], select = "id") {
+export interface DemoSeedOutcome {
+  status: "complete" | "partial" | "failed";
+  failed: Record<string, string>;
+  inserted: Record<string, number>;
+  message: string | null;
+  at: string;
+}
+
+/** What the seed run amounts to — never "complete" when any table failed. */
+export function summariseDemoSeed(
+  res: { inserted?: Record<string, number>; errors?: Record<string, string> } | null,
+  thrown?: string | null,
+): DemoSeedOutcome {
+  const failed = { ...(res?.errors ?? {}) };
+  const inserted = { ...(res?.inserted ?? {}) };
+  const anyInserted = Object.values(inserted).some((n) => n > 0);
+  if (thrown) failed._seed = thrown;
+  const names = Object.keys(failed);
+  const status = names.length === 0 ? "complete" : anyInserted ? "partial" : "failed";
+  const message = names.length === 0
+    ? null
+    : (status === "failed" ? "The sample data couldn't be loaded" : "Some sample data couldn't be loaded") + ": " +
+      names.map((t) => `${t === "_seed" ? "seeding stopped" : (DEMO_TABLE_LABELS[t] ?? t)} (${failed[t]})`).join("; ");
+  return { status, failed, inserted, message, at: new Date().toISOString() };
+}
+
+/** Record the outcome where the app reads it (DemoModeBanner): tenant_settings.settings.demo_seed. */
+export async function recordDemoSeedOutcome(supabase: any, tenantId: string, outcome: DemoSeedOutcome) {
+  const { data, error } = await supabase.from("tenant_settings").select("settings").eq("tenant_id", tenantId).maybeSingle();
+  if (error) return error.message;
+  const settings = { ...((data?.settings as Record<string, unknown>) ?? {}), demo_seed: outcome };
+  const { error: upErr } = await supabase.from("tenant_settings")
+    .upsert({ tenant_id: tenantId, settings, updated_at: new Date().toISOString() }, { onConflict: "tenant_id" });
+  return upErr ? upErr.message : null;
+}
+
+async function safeInsert(supabase: any, table: string, rows: any[], select: string | null = "id") {
   if (!rows.length) return { data: [], error: null };
   const q = supabase.from(table).insert(rows);
   const { data, error } = select ? await q.select(select) : await q;
-  return { data: data ?? [], error };
+  return { data: data ?? null, error };
 }
 
 export async function seedDemoData(supabase: any, tenantId: string, userId: string) {
@@ -24,16 +108,23 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
   const inserted: Record<string, number> = {};
   const errors: Record<string, string> = {};
 
-  const track = async (table: string, rows: any[], select = "id") => {
+  const track = async (table: string, rows: any[], select: string | null = "id") => {
     const { data, error } = await safeInsert(supabase, table, rows, select);
     if (error) {
-      errors[table] = error.message;
+      errors[table] = errors[table] ? `${errors[table]}; ${error.message}` : error.message;
       console.error(`[demo-seed] ${table}:`, error.message);
       return [];
     }
-    inserted[table] = (inserted[table] ?? 0) + (data?.length ?? rows.length);
+    // Without a select the insert returns no rows: count what was sent (it all landed).
+    inserted[table] = (inserted[table] ?? 0) + (select ? (data?.length ?? 0) : rows.length);
     return data ?? [];
   };
+
+  // Dates and times on the tenant's wall clock (tenant_tz() defaults to Australia/Sydney too).
+  const { data: tz } = await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+  const TZ = (tz?.timezone as string) || "Australia/Sydney";
+  const dateOnly = (n: number) => localDateIn(TZ, n);
+  const daysFromNow = (n: number) => zonedIso(dateOnly(n), "09:00:00", TZ);
 
   // ---------- Partners (customers + vendors) ----------
   const partnerRows = [
@@ -131,6 +222,8 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
       extraction_confidence: 0.95,
       extracted_at: daysFromNow(-58),
       plan_manager: "Self-managed",
+      // The plan says self-managed, so its engagement classification can be recorded (billing reads it).
+      management_type: "self_managed",
       created_by: userId,
     }));
     const created = await track("care_plans", planRows, "id, client_id");
@@ -202,8 +295,27 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
     { ...T, full_name: "Ethan Khan", email: "e.khan@demo.local", phone: "+61 412 700 104", department: "Care Staff", position: "Support Worker", schads_level: 2, is_active: false, onboarding_status: "submitted", onboarding_submitted_at: daysFromNow(-2), hire_date: dateOnly(-30) },
     { ...T, full_name: "Mia Stewart", email: "m.stewart@demo.local", phone: "+61 412 700 105", department: "Care Staff", position: "Disability Support Worker", schads_level: 2, is_active: false, onboarding_status: "submitted", onboarding_submitted_at: daysFromNow(-1), hire_date: dateOnly(-14) },
   ];
-  const employees = await track("employees", employeeRows, "id, full_name");
-  const empIds = employees.map((e: any) => e.id);
+  const employees = await track("employees", employeeRows, "id, full_name, is_active");
+  // Only ACTIVE workers are rostered; the two pending-onboarding workers stay unrostered.
+  const empIds = employees.filter((e: any) => e.is_active).map((e: any) => e.id);
+
+  // ---------- Demo qualifications (labelled, so the roster gate passes legitimately) ----------
+  // The roster qualification gate requires first aid + police check (+ NDIS worker screening for an
+  // NDIS provider). These rows are SAMPLE data: the number and note say so, and they are deleted with
+  // the demo worker by "Clear demo data".
+  if (empIds.length) {
+    const QUALS = ["first_aid", "cpr", "police_check", "manual_handling", "ndis_worker_screening"];
+    await track("employee_qualifications", empIds.flatMap((eid: string, w: number) => QUALS.map((q, k) => ({
+      tenant_id: tenantId,
+      employee_id: eid,
+      qualification_type: q,
+      qualification_number: `DEMO-SAMPLE-${w + 1}${k + 1}`,
+      issue_date: dateOnly(-200),
+      expiry_date: dateOnly(500),
+      notes: "Demo sample data — not a real check. Removed with \"Clear demo data\".",
+      created_by: userId,
+    }))), null);
+  }
 
   // ---------- Shifts ----------
   const createdShifts: any[] = [];
@@ -211,20 +323,16 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
     const shifts: any[] = [];
     const offsets = [-7, -5, -3, -1, 0, 0, 1, 2, 3, 5, 7, 10];
     offsets.forEach((off, i) => {
-      const start = new Date();
-      start.setDate(start.getDate() + off);
-      start.setHours(9, 0, 0, 0);
-      const end = new Date(start);
-      end.setHours(start.getHours() + 4);
       shifts.push({
         ...T,
         title: ["Morning personal care", "Community access", "Domestic assistance", "Social support"][i % 4],
         client_id: clientIds[i % clientIds.length],
         employee_id: empIds[i % empIds.length],
         shift_date: dateOnly(off),
-        start_time: start.toTimeString().slice(0, 8),
-        end_time: end.toTimeString().slice(0, 8),
-        status: off < 0 ? "completed" : off === 0 ? "in_progress" : "scheduled",
+        // Two shifts today: the second one in the afternoon so no worker is double-booked.
+        start_time: off === 0 && i % 2 === 1 ? "14:00:00" : "09:00:00",
+        end_time: off === 0 && i % 2 === 1 ? "18:00:00" : "13:00:00",
+        status: off < 0 ? "completed" : "scheduled",
         segment: "ndis",
         unit_price: 66.78,
         schads_level: 2,
@@ -232,19 +340,14 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
     });
     // 2 unassigned drafts
     for (let i = 0; i < 2; i++) {
-      const start = new Date();
-      start.setDate(start.getDate() + 4 + i);
-      start.setHours(14, 0, 0, 0);
-      const end = new Date(start);
-      end.setHours(start.getHours() + 3);
       shifts.push({
         ...T,
         title: "Unassigned community access",
         client_id: clientIds[i % clientIds.length],
         employee_id: null,
         shift_date: dateOnly(4 + i),
-        start_time: start.toTimeString().slice(0, 8),
-        end_time: end.toTimeString().slice(0, 8),
+        start_time: "14:00:00",
+        end_time: "17:00:00",
         status: "draft",
         segment: "ndis",
         unit_price: 66.78,
@@ -274,8 +377,9 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
         client_id: s.client_id,
         employee_id: s.employee_id,
         shift_id: s.id,
-        check_in: `${s.shift_date ?? new Date().toISOString().slice(0,10)}T${s.start_time}+00:00`,
-        check_out: `${s.shift_date ?? new Date().toISOString().slice(0,10)}T${s.end_time}+00:00`,
+        // The rostered instants in the tenant's timezone (the check-in window gate compares them).
+        check_in: zonedIso(s.shift_date, s.start_time, TZ),
+        check_out: zonedIso(s.shift_date, s.end_time, TZ),
         check_in_lat: -33.8915,
         check_in_lng: 151.2767,
         check_out_lat: -33.8915,
@@ -320,30 +424,56 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
     { ...T, name: "Pulse oximeter", sku: "MED-PLS-01", price: 45.00, cost: 18.00, stock_qty: 22, category: "Medical" },
   ], null);
 
-  // ---------- Invoices (linked to completed shifts where possible) ----------
+  // ---------- Invoices ----------
+  // One per completed demo shift, priced from it (4 h × unit price, NDIS supports are GST-free); these
+  // may be sent / overdue because they carry their source. The other samples are manual draft / paid
+  // invoices, the only statuses an unsourced invoice may hold (invoices_source_required).
   if (partnerIds.length) {
     const completedForInvoice = createdShifts.filter((s: any) => s.status === "completed");
-    const statuses = ["paid", "paid", "sent", "sent", "overdue", "draft", "paid", "sent"];
-    const invoiceRows = statuses.map((status, i) => {
-      const shift = completedForInvoice[i] ?? null;
+    const shiftStatuses = ["paid", "sent", "paid", "overdue"];
+    const manualStatuses = ["draft", "paid", "draft", "paid"];
+    const invoiceRows: any[] = [];
+    completedForInvoice.slice(0, shiftStatuses.length).forEach((shift: any, i: number) => {
+      const status = shiftStatuses[i];
+      const subtotal = Math.round(4 * 66.78 * 100) / 100;
+      invoiceRows.push({
+        ...T,
+        partner_id: partnerIds[i % partnerIds.length],
+        invoice_number: `INV-DEMO-${String(1000 + invoiceRows.length)}`,
+        subtotal,
+        tax_amount: 0,
+        total: subtotal,
+        status,
+        issued_date: dateOnly(-6 + i),
+        due_date: dateOnly(status === "overdue" ? -1 : 14 + i),
+        created_by: userId,
+        invoice_type: "customer_invoice",
+        funding_source: "ndis",
+        source_type: "client_shift",
+        source_id: shift.id,
+      });
+    });
+    while (invoiceRows.length < 8) {
+      const i = invoiceRows.length;
+      const status = manualStatuses[i % manualStatuses.length];
       const subtotal = 450 + i * 175;
-      return {
+      invoiceRows.push({
         ...T,
         partner_id: partnerIds[i % partnerIds.length],
         invoice_number: `INV-DEMO-${String(1000 + i)}`,
         subtotal,
-        tax_amount: subtotal * 0.10,
-        total: subtotal * 1.10,
+        tax_amount: Math.round(subtotal * 0.10 * 100) / 100,
+        total: Math.round(subtotal * 1.10 * 100) / 100,
         status,
-        issued_date: dateOnly(-30 + i * 4),
-        due_date: dateOnly(status === "overdue" ? -10 : 14 + i),
+        issued_date: dateOnly(-30 + i * 3),
+        due_date: dateOnly(14 + i),
         created_by: userId,
         invoice_type: "customer_invoice",
-        funding_source: i % 3 === 0 ? "ndis" : "private",
-        source_type: shift ? "client_shift" : null,
-        source_id: shift ? shift.id : null,
-      };
-    });
+        funding_source: "private",
+        source_type: null,
+        source_id: null,
+      });
+    }
     const createdInvoices = await track("invoices", invoiceRows, "id, status, total, source_id");
 
     // ---------- Budget ledger debits for paid invoices linked to a shift ----------
@@ -438,7 +568,7 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
     ]);
   } catch { /* notifications schema may differ */ }
 
-  return { ok: true, inserted, errors };
+  return { ok: Object.keys(errors).length === 0, inserted, errors };
 }
 
 export default seedDemoData;
