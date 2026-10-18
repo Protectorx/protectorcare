@@ -16,7 +16,7 @@ import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useIntakeChain } from "@/hooks/use-provider-workspace";
 import { recordAiFeedback } from "@/lib/ai-learning";
-import { approvalError, sendPortalInvites, type ApprovalResult } from "@/lib/intake-chain";
+import { approvalError, billingWarnings, sendPortalInvites, type ApprovalResult } from "@/lib/intake-chain";
 import { chainFacts, chainSteps } from "@/lib/provider-workspace";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +29,8 @@ export default function CarePlanIntake() {
   const canApprove = !isReadOnly && (hasRole("company_admin") || hasRole("platform_admin") || hasRole("manager"));
   const [selected, setSelected] = useState<string | null>(null);
   const [approved, setApproved] = useState<string | null>(null);
+  // Set when the approved plan's shifts can't be invoiced yet: what to fill in, kept on screen.
+  const [billingNote, setBillingNote] = useState<string | null>(null);
 
   const pending = useQuery({
     queryKey: ["care_plans_pending_review", tenant?.id],
@@ -68,6 +70,8 @@ export default function CarePlanIntake() {
     },
     onSuccess: ({ plan, result, invites }) => {
       setApproved(plan.id);
+      const billing = result ? billingWarnings([{ ...result, care_plan_id: plan.id, ok: true }]) : [];
+      setBillingNote(billing[0] ?? null);
       const sent = invites.filter((i) => i.ok).length;
       const parts = [
         "Approved — record live",
@@ -77,6 +81,7 @@ export default function CarePlanIntake() {
       ].filter(Boolean);
       toast.success(parts.join(", "));
       if (invites.length > sent) toast.warning("Some portal invites didn’t send — resend them from Portals.");
+      if (billing[0]) toast.warning("Approved — shifts can’t be invoiced yet", { description: billing[0], duration: 20000 });
       refresh();
     },
     onError: (e: Error) => toast.error(e.message),
@@ -123,13 +128,13 @@ export default function CarePlanIntake() {
           <>
             <div className="flex flex-wrap gap-1.5">
               {plans.map((p) => (
-                <button key={p.id} type="button" onClick={() => { setApproved(null); setSelected(p.id); }}
+                <button key={p.id} type="button" onClick={() => { setApproved(null); setBillingNote(null); setSelected(p.id); }}
                   className={cn("min-h-10 border-2 px-3.5 py-2 text-left text-[13px] font-semibold",
                     p.id === current ? "border-foreground bg-foreground text-background" : "border-border bg-background")}>
                   {p.client?.name ?? "Client"}
                 </button>
               ))}
-              <CarePlanUpload segment={segment} onPlanCreated={() => { setApproved(null); refresh(); }}
+              <CarePlanUpload segment={segment} onPlanCreated={() => { setApproved(null); setBillingNote(null); refresh(); }}
                 trigger={<button type="button" className="min-h-10 border-2 border-border bg-background px-3.5 py-2 text-[13px] font-semibold">+ Upload another</button>} />
             </div>
             {chain.isLoading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
@@ -159,6 +164,12 @@ export default function CarePlanIntake() {
                         <Tag tone={s.tone} className="shrink-0">{s.tag}</Tag>
                       </div>
                     ))}
+                    {isApproved && billingNote && (
+                      <div role="alert" className="mt-3 border-2 border-destructive/40 bg-destructive/10 p-3 text-xs leading-normal text-destructive">
+                        <div className="font-bold">Shifts can’t be invoiced yet</div>
+                        <div className="mt-0.5">{billingNote}</div>
+                      </div>
+                    )}
                     <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
                       <Button className="min-h-[46px]" disabled={isApproved || !canApprove || approve.isPending || !plan}
                         onClick={() => plan && approve.mutate(plan as PendingPlan)}>

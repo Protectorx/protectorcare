@@ -22,7 +22,7 @@ vi.mock("@/integrations/supabase/db", () => {
 
 import {
   billingWeekEnd, billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap, invoiceDisplayNumber, isOpenWeeklyDraft,
-  issueReasonText, payerLabel, summariseBillResults,
+  groupRefusals, issueReasonText, payerLabel, refusalText, summariseBillResults,
 } from "@/lib/billing-week";
 
 describe("billing week (Monday–Sunday)", () => {
@@ -118,5 +118,30 @@ describe("issueReasonText", () => {
     expect(issueReasonText("error", "Price cap exceeded")).toBe("failed: Price cap exceeded");
     expect(issueReasonText("error")).toBe("failed");
     expect(issueReasonText("week_open")).toMatch(/hasn't closed/);
+  });
+});
+
+// E2E #14: a refused shift says what to fix — the server's blocker sentence when it sent one.
+describe("refused shifts", () => {
+  it("prefers the server's blocker over the short reason", () => {
+    expect(refusalText({ reason: "classification_pending", blocker: "Set the NDIS plan management type on Sam's care plan." }))
+      .toBe("Set the NDIS plan management type on Sam's care plan.");
+    expect(refusalText({ reason: "classification_pending" })).toMatch(/management type/);
+    expect(refusalText({ reason: "no_unit_price" })).toBe("no price");
+    expect(refusalText({ reason: "something_new" })).toBe("something new");
+    expect(refusalText({})).toBe("refused");
+  });
+
+  it("groups shifts that share a blocker and lists bare reasons per shift", () => {
+    const labels: Record<string, string> = { a: "Sam 2026-10-01", b: "Sam 2026-10-02", c: "Pat 2026-10-03" };
+    const g = groupRefusals([
+      { shift_id: "a", billed: false, reason: "classification_pending", blocker: "Fix Sam's plan.", care_plan_id: "p1" },
+      { shift_id: "b", billed: false, reason: "classification_pending", blocker: "Fix Sam's plan.", care_plan_id: "p1" },
+      { shift_id: "c", billed: false, reason: "no_hours" },
+    ], (id) => labels[id]);
+    expect(g).toHaveLength(2);
+    expect(g[0]).toMatchObject({ text: "Fix Sam's plan.", blocker: true, care_plan_id: "p1" });
+    expect(g[0].shifts.map((s) => s.label)).toEqual(["Sam 2026-10-01", "Sam 2026-10-02"]);
+    expect(g[1]).toMatchObject({ text: "Pat 2026-10-03: no hours", blocker: false });
   });
 });

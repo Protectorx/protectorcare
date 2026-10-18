@@ -31,15 +31,17 @@ export default function ApprovalInbox() {
     mutationFn: async ({ item, action, note }: { item: PendingApproval; action: "approve" | "reject"; note?: string }) => {
       const status = await actOnApproval(item.id, action, note);
       // On a FINAL decision, run the entity's real cascade (care plan activation + learning, etc.).
+      let warning: string | undefined;
       if (status === "approved" || status === "rejected") {
-        await finaliseApproval(item.entity_type, item.entity_id, status, note, { tenantId: tenant?.id, userId: user?.id });
+        warning = (await finaliseApproval(item.entity_type, item.entity_id, status, note, { tenantId: tenant?.id, userId: user?.id })) || undefined;
       }
-      return status;
+      return { status, warning };
     },
-    onSuccess: (status) => {
+    onSuccess: ({ status, warning }) => {
       qc.invalidateQueries({ queryKey: ["my_pending_approvals"] });
       setRejectFor(null); setNotes("");
       toast.success(status === "approved" ? "Approved — workflow complete" : status === "pending" ? "Approved — advanced to the next step" : "Rejected");
+      if (warning) toast.warning("Approved — shifts can’t be invoiced yet", { description: warning, duration: 20000 });
     },
     onError: (e: Error) => toast.error(e.message),
   });

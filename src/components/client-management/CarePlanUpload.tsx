@@ -16,6 +16,7 @@ import { Upload, FileText, Loader2, Sparkles, Plus, AlertTriangle, X, CalendarCl
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { sendPortalInvites, type PortalCandidate } from "@/lib/intake-chain";
+import { carePlanWriteFields, PLAN_MANAGEMENT_OPTIONS, statedManagementType, UNSET_MANAGEMENT } from "@/lib/care-plan-form";
 import { getAiStats, buildCorrectionHint, shouldAutoApprove, recordAiFeedback } from "@/lib/ai-learning";
 import { startApproval } from "@/lib/approval-engine";
 import { autoAssignShift } from "@/lib/worker-allocation-engine";
@@ -78,6 +79,9 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
 
   const [form, setForm] = useState({
     ndis_number: "",
+    // NDIS plan management type: decides who is invoiced / claimed for the plan's shifts. Pre-filled
+    // only when the document states it; never guessed.
+    management_type: UNSET_MANAGEMENT,
     hcp_level: "1",
     plan_start_date: "",
     plan_end_date: "",
@@ -281,6 +285,7 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
       setForm(f => ({
         ...f,
         ndis_number: parsed.ndis_number || "",
+        management_type: statedManagementType(parsed.plan_manager, parsed.notes),
         hcp_level: String(parsed.hcp_level || 1),
         plan_start_date: parsed.plan_start_date || "",
         plan_end_date: parsed.plan_end_date || "",
@@ -381,6 +386,7 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
 
       if (effectiveSegment === "ndis") {
         payload.ndis_number = form.ndis_number || null;
+        payload.management_type = carePlanWriteFields(effectiveSegment, form.management_type).management_type;
       } else {
         payload.hcp_level = parseInt(form.hcp_level) || 1;
       }
@@ -729,7 +735,7 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
   });
 
   const resetForm = () => {
-    setForm({ ndis_number: "", hcp_level: "1", plan_start_date: "", plan_end_date: "", plan_manager: "", support_coordinator: "", total_budget: "", notes: "" });
+    setForm({ ndis_number: "", management_type: UNSET_MANAGEMENT, hcp_level: "1", plan_start_date: "", plan_end_date: "", plan_manager: "", support_coordinator: "", total_budget: "", notes: "" });
     setExtractedData(null);
     setSupports([]);
     setSelectedFile(null);
@@ -876,10 +882,22 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
           </div>
 
           {segment === "ndis" ? (
-            <div>
-              <Label>NDIS Number</Label>
-              <Input value={form.ndis_number} onChange={e => setForm(f => ({ ...f, ndis_number: e.target.value }))} placeholder="NDIS participant number" />
-            </div>
+            <>
+              <div>
+                <Label>NDIS Number</Label>
+                <Input value={form.ndis_number} onChange={e => setForm(f => ({ ...f, ndis_number: e.target.value }))} placeholder="NDIS participant number" />
+              </div>
+              <div>
+                <Label htmlFor="upload-plan-management">Plan management</Label>
+                <Select value={form.management_type} onValueChange={v => setForm(f => ({ ...f, management_type: v }))}>
+                  <SelectTrigger id="upload-plan-management"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={UNSET_MANAGEMENT}>Not set — shifts can’t be invoiced until it is</SelectItem>
+                    {PLAN_MANAGEMENT_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </>
           ) : (
             <div>
               <Label>HCP Level *</Label>

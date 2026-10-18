@@ -17,7 +17,7 @@ import { OnboardingAssistant } from "@/components/onboarding/OnboardingAssistant
 import { recordAiFeedback, getAiStats, type AiFlowStats } from "@/lib/ai-learning";
 import { formatDate, humanise } from "@/lib/display-format";
 import {
-  approvalError, sendPortalInvites, summariseApprovals,
+  approvalError, billingWarnings, sendPortalInvites, summariseApprovals,
   type ApprovalResult, type PortalCandidate,
 } from "@/lib/intake-chain";
 
@@ -125,10 +125,10 @@ export default function ClientReviewQueue() {
     }
     const sum = summariseApprovals(results);
     const invites = sum.invites.length ? await sendPortalInvites(sum.invites, tenant?.name) : [];
-    return { sum, invites, failures: results.filter((r) => r.ok === false) };
+    return { sum, invites, failures: results.filter((r) => r.ok === false), billing: billingWarnings(results) };
   };
 
-  const reportApproval = ({ sum, invites, failures }: Awaited<ReturnType<typeof afterApproval>>) => {
+  const reportApproval = ({ sum, invites, failures, billing }: Awaited<ReturnType<typeof afterApproval>>) => {
     const sent = invites.filter((i) => i.ok).length;
     const parts = [
       `${sum.approved} care plan${sum.approved === 1 ? "" : "s"} approved`,
@@ -139,7 +139,10 @@ export default function ClientReviewQueue() {
     if (sum.approved) toast.success(parts.join(" · "));
     for (const f of failures) toast.error("Not approved", { description: approvalError(f.error) });
     if (invites.length > sent) toast.warning("Some portal invites didn’t send — resend them from Portals.");
+    // Approved, but its shifts can't be invoiced until the named detail is filled in.
+    for (const msg of billing) toast.warning("Approved — shifts can’t be invoiced yet", { description: msg, duration: 20000 });
     qc.invalidateQueries({ queryKey: ["care_plans_pending_review"] });
+    qc.invalidateQueries({ queryKey: ["care_plan_billing_readiness"] });
     qc.invalidateQueries({ queryKey: ["care_plans"] });
     qc.invalidateQueries({ queryKey: ["ai_extraction_stats"] });
     qc.invalidateQueries({ queryKey: ["service_agreements"] });

@@ -15,7 +15,43 @@ export type ApprovalResult = {
   service_bookings_created?: number;
   service_agreement_id?: string | null;
   portal_invites?: PortalCandidate[];
+  /** Whether the approved plan's shifts can be invoiced, and if not, what to fill in (20261019100000). */
+  billing?: BillingReadiness | null;
 };
+
+/**
+ * Billing readiness of a care plan (approve_pending_care_plan's `billing`, care_plan_billing_readiness).
+ * `ready` is true only when the plan has an ACTIVE engagement classification; `message` then is null.
+ * `missing` names what to fill in: "management_type" | "programme" | "approval" | "plan_status".
+ */
+export type BillingReadiness = {
+  care_plan_id: string;
+  ready: boolean;
+  status?: string | null;
+  config_key?: string | null;
+  label?: string | null;
+  missing?: string[];
+  message?: string | null;
+};
+
+/** Plain-language warnings for approved plans whose shifts can't be invoiced yet (never invented). */
+export function billingWarnings(results: ApprovalResult[]): string[] {
+  return results
+    .filter((r) => r.ok !== false && r.billing && r.billing.ready === false)
+    .map((r) => r.billing?.message?.trim()
+      || "This care plan's shifts can't be invoiced yet. Open it in Client management → Care plans to see what's missing.");
+}
+
+/** Short badge text for a plan that can't be invoiced yet (the full sentence goes in the tooltip). */
+export function billingBlockLabel(b: Pick<BillingReadiness, "ready" | "missing"> | null | undefined): string | null {
+  if (!b || b.ready) return null;
+  const m = b.missing ?? [];
+  if (m.includes("approval")) return null; // the plan already shows "Awaiting manager approval"
+  if (m.includes("management_type")) return "Can't invoice: set plan management";
+  if (m.includes("programme")) return "Can't invoice: choose programme";
+  if (m.includes("plan_status")) return null; // the status badge already says it is not Active
+  return "Can't invoice shifts";
+}
 
 export type InviteOutcome = { record_id: string; kind: PortalCandidate["kind"]; ok: boolean; texted: boolean; error?: string };
 
