@@ -7,6 +7,8 @@ export interface IntakeItem {
   id: string; status: string; extraction_status: string; created_at: string;
   provider_name: string | null; invoice_number: string | null; total: number | null;
   participant_name: string | null; rejected_reason: string | null;
+  /** Set on a re-sent copy (status 'duplicate'): the number of the invoice it duplicates (E2E #22). */
+  duplicate_of_number?: string | null;
 }
 
 /** One row of get_pm_claims_board — an invoice under the firm's review and what has happened to it. */
@@ -102,6 +104,11 @@ export function buildPmBoard(input: { intake: IntakeItem[]; invoices: BoardInvoi
     const title = `${i.invoice_number ?? "No number"} · ${aud(i.total)}`;
     if (i.status === "rejected") {
       push("exceptions", { key: `in-${i.id}`, title, sub: who(i.provider_name, i.participant_name, i.rejected_reason), tag: "Rejected at intake", tone: "neutral" });
+      continue;
+    }
+    if (i.status === "duplicate") {
+      // A re-sent copy is never entered; it waits in Exceptions until someone dismisses it (or corrects a misread).
+      push("exceptions", { key: `in-${i.id}`, title, sub: who(i.provider_name, `copy of ${i.duplicate_of_number ?? i.invoice_number ?? "an invoice already received"}`), tag: "Duplicate — not entered", tone: "accent", action: "enter" });
       continue;
     }
     const [tag, tone] = INTAKE_TAG[i.status] ?? [i.status, "outline"];

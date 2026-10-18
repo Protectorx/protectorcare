@@ -14,6 +14,8 @@ import type { TagTone } from "@/components/workspace/primitives";
 import { format, isToday, parseISO } from "date-fns";
 import { toast } from "sonner";
 import { useEnterIntakeInvoice, useIntakeMailbox } from "@/hooks/use-pm-gaps";
+import { describeSaveError } from "@/lib/form-feedback";
+import { duplicateMessage, readOutcome, rowDuplicate } from "@/lib/pm-intake-read";
 import {
   blankEntryLine, checkEntry, entryLinesFrom, extractedSummary, lineAmount, lineProblems, toLinePayload,
   type EntryLine, type ExtractedLine,
@@ -61,6 +63,13 @@ type IntakeRow = {
   /** SES: the From domain passed DMARC. False/null = the sender could be spoofed. */
   sender_verified: boolean | null;
   extracted_lines: ExtractedLine[] | null;
+  /** A re-sent copy (status 'duplicate') points at the intake it duplicates — E2E #22. */
+  duplicate_of?: string | null;
+  duplicate_of_status?: string | null;
+  duplicate_of_number?: string | null;
+  duplicate_of_provider?: string | null;
+  duplicate_of_invoice_id?: string | null;
+  duplicate_of_received_at?: string | null;
 };
 
 type ParticipantOption = { participant_id: string; participant_name: string | null; service_kind: string };
@@ -81,13 +90,19 @@ const STATUS_LABEL: Record<string, string> = {
   needs_info: "Needs information",
   converted: "On claims board",
   rejected: "Rejected",
+  duplicate: "Duplicate",
 };
-const STATUS_TONE: Record<string, TagTone> = { received: "outline", extracted: "accent", needs_info: "outline", converted: "neutral", rejected: "neutral" };
+const STATUS_TONE: Record<string, TagTone> = { received: "outline", extracted: "accent", needs_info: "outline", converted: "neutral", rejected: "neutral", duplicate: "accent" };
+
+/** Plain-language reason for a failed call; raw database text (constraint names, RLS) is never shown. */
+const friendly = (e: unknown, fallback: string) => describeSaveError(e, { fallback });
 
 /** The design's "Extraction: …" line — only what the reader actually found, each marked ✓ or missing. */
 function intakeBody(row: IntakeRow): string {
   if (row.scan_status === "infected") return "Flagged by malware scanning — the document cannot be opened.";
   if (row.status === "rejected") return `Rejected: ${row.rejected_reason ?? "no reason recorded"}`;
+  const dup = rowDuplicate(row);
+  if (dup) return duplicateMessage(dup);
   if (row.source === "email" && !row.file_path) return "The email had no PDF or image attached — ask the sender to attach the invoice, then reject this entry.";
   if (row.source === "email" && row.scan_status !== "clean" && row.extraction_status === "pending") return "Emailed document — it can be opened and read once malware scanning has passed it.";
   if (row.extraction_status === "unavailable") return "Automatic reading isn’t configured — enter the details yourself.";
@@ -180,7 +195,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
       if (linkErr) throw new Error(linkErr.message);
       return { intakeId, path, mime: file.type, size: file.size };
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(friendly(e, "The invoice couldn’t be uploaded. Please try again.")),
   });
 
   /** Upload, then attempt an automatic read. A failed read is not a failed upload. */
@@ -210,20 +225,18 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
       const { data, error } = await supabase.functions.invoke("extract-provider-invoice", {
         body: { intake_id: intakeId },
       });
-      if (error) throw new Error(error.message);
-      const res = data as { available?: boolean; issues?: string[]; extracted?: unknown; note?: string };
-      if (res?.available === false) {
-        toast.info("Automatic reading isn't set up — enter the invoice details yourself.");
-      } else if (!res?.extracted) {
-        toast.info(res?.issues?.[0] ?? "The document couldn't be read automatically. Enter the details yourself.");
-      } else {
-        setReaderIssues(res.issues ?? []);
-        toast.success("Details read from the document — please check them.");
-      }
-      await qc.invalidateQueries({ queryKey: ["pm_intake_queue", entityId] });
+      // A failed save is never reported as a read, and a re-sent invoice is called out (E2E #22).
+      const out = await readOutcome(error, data);
+      if (out.kind === "unavailable" || out.kind === "unread") toast.info(out.message);
+      else if (out.kind === "failed") toast.error(out.message);
+      else if (out.kind === "duplicate") { setReaderIssues(out.issues); toast.warning(out.message, { duration: 10_000 }); }
+      else { setReaderIssues(out.issues); toast.success(out.message); }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't read the document");
+      toast.error(friendly(e, "Couldn’t read the document. Try “Read again”, or enter the details yourself."));
     } finally {
+      // Whatever happened, show the row as the database now holds it.
+      await qc.invalidateQueries({ queryKey: ["pm_intake_queue", entityId] });
+      qc.invalidateQueries({ queryKey: ["pm_board_intake"] });
       setExtractingId(null);
     }
   }
@@ -241,7 +254,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
       setRejectReason("");
       toast.success("Invoice rejected");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(friendly(e, "The invoice couldn’t be rejected. Please try again.")),
   });
 
   function openConfirm(row: IntakeRow) {
@@ -270,7 +283,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
           ? "This document was flagged by malware scanning and cannot be opened."
           : row.source === "email" && row.scan_status !== "clean"
             ? "This emailed document can be opened once malware scanning has passed it."
-            : `Couldn't open the document${error ? `: ${error.message}` : "."}`,
+            : error ? friendly(error, "Couldn’t open the document. Please try again.") : "Couldn’t open the document. Please try again.",
       );
       return;
     }
@@ -278,6 +291,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
   }
 
   const pending = rows.filter((r) => ["received", "extracted", "needs_info"].includes(r.status));
+  const duplicates = rows.filter((r) => r.status === "duplicate").length;
   const set = (k: Exclude<keyof ConfirmForm, "lines">, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
   const setLine = (i: number, patch: Partial<EntryLine>) =>
     setForm((f) => (f ? { ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) } : f));
@@ -307,7 +321,8 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          {pending.length > 0 ? `${pending.length} to process. ` : ""}Upload a provider’s invoice (PDF or photo) — it is read, you check every figure, then it goes on the claims board.
+          {pending.length > 0 ? `${pending.length} to process. ` : ""}
+          {duplicates > 0 ? `${duplicates} re-sent ${duplicates === 1 ? "copy" : "copies"} set aside as ${duplicates === 1 ? "a duplicate" : "duplicates"} — not entered. ` : ""}Upload a provider’s invoice (PDF or photo) — it is read, you check every figure, then it goes on the claims board.
         </p>
         <div>
           <input
@@ -345,7 +360,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
       </div>
 
       {queueError ? (
-        <p className="py-8 text-center text-sm text-destructive">Couldn’t load received invoices: {(queueError as Error).message}</p>
+        <p className="py-8 text-center text-sm text-destructive">Couldn’t load received invoices: {friendly(queueError, "please refresh the page.")}</p>
       ) : isLoading ? (
         <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
       ) : rows.length === 0 ? (
@@ -369,7 +384,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
                 <>
                   {open && (
                     <Button className="min-h-[42px]" onClick={() => openConfirm(row)}>
-                      {row.status === "needs_info" || (row.extracted_lines ?? []).some((l) => !l.support_item_number || !l.service_date || l.quantity == null || l.unit_price == null) ? "Review flagged lines" : "Add to claims board"}
+                      {row.status === "duplicate" ? "Check details" : row.status === "needs_info" || (row.extracted_lines ?? []).some((l) => !l.support_item_number || !l.service_date || l.quantity == null || l.unit_price == null) ? "Review flagged lines" : "Add to claims board"}
                     </Button>
                   )}
                   {row.file_path && row.scan_status !== "infected" && (
@@ -383,7 +398,10 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
                     </Button>
                   )}
                   {open && (
-                    <Button variant="ghost" className="min-h-[42px] text-destructive" onClick={() => { setRejectRow(row); setRejectReason(""); }}>Reject</Button>
+                    <Button variant="ghost" className="min-h-[42px] text-destructive" onClick={() => {
+                      setRejectRow(row);
+                      setRejectReason(row.status === "duplicate" ? `Duplicate of invoice ${row.duplicate_of_number ?? row.invoice_number ?? "already received"}` : "");
+                    }}>{row.status === "duplicate" ? "Dismiss copy" : "Reject"}</Button>
                   )}
                 </>
               ) : null}
@@ -403,6 +421,14 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
               <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
               The sender{confirmRow.sender_email ? ` (${confirmRow.sender_email})` : ""} couldn’t be verified — anyone can put a provider’s address on an email.
               Check the invoice and the provider’s bank details with the provider directly before it is paid.
+            </p>
+          )}
+
+          {confirmRow && rowDuplicate(confirmRow) && (
+            <p role="alert" className="border-2 border-sidebar-primary/60 px-3 py-2 text-xs">
+              <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
+              {duplicateMessage(rowDuplicate(confirmRow)!)} It can only be entered if the ABN or invoice number was misread —
+              correct them below; otherwise dismiss this copy.
             </p>
           )}
 
@@ -529,7 +555,7 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
       {/* Reject */}
       <Dialog open={!!rejectRow} onOpenChange={(o) => { if (!o) { setRejectRow(null); setRejectReason(""); } }}>
         <DialogContent className="max-w-sm">
-          <DialogHeader><DialogTitle>Reject this invoice</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{rejectRow?.status === "duplicate" ? "Dismiss this duplicate copy" : "Reject this invoice"}</DialogTitle></DialogHeader>
           <Textarea
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}

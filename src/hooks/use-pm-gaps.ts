@@ -4,6 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { dbRpc } from "@/integrations/supabase/db";
+import { describeSaveError } from "@/lib/form-feedback";
 import type { CoordinatorRelease, InvoiceFunds, InvoiceLine } from "@/lib/pm-intake-lines";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
@@ -11,6 +12,10 @@ async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> 
   if (error) throw new Error(error.message);
   return data as T;
 }
+
+/** E2E #22: the platform keeps invoice numbers unique across every live invoice of the provider tenant. */
+export const INVOICE_NUMBER_IN_USE =
+  "Another invoice on the platform already uses this invoice number, so this one can’t be entered under it — nothing was entered. If it’s a copy of an invoice you already have, reject it; if it’s a different invoice, contact support.";
 
 const ERRORS: Array<[RegExp, string]> = [
   [/^not_authorised$/, "Only your firm’s owners and admins can do this."],
@@ -29,7 +34,9 @@ const ERRORS: Array<[RegExp, string]> = [
   [/^line_date_required$/, "Every line needs its service date."],
   [/^line_in_future$/, "A line’s service date is in the future."],
   [/^lines_do_not_match_total$/, "The lines don’t add up to the invoice before GST."],
-  [/^duplicate_invoice$/, "This provider invoice has already been entered — a re-sent invoice can’t be paid twice."],
+  [/^duplicate_invoice$/, "This provider invoice (same ABN and invoice number) has already been received or entered — a re-sent invoice can’t be paid twice. Nothing was entered."],
+  [/^invoice_number_in_use$|invoices_tenant_number_live_uq/, INVOICE_NUMBER_IN_USE],
+  [/pm_invoice_intake_dedupe_idx/, "This provider invoice (same ABN and invoice number) is already in your intake — a re-sent invoice can’t be entered or paid twice."],
   [/^no_email_on_file$/, "There’s no email address on file for this participant. Ask the provider to add it to their record."],
   [/^email_suppressed$/, "Email to this participant’s address has bounced or been unsubscribed, so nothing was sent."],
   [/^period_in_future$/, "The statement period can’t end in the future."],
@@ -41,7 +48,8 @@ const ERRORS: Array<[RegExp, string]> = [
 export const pmGapError = (e: unknown) => {
   const msg = e instanceof Error ? e.message : String(e);
   for (const [re, t] of ERRORS) if (re.test(msg)) return t;
-  return msg;
+  // Sentences written for people pass through; raw database text (constraint names, RLS) never does (E2E #22).
+  return describeSaveError(e, { fallback: "Something went wrong — please try again." });
 };
 
 export interface EnterInvoiceInput {
