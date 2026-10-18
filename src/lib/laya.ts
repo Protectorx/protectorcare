@@ -1,5 +1,5 @@
 // Laya decisions — browser-side types, labels and the small rules every screen shares.
-// Server: supabase/migrations/20261008010000_laya_decisions.sql, supabase/functions/laya-engine,
+// Server: supabase/migrations/20261019150000_laya_decisions.sql, supabase/functions/laya-engine,
 // supabase/functions/laya-status. Laya's answers are suggestions for a person; nothing here applies one.
 import { LAYA_THRESHOLD_DEFAULTS, type LayaThresholdKey } from "../../supabase/functions/_shared/laya";
 

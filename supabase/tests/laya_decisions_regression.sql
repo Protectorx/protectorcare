@@ -1,4 +1,4 @@
--- Laya decisions (20261008010000_laya_decisions.sql). Runs in CI against a database built from
+-- Laya decisions (20261019150000_laya_decisions.sql). Runs in CI against a database built from
 -- migrations; everything is rolled back.
 --
 -- Pins:

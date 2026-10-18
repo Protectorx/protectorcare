@@ -1,7 +1,7 @@
 // Laya review queue — shift/progress notes and feedback that Laya thinks may describe an incident, and
 // uploaded documents it thinks are filed under the wrong type. Managers decide; Laya lodges nothing,
 // verifies nothing and closes nothing. Server: laya_review_queue / laya_review_decision
-// (20261008010000_laya_decisions.sql). Notifications link here as /laya-review?decision=<id>.
+// (20261019150000_laya_decisions.sql). Notifications link here as /laya-review?decision=<id>.
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";

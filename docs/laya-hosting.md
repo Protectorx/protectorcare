@@ -186,7 +186,7 @@ These steps are for the operator. Nothing in this PR deploys them.
    * `LAYA_HOST_REGION`: e.g. `ap-southeast-2` or `syd`
    * optional `LAYA_MODEL`: `multilingual` (default) or `english`. It must be one the image serves.
    * optional `LAYA_TIMEOUT_MS`: default 15000
-2. Deploy the migration `20261008010000_laya_decisions.sql` and the functions `laya-engine`,
+2. Deploy the migration `20261019150000_laya_decisions.sql` and the functions `laya-engine`,
    `laya-status`, `agent-trigger` and `family-portal-chat`. Both new functions are `verify_jwt = true`
    in `supabase/config.toml`.
 3. The vault secrets `supabase_url` and `service_role_key` must exist (the crons already use them).

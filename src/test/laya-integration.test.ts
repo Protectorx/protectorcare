@@ -235,7 +235,7 @@ describe("thresholds", () => {
     });
   });
   it("the TypeScript defaults equal public._laya_default_thresholds() in the migration", () => {
-    const sql = read("supabase/migrations/20261008010000_laya_decisions.sql");
+    const sql = read("supabase/migrations/20261019150000_laya_decisions.sql");
     const m = sql.match(/_laya_default_thresholds\(\)[\s\S]*?select '(\{[^']+\})'::jsonb/);
     expect(m).not.toBeNull();
     expect(JSON.parse(m![1])).toEqual(LAYA_THRESHOLD_DEFAULTS);
