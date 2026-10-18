@@ -144,6 +144,36 @@ begin
     fails := fails || '[E1h statutory rollover cutoff is wrong] ';
   end if;
 
+  -- ---- E1i: month-end starts keep whole tranches -------------------------
+  -- Fixed dates on purpose: boundaries chained from the previous tranche's end drifted at month ends
+  -- (31 Mar -> 29 Jun -> ... -> 29 Mar) and grew a one-day extra tranche. That only showed when
+  -- current_date - 200 happened to land on the 29th-31st, so these cases pin it.
+  declare
+    v_me_plan uuid; v_me_count int; v_me_last date; v_me_min int; v_me_gaps int;
+    me record;
+  begin
+    for me in select * from (values
+        (date '2026-03-31', date '2027-03-30', 'quarterly', 4),
+        (date '2026-08-30', date '2027-08-29', 'quarterly', 4),
+        (date '2026-01-31', date '2027-01-30', 'monthly',   12)) as t(ps, pe, cadence, expected)
+    loop
+      insert into public.care_plans (tenant_id, client_id, plan_start_date, plan_end_date, total_budget)
+      values (v_t, v_c, me.ps, me.pe, 1000.00) returning id into v_me_plan;
+      perform public.generate_funding_periods(v_me_plan, me.cadence);
+      select count(*), max(period_end), min(period_end - period_start + 1) into v_me_count, v_me_last, v_me_min
+        from public.funding_periods where care_plan_id = v_me_plan;
+      -- Contiguous: each tranche starts the day after the previous one ends.
+      select count(*) into v_me_gaps from (
+        select period_start, lag(period_end) over (order by sequence) as prev_end
+          from public.funding_periods where care_plan_id = v_me_plan) g
+       where prev_end is not null and period_start <> prev_end + 1;
+      if v_me_count <> me.expected or v_me_last <> me.pe or v_me_min < 28 or v_me_gaps <> 0 then
+        fails := fails || format('[E1i %s plan from %s: %s periods (want %s), last ends %s (want %s), shortest %s days, %s gaps] ',
+          me.cadence, me.ps, v_me_count, me.expected, v_me_last, me.pe, v_me_min, v_me_gaps);
+      end if;
+    end loop;
+  end;
+
   if fails <> '' then
     raise exception 'FUNDING PERIODS REGRESSION FAILED: %', fails;
   end if;
