@@ -6,7 +6,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
 import { firstPaidAtFromStripe } from "../_shared/billing-grace.ts";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { handleSubscriptionEvent } from "../_shared/billing-sync.ts";
 
 const corsHeaders = {
@@ -18,7 +17,7 @@ const corsHeaders = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-serveWithSentry("billing-resync", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -69,4 +68,4 @@ serveWithSentry("billing-resync", async (req) => {
   });
   if (auditErr) console.warn("audit log failed", auditErr.message);
   return json({ dry_run: !!body.dry_run, checked: results.length, results });
-});
+}

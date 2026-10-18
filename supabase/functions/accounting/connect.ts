@@ -1,16 +1,15 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { getAdapter } from "../_shared/accounting/registry.ts";
 import { ownerColumns, ownerFilter, resolveAccountingOwner } from "../_shared/accounting/owner.ts";
 
-// Disconnects one accounting provider for the caller's tenant (staff-only): clears tokens.
+// Starts the OAuth flow for an accounting provider (xero | quickbooks | myob). Staff-only.
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
   "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-serveWithSentry("accounting-disconnect", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   try {
@@ -28,15 +27,14 @@ serveWithSentry("accounting-disconnect", async (req) => {
     const { provider } = await req.json().catch(() => ({}));
     const adapter = getAdapter(provider);
     if (!adapter) return json({ error: "unknown_provider" }, 400);
+    const env = adapter.env();
+    if (!env) return json({ error: "not_configured", message: `${adapter.label} app credentials are not set.` }, 503);
 
-    await ownerFilter(admin.from("accounting_connections").update({
-      access_token: null, refresh_token: null, token_expires_at: null,
-      status: "disconnected", last_error: null, updated_at: new Date().toISOString(),
-    }), owner).eq("provider", adapter.provider);
-
-    return json({ ok: true });
+    const state = `${crypto.randomUUID()}${crypto.randomUUID().replace(/-/g, "")}`;
+    await admin.from("accounting_oauth_states").insert({ state, ...ownerColumns(owner), provider: adapter.provider, created_by: user.id });
+    return json({ authorizeUrl: adapter.authorizeUrl(env, state) });
   } catch (err) {
-    console.error("accounting-disconnect error:", err);
+    console.error("accounting-connect error:", err);
     return json({ error: "internal_error" }, 500);
   }
-});
+}

@@ -65,7 +65,7 @@ export default function SubscriptionSettings() {
   // resulting Stripe webhooks sync status/plan back automatically.
   const manageBilling = useMutation({
     mutationFn: async () => {
-      const { data, error } = await supabase.functions.invoke("stripe-portal", {});
+      const { data, error } = await supabase.functions.invoke("billing/portal", {});
       if (error || !data?.url) throw new Error(error?.message || "Could not open the billing portal");
       window.location.assign(data.url as string);
     },
@@ -74,7 +74,7 @@ export default function SubscriptionSettings() {
 
   const syncSeats = useMutation({
     mutationFn: async () => {
-      const { data, error } = await supabase.functions.invoke("billing-sync-seats", {});
+      const { data, error } = await supabase.functions.invoke("billing/sync-seats", {});
       if (error) throw new Error(error.message || "Could not sync workers");
       return data as { seats: number; quantity: number; updated: boolean; previous: number | null };
     },

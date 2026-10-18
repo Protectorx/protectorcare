@@ -1,4 +1,4 @@
-// Pure mapping for billing-invoices (unit-tested in src/test/billing-invoices.test.ts). No Deno or
+// Pure mapping for billing/invoices (unit-tested in src/test/billing-invoices.test.ts). No Deno or
 // Stripe imports so the browser test suite can load it.
 
 /** The subset of a Stripe invoice the tenant's invoice history shows. */

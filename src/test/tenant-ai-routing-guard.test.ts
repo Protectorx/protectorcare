@@ -51,8 +51,21 @@ function edgeFunctions(): string[] {
     .filter((name) => existsSync(join(FUNCTIONS_DIR, name, "index.ts")));
 }
 
+/**
+ * Every .ts file of a function, not just index.ts: a grouped function (billing, accounting) keeps
+ * its handlers in route modules next to an index.ts that only imports them (_shared/router.ts).
+ */
+function sourceFiles(fn: string, dir = join(FUNCTIONS_DIR, fn)): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((e) =>
+      e.isDirectory() ? sourceFiles(fn, join(dir, e.name))
+        : e.name.endsWith(".ts") ? [join(dir, e.name)] : [],
+    );
+}
+
 function sourceOf(fn: string): string {
-  return readFileSync(join(FUNCTIONS_DIR, fn, "index.ts"), "utf8");
+  return sourceFiles(fn).map((f) => readFileSync(f, "utf8")).join("\n");
 }
 
 /** Strip comments so a line *describing* the old behaviour doesn't trip the gate. */
@@ -69,6 +82,13 @@ describe("tenant AI routing", () => {
 
   it("finds the edge functions (guards against the gate silently testing nothing)", () => {
     expect(fns.length).toBeGreaterThan(20);
+  });
+
+  it("scans the route modules of grouped functions, not just their router index.ts", () => {
+    const grouped = fns.filter((fn) =>
+      /\bserveRoutes\s*\(/.test(readFileSync(join(FUNCTIONS_DIR, fn, "index.ts"), "utf8")));
+    expect(grouped).toEqual(expect.arrayContaining(["accounting", "billing"]));
+    for (const fn of grouped) expect(sourceFiles(fn).length, fn).toBeGreaterThan(1);
   });
 
   it("no edge function calls chatCompletions directly — use chatFor so the tenant's key is honoured", () => {

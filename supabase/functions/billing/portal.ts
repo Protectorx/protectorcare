@@ -8,7 +8,6 @@
 // With no open invoice it falls back to the billing portal.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -19,7 +18,7 @@ const corsHeaders = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-serveWithSentry("stripe-portal", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -69,4 +68,4 @@ serveWithSentry("stripe-portal", async (req) => {
     return_url: `${origin}/settings/subscription`,
   });
   return json({ url: session.url, flow: "portal" });
-});
+}

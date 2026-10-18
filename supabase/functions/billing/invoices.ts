@@ -10,7 +10,6 @@
 // code otherwise — an unreachable Stripe is an error, never an empty list.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { mapStripeInvoice, type StripeInvoiceLike } from "../_shared/billing-invoices.ts";
 
 const corsHeaders = {
@@ -22,7 +21,7 @@ const corsHeaders = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-serveWithSentry("billing-invoices", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -60,4 +59,4 @@ serveWithSentry("billing-invoices", async (req) => {
   } catch (e) {
     return json({ error: "stripe_error", detail: (e as Error).message }, 502);
   }
-});
+}

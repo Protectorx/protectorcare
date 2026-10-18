@@ -1,6 +1,6 @@
 // G6 — post a subcontractor's paid PRTCAS remittances to its accounting system: the paid amount as a
 // payment against the invoice, the retention as a credit coded to the mapped expense account.
-// Pure orchestration (no DB / env access) so it is unit-tested with stub adapters; accounting-sync
+// Pure orchestration (no DB / env access) so it is unit-tested with stub adapters; accounting/sync
 // supplies the queue rows, the account mapping and the recorder that writes each outcome.
 // deno-lint-ignore-file no-explicit-any
 import type { AccountingAdapter, AccountingEnv, RemittanceInput } from "./core.ts";
