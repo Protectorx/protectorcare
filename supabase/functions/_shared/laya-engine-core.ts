@@ -197,8 +197,13 @@ export interface LayaStatusReport {
   model: string | null;
   timeout_ms: number | null;
   health: LayaHealth | null;
-  healthy: boolean;               // health answered "ok"
-  model_loaded: boolean | null;   // the configured checkpoint is resident (else the first call pays a cold load)
+  healthy: boolean;               // health answered "ok" AND the configured checkpoint is served
+  model_loaded: boolean | null;   // the configured checkpoint is loaded (null when /health did not answer)
+  /** Set when the server is up but cannot answer for LAYA_MODEL. The launcher
+   *  (laya-server/protectorcare_laya.py) preloads every checkpoint it serves and refuses any other with a
+   *  422, so a model missing from /health's `loaded` means every check would fail — never "loads on first
+   *  use" (review fix, PR #58). */
+  model_problem: string | null;
   probe: null | { ok: true; latency_ms: number; model: string; p_true: number } | { ok: false; code: string; detail: string };
   checked_at: string;
 }
@@ -210,11 +215,16 @@ export async function layaConnectionStatus(
   const checked_at = (opts.now ?? (() => new Date()))().toISOString();
   const cfg = readLayaConfig(env);
   if (cfg.ok === false) {
-    return { configured: false, detail: cfg.detail, host: null, region: null, model: null, timeout_ms: null, health: null, healthy: false, model_loaded: null, probe: null, checked_at };
+    return { configured: false, detail: cfg.detail, host: null, region: null, model: null, timeout_ms: null, health: null, healthy: false, model_loaded: null, model_problem: null, probe: null, checked_at };
   }
   const c: LayaConfig = cfg.config;
   const health = await checkLayaHealth(c, opts.fetchImpl);
-  const healthy = health.ok && health.status === "ok";
+  const served: string[] | null = health.ok === true ? health.loaded : null;
+  const model_loaded = served ? served.includes(c.model) : null;
+  const model_problem = served && !model_loaded
+    ? `LAYA_MODEL "${c.model}" is not served by this Laya server (it serves: ${served.join(", ") || "nothing"}). Every check would be refused — set LAYA_MODEL to a served checkpoint, or rebuild the image with LAYA_SERVED_MODELS including it.`
+    : null;
+  const healthy = health.ok === true && health.status === "ok" && model_loaded === true;
   let probe: LayaStatusReport["probe"] = null;
   if (opts.probe) {
     const r = await callLaya(c, LAYA_PROBE_STATE, LAYA_PROBE_QUESTIONS, opts.fetchImpl);
@@ -224,6 +234,6 @@ export async function layaConnectionStatus(
   }
   return {
     configured: true, detail: null, host: new URL(c.url).host, region: c.region, model: c.model, timeout_ms: c.timeoutMs,
-    health, healthy, model_loaded: health.ok ? health.loaded.includes(c.model) : null, probe, checked_at,
+    health, healthy, model_loaded, model_problem, probe, checked_at,
   };
 }

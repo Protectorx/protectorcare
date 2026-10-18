@@ -7,8 +7,8 @@
 --      "compliance_verified"; other agent types keep their scope; unknown types still refused
 --   S  settings: off by default; only company / platform admins of the tenant change them (managers
 --      read, auditors and other tenants see nothing); enabling needs the AI Assistant module; thresholds
---      and features are validated; every change is audited; the "agent events" switch creates /
---      pauses the tenant's laya agent
+--      and features are validated; every change is audited; the "agent events" switch is refused (nothing
+--      emits its events yet), creates no laya agent, and any laya agent a manager inserted is paused
 --   E  enqueue: nothing is queued for a tenant with Laya off, a feature off, or the AI module off, or for
 --      staff chat messages / non-shift notes / compliments / documents without a file; a queued row is
 --      an honest error when the database cannot reach laya-engine, and a pg_net request when it can;
@@ -21,7 +21,21 @@
 --   R  review: staff of the tenant record accepted / overridden / dismissed (audited) on completed
 --      decisions only; other tenants, auditors and workers can't read or review; no direct writes
 --   Q  queue + log; AG agent input; V hygiene (search_path pinned, writers VOLATILE, RLS on, auditor
---      write block, anon can't execute, defaults match the TypeScript mirror)
+--      write block, anon can't execute, defaults match the TypeScript mirror and sit above no-signal)
+--   Review fixes (PR #58):
+--   CF a confidential complaint, its excerpt, its decision row and its alert are for company / platform
+--      admins only (the feedback_submissions_read rule); a manager sees non-confidential feedback only
+--   RL hourly caps: a tenant over 600 dispatched checks, or anonymous feedback over 30, is recorded as
+--      laya_rate_limited and not sent; a signed-in participant's complaint is not held by the anon cap
+--   CH family chat: a repeat flag in the same chat does not notify again while the first alert is open
+--      (under an hour); a new flag type does; reviewed messages are not re-assessed; after an hour or a
+--      review a new flag notifies
+--   HA laya_apply_helpdesk_suggestion: raise-only against the ticket as it is NOW (a stale "high" on an
+--      "urgent" ticket is refused and nothing changes), applies through helpdesk_update, records the
+--      verdict once; other tenants and auditors refused
+--   FL laya_check_failures: failed and lost checks behind the review queue are counted with the latest
+--      reason (laya_disabled / no_text are not failures; confidential ones only for admins)
+--   J3b a client note's author is found by auth user id (employee or profile) for name minimisation
 
 \set ON_ERROR_STOP on
 begin;
@@ -34,6 +48,8 @@ declare
   v_sess uuid; v_sess_b uuid; v_msg uuid; v_msg2 uuid; v_t uuid; v_t2 uuid; v_note uuid; v_note2 uuid; v_note3 uuid;
   v_fb uuid; v_doc uuid; v_shift uuid; v_comm uuid; v_agent uuid; v_agent2 uuid;
   v_d uuid; v_d2 uuid; v_j jsonb; v_n int; v_n2 int; v_s text; v_b2 boolean;
+  v_note4 uuid; v_note5 uuid; v_fbc uuid; v_fbn uuid; v_sess2 uuid; v_m uuid; v_t3 uuid; v_t4 uuid;
+  v_x uuid; v_y uuid; v_z uuid; v_d3 uuid; v_dd uuid[] := '{}';
   fails text := '';
   -- helper: the decision row for a source
   v_row public.laya_decisions;
@@ -126,24 +142,34 @@ begin
   exception when others then if sqlerrm <> 'invalid_features' then fails := fails || '[S6e unexpected: ' || sqlerrm || '] '; end if; end;
   begin perform public.laya_update_settings(true, 'auto', '{}'::jsonb, '{}'::jsonb); fails := fails || '[S6f mode auto accepted] ';
   exception when others then if sqlerrm <> 'invalid_mode' then fails := fails || '[S6f unexpected: ' || sqlerrm || '] '; end if; end;
+  -- S7a "agent events" is not wired (nothing emits its events): switching it on is refused, nothing saved
+  begin
+    perform public.laya_update_settings(true, 'shadow',
+      '{"family_chat": true, "helpdesk": true, "care_note": true, "feedback": true, "document": true, "agent_events": true}'::jsonb,
+      '{"incident": 0.3}'::jsonb);
+    fails := fails || '[S7a agent events switched on] ';
+  exception when others then if sqlerrm <> 'feature_not_available' then fails := fails || '[S7a unexpected: ' || sqlerrm || '] '; end if; end;
   v_j := public.laya_update_settings(true, 'shadow',
-           '{"family_chat": true, "helpdesk": true, "care_note": true, "feedback": true, "document": true, "agent_events": true}'::jsonb,
+           '{"family_chat": true, "helpdesk": true, "care_note": true, "feedback": true, "document": true, "agent_events": false}'::jsonb,
            '{"incident": 0.3}'::jsonb);
   if not (v_j->>'enabled')::boolean or (v_j->'thresholds'->>'incident')::numeric <> 0.3 or (v_j->'thresholds'->>'urgent')::numeric <> 0.5 then
     fails := fails || '[S7 settings not saved: ' || v_j::text || '] ';
   end if;
-  if v_j->'agent' is null or v_j->'agent'->>'status' <> 'active' then fails := fails || '[S7b laya agent not created] '; end if;
+  if (v_j->'features'->>'agent_events')::boolean then fails := fails || '[S7b agent events on] '; end if;
+  if coalesce(v_j->'agent', 'null'::jsonb) <> 'null'::jsonb then fails := fails || '[S7b2 a laya agent was created: ' || (v_j->'agent')::text || '] '; end if;
   perform set_config('role', 'postgres', true); reset role;
   perform set_config('request.jwt.claims', '', true);
-  select count(*) into v_n from public.agents where tenant_id = v_a and type = 'laya' and status = 'active' and allowed_actions = public._laya_agent_allowed_actions();
-  if v_n <> 1 then fails := fails || '[S7c laya agent count/scope ' || v_n || '] '; end if;
+  select count(*) into v_n from public.agents where tenant_id = v_a and type = 'laya';
+  if v_n <> 0 then fails := fails || '[S7c laya agent created by settings: ' || v_n || '] '; end if;
   select count(*) into v_n from public.audit_logs where tenant_id = v_a and action = 'laya_settings_updated' and user_id = v_admin;
-  if v_n <> 1 then fails := fails || '[S7d settings change not audited: ' || v_n || '] '; end if;
+  if v_n <> 1 then fails := fails || '[S7d settings change not audited (or the refused one was): ' || v_n || '] '; end if;
+  -- S8 a laya agent a manager inserted by hand (agents RLS allows it) is paused by the next save
+  insert into public.agents (tenant_id, name, type, status) values (v_a, 'Hand-made Laya', 'laya', 'active');
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   v_j := public.laya_update_settings(true, 'shadow',
            '{"family_chat": true, "helpdesk": true, "care_note": true, "feedback": true, "document": true}'::jsonb, '{"incident": 0.3}'::jsonb);
-  if v_j->'agent'->>'status' <> 'paused' then fails := fails || '[S8 laya agent not paused when agent events off] '; end if;
+  if v_j->'agent'->>'status' <> 'paused' then fails := fails || '[S8 hand-made laya agent not paused] '; end if;
   -- other tenant's manager: no row of tenant A visible
   perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
   select count(*) into v_n from public.laya_settings;
@@ -253,6 +279,19 @@ begin
   if not (v_j->'names' ? 'Rosa Participant' and v_j->'names' ? 'Wendy Worker') or (v_j->'context'->>'already_reported')::boolean then
     fails := fails || '[J3 note names/context: ' || left(v_j::text, 300) || '] ';
   end if;
+  -- J3b the author of a client note is found by auth user id too (NotesTab, log_participant_note and the
+  -- SC workspace store auth.uid() in author_id): an employee's name via employees.user_id, anyone else's
+  -- via profiles — so both are replaced before the text leaves (review fix, PR #58)
+  insert into public.client_notes (tenant_id, client_id, author_id, note_type, content)
+  values (v_a, v_c, v_wk::text, 'progress', 'wendy worker helped rosa up after a fall') returning id into v_note4;
+  select id into v_d from public.laya_decisions where source_id = v_note4;
+  v_j := public.laya_job_input(v_d);
+  if not (v_j->'names' ? 'Wendy Worker' and v_j->'names' ? 'Rosa Participant') then fails := fails || '[J3b employee author by user id not in names: ' || (v_j->'names')::text || '] '; end if;
+  insert into public.client_notes (tenant_id, client_id, author_id, note_type, content)
+  values (v_a, v_c, v_mgr::text, 'progress', 'Laya Manager rang Rosa about a bruise') returning id into v_note5;
+  select id into v_d from public.laya_decisions where source_id = v_note5;
+  v_j := public.laya_job_input(v_d);
+  if not (v_j->'names' ? 'Laya Manager') then fails := fails || '[J3c coordinator author (profile) not in names: ' || (v_j->'names')::text || '] '; end if;
   select id into v_d from public.laya_decisions where source_id = v_doc;
   v_j := public.laya_job_input(v_d);
   if v_j->'context'->>'filed_document_type' <> 'car_insurance' or v_j->>'state' not like 'Document name: My licence%drivers-licence.pdf%NSW driver licence%' then
@@ -461,6 +500,264 @@ begin
   if not coalesce((v_j->>'no_source')::boolean, false) then fails := fails || '[AG6b another tenant''s email loaded] '; end if;
 
   -- ============================================================================================
+  -- CF: confidential feedback stays with company / platform admins (review fix, PR #58)
+  -- ============================================================================================
+  -- (role postgres; tenant A is in Suggest mode since C3)
+  insert into public.feedback_submissions (tenant_id, submission_type, name, body, is_confidential)
+  values (v_a, 'complaint', 'Cora Confidential', 'Confidential: the night worker hit me and told me not to tell anyone.', true)
+  returning id into v_fbc;
+  select id into v_d from public.laya_decisions where source_table = 'feedback_submissions' and source_id = v_fbc;
+  if v_d is null then fails := fails || '[CF0 confidential complaint not queued] '; end if;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d;
+  v_j := public.laya_complete_decision(v_d, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"incident_detected": {"type": "noul", "p_true": 0.9, "answer_confidence": 0.9, "confidence": 0.9}}'::jsonb,
+    'flags', '["possible_incident"]'::jsonb, 'suggestions', '[]'::jsonb));
+  if not coalesce((v_j->>'notified')::boolean, false) then fails := fails || '[CF1 confidential flag notified nobody] '; end if;
+  if not exists (select 1 from public.notifications where user_id = v_admin and link = '/laya-review?decision=' || v_d::text) then
+    fails := fails || '[CF1b company admin not told about a confidential complaint] ';
+  end if;
+  if exists (select 1 from public.notifications where user_id in (v_mgr, v_wk, v_aud) and link = '/laya-review?decision=' || v_d::text) then
+    fails := fails || '[CF1c a manager / worker / auditor was told about a confidential complaint] ';
+  end if;
+  insert into public.feedback_submissions (tenant_id, submission_type, name, body)
+  values (v_a, 'complaint', 'Nina Open', 'The worker was rough with Dad during the transfer.') returning id into v_fbn;
+  select id into v_d2 from public.laya_decisions where source_table = 'feedback_submissions' and source_id = v_fbn;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d2;
+  perform public.laya_complete_decision(v_d2, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"incident_detected": {"type": "noul", "p_true": 0.8, "answer_confidence": 0.8, "confidence": 0.8}}'::jsonb,
+    'flags', '["possible_incident"]'::jsonb, 'suggestions', '[]'::jsonb));
+  if not exists (select 1 from public.notifications where user_id = v_mgr and link = '/laya-review?decision=' || v_d2::text) then
+    fails := fails || '[CF2 manager not told about non-confidential feedback] ';
+  end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_j := public.laya_review_queue(true);
+  if exists (select 1 from jsonb_array_elements(v_j) x where x->>'id' = v_d::text) or v_j::text like '%night worker%' then
+    fails := fails || '[CF3 manager sees a confidential complaint in the review queue] ';
+  end if;
+  if not exists (select 1 from jsonb_array_elements(v_j) x where x->>'id' = v_d2::text and x->>'excerpt' like '%rough with Dad%') then
+    fails := fails || '[CF3b manager does not see non-confidential feedback] ';
+  end if;
+  select count(*) into v_n from public.laya_decisions where id = v_d;
+  if v_n <> 0 then fails := fails || '[CF4 manager reads the confidential decision row (answers, flags)] '; end if;
+  select count(*) into v_n from public.laya_decisions where id = v_d2;
+  if v_n <> 1 then fails := fails || '[CF4b manager cannot read a non-confidential feedback decision] '; end if;
+  begin perform public.laya_review_decision(v_d, 'dismissed'); fails := fails || '[CF5 manager reviewed a confidential decision] ';
+  exception when others then if sqlerrm <> 'decision_not_found' then fails := fails || '[CF5 unexpected: ' || sqlerrm || '] '; end if; end;
+  if exists (select 1 from jsonb_array_elements(public.laya_decision_log(200)->'items') x where x->>'id' = v_d::text) then
+    fails := fails || '[CF6 confidential decision in the manager''s decision log] ';
+  end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  if not exists (select 1 from jsonb_array_elements(public.laya_review_queue(true)) x where x->>'id' = v_d::text and x->>'excerpt' like '%night worker%') then
+    fails := fails || '[CF7 company admin cannot see the confidential complaint] ';
+  end if;
+  select count(*) into v_n from public.laya_decisions where id = v_d;
+  if v_n <> 1 then fails := fails || '[CF7b company admin cannot read the confidential decision] '; end if;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+
+  -- ============================================================================================
+  -- RL: hourly caps on what reaches the shared Laya server (review fix, PR #58)
+  -- ============================================================================================
+  -- RL1 a tenant that already sent 600 checks this hour: the next is recorded, not sent; the write stands
+  insert into public.laya_decisions (tenant_id, feature, schema_name, source_table, source_id, mode, net_request_id)
+  select v_a, 'helpdesk', 'triage', 'helpdesk_tickets', gen_random_uuid(), 'suggest', -1 from generate_series(1, 600);
+  insert into public.helpdesk_tickets (tenant_id, subject, category, priority, requester_kind)
+  values (v_a, 'Over the cap', 'general', 'medium', 'staff') returning id into v_x;
+  select * into v_row from public.laya_decisions where source_table = 'helpdesk_tickets' and source_id = v_x;
+  if v_row.id is null or v_row.status <> 'error' or v_row.error_code <> 'laya_rate_limited' or v_row.net_request_id is not null then
+    fails := fails || '[RL1 tenant over its hourly cap still sent: ' || coalesce(v_row.status, 'none') || '/' || coalesce(v_row.error_code, 'null') || '] ';
+  end if;
+  if not exists (select 1 from public.helpdesk_tickets where id = v_x) then fails := fails || '[RL1b capped ticket not saved] '; end if;
+  delete from public.laya_decisions where tenant_id = v_a and net_request_id = -1;
+  -- RL2 anonymous public-form feedback (no auth.uid(), as submit-form writes it) is capped at 30 an hour
+  insert into public.laya_decisions (tenant_id, feature, schema_name, source_table, source_id, mode, net_request_id)
+  select v_a, 'feedback', 'worker_feedback', 'feedback_submissions', gen_random_uuid(), 'suggest', -1 from generate_series(1, 30);
+  insert into public.feedback_submissions (tenant_id, submission_type, body)
+  values (v_a, 'complaint', 'Anonymous: the carer was rough again.') returning id into v_y;
+  select * into v_row from public.laya_decisions where source_table = 'feedback_submissions' and source_id = v_y;
+  if v_row.id is null or v_row.status <> 'error' or v_row.error_code <> 'laya_rate_limited' then
+    fails := fails || '[RL2 anonymous feedback over the cap still sent: ' || coalesce(v_row.status, 'none') || '] ';
+  end if;
+  -- RL3 a signed-in participant's own complaint is not held by the anonymous cap
+  perform set_config('request.jwt.claims', json_build_object('sub', v_wk, 'role', 'authenticated')::text, true);
+  insert into public.feedback_submissions (tenant_id, submission_type, body)
+  values (v_a, 'complaint', 'Signed in: my worker shouted at me.') returning id into v_z;
+  perform set_config('request.jwt.claims', '', true);
+  select * into v_row from public.laya_decisions where source_table = 'feedback_submissions' and source_id = v_z;
+  if v_row.id is null or v_row.error_code is not distinct from 'laya_rate_limited' or v_row.net_request_id is null then
+    fails := fails || '[RL3 signed-in complaint held by the anonymous cap: ' || coalesce(v_row.status, 'none') || '/' || coalesce(v_row.error_code, 'null') || '] ';
+  end if;
+  delete from public.laya_decisions where tenant_id = v_a and net_request_id = -1;
+
+  -- ============================================================================================
+  -- CH: one concerning family message, one alert (review fix, PR #58)
+  -- ============================================================================================
+  insert into public.chat_sessions (tenant_id, visitor_name, status) values (v_a, 'Fay Family', 'waiting') returning id into v_sess2;
+  insert into public.chat_messages (session_id, tenant_id, sender_type, body, created_at)
+  values (v_sess2, v_a, 'family', 'Mum fell and hit her head', now() - interval '10 minutes') returning id into v_m;
+  select id into v_d from public.laya_decisions where source_id = v_m;
+  v_dd := v_dd || v_d;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d;
+  v_j := public.laya_complete_decision(v_d, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"safety_concern": {"type": "noul", "p_true": 0.9, "answer_confidence": 0.9, "confidence": 0.9}}'::jsonb,
+    'flags', '["safety"]'::jsonb, 'suggestions', '[]'::jsonb));
+  select count(*) into v_n from public.notifications where user_id = v_mgr and link = '/live-chat?session=' || v_sess2::text;
+  if not coalesce((v_j->>'notified')::boolean, false) or v_n <> 1 then fails := fails || '[CH1 first chat flag not notified once: ' || v_n || '] '; end if;
+  insert into public.chat_messages (session_id, tenant_id, sender_type, body, created_at)
+  values (v_sess2, v_a, 'family', 'can someone call me', now() - interval '9 minutes') returning id into v_m;
+  select id into v_d from public.laya_decisions where source_id = v_m;
+  v_dd := v_dd || v_d;
+  if public.laya_job_input(v_d)->>'state' not like 'can someone call me%Mum fell%' then fails := fails || '[CH2a earlier unreviewed message not in context] '; end if;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d;
+  v_j := public.laya_complete_decision(v_d, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"safety_concern": {"type": "noul", "p_true": 0.85, "answer_confidence": 0.85, "confidence": 0.85}}'::jsonb,
+    'flags', '["safety"]'::jsonb, 'suggestions', '[]'::jsonb));
+  select count(*) into v_n from public.notifications where user_id = v_mgr and link = '/live-chat?session=' || v_sess2::text;
+  if coalesce((v_j->>'notified')::boolean, true) or v_n <> 1 then fails := fails || '[CH2 repeat flag in the same chat notified again: ' || v_n || '] '; end if;
+  if not exists (select 1 from public.laya_decisions where id = v_d and 'already_notified_open_flag' = any(notes) and flags = array['safety'] and not notified) then
+    fails := fails || '[CH2b repeat flag not recorded as a continuation (flag kept, no alert)] ';
+  end if;
+  insert into public.chat_messages (session_id, tenant_id, sender_type, body, created_at)
+  values (v_sess2, v_a, 'family', 'he is not answering at all', now() - interval '8 minutes') returning id into v_m;
+  select id into v_d from public.laya_decisions where source_id = v_m;
+  v_dd := v_dd || v_d;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d;
+  v_j := public.laya_complete_decision(v_d, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"safety_concern": {"type": "noul", "p_true": 0.85, "answer_confidence": 0.85, "confidence": 0.85}}'::jsonb,
+    'flags', '["urgent", "safety"]'::jsonb, 'suggestions', '[]'::jsonb));
+  select count(*) into v_n from public.notifications where user_id = v_mgr and link = '/live-chat?session=' || v_sess2::text;
+  if not coalesce((v_j->>'notified')::boolean, false) or v_n <> 2 then fails := fails || '[CH3 a NEW flag type (urgent) in the chat not notified: ' || v_n || '] '; end if;
+  -- staff acknowledge every open flag ("Seen — I'm on it")
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  foreach v_x in array v_dd loop perform public.laya_review_decision(v_x, 'accepted'); end loop;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  insert into public.chat_messages (session_id, tenant_id, sender_type, body, created_at)
+  values (v_sess2, v_a, 'family', 'thanks', now() - interval '7 minutes') returning id into v_m;
+  select id into v_d from public.laya_decisions where source_id = v_m;
+  v_s := public.laya_job_input(v_d)->>'state';
+  if v_s is distinct from 'thanks' then fails := fails || '[CH4 messages staff already reviewed sent to Laya again: ' || coalesce(v_s, 'null') || '] '; end if;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d;
+  v_j := public.laya_complete_decision(v_d, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"safety_concern": {"type": "noul", "p_true": 0.7, "answer_confidence": 0.7, "confidence": 0.7}}'::jsonb,
+    'flags', '["safety"]'::jsonb, 'suggestions', '[]'::jsonb));
+  select count(*) into v_n from public.notifications where user_id = v_mgr and link = '/live-chat?session=' || v_sess2::text;
+  if not coalesce((v_j->>'notified')::boolean, false) or v_n <> 3 then fails := fails || '[CH5 a flag after staff reviewed the earlier ones not notified: ' || v_n || '] '; end if;
+  -- CH6 an alert nobody acknowledged for over an hour does not silence a later one
+  update public.laya_decisions set completed_at = now() - interval '2 hours' where id = v_d;
+  insert into public.chat_messages (session_id, tenant_id, sender_type, body, created_at)
+  values (v_sess2, v_a, 'family', 'still waiting for a call', now() - interval '6 minutes') returning id into v_m;
+  select id into v_d from public.laya_decisions where source_id = v_m;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d;
+  v_j := public.laya_complete_decision(v_d, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"safety_concern": {"type": "noul", "p_true": 0.7, "answer_confidence": 0.7, "confidence": 0.7}}'::jsonb,
+    'flags', '["safety"]'::jsonb, 'suggestions', '[]'::jsonb));
+  select count(*) into v_n from public.notifications where user_id = v_mgr and link = '/live-chat?session=' || v_sess2::text;
+  if not coalesce((v_j->>'notified')::boolean, false) or v_n <> 4 then fails := fails || '[CH6 an hour-old unacknowledged alert silenced a new one: ' || v_n || '] '; end if;
+
+  -- ============================================================================================
+  -- HA: a Helpdesk suggestion never lowers a priority, checked against the ticket as it is now
+  -- ============================================================================================
+  insert into public.helpdesk_tickets (tenant_id, subject, description, category, priority, requester_kind)
+  values (v_a, 'Carer did not come', 'Nobody came today and Dad needs his tablets', 'general', 'medium', 'staff') returning id into v_t3;
+  select id into v_d3 from public.laya_decisions where source_table = 'helpdesk_tickets' and source_id = v_t3;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d3;
+  perform public.laya_complete_decision(v_d3, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"urgency": {"type": "score", "score": 1.2, "probabilities": [0.1, 0.6, 0.3], "answer_confidence": 0.6, "confidence": 0.2}}'::jsonb,
+    'flags', '[]'::jsonb,
+    'suggestions', '[{"kind": "category", "value": "care", "current": "general", "confidence": 0.7, "threshold": 0.5, "question": "department"},
+                     {"kind": "priority", "value": "high", "current": "medium", "confidence": 0.9, "threshold": 0.75, "question": "urgency"}]'::jsonb));
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.helpdesk_update(v_t3, null, 'urgent');  -- a coordinator raises it by hand after Laya looked
+  begin perform public.laya_apply_helpdesk_suggestion(v_d3, array['priority']); fails := fails || '[HA1 stale "high" applied to an urgent ticket] ';
+  exception when others then if sqlerrm <> 'suggestion_outdated' then fails := fails || '[HA1 unexpected: ' || sqlerrm || '] '; end if; end;
+  begin perform public.laya_apply_helpdesk_suggestion(v_d3, array['priority', 'category']); fails := fails || '[HA1b "apply both" with a stale priority applied] ';
+  exception when others then if sqlerrm <> 'suggestion_outdated' then fails := fails || '[HA1b unexpected: ' || sqlerrm || '] '; end if; end;
+  if not exists (select 1 from public.helpdesk_tickets where id = v_t3 and priority = 'urgent' and category = 'general') then
+    fails := fails || '[HA1c a refused suggestion changed the ticket] ';
+  end if;
+  if (select review_status from public.laya_decisions where id = v_d3) is not null then fails := fails || '[HA1d a refused suggestion recorded a verdict] '; end if;
+  perform public.laya_apply_helpdesk_suggestion(v_d3, array['category'], 'Care team');
+  if not exists (select 1 from public.helpdesk_tickets where id = v_t3 and priority = 'urgent' and category = 'care') then
+    fails := fails || '[HA2 live category suggestion not applied (or priority moved)] ';
+  end if;
+  if not exists (select 1 from public.laya_decisions where id = v_d3 and review_status = 'accepted' and reviewed_by = v_mgr
+                  and review_final->>'priority' = 'urgent' and review_final->>'category' = 'care' and review_note = 'Care team') then
+    fails := fails || '[HA2b verdict not recorded with the final values] ';
+  end if;
+  begin perform public.laya_apply_helpdesk_suggestion(v_d3, array['category']); fails := fails || '[HA3 applied twice] ';
+  exception when others then if sqlerrm <> 'decision_already_reviewed' then fails := fails || '[HA3 unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  if not exists (select 1 from public.audit_logs where action = 'helpdesk_ticket_updated' and entity_id = v_t3 and user_id = v_mgr
+                  and new_data->>'category' = 'care' and old_data->>'category' = 'general') then
+    fails := fails || '[HA2c applied suggestion did not go through helpdesk_update''s audit] ';
+  end if;
+  -- HA4 a suggestion still above the live priority is applied
+  insert into public.helpdesk_tickets (tenant_id, subject, category, priority, requester_kind)
+  values (v_a, 'Roster question', 'general', 'medium', 'staff') returning id into v_t4;
+  select id into v_d from public.laya_decisions where source_table = 'helpdesk_tickets' and source_id = v_t4;
+  update public.laya_decisions set status = 'pending', error_code = null, error_detail = null, completed_at = null where id = v_d;
+  perform public.laya_complete_decision(v_d, jsonb_build_object('status', 'done', 'model', 'multilingual',
+    'answers', '{"urgency": {"type": "score", "score": 1.5, "probabilities": [0.05, 0.4, 0.55], "answer_confidence": 0.55, "confidence": 0.2}}'::jsonb,
+    'flags', '[]'::jsonb,
+    'suggestions', '[{"kind": "priority", "value": "high", "current": "medium", "confidence": 0.95, "threshold": 0.75, "question": "urgency"}]'::jsonb));
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  perform public.laya_apply_helpdesk_suggestion(v_d, array['priority']);
+  if not exists (select 1 from public.helpdesk_tickets where id = v_t4 and priority = 'high') then fails := fails || '[HA4 live raise not applied] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
+  begin perform public.laya_apply_helpdesk_suggestion(v_d, array['priority']); fails := fails || '[HA5 other tenant applied] ';
+  exception when others then if sqlerrm <> 'decision_not_found' then fails := fails || '[HA5 unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_aud, 'role', 'authenticated')::text, true);
+  begin perform public.laya_apply_helpdesk_suggestion(v_d, array['priority']); fails := fails || '[HA5b auditor applied] ';
+  exception when others then if sqlerrm <> 'decision_not_found' then fails := fails || '[HA5b unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  begin perform public.laya_apply_helpdesk_suggestion(v_dd[1], array['priority']); fails := fails || '[HA6 a chat decision applied to a ticket] ';
+  exception when others then if sqlerrm <> 'decision_not_found' then fails := fails || '[HA6 unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+
+  -- ============================================================================================
+  -- FL: failing checks behind the review queue are said out loud (review fix, PR #58)
+  -- ============================================================================================
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_j := public.laya_check_failures(7);
+  -- v_fb (laya_unavailable) and v_y (laya_rate_limited) are non-confidential feedback failures
+  if coalesce((v_j->>'failed')::int, 0) < 2 or not (v_j->'by_feature' ? 'feedback') or v_j->'last' is null or v_j->'last'->>'error_code' is null then
+    fails := fails || '[FL1 failed checks not reported: ' || left(v_j::text, 300) || '] ';
+  end if;
+  v_n := (v_j->>'failed')::int; v_n2 := (v_j->>'lost')::int;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+  insert into public.laya_decisions (tenant_id, feature, schema_name, source_table, source_id, mode, status, error_code, completed_at)
+  values (v_a, 'care_note', 'worker_feedback', 'client_notes', gen_random_uuid(), 'suggest', 'error', 'no_text', now()),
+         (v_a, 'document', 'compliance', 'document_compliance', gen_random_uuid(), 'suggest', 'error', 'laya_disabled', now());
+  insert into public.laya_decisions (tenant_id, feature, schema_name, source_table, source_id, mode, created_at)
+  values (v_a, 'care_note', 'worker_feedback', 'client_notes', gen_random_uuid(), 'suggest', now() - interval '20 minutes');
+  insert into public.laya_decisions (tenant_id, feature, schema_name, source_table, source_id, mode, status, error_code, completed_at)
+  values (v_a, 'feedback', 'worker_feedback', 'feedback_submissions', v_fbc, 'suggest', 'error', 'laya_unavailable', now());
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr, 'role', 'authenticated')::text, true);
+  v_j := public.laya_check_failures(7);
+  if (v_j->>'failed')::int <> v_n then fails := fails || '[FL2 no_text / laya_disabled / a confidential failure counted for a manager: ' || (v_j->>'failed') || ' vs ' || v_n || '] '; end if;
+  if (v_j->>'lost')::int <> v_n2 + 1 then fails := fails || '[FL3 a check pending for 20 minutes not counted as lost] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  if (public.laya_check_failures(7)->>'failed')::int <> v_n + 1 then fails := fails || '[FL4 admin not told about a failed confidential check] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_mgr_b, 'role', 'authenticated')::text, true);
+  v_j := public.laya_check_failures(7);
+  if (v_j->>'failed')::int <> 0 or (v_j->>'lost')::int <> 0 then fails := fails || '[FL5 another tenant sees A''s failures] '; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', v_aud, 'role', 'authenticated')::text, true);
+  begin perform public.laya_check_failures(7); fails := fails || '[FL6 auditor read check failures] ';
+  exception when others then if sqlerrm <> 'not_authorised' then fails := fails || '[FL6 unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true); reset role;
+  perform set_config('request.jwt.claims', '', true);
+
+  -- ============================================================================================
   -- V: hygiene
   -- ============================================================================================
   select string_agg(p.oid::regprocedure::text, ', ') into v_s
@@ -472,7 +769,8 @@ begin
   select string_agg(p.oid::regprocedure::text, ', ') into v_s
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.provolatile <> 'v'
-     and p.proname in ('laya_enqueue', 'laya_complete_decision', 'laya_update_settings', 'laya_review_decision', 'tg_laya_enqueue_source', 'tg_agents_laya_scope');
+     and p.proname in ('laya_enqueue', 'laya_complete_decision', 'laya_update_settings', 'laya_review_decision', 'tg_laya_enqueue_source', 'tg_agents_laya_scope',
+                       'laya_apply_helpdesk_suggestion');
   if v_s is not null then fails := fails || '[V2 writer not VOLATILE: ' || v_s || '] '; end if;
   select string_agg(t, ', ') into v_s
     from unnest(array['laya_settings', 'laya_decisions']) t
@@ -492,8 +790,15 @@ begin
    where has_function_privilege('authenticated', f::regprocedure, 'execute');
   if v_s is not null then fails := fails || '[V6 authenticated can execute service functions: ' || v_s || '] '; end if;
   if public._laya_default_thresholds() is distinct from
-     '{"urgent": 0.5, "high": 0.6, "safety": 0.4, "churn": 0.6, "incident": 0.35, "department": 0.5, "doc_type": 0.6}'::jsonb then
+     '{"urgent": 0.5, "high": 0.75, "safety": 0.6, "churn": 0.6, "incident": 0.6, "department": 0.5, "doc_type": 0.6}'::jsonb then
     fails := fails || '[V7 default thresholds changed without the TypeScript mirror] ';
+  end if;
+  -- V7b every default sits above what a no-signal (uniform) answer gives: 1/3 for the top of three
+  -- urgency levels, 2/3 for the top two, 0.5 for a yes/no question (review fix, PR #58)
+  v_j := public._laya_default_thresholds();
+  if (v_j->>'urgent')::numeric <= 1.0/3 or (v_j->>'high')::numeric <= 2.0/3 or (v_j->>'safety')::numeric <= 0.5
+     or (v_j->>'incident')::numeric <= 0.5 or (v_j->>'churn')::numeric <= 0.5 then
+    fails := fails || '[V7b a default threshold is at or below its no-signal value: ' || v_j::text || '] ';
   end if;
   select count(*) into v_n from pg_trigger where tgname in ('trg_laya_chat_message', 'trg_laya_helpdesk_ticket', 'trg_laya_client_note',
                                                             'trg_laya_shift_note', 'trg_laya_feedback', 'trg_laya_document', 'trg_agents_laya_scope');

@@ -14,10 +14,10 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 import { QueryError } from "@/components/QueryError";
 import { Tag } from "@/components/workspace/primitives";
 import { LayaFlagChips, suggestionValueLabel } from "@/components/laya/LayaDecisionBox";
-import { useLayaReviewQueue, useLayaSettings, useReviewLayaDecision, type LayaQueueItem } from "@/hooks/use-laya";
+import { useLayaCheckFailures, useLayaReviewQueue, useLayaSettings, useReviewLayaDecision, type LayaQueueItem } from "@/hooks/use-laya";
 import { useAuth } from "@/contexts/AuthContext";
 import { docLabel } from "@/lib/compliance-docs";
-import { pct, type LayaFlag } from "@/lib/laya";
+import { checkFailureNotice, pct, type LayaFlag } from "@/lib/laya";
 import { cn } from "@/lib/utils";
 
 const FEATURE_LABEL: Record<string, string> = { care_note: "Shift note", feedback: "Feedback", document: "Document" };
@@ -35,6 +35,10 @@ export default function LayaReview() {
   const [showReviewed, setShowReviewed] = useState(false);
   const settings = useLayaSettings();
   const queue = useLayaReviewQueue(showReviewed);
+  // Checks that failed or never answered: an empty queue must not read as "Laya found nothing" while
+  // they are failing (review fix, PR #58).
+  const failures = useLayaCheckFailures();
+  const failureNotice = checkFailureNotice(failures.data);
 
   useEffect(() => {
     if (focus && queue.data) document.getElementById(`laya-${focus}`)?.scrollIntoView({ block: "center" });
@@ -62,6 +66,14 @@ export default function LayaReview() {
         </p>
       ) : null}
 
+      {failures.error ? (
+        <QueryError compact what="whether Laya's checks are running" error={failures.error} onRetry={() => failures.refetch()} retrying={failures.isFetching} />
+      ) : failureNotice ? (
+        <p role="alert" className="border-2 border-destructive p-4 text-sm text-destructive">
+          {failureNotice}{failures.data?.last_done_at ? ` Last check that ran: ${formatDistanceToNow(new Date(failures.data.last_done_at), { addSuffix: true })}.` : " No check behind this queue has run yet."}
+        </p>
+      ) : null}
+
       <label className="flex items-center gap-2 text-[12px]">
         <Switch checked={showReviewed} onCheckedChange={setShowReviewed} aria-label="Show reviewed" /> Show reviewed
       </label>
@@ -71,7 +83,11 @@ export default function LayaReview() {
       ) : queue.isLoading ? (
         <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
       ) : items.length === 0 ? (
-        <p className="p-6 text-center text-sm text-muted-foreground">{showReviewed ? "No Laya items yet." : "Nothing waiting for review."}</p>
+        <p className="p-6 text-center text-sm text-muted-foreground">
+          {failureNotice || failures.error
+            ? "Nothing waiting from the checks that ran — see above for the ones that could not run."
+            : showReviewed ? "No Laya items yet." : "Nothing waiting for review."}
+        </p>
       ) : (
         <ul className="space-y-3">
           {items.map((it) => <QueueItem key={it.id} item={it} focused={it.id === focus} canAct={!isReadOnly} />)}

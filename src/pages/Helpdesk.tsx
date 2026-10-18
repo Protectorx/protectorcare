@@ -187,7 +187,7 @@ function TicketPanel({ id, readOnly, onClose }: { id: string; readOnly: boolean;
         </div>
         <div className="mt-1 text-[12px] text-foreground/60">{responseLine(t)}</div>
         <div className="mt-3">
-          <HelpdeskLayaPanel ticket={t} canAct={can} apply={(patch) => update.mutateAsync(patch)} />
+          <HelpdeskLayaPanel ticket={t} canAct={can} />
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">

@@ -218,7 +218,8 @@ describe("minimiseForLaya", () => {
     expect(m.text).toContain("[email]");
     expect(m.text).toContain("see [link]. [name] will follow up");
     expect(minimiseForLaya("Ring (02) 9876 5432 now").text).toBe("Ring [number] now");
-    expect(m.text).toContain("rosa is fine"); // lower-case word, not taken for the name
+    // Known names are replaced in any letter case (notes typed on phones are often all lower case).
+    expect(m.text).toContain("[name] is fine");
     expect(m.redactions).toBeGreaterThanOrEqual(7);
   });
   it("caps the text and says so", () => {

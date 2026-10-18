@@ -21,7 +21,9 @@
 //      (noul) — never on Laya's `confidence` field, which for choice/score is an entropy measure, not a
 //      calibrated probability (laya/common.py `confidence_from_probs`).
 //   4. Text is minimised before it leaves: emails, phone/ID/account numbers and links are replaced, and
-//      the names we know are in the record (participant, worker, family member) become "[name]".
+//      the names we know are in the record (participant, worker, family member) become "[name]" in any
+//      letter case — except a single first or last name that is also a common English word ("will",
+//      "grace", "walker"), which is only taken for the name when it is capitalised.
 //      Nothing sent to Laya is stored by ProtectorCare — only the answers.
 //   5. Health data must stay in Australia: a non-local LAYA_URL must be https, must have an API key,
 //      and the operator must declare the Australian region it runs in (LAYA_HOST_REGION).
@@ -195,8 +197,9 @@ export const FEATURE_SCHEMA: Record<LayaFeature, LayaSchemaName> = {
   feedback: "worker_feedback",
   document: "compliance",
 };
-/** Schemas that are defined (and answerable through laya-engine's decide mode) but not wired to a
- *  screen in this release — see the comment on LAYA_SCHEMAS. */
+/** Schemas that are defined but not reachable from any request path in this release: job mode only asks
+ *  the schema of a wired feature (public._laya_feature_schema) and decide mode only the schemas
+ *  public.laya_agent_input returns (triage, compliance, worker_feedback). See the comment on LAYA_SCHEMAS. */
 export const UNWIRED_SCHEMAS: Partial<Record<LayaSchemaName, string>> = {
   finance: "Plan-manager invoice email bodies are not stored today; wiring needs an owner decision on storing them.",
   onboarding_guide: "The help assistant picks from ~80 guides — past Laya's ~20-option budget — so its LLM picker stays.",
@@ -486,8 +489,27 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"]+|\bwww\.[^\s<>"]+/gi;
 // Medicare, TFN, BSB + account numbers. Dates are kept — "fell on 08-10-2026" matters to an incident
 // question — and so are times ("10.30 - 11.45": the dot and the spaced dash end a run).
 const NUMBER_RE = /\+?(?:\(\d{1,4}\)\s?)?\d(?:\d|[ -](?=\d))+/g;
+// Three or more digit groups joined by dots ("0412.345.678", "02.9876.5432"). A dotted date
+// ("08.10.2026") is kept by DATE_RE; a time ("10.30") has one dot and is never matched.
+const DOTTED_NUMBER_RE = /(?<![\d.])\d{1,4}(?:\.\d{1,4}){2,}(?![\d.])/g;
 const DATE_RE = /^(\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4})$/;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Single first or last names that are also everyday English words. One of these is replaced only when
+ *  it is capitalised ("Grace said…", not "said grace"); every other known name, and every full name, is
+ *  replaced in any letter case — notes and chats typed on phones are often all lower case. */
+export const COMMON_WORD_NAMES: ReadonlySet<string> = new Set([
+  "will", "grace", "may", "june", "april", "august", "rose", "mark", "bill", "pat", "dot", "sue", "art",
+  "faith", "hope", "joy", "dawn", "summer", "autumn", "frank", "rich", "jack", "ray", "rob", "bob", "don",
+  "ben", "guy", "max", "nick", "terry", "kitty", "lily", "daisy", "ivy", "holly", "heather", "robin",
+  "ruby", "amber", "pearl", "jade", "olive", "violet", "hazel", "iris", "fern", "sage", "basil", "ginger",
+  "pepper", "honey", "sugar", "candy", "cherry", "sandy", "rusty", "chase", "hunter", "wade", "reed",
+  "lane", "dale", "glen", "cliff", "drew", "gene", "carol", "penny", "sterling", "brown", "green", "white",
+  "black", "grey", "gray", "young", "king", "long", "short", "bell", "hall", "wood", "hill", "rice",
+  "price", "cook", "baker", "walker", "mason", "carter", "porter", "miller", "banks", "burns", "cross",
+  "fox", "wolf", "bird", "lamb", "swan", "crane", "drake", "best", "good", "ward", "page", "stone",
+  "marsh", "field", "fields", "lake", "bay", "shore", "west", "north", "south", "east", "major", "sharp",
+  "strong", "little", "small", "love", "power", "nurse", "pope", "march", "case", "bishop", "church",
+]);
 
 export interface MinimisedText { text: string; chars: number; truncated: boolean; redactions: number }
 
@@ -500,24 +522,33 @@ export function minimiseForLaya(text: string, names: Array<string | null | undef
   let out = String(text ?? "");
   out = out.replace(EMAIL_RE, () => { n++; return "[email]"; });
   out = out.replace(URL_RE, (m) => { n++; return "[link]" + (m.match(/[.,;:!?)]+$/)?.[0] ?? ""); });
+  out = out.replace(DOTTED_NUMBER_RE, (m) => {
+    if (m.replace(/\D/g, "").length < 7 || DATE_RE.test(m)) return m;
+    n++; return "[number]";
+  });
   out = out.replace(NUMBER_RE, (m) => {
     const digits = m.replace(/\D/g, "").length;
     if (digits < 7 || DATE_RE.test(m.trim())) return m;
     n++; return "[number]";
   });
-  // Full names first, then each part of three or more letters.
-  const parts = new Set<string>();
+  // Full names first, then each part of three or more letters. Every match is replaced whatever its
+  // case, except a single part that is a common English word written in lower case ("will", "grace").
+  const parts = new Map<string, boolean>(); // name or part → only when capitalised
+  const add = (p: string, capsOnly: boolean) => { if (!parts.has(p) || parts.get(p)) parts.set(p, capsOnly); };
+  const letters = (p: string) => p.replace(/[^\p{L}]/gu, "").length;
   for (const full of names) {
     const f = String(full ?? "").trim();
     if (f.length < 2) continue;
-    parts.add(f);
-    for (const p of f.split(/[\s,]+/)) if (p.replace(/[^\p{L}]/gu, "").length >= 3) parts.add(p);
+    const pieces = f.split(/[\s,]+/).filter(Boolean);
+    // A one-word name is treated like a part: a common word ("Grace") or a very short name ("Al")
+    // is only replaced when capitalised.
+    add(f, pieces.length === 1 && (letters(f) < 3 || COMMON_WORD_NAMES.has(f.toLowerCase())));
+    if (pieces.length > 1) for (const p of pieces) if (letters(p) >= 3) add(p, COMMON_WORD_NAMES.has(p.toLowerCase()));
   }
-  for (const p of [...parts].sort((a, b) => b.length - a.length)) {
+  for (const [p, capsOnly] of [...parts].sort((a, b) => b[0].length - a[0].length)) {
     const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(p)}(?![\\p{L}\\p{N}])`, "giu");
     out = out.replace(re, (m) => {
-      // Only a capitalised occurrence is taken for a name ("Will" the person, not "will" the verb).
-      if (m[0] === m[0].toLowerCase() && m[0] !== m[0].toUpperCase()) return m;
+      if (capsOnly && m[0] === m[0].toLowerCase() && m[0] !== m[0].toUpperCase()) return m;
       n++; return "[name]";
     });
   }
@@ -533,19 +564,25 @@ export const exceedsModelBudget = (chars: number, model: LayaModel) => chars > L
 // ─────────────────────────────────────────── thresholds ──────────────────────────────────────────
 
 /** Default thresholds. There is no calibration data for ProtectorCare text yet (the multilingual
- *  checkpoint ships with no fitted temperatures at all), so the defaults are set by what a mistake
- *  costs: safety-type flags only add a review, so they sit LOW (more false alarms, fewer misses);
- *  routing suggestions are just noise when wrong, so they sit higher. Refit after the shadow period.
- *  Mirrored in public._laya_default_thresholds() — a test keeps the two equal. */
+ *  checkpoint ships with no fitted temperatures at all). Every default sits ABOVE what an answer with
+ *  no signal gives, so a chance-level output never flags or notifies: 1/3 for the top of three urgency
+ *  levels, 2/3 for the top two, 0.5 for a yes/no question. The flags that notify every manager (safety,
+ *  incident) sit just above 0.5 — a false alarm costs a review and a notification each, a miss costs
+ *  more. Refit after the shadow period. Mirrored in public._laya_default_thresholds() — a test keeps
+ *  the two equal, and another that each default is above its no-signal value. */
 export const LAYA_THRESHOLD_DEFAULTS = {
-  urgent: 0.5,      // P(top urgency level) → "possibly urgent" flag; helpdesk "urgent" suggestion
-  high: 0.6,        // P(top two urgency levels) → helpdesk "high" suggestion
-  safety: 0.4,      // P(safety concern) → flag + notify
-  churn: 0.6,       // P(wants to cancel / leave) → advisory badge, no notification
-  incident: 0.35,   // P(describes an incident) → coordinator review item + notify
-  department: 0.5,  // answer_confidence of the team / category choice → suggestion shown
-  doc_type: 0.6,    // answer_confidence of the document type → "filed as X, looks like Y"
+  urgent: 0.5,      // P(top urgency level; no signal 1/3) → "possibly urgent" flag; helpdesk "urgent" suggestion
+  high: 0.75,       // P(top two urgency levels; no signal 2/3) → helpdesk "high" suggestion
+  safety: 0.6,      // P(safety concern; no signal 0.5) → flag + notify
+  churn: 0.6,       // P(wants to cancel / leave; no signal 0.5) → advisory badge, no notification
+  incident: 0.6,    // P(describes an incident; no signal 0.5) → coordinator review item + notify
+  department: 0.5,  // answer_confidence of the 9-way team / category choice (no signal 1/9) → suggestion shown
+  doc_type: 0.6,    // answer_confidence of the 18-way document type (no signal 1/18) → "filed as X, looks like Y"
 } as const;
+/** What each threshold's probability is when Laya has no signal at all (a uniform answer). */
+export const LAYA_THRESHOLD_NO_SIGNAL: Record<keyof typeof LAYA_THRESHOLD_DEFAULTS, number> = {
+  urgent: 1 / 3, high: 2 / 3, safety: 0.5, churn: 0.5, incident: 0.5, department: 1 / 9, doc_type: 1 / 18,
+};
 export type LayaThresholdKey = keyof typeof LAYA_THRESHOLD_DEFAULTS;
 export type LayaThresholds = Record<LayaThresholdKey, number>;
 export const LAYA_THRESHOLD_MIN = 0.05;
@@ -671,6 +708,14 @@ export const LAYA_AGENT_EVENTS = ["communication_received", "document_uploaded",
 
 export const isLayaAgentAction = (a: unknown): a is LayaAgentAction =>
   typeof a === "string" && (LAYA_AGENT_ACTIONS as readonly string[]).includes(a);
+
+/** agents.type of the Laya agent. It runs no LLM, so it has no chat: agent-engine refuses it (rather
+ *  than answering with the Support agent's LLM prompt under Laya's name) and Agents hides the Chat tab
+ *  for it (review fix, PR #58). */
+export const LAYA_AGENT_TYPE = "laya";
+export const isLayaAgentType = (t: unknown): boolean => t === LAYA_AGENT_TYPE;
+export const LAYA_AGENT_NO_CHAT =
+  "The Laya agent does not chat: it answers typed questions with your organisation's Laya server and files suggestions in Approvals. Ask another agent, or review its suggestions.";
 
 const SCHEMA_ACTION: Partial<Record<LayaSchemaName, LayaAgentAction>> = {
   triage: "laya_triage_suggestion",

@@ -11,12 +11,12 @@ pass. There are three question types: `choice` (pick a label), `score` (an order
 
 | Where | What Laya adds | What it can never do |
 |---|---|---|
-| Live Chat (family messages) | a "possibly urgent / safety concern" badge, a likely team; managers notified (Suggest mode) | reply, change the chat status |
+| Live Chat (family messages) | a "possibly urgent / safety concern" badge, a likely team; managers notified (Suggest mode), once per chat while that alert is unreviewed (up to an hour) | reply, change the chat status |
 | Helpdesk (new requests) | a suggested category, and a priority suggestion **only ever higher** than the current one; managers notified on urgent/safety | change priority or category (staff click *Apply*, which goes through `helpdesk_update`) |
 | Shift and progress notes | "may describe an unreported incident" → review queue + managers notified | lodge, skip or close an incident |
-| Feedback and complaints | the same incident check → review queue | treat anything as an incident by itself |
+| Feedback and complaints | the same incident check → review queue. A **confidential** complaint, its excerpt and its alert go to company / platform admins only — the same rule as `feedback_submissions` | treat anything as an incident by itself |
 | Uploaded compliance documents | "filed as X, looks like Y" | mark a document verified, valid or expired |
-| Agent events (optional) | the Laya agent files *pending approvals* in Agents → Approvals | record a completed action, bill a tenant |
+| Agent events — **not wired yet** | nothing on the platform emits `communication_received`, `document_uploaded` or `feedback_received`, so the switch is shown unavailable and `laya_update_settings` refuses it. When an emitter exists, the Laya agent will file *pending approvals* in Agents → Approvals. It has no chat (agent-engine refuses it) | record a completed action, bill a tenant |
 
 Every decision is stored in `laya_decisions`: the answers, probabilities, model, latency, and the
 person's verdict (accepted / overridden / dismissed). The text sent to Laya is **not** stored. A
@@ -71,9 +71,14 @@ container, and the edge function calls it over HTTPS.
   provider. A **hosted** Laya API from a third party would be a new offshore-risk sub-processor. Do not
   use one without an APP 8 assessment.
 * **Minimisation before sending:** emails, links, runs of 7 or more digits (phone, NDIS, Medicare,
-  TFN, BSB and account numbers) and the names of the people on the record are replaced with
-  `[email]`, `[link]`, `[number]` and `[name]`. Dates and times are kept. Names of anyone else written
-  in free text cannot be detected and are sent. The Australian hosting covers them.
+  TFN, BSB and account numbers, including groups joined by dots such as `0412.345.678`) and the names
+  of the people on the record (participant, worker, note author, family member) are replaced with
+  `[email]`, `[link]`, `[number]` and `[name]`. Names are replaced in any letter case — notes typed on
+  phones are often all lower case — with one exception: a single first or last name that is also an
+  everyday English word ("Will", "Grace", "Walker") is only replaced when it is capitalised, so "will"
+  and "walker" the words stay readable. A full name is always replaced. Dates and times are kept. Names
+  of anyone else written in free text cannot be detected and are sent. The Australian hosting covers
+  them.
 * Nothing goes to Laya for a tenant whose **AI Assistant module** is off, whose Laya switch is off, or
   whose feature switch is off. All three are checked when the job is queued and again just before it
   is sent.
@@ -103,6 +108,13 @@ cores, and about 3× that on English. The server answers **one request at a time
 records as `laya_unavailable`. One 4-core instance therefore handles roughly 4,000 triage decisions
 an hour. That covers most providers, because every assessment runs in the background and nothing a
 person does waits on it.
+
+One server serves every organisation, so `laya_enqueue` caps what one can send: **600 checks an hour
+per organisation**, and **30 an hour** for feedback from the public website form (no signed-in sender;
+the form itself also allows 10 submissions an hour per IP address). A check over a cap is not sent and
+is recorded as `laya_rate_limited`, which the review queue and the decision log show as a failed
+check. Each check is still one `pg_net` call with no retry; a queue drained at bounded concurrency,
+with retries on 503 and timeouts, is the next step if the caps are ever reached in normal use.
 
 **Recommended size:** 4 physical cores and 8 GB RAM, with `LAYA_THREADS` set to the *physical* core
 count (Laya's benchmarks show a large slowdown when it is oversubscribed). A GPU (about 35 ms per
@@ -184,7 +196,10 @@ These steps are for the operator. Nothing in this PR deploys them.
    * `LAYA_URL`: `https://laya.your-domain.com.au` (no trailing path)
    * `LAYA_API_KEY`: the same key
    * `LAYA_HOST_REGION`: e.g. `ap-southeast-2` or `syd`
-   * optional `LAYA_MODEL`: `multilingual` (default) or `english`. It must be one the image serves.
+   * optional `LAYA_MODEL`: `multilingual` (default) or `english`. It must be one the image serves:
+     the launcher loads every served checkpoint at start and refuses any other, so the settings card
+     shows **Misconfigured** (and Laya cannot be switched on) when `LAYA_MODEL` is not in `/health`'s
+     `loaded` list.
    * optional `LAYA_TIMEOUT_MS`: default 15000
 2. Deploy the migration `20261019150000_laya_decisions.sql` and the functions `laya-engine`,
    `laya-status`, `agent-trigger` and `family-portal-chat`. Both new functions are `verify_jwt = true`
@@ -204,17 +219,23 @@ These steps are for the operator. Nothing in this PR deploys them.
 The Laya README is explicit that the shipped checkpoints are "a fast base to specialise, not a
 zero-shot decision engine":
 
-* On custom typed decisions zero-shot, the base checkpoints score 0.36 (0.32 is chance). The 0.77
-  figure is for a checkpoint fine-tuned on that task.
+* On custom typed decisions zero-shot, the base checkpoints score 0.362 (English) and 0.352
+  (multilingual) against 0.318 for chance — and **below the 0.461 majority-class baseline**: always
+  picking the most common answer would score higher. In the README's words, all of the capability on
+  that benchmark comes from fine-tuning; the 0.766 figure is for a checkpoint fine-tuned on that task.
 * It fails on negation ("no injuries sustained", "I don't want to cancel"; issue #377).
 * `score` is its weakest question type (0.37 on SST-5).
 * Yes/no answers on the English checkpoint can follow the labels instead of the text (#156).
 * The multilingual checkpoint ships with **no fitted temperatures**, so its probabilities are not
   calibrated.
 
-The defaults are therefore set by what a mistake costs. Safety-type flags sit **low**: urgent 0.5,
-safety 0.4, incident 0.35. A false alarm only adds a review. Routing suggestions sit higher: team or
-category 0.5, document type 0.6. Admins can change each threshold between 0.05 and 0.95.
+Every default threshold therefore sits **above what an answer with no signal gives**, so a
+chance-level output never flags or notifies: urgent 0.5 (P of the top of three urgency levels; no
+signal is 0.33), high 0.75 (P of the top two; no signal is 0.67), safety 0.6 and incident 0.6 (yes/no;
+no signal is 0.5), churn 0.6, team or category 0.5, document type 0.6. A false alarm is not free: each
+safety, urgency or incident flag in Suggest mode notifies every manager. Admins can change each
+threshold between 0.05 and 0.95; the settings card warns when a value is at or below the no-signal
+level.
 
 Run Shadow for at least a few weeks. Then compare Laya's flags with what your team actually did:
 * helpdesk priority and category changes are already in `audit_logs`;
@@ -235,10 +256,13 @@ add-only.
 | `laya_invalid_response` | the answer did not match the questions asked (wrong type, unknown label, probabilities not in [0, 1] or not summing to 1) | check that the server is the pinned laya 0.3.21 image |
 | `laya_disabled` | the tenant switched Laya, the feature or the AI module off after the check was queued | none needed |
 | `dispatch_not_configured` / `dispatch_failed` | the database could not call `laya-engine` | vault secrets `supabase_url` / `service_role_key` |
+| `laya_rate_limited` | the organisation's hourly cap (600), or the public-form feedback cap (30), was reached; the check was not sent (§3) | none for a burst; a size review if it happens in normal use |
 | `no_text` | the record had no text to check | none needed |
 
 A failed check is **not retried** automatically. The record is handled exactly as it would be without
-Laya.
+Laya. The review queue (`/laya-review`, in the sidebar under AI while Laya is on) shows how many
+shift-note, feedback and document checks failed or never answered in the last 7 days, with the latest
+reason, so an empty queue is never read as "Laya found nothing" while checks are failing.
 
 ## 9. Upgrading Laya
 

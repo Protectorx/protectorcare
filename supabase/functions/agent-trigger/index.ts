@@ -48,8 +48,10 @@ const AGENT_EVENT_MAP: Record<string, string[]> = {
     // to check the upstream pages.
     "rate_update_available",
   ],
-  // Laya agent (agents.type 'laya', created from Settings → Laya decisions → "Agent events"). Runs no
-  // LLM: it goes to laya-engine's decide mode, and every decision it returns is filed as a PENDING
+  // Laya agent (agents.type 'laya'). NOT WIRED YET: nothing on the platform emits these three events, so
+  // Settings → Laya decisions refuses the "Agent events" switch and creates no agent (review fix, PR #58);
+  // laya_agent_input also answers inactive while the switch is off. When an emitter exists: runs no
+  // LLM — it goes to laya-engine's decide mode, and every decision it returns is filed as a PENDING
   // approval for a person (laya_triage_suggestion / laya_document_type_suggestion /
   // laya_incident_review) — never a completed action. The direct integrations (family chat, helpdesk,
   // notes, feedback, documents) do not depend on these events; they enqueue from the database.

@@ -35,7 +35,22 @@
 --     verification or chat status is changed by Laya. People apply suggestions through the existing
 --     audited paths (helpdesk_update, the incident form, the documents screen).
 --   * a 'laya' agent (agents.type now allows it) can only file Laya's three suggestion types —
---     tg_agents_laya_scope pins its allowed_actions; validate_agent_scope itself is unchanged.
+--     tg_agents_laya_scope pins its allowed_actions; validate_agent_scope itself is unchanged. The
+--     "agent events" switch is refused until something on the platform emits those events.
+--
+-- Review fixes (PR #58):
+--   * confidential feedback stays with company / platform admins (_laya_confidential_hidden, used by
+--     the RLS policy and every staff RPC; admin-only notifications);
+--   * hourly caps per tenant and for anonymous public-form feedback in laya_enqueue, so one tenant or
+--     one anonymous sender cannot use up the shared Laya server (refused checks are recorded as
+--     laya_rate_limited errors, never dropped silently);
+--   * a repeat family-chat flag does not notify again while an alert for the same chat, sent in the
+--     last hour, is unreviewed; messages staff have already reviewed are not re-assessed;
+--   * laya_check_failures, so the review queue says when checks are failing instead of looking empty;
+--   * laya_apply_helpdesk_suggestion enforces raise-only against the ticket's priority as it is now;
+--   * default thresholds sit above what a no-signal answer gives;
+--   * the "agent events" switch is refused (nothing emits those events yet);
+--   * a client note's author is found by employee id or auth user id, for name minimisation.
 
 -- =============================================================================================
 -- 1. agents.type 'laya'
@@ -141,6 +156,9 @@ create index if not exists laya_decisions_context_idx on public.laya_decisions (
 create index if not exists laya_decisions_tenant_idx on public.laya_decisions (tenant_id, created_at desc);
 create index if not exists laya_decisions_review_idx on public.laya_decisions (tenant_id, created_at desc)
   where cardinality(flags) > 0 and review_status is null;
+-- laya_enqueue's hourly caps count only checks that were actually sent.
+create index if not exists laya_decisions_dispatch_idx on public.laya_decisions (tenant_id, created_at desc)
+  where net_request_id is not null;
 
 comment on table public.laya_decisions is
   'Laya assessments (feat/laya-integration): answers + mapped suggestions/flags + human review. Add-only: nothing here changes the source record. The text sent to Laya is not stored.';
@@ -180,12 +198,31 @@ as $$
 $$;
 revoke all on function public._laya_is_admin(uuid) from public, anon, authenticated;
 
+-- True when the decision is about a CONFIDENTIAL feedback submission and the caller may not see that
+-- submission. Same rule as feedback_submissions_read (20260718190000): confidential rows are for company
+-- and platform admins only. Used by the RLS policy below and by every staff RPC that shows a decision,
+-- so Laya never becomes a way round that policy (review fix, PR #58).
+create or replace function public._laya_confidential_hidden(_source_table text, _source_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_catalog
+as $$
+  select _source_table = 'feedback_submissions'
+     and not (public.has_role(auth.uid(), 'company_admin'::app_role) or public.has_role(auth.uid(), 'platform_admin'::app_role))
+     and exists (select 1 from public.feedback_submissions f
+                  where f.id = _source_id and f.is_confidential and f.tenant_id = public.get_user_tenant_id(auth.uid()))
+$$;
+revoke all on function public._laya_confidential_hidden(text, uuid) from public, anon;
+grant execute on function public._laya_confidential_hidden(text, uuid) to authenticated;
+
 drop policy if exists laya_settings_read on public.laya_settings;
 create policy laya_settings_read on public.laya_settings for select to authenticated
   using (public._laya_is_staff(tenant_id));
 drop policy if exists laya_decisions_read on public.laya_decisions;
 create policy laya_decisions_read on public.laya_decisions for select to authenticated
-  using (public._laya_is_staff(tenant_id));
+  using (public._laya_is_staff(tenant_id) and not public._laya_confidential_hidden(source_table, source_id));
 
 revoke insert, update, delete, truncate on public.laya_settings from anon, authenticated;
 revoke insert, update, delete, truncate on public.laya_decisions from anon, authenticated;
@@ -195,13 +232,15 @@ grant select on public.laya_settings to authenticated;
 grant select on public.laya_decisions to authenticated;
 
 -- Mirrored in supabase/functions/_shared/laya.ts LAYA_THRESHOLD_DEFAULTS (a vitest keeps them equal).
+-- Every default sits above what an answer with no signal gives: 1/3 for the top urgency level, 2/3 for
+-- the top two, 0.5 for a yes/no question (review fix, PR #58).
 create or replace function public._laya_default_thresholds()
 returns jsonb
 language sql
 immutable
 set search_path = pg_catalog
 as $$
-  select '{"urgent": 0.5, "high": 0.6, "safety": 0.4, "churn": 0.6, "incident": 0.35, "department": 0.5, "doc_type": 0.6}'::jsonb
+  select '{"urgent": 0.5, "high": 0.75, "safety": 0.6, "churn": 0.6, "incident": 0.6, "department": 0.5, "doc_type": 0.6}'::jsonb
 $$;
 
 create or replace function public._laya_features()
@@ -264,11 +303,37 @@ volatile
 security definer
 set search_path = public, pg_catalog
 as $$
-declare v_mode text; v_id uuid; v_url text; v_key text; v_req bigint;
+declare v_mode text; v_id uuid; v_url text; v_key text; v_req bigint; v_limited text;
+        -- One Laya server serves every tenant (docs/laya-hosting.md §3: ~4,000 triage decisions an hour
+        -- on 4 cores). These bound what one tenant (about 15% of that), and what anonymous public-form
+        -- feedback within a tenant, can send to it in an hour (review fix, PR #58).
+        c_tenant_per_hour constant int := 600;
+        c_anon_feedback_per_hour constant int := 30;
 begin
   if _tenant is null or _source_id is null or public._laya_feature_schema(_feature) is null then return null; end if;
   if public._laya_inactive_reason(_tenant, _feature) is not null then return null; end if;
   select s.mode into v_mode from public.laya_settings s where s.tenant_id = _tenant;
+  -- Only checks actually sent count (net_request_id set; laya_decisions_dispatch_idx), so a flood that
+  -- is itself refused here cannot push a tenant's own notes over its cap.
+  if (select count(*) from public.laya_decisions d
+       where d.tenant_id = _tenant and d.net_request_id is not null and d.created_at > now() - interval '1 hour') >= c_tenant_per_hour then
+    v_limited := 'This organisation sent ' || c_tenant_per_hour || ' checks to Laya in the last hour, the most allowed. This one was not sent.';
+  elsif _source_table = 'feedback_submissions' and auth.uid() is null
+    and (select count(*) from public.laya_decisions d
+          where d.tenant_id = _tenant and d.feature = 'feedback' and d.net_request_id is not null
+            and d.created_at > now() - interval '1 hour') >= c_anon_feedback_per_hour then
+    -- auth.uid() is null for the public website form (submit-form, service role); a participant's own
+    -- complaint (mportal_speak_up) carries their uid and is not limited here.
+    v_limited := c_anon_feedback_per_hour || ' feedback checks were sent to Laya in the last hour, so this public website form was not sent.';
+  end if;
+  if v_limited is not null then
+    insert into public.laya_decisions (tenant_id, feature, schema_name, source_table, source_id, context_table, context_id, mode,
+                                       status, error_code, error_detail, completed_at)
+    values (_tenant, _feature, public._laya_feature_schema(_feature), _source_table, _source_id, _context_table, _context_id, v_mode,
+            'error', 'laya_rate_limited', v_limited, now())
+    returning id into v_id;
+    return v_id;
+  end if;
   insert into public.laya_decisions (tenant_id, feature, schema_name, source_table, source_id, context_table, context_id, mode)
   values (_tenant, _feature, public._laya_feature_schema(_feature), _source_table, _source_id, _context_table, _context_id, v_mode)
   returning id into v_id;
@@ -374,7 +439,7 @@ stable
 security definer
 set search_path = public, pg_catalog
 as $$
-declare d public.laya_decisions; v_state text; v_names text[] := '{}'; v_ctx jsonb := '{}'::jsonb; r record;
+declare d public.laya_decisions; v_state text; v_names text[] := '{}'; v_ctx jsonb := '{}'::jsonb; r record; v_seen timestamptz;
 begin
   select * into d from public.laya_decisions where id = _decision_id;
   if d.id is null then return null; end if;
@@ -387,10 +452,16 @@ begin
       left join public.family_portal_users fu on fu.id = s.family_user_id
       left join public.clients c on c.id = fu.client_id
      where m.id = d.source_id;
-    -- Newest first: Laya keeps the BEGINNING of a long text, so the latest message must lead.
+    -- Newest first: Laya keeps the BEGINNING of a long text, so the latest message must lead. Messages
+    -- that staff have already reviewed a Laya check for (up to that check's message) are left out, so a
+    -- concern someone has acknowledged is not raised again by every later "thanks" (review fix, PR #58).
+    select max(rm.created_at) into v_seen
+      from public.laya_decisions rd join public.chat_messages rm on rm.id = rd.source_id
+     where rd.source_table = 'chat_messages' and rd.context_id = d.context_id and rd.review_status is not null and rd.id <> d.id;
     select string_agg(x.body, E'\n---\n' order by x.created_at desc) into v_state
       from (select m.body, m.created_at from public.chat_messages m
              where m.session_id = d.context_id and m.sender_type <> 'staff' and m.created_at <= r.created_at
+               and (m.id = d.source_id or v_seen is null or m.created_at > v_seen)
              order by m.created_at desc limit 5) x;
     v_names := array_remove(array[r.visitor_name, r.family_name, r.client_name], null);
   elsif d.source_table = 'helpdesk_tickets' then
@@ -404,14 +475,19 @@ begin
     v_names := array_remove(array[r.requester_name, r.client_name, r.worker_name], null);
     v_ctx := jsonb_build_object('current_priority', r.priority, 'current_category', r.category);
   elsif d.source_table = 'client_notes' then
-    select n.content, n.shift_id, c.name as client_name, e.full_name as worker_name
+    -- author_id is an employee id from some writers and the author's auth user id from most (NotesTab,
+    -- log_participant_note, the SC workspace), so the author's name is looked up both ways.
+    select n.content, n.shift_id, c.name as client_name,
+           (select e.full_name from public.employees e
+             where e.tenant_id = n.tenant_id and (e.id = public._laya_try_uuid(n.author_id) or e.user_id = public._laya_try_uuid(n.author_id))
+             order by (e.id = public._laya_try_uuid(n.author_id)) desc limit 1) as worker_name,
+           (select p.full_name from public.profiles p where p.id = public._laya_try_uuid(n.author_id)) as author_name
       into r
       from public.client_notes n
       left join public.clients c on c.id = n.client_id
-      left join public.employees e on e.id = public._laya_try_uuid(n.author_id)
      where n.id = d.source_id;
     v_state := r.content;
-    v_names := array_remove(array[r.client_name, r.worker_name], null);
+    v_names := array_remove(array[r.client_name, r.worker_name, r.author_name], null);
     v_ctx := jsonb_build_object('already_reported',
                r.shift_id is not null and exists (select 1 from public.incidents i where i.shift_id = r.shift_id));
   elsif d.source_table = 'shift_notes' then
@@ -468,6 +544,8 @@ set search_path = public, pg_catalog
 as $$
 declare d public.laya_decisions; v_status text := _result ->> 'status'; v_flags text[]; v_notes text[];
         v_title text; v_msg text; v_link text; v_notified boolean := false; v_ref text;
+        v_confidential boolean := false; v_admin record;
+        c_notify_flags constant text[] := array['urgent', 'safety', 'possible_incident']::text[];
 begin
   select * into d from public.laya_decisions where id = _decision_id for update;
   if d.id is null then raise exception 'decision_not_found' using errcode = 'P0002'; end if;
@@ -488,6 +566,19 @@ begin
   if jsonb_typeof(_result -> 'answers') is distinct from 'object' then raise exception 'answers_required' using errcode = '22023'; end if;
   select coalesce(array_agg(distinct f), '{}'::text[]) into v_flags from jsonb_array_elements_text(coalesce(_result -> 'flags', '[]'::jsonb)) f;
   select coalesce(array_agg(n), '{}'::text[]) into v_notes from jsonb_array_elements_text(coalesce(_result -> 'notes', '[]'::jsonb)) n;
+  -- Family chat: each message is assessed with the few before it, so one concerning message can be
+  -- flagged by several checks. While an earlier check of this chat notified in the last hour, is still
+  -- unreviewed and carries every notifying flag this one has, managers are not told again — the chat's
+  -- badge is already showing. After an hour an unreviewed concern notifies again, so an alert nobody
+  -- acknowledged never silences a later one for good (review fix, PR #58).
+  if d.feature = 'family_chat' and d.mode = 'suggest' and v_flags && c_notify_flags
+     and exists (select 1 from public.laya_decisions o
+                  where o.context_table = 'chat_sessions' and o.context_id = d.context_id and o.id <> d.id
+                    and o.status = 'done' and o.notified and o.review_status is null
+                    and o.completed_at > now() - interval '1 hour'
+                    and o.flags @> array(select unnest(v_flags) intersect select unnest(c_notify_flags))) then
+    v_notes := array_append(v_notes, 'already_notified_open_flag');
+  end if;
   update public.laya_decisions
      set status = 'done',
          answers = _result -> 'answers',
@@ -511,7 +602,7 @@ begin
                                'mode', d.mode, 'model', left(_result ->> 'model', 60)));
   end if;
 
-  if d.mode = 'suggest' and v_flags && array['urgent', 'safety', 'possible_incident']::text[] then
+  if d.mode = 'suggest' and v_flags && c_notify_flags and not ('already_notified_open_flag' = any(v_notes)) then
     if d.feature = 'family_chat' then
       v_title := 'Live Chat: a message may be urgent';
       v_msg := 'Laya flagged a family message as possibly urgent or a safety concern. It is a machine suggestion — read the chat.';
@@ -526,12 +617,27 @@ begin
       v_msg := 'Laya flagged a shift note that may describe an incident, and no incident is lodged for that shift. Review it — nothing has been lodged.';
       v_link := '/laya-review?decision=' || d.id::text;
     elsif d.feature = 'feedback' then
+      v_confidential := exists (select 1 from public.feedback_submissions f where f.id = d.source_id and f.is_confidential);
       v_title := 'Feedback may describe an incident';
-      v_msg := 'Laya flagged feedback or a complaint that may describe an incident. Review it — nothing has been lodged.';
+      v_msg := case when v_confidential
+                    then 'Laya flagged CONFIDENTIAL feedback or a complaint that may describe an incident. Only company admins can see it. Review it — nothing has been lodged.'
+                    else 'Laya flagged feedback or a complaint that may describe an incident. Review it — nothing has been lodged.' end;
       v_link := '/laya-review?decision=' || d.id::text;
     end if;
     if v_title is not null then
-      perform public._notify_tenant_managers(d.tenant_id, v_title, v_msg, 'warning', v_link);
+      if v_confidential then
+        -- A confidential submission is for company / platform admins only (feedback_submissions_read),
+        -- so only they are told about it.
+        for v_admin in
+          select distinct ur.user_id from public.user_roles ur join public.profiles pr on pr.id = ur.user_id
+           where pr.tenant_id = d.tenant_id and ur.role in ('company_admin'::app_role, 'platform_admin'::app_role)
+        loop
+          insert into public.notifications (tenant_id, user_id, title, message, type, link)
+          values (d.tenant_id, v_admin.user_id, v_title, v_msg, 'warning', v_link);
+        end loop;
+      else
+        perform public._notify_tenant_managers(d.tenant_id, v_title, v_msg, 'warning', v_link);
+      end if;
       update public.laya_decisions set notified = true where id = d.id;
       v_notified := true;
     end if;
@@ -632,7 +738,7 @@ security definer
 set search_path = public, pg_catalog
 as $$
 declare v_tenant uuid := public.get_user_tenant_id(auth.uid()); old public.laya_settings; k text; v jsonb;
-        v_feat jsonb := '{}'::jsonb; v_thr jsonb := '{}'::jsonb; v_agents boolean;
+        v_feat jsonb := '{}'::jsonb; v_thr jsonb := '{}'::jsonb;
 begin
   if not public._laya_is_admin(v_tenant) then raise exception 'not_authorised' using errcode = '42501', hint = 'Only a company admin can change Laya settings.'; end if;
   if _enabled is null then raise exception 'enabled_required' using errcode = '22023'; end if;
@@ -642,6 +748,13 @@ begin
   for k, v in select * from jsonb_each(coalesce(_features, '{}'::jsonb)) loop
     if not (k = any(public._laya_features())) then raise exception 'unknown_feature' using errcode = '22023', hint = k; end if;
     if jsonb_typeof(v) <> 'boolean' then raise exception 'invalid_features' using errcode = '22023', hint = k; end if;
+    -- "Agent events" is not wired: nothing on the platform emits communication_received,
+    -- document_uploaded or feedback_received, so a Laya agent would never run (review fix, PR #58).
+    -- Feedback and documents already reach Laya through their own database triggers.
+    if k = 'agent_events' and v = 'true'::jsonb then
+      raise exception 'feature_not_available' using errcode = '22023',
+        hint = 'Agent events are not wired yet: nothing on the platform sends the events the Laya agent listens for.';
+    end if;
     v_feat := v_feat || jsonb_build_object(k, v);
   end loop;
   for k, v in select * from jsonb_each(coalesce(_thresholds, '{}'::jsonb)) loop
@@ -663,18 +776,9 @@ begin
      set enabled = excluded.enabled, mode = excluded.mode, features = excluded.features,
          thresholds = excluded.thresholds, updated_by = excluded.updated_by, updated_at = now();
 
-  -- The Laya agent (agent-trigger fast path) follows the "agent_events" switch.
-  v_agents := _enabled and coalesce((v_feat ->> 'agent_events')::boolean, false);
-  if v_agents then
-    if exists (select 1 from public.agents a where a.tenant_id = v_tenant and a.type = 'laya') then
-      update public.agents set status = 'active', updated_at = now() where tenant_id = v_tenant and type = 'laya';
-    else
-      insert into public.agents (tenant_id, name, type, status, config, created_by)
-      values (v_tenant, 'Laya decisions', 'laya', 'active', '{}'::jsonb, auth.uid());
-    end if;
-  else
-    update public.agents set status = 'paused', updated_at = now() where tenant_id = v_tenant and type = 'laya' and status <> 'paused';
-  end if;
+  -- No Laya agent is created while "agent events" is not wired; any that exists (a manager can insert
+  -- agents rows) is kept paused.
+  update public.agents set status = 'paused', updated_at = now() where tenant_id = v_tenant and type = 'laya' and status <> 'paused';
 
   insert into public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, old_data, new_data)
   values (v_tenant, auth.uid(), 'laya_settings_updated', 'laya_settings', v_tenant,
@@ -698,7 +802,9 @@ as $$
 declare d public.laya_decisions;
 begin
   select * into d from public.laya_decisions where id = _decision_id for update;
-  if d.id is null or not public._laya_is_staff(d.tenant_id) then raise exception 'decision_not_found' using errcode = '42501'; end if;
+  if d.id is null or not public._laya_is_staff(d.tenant_id) or public._laya_confidential_hidden(d.source_table, d.source_id) then
+    raise exception 'decision_not_found' using errcode = '42501';
+  end if;
   if d.status <> 'done' then raise exception 'decision_not_reviewable' using errcode = '22023', hint = 'Only a completed Laya decision can be reviewed.'; end if;
   if _outcome is null or _outcome not in ('accepted', 'overridden', 'dismissed') then raise exception 'invalid_outcome' using errcode = '22023'; end if;
   if _final is not null and jsonb_typeof(_final) <> 'object' then raise exception 'invalid_final' using errcode = '22023'; end if;
@@ -761,6 +867,8 @@ begin
          and d.feature in ('care_note', 'feedback', 'document')
          and (cardinality(d.flags) > 0 or (d.feature = 'document' and jsonb_array_length(d.suggestions) > 0))
          and (coalesce(_include_reviewed, false) or d.review_status is null)
+         -- a confidential complaint (and its excerpt) only for those feedback_submissions_read lets see it
+         and not public._laya_confidential_hidden(d.source_table, d.source_id)
        order by d.created_at desc
        limit 200) q
   ), '[]'::jsonb);
@@ -789,19 +897,111 @@ begin
                  'flagged', count(*) filter (where cardinality(flags) > 0),
                  'reviewed', count(*) filter (where review_status is not null),
                  'accepted', count(*) filter (where review_status = 'accepted'))
-               from public.laya_decisions where tenant_id = v_tenant and created_at > now() - interval '30 days'),
+               from public.laya_decisions where tenant_id = v_tenant and created_at > now() - interval '30 days'
+                and not public._laya_confidential_hidden(source_table, source_id)),
     'items', coalesce((
       select jsonb_agg(jsonb_build_object(
                'id', d.id, 'feature', d.feature, 'mode', d.mode, 'status', d.status, 'error_code', d.error_code,
                'error_detail', d.error_detail, 'flags', to_jsonb(d.flags), 'suggestions', d.suggestions,
                'model', d.model, 'latency_ms', d.latency_ms, 'review_status', d.review_status, 'created_at', d.created_at)
              order by d.created_at desc)
-        from (select * from public.laya_decisions where tenant_id = v_tenant order by created_at desc
-               limit least(greatest(coalesce(_limit, 50), 1), 200)) d
+        from (select * from public.laya_decisions where tenant_id = v_tenant and not public._laya_confidential_hidden(source_table, source_id)
+               order by created_at desc limit least(greatest(coalesce(_limit, 50), 1), 200)) d
     ), '[]'::jsonb));
 end;
 $$;
 revoke all on function public.laya_decision_log(int) from public, anon;
 grant execute on function public.laya_decision_log(int) to authenticated;
+
+-- Checks behind the review queue (notes, feedback, documents) that could not run — failed, or pending
+-- for over 10 minutes (src/lib/laya.ts LAYA_STALE_PENDING_MS) — so /laya-review can say so instead of
+-- showing an empty queue as "nothing waiting" while every check is failing (review fix, PR #58).
+-- Counts and the latest reason only; no text.
+create or replace function public.laya_check_failures(_days int default 7)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_catalog
+as $$
+declare v_tenant uuid := public.get_user_tenant_id(auth.uid()); v_days int := least(greatest(coalesce(_days, 7), 1), 30);
+begin
+  if not public._laya_is_staff(v_tenant) then raise exception 'not_authorised' using errcode = '42501'; end if;
+  return (
+    with f as (
+      select d.feature, d.status, d.error_code, d.error_detail, d.created_at
+        from public.laya_decisions d
+       where d.tenant_id = v_tenant and d.created_at > now() - make_interval(days => v_days)
+         and d.feature in ('care_note', 'feedback', 'document')
+         and ((d.status = 'error' and d.error_code not in ('laya_disabled', 'no_text'))
+              or (d.status = 'pending' and d.created_at < now() - interval '10 minutes'))
+         and not public._laya_confidential_hidden(d.source_table, d.source_id)
+    )
+    select jsonb_build_object(
+      'days', v_days,
+      'failed', (select count(*) from f where f.status = 'error'),
+      'lost', (select count(*) from f where f.status = 'pending'),
+      'by_feature', coalesce((select jsonb_object_agg(x.feature, x.n) from (select f.feature, count(*) n from f group by f.feature) x), '{}'::jsonb),
+      'last', (select jsonb_build_object('feature', l.feature, 'status', l.status, 'error_code', l.error_code,
+                                         'error_detail', l.error_detail, 'created_at', l.created_at)
+                 from f l order by l.created_at desc limit 1),
+      'last_done_at', (select max(d.completed_at) from public.laya_decisions d
+                        where d.tenant_id = v_tenant and d.status = 'done' and d.feature in ('care_note', 'feedback', 'document')))
+  );
+end;
+$$;
+revoke all on function public.laya_check_failures(int) from public, anon;
+grant execute on function public.laya_check_failures(int) to authenticated;
+
+-- Apply a Helpdesk suggestion and record the verdict in one step. Raise-only is enforced HERE, against
+-- the ticket as it is now: if someone has raised the request since Laya looked (Laya said "high", it is
+-- "urgent" now), the stale suggestion is refused rather than lowering it (review fix, PR #58). The
+-- change itself goes through helpdesk_update, so its own permission check, history line and audit row
+-- apply exactly as for the dropdowns.
+create or replace function public.laya_apply_helpdesk_suggestion(_decision_id uuid, _kinds text[], _note text default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_catalog
+as $$
+declare d public.laya_decisions; t public.helpdesk_tickets; s jsonb; k text; v_priority text; v_category text; v_res jsonb;
+        c_ranks constant text[] := array['low', 'medium', 'high', 'urgent']::text[];
+begin
+  select * into d from public.laya_decisions where id = _decision_id for update;
+  if d.id is null or not public._laya_is_staff(d.tenant_id) or d.source_table <> 'helpdesk_tickets' then
+    raise exception 'decision_not_found' using errcode = '42501';
+  end if;
+  if d.status <> 'done' then raise exception 'decision_not_reviewable' using errcode = '22023', hint = 'Only a completed Laya decision can be reviewed.'; end if;
+  if d.review_status is not null then raise exception 'decision_already_reviewed' using errcode = '22023'; end if;
+  if _kinds is null or cardinality(_kinds) = 0 or not (_kinds <@ array['priority', 'category']::text[]) then
+    raise exception 'invalid_kinds' using errcode = '22023';
+  end if;
+  select * into t from public.helpdesk_tickets where id = d.source_id and tenant_id = d.tenant_id for update;
+  if t.id is null then raise exception 'ticket_not_found' using errcode = '42501'; end if;
+  foreach k in array _kinds loop
+    select e.v into s from jsonb_array_elements(d.suggestions) as e(v) where e.v ->> 'kind' = k limit 1;
+    if s is null then raise exception 'suggestion_not_found' using errcode = '22023', hint = k; end if;
+    if k = 'priority' then
+      if coalesce(array_position(c_ranks, s ->> 'value'), 0) <= coalesce(array_position(c_ranks, t.priority), 2) then
+        raise exception 'suggestion_outdated' using errcode = '22023',
+          hint = 'The request is already at this priority or higher. Laya never lowers a priority.';
+      end if;
+      v_priority := s ->> 'value';
+    elsif (s ->> 'value') is distinct from t.category then
+      v_category := s ->> 'value';
+    end if;
+  end loop;
+  if v_priority is null and v_category is null then
+    raise exception 'suggestion_outdated' using errcode = '22023', hint = 'The request already matches the suggestion.';
+  end if;
+  v_res := public.helpdesk_update(t.id, null, v_priority, null, false, v_category);
+  perform public.laya_review_decision(d.id, 'accepted',
+    jsonb_build_object('priority', coalesce(v_priority, t.priority), 'category', coalesce(v_category, t.category)), _note);
+  return v_res;
+end;
+$$;
+revoke all on function public.laya_apply_helpdesk_suggestion(uuid, text[], text) from public, anon;
+grant execute on function public.laya_apply_helpdesk_suggestion(uuid, text[], text) to authenticated;
 
 select public._attach_auditor_write_block();

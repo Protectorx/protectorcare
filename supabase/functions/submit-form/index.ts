@@ -186,6 +186,17 @@ Deno.serve(async (req) => {
 
     // ── feedback → dedicated table ──
     if (formType === "feedback") {
+      // Feedback rows go to feedback_submissions (no ip column), so the form_submissions count above
+      // never saw them: the feedback form had no per-IP limit at all. Count it on the shared window table
+      // (best-effort, like the check above). Each complaint can also start a background Laya check, so an
+      // unlimited anonymous loop would have reached the shared Laya server (review fix, PR #58).
+      if (ip) {
+        const { data: allowed, error: rlErr } = await supabase.rpc("check_rate_limit_window", {
+          p_identifier: ip, p_endpoint: "submit-form:feedback:ip", p_max: RATE_LIMIT_PER_HOUR, p_window_seconds: 3600,
+        });
+        if (rlErr) console.error("[submit-form] feedback rate limit unavailable", rlErr.code);
+        else if (allowed !== true) return json({ error: "rate_limited" }, 429);
+      }
       const submissionType = FEEDBACK_TYPES.has(fields.feedback_type) ? fields.feedback_type : "feedback";
       const involvement = INVOLVEMENT.has(fields.involvement) ? fields.involvement : null;
       const { error } = await supabase.from("feedback_submissions").insert({

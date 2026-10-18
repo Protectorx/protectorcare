@@ -17,7 +17,7 @@ import { QueryError } from "@/components/QueryError";
 import { LayaFlagChips } from "@/components/laya/LayaDecisionBox";
 import { useLayaDecisionLog, useLayaProbe, useLayaSettings, useLayaStatus, useUpdateLayaSettings } from "@/hooks/use-laya";
 import {
-  LAYA_FEATURES, LAYA_THRESHOLDS, decisionState, pct,
+  LAYA_FEATURES, LAYA_THRESHOLDS, decisionState, pct, thresholdWarning,
   type LayaFeatureKey, type LayaFlag, type LayaSettings, type LayaStatusReport, type LayaThresholdKey,
 } from "@/lib/laya";
 
@@ -35,6 +35,16 @@ function ConnectionLine({ st }: { st: LayaStatusReport }) {
     );
   }
   const h = st.health;
+  if (st.model_problem) {
+    // Up, but not serving LAYA_MODEL: the launcher preloads what it serves and refuses anything else, so
+    // every check would fail. Not "healthy", and Laya cannot be switched on (review fix, PR #58).
+    return (
+      <p className="flex items-start gap-2 text-sm text-destructive">
+        <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+        <span><b>Misconfigured.</b> {st.host} ({st.region}): {st.model_problem}</span>
+      </p>
+    );
+  }
   if (!st.healthy || !h || h.ok === false) {
     const why = !h ? "no answer" : h.ok === false ? h.detail : `the server reports “${h.status}”`;
     return (
@@ -48,8 +58,7 @@ function ConnectionLine({ st }: { st: LayaStatusReport }) {
     <p className="flex items-start gap-2 text-sm text-success">
       <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <span>
-        <b>Healthy.</b> {st.host} · region {st.region} · model {st.model}
-        {st.model_loaded ? " (loaded)" : " (loads on first use — the first check waits 7–10 s)"} · health check {h.latency_ms} ms
+        <b>Healthy.</b> {st.host} · region {st.region} · model {st.model} (loaded) · health check {h.latency_ms} ms
         {h.device ? ` · ${h.device}` : ""}
       </span>
     </p>
@@ -179,14 +188,15 @@ export function LayaSettingsCard() {
             {LAYA_FEATURES.map((f) => (
               <li key={f.key} className="flex items-start gap-2 border border-border p-2">
                 <Switch
-                  checked={draft.features[f.key as LayaFeatureKey] ?? false}
-                  disabled={!canManage}
+                  checked={f.unavailable ? false : (draft.features[f.key as LayaFeatureKey] ?? false)}
+                  disabled={!canManage || !!f.unavailable}
                   onCheckedChange={(v) => setDraft({ ...draft, features: { ...draft.features, [f.key]: v } })}
                   aria-label={f.label}
                 />
                 <div>
-                  <div className="text-sm font-medium">{f.label}</div>
+                  <div className="text-sm font-medium">{f.label}{f.unavailable && <span className="ml-1 text-[11px] font-normal text-muted-foreground">(not available)</span>}</div>
                   <div className="text-[12px] text-muted-foreground">{f.help}</div>
+                  {f.unavailable && <div className="text-[12px] text-warning-emphasis">{f.unavailable}</div>}
                 </div>
               </li>
             ))}
@@ -194,8 +204,9 @@ export function LayaSettingsCard() {
           <details>
             <summary className="cursor-pointer text-sm font-medium">Thresholds</summary>
             <p className="mt-1 text-[12px] text-muted-foreground">
-              Laya's probabilities are not calibrated on your data yet. The defaults lean towards more flags for safety-type checks (they
-              only add a review) and fewer for routing suggestions. Leave blank to use the default.
+              Laya's probabilities are not calibrated on your data yet. Every default sits above what an answer with no signal gives
+              (0.5 for a yes/no question, 0.33 / 0.67 for the urgency levels), so a chance-level answer never flags anything or notifies
+              anyone. Leave blank to use the default.
             </p>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {LAYA_THRESHOLDS.map((t) => (
@@ -208,6 +219,9 @@ export function LayaSettingsCard() {
                     aria-invalid={!!thrErrors[t.key]}
                   />
                   <p className={thrErrors[t.key] ? "text-[11px] text-destructive" : "text-[11px] text-muted-foreground"}>{thrErrors[t.key] ?? t.help}</p>
+                  {!thrErrors[t.key] && (thr[t.key] ?? "").trim() !== "" && thresholdWarning(t.key as LayaThresholdKey, Number(thr[t.key])) && (
+                    <p className="text-[11px] text-warning-emphasis">{thresholdWarning(t.key as LayaThresholdKey, Number(thr[t.key]))}</p>
+                  )}
                 </div>
               ))}
             </div>
@@ -216,7 +230,11 @@ export function LayaSettingsCard() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 disabled={!dirty || save.isPending || Object.keys(thrErrors).length > 0}
-                onClick={() => save.mutate({ enabled: draft.enabled, mode: draft.mode, features: draft.features, overrides })}
+                onClick={() => save.mutate({
+                  enabled: draft.enabled, mode: draft.mode, overrides,
+                  // An unavailable switch is always saved off (the server refuses it on).
+                  features: { ...draft.features, ...Object.fromEntries(LAYA_FEATURES.filter((f) => f.unavailable).map((f) => [f.key, false])) },
+                })}
               >{save.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Save</Button>
               {s.updated_at && <span className="text-[12px] text-muted-foreground">Last changed {formatDistanceToNow(new Date(s.updated_at), { addSuffix: true })}{s.updated_by_name ? ` by ${s.updated_by_name}` : ""}.</span>}
             </div>

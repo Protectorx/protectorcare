@@ -3,13 +3,19 @@ import { emitEvent } from "@/lib/event-bus";
 import { logSession } from "@/lib/session-logger";
 import { getUserContext } from "@/lib/user-context";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
+import { isLayaAgentType } from "../../supabase/functions/_shared/laya";
 
 // ── Types ──
 
-// "laya": the Laya decisions agent (agent-trigger fast path, no LLM). Created and paused from Settings →
-// Laya decisions, never by ensureDefaultAgents; everything it files is a pending approval.
+// "laya": the Laya decisions agent (agent-trigger fast path, no LLM). Never created by
+// ensureDefaultAgents, and not by Settings either while the "Agent events" switch is unavailable (nothing
+// emits its events yet); everything it files is a pending approval.
 export type AgentType = "sales" | "buyer" | "compliance" | "support" | "billing" | "laya";
 export type AgentStatus = "active" | "paused" | "error";
+
+/** Whether Agents → Chat may talk to this agent through agent-engine. The Laya agent runs no LLM, so it
+ *  has no chat (agent-engine refuses it too). */
+export const agentHasChat = (type: string | null | undefined): boolean => !isLayaAgentType(type);
 
 export interface Agent {
   id: string;

@@ -5,7 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
 import { edgeFunctionMessage } from "@/lib/edge-function-error";
-import { layaRpcError, type LayaDecision, type LayaSettings, type LayaStatusReport } from "@/lib/laya";
+import { layaRpcError, type LayaCheckFailures, type LayaDecision, type LayaSettings, type LayaStatusReport } from "@/lib/laya";
 
 const DECISION_COLS =
   "id, tenant_id, feature, schema_name, source_table, source_id, context_table, context_id, mode, status, error_code, error_detail, " +
@@ -28,6 +28,24 @@ export function useLayaSettings(enabled = true) {
   });
 }
 
+/** Whether the sidebar offers the Laya review queue: Laya is switched on for the tenant. A plain RLS read
+ *  (laya_settings_read shows the row to the tenant's staff only), so anyone else gets no link. A failed
+ *  read is announced by the app-wide query toast, not hidden. */
+export function useLayaNavVisible(enabled: boolean): boolean {
+  const { tenantId } = useAuth();
+  const q = useQuery({
+    queryKey: ["laya_nav", tenantId],
+    enabled: enabled && !!tenantId,
+    queryFn: async () => {
+      const { data, error } = await dbUntyped.from("laya_settings").select("enabled").eq("tenant_id", tenantId).maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as { enabled?: boolean } | null)?.enabled === true;
+    },
+    staleTime: 5 * 60_000,
+  });
+  return q.data === true;
+}
+
 export function useUpdateLayaSettings() {
   const qc = useQueryClient();
   return useMutation({
@@ -35,6 +53,7 @@ export function useUpdateLayaSettings() {
       rpc<LayaSettings>("laya_update_settings", { _enabled: s.enabled, _mode: s.mode, _features: s.features, _thresholds: s.overrides }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["laya_settings"] });
+      qc.invalidateQueries({ queryKey: ["laya_nav"] });
       qc.invalidateQueries({ queryKey: ["laya_decision_log"] });
       toast.success("Laya settings saved");
     },
@@ -99,6 +118,39 @@ export function useReviewLayaDecision() {
       for (const k of ["laya_decisions", "laya_review_queue", "laya_decision_log"]) qc.invalidateQueries({ queryKey: [k] });
     },
     onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+/** Apply a Helpdesk suggestion and record "accepted" in one server call. The server re-checks raise-only
+ *  against the ticket's priority as it is now (laya_apply_helpdesk_suggestion), so a stale "high" can
+ *  never lower a ticket someone has since made "urgent". */
+export function useApplyLayaHelpdeskSuggestion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (a: { id: string; kinds: Array<"priority" | "category">; note?: string | null }) =>
+      rpc<unknown>("laya_apply_helpdesk_suggestion", { _decision_id: a.id, _kinds: a.kinds, _note: a.note ?? null }),
+    onSuccess: () => {
+      for (const k of ["laya_decisions", "laya_decision_log", "helpdesk_queue", "helpdesk_ticket", "helpdesk_mine"]) qc.invalidateQueries({ queryKey: [k] });
+      toast.success("Request updated.");
+    },
+    onError: (e: Error) => {
+      // A refused (stale) suggestion: refresh, so the panel stops offering it.
+      for (const k of ["laya_decisions", "helpdesk_ticket"]) qc.invalidateQueries({ queryKey: [k] });
+      toast.error(e.message);
+    },
+  });
+}
+
+/** Checks behind the review queue that failed or never answered (last 7 days) — counts and the latest
+ *  reason only. */
+export function useLayaCheckFailures(enabled = true) {
+  const { tenantId } = useAuth();
+  return useQuery({
+    queryKey: ["laya_check_failures", tenantId],
+    enabled: enabled && !!tenantId,
+    meta: { errorInline: true },
+    queryFn: () => rpc<LayaCheckFailures>("laya_check_failures", { _days: 7 }),
+    refetchInterval: 60_000,
   });
 }
 
