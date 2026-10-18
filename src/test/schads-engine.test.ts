@@ -17,6 +17,7 @@ import {
   computeBrokenShiftTier,
   brokenShiftAllowanceFor,
   computeRateReadiness,
+  payrollBlockedMessage,
   type SchadsRate,
 } from "@/lib/schads-engine";
 
@@ -459,5 +460,40 @@ describe("computeRateReadiness — payroll cutover guard", () => {
   it("blocks when there are no active award rates at all", () => {
     const r = computeRateReadiness([{ source: "award_default", is_active: false }]);
     expect(r.cutOver).toBe(false);
+  });
+});
+
+// E2E #13: the payroll guard used to say "re-run with allowLegacyRates" — an internal option no screen
+// can set. The message now names the problem and the step the person can take in the app.
+describe("payrollBlockedMessage — actionable, never an internal option", () => {
+  const cases = {
+    none: computeRateReadiness([]),
+    legacy: computeRateReadiness([{ source: "legacy", is_active: true }, { source: "award_default", is_active: false }]),
+    dormant: computeRateReadiness([{ source: "award_default", is_active: false }]),
+  };
+
+  it("never mentions allowLegacyRates (or any option name)", () => {
+    for (const r of Object.values(cases)) {
+      const m = payrollBlockedMessage(r);
+      expect(m).not.toMatch(/allowLegacyRates|re-run with/i);
+      expect(m).toMatch(/^Payroll can't run yet: /);
+    }
+  });
+
+  it("no award rates: points to Load award rates in Payroll → Award Cutover", () => {
+    expect(cases.none.awardLoaded).toBe(0);
+    const m = payrollBlockedMessage(cases.none);
+    expect(m).toMatch(/no SCHADS award rates are loaded/);
+    expect(m).toMatch(/Payroll → Award Cutover/);
+    expect(m).toMatch(/Load award rates/);
+  });
+
+  it("legacy or dormant award rates: points to confirming workers and the cutover", () => {
+    expect(payrollBlockedMessage(cases.legacy)).toMatch(/provisional \(non-award\) rates.*Cut over to award rates/);
+    expect(payrollBlockedMessage(cases.dormant)).toMatch(/loaded but not switched on.*Cut over to award rates/);
+  });
+
+  it("readiness counts loaded award rows separately from active ones", () => {
+    expect(cases.dormant).toMatchObject({ cutOver: false, awardActive: 0, awardLoaded: 1 });
   });
 });

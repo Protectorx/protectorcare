@@ -4,7 +4,7 @@ import { logAuditAction } from "@/lib/audit-log";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { emitEvent } from "@/lib/event-bus";
 import {
-  getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness,
+  getSchadsRate, getDayType, calculateSchadsPay, getTenantRateReadiness, payrollBlockedMessage,
   calculateSleepoverPayByDate, computeSleepoverActiveBandsByDate,
   computeBrokenShiftTier, brokenShiftAllowanceFor,
   type SchadsPayResult, type SchadsRate, type SleepoverActiveBands,
@@ -68,17 +68,11 @@ export async function generateSchadsPayrollRun(
 
   // GUARD: never price a real pay run on the provisional (invented) legacy rates. A tenant must be
   // cut over to the real SCHADS award set (its legacy rows retired, award rows active) before payroll
-  // runs. Explicit override via config.allowLegacyRates for exceptional cases.
+  // runs. config.allowLegacyRates is a code-level override only — no screen sets it, so the message
+  // tells the person what they can do in the app instead (E2E #13).
   if (!config.allowLegacyRates) {
     const readiness = await getTenantRateReadiness(tenantId);
-    if (!readiness.cutOver) {
-      throw new Error(
-        `Payroll blocked — ${readiness.reason}. ` +
-        `Complete the SCHADS award cutover for this organisation before running pay ` +
-        `(${readiness.legacyActive} legacy rate rows still active). ` +
-        `To proceed anyway, re-run with allowLegacyRates.`
-      );
-    }
+    if (!readiness.cutOver) throw new Error(payrollBlockedMessage(readiness));
   }
 
   // 1. Fetch attendance records. Care work (NDIS + aged care) records worked
@@ -225,9 +219,11 @@ export async function generateSchadsPayrollRun(
   // Post-cutover, each worker's award classification comes from their CONFIRMED mapping — stream is the
   // dimension the resolver needs once multiple award streams are active for a level/pay-point. Falls back
   // to the employee record when no confirmed mapping exists (pre-cutover / legacy resolution).
-  const { data: mapRows } = await dbUntyped.from("schads_worker_mapping")
+  const { data: mapRows, error: mapErr } = await dbUntyped.from("schads_worker_mapping")
     .select("employee_id, stream, classification_level, pay_point, employment_type")
     .eq("tenant_id", tenantId).eq("status", "confirmed");
+  // A failed read must not silently price everyone off the employee record instead.
+  if (mapErr) throw new Error(`Couldn't load the confirmed worker classifications: ${mapErr.message}`);
   const mappingByEmp = new Map<string, { stream: string; classification_level: number; pay_point: number; employment_type: string }>();
   for (const m of (mapRows ?? []) as any[]) mappingByEmp.set(m.employee_id, m);
 
