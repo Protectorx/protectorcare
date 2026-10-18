@@ -1,5 +1,6 @@
 // Plan Manager workspace — Desktop design → Plan Manager: Validation and Onboard client.
 import type { TagTone } from "@/components/workspace/primitives";
+import { describeSaveError } from "@/lib/form-feedback";
 
 export type ValidationResult = "pass" | "over_cap" | "unknown_item" | "no_item" | "no_cap";
 
@@ -146,10 +147,34 @@ const ERRORS: Record<string, string> = {
   invalid_budgets: "The budgets couldn’t be read — check each row.",
 };
 
+/** A failure whose message is already the sentence to show (see planUploadError). */
+export class PmUserFacingError extends Error {}
+
 export function pmWorkspaceError(e: unknown): string {
+  if (e instanceof PmUserFacingError) return e.message;
   const msg = e instanceof Error ? e.message : String(e ?? "");
   const key = Object.keys(ERRORS).find((k) => msg.includes(k));
-  return key ? ERRORS[key] : msg || "Something went wrong.";
+  if (key) return ERRORS[key];
+  // Sentences written for people pass through; raw database text (RLS, constraint names) never does.
+  return describeSaveError(e, { fallback: "Something went wrong — please try again." });
+}
+
+const NOTHING_SENT = "Nothing was sent to the provider.";
+
+/**
+ * What to say when the NDIS plan couldn't be uploaded for an onboarding request (E2E #16). The upload
+ * happens before the request is created, so at this point nothing has been sent — say so, and never
+ * show the storage API's raw "new row violates row-level security policy".
+ */
+export function planUploadError(e: unknown): string {
+  const o = (e && typeof e === "object" ? e : {}) as { message?: unknown; statusCode?: unknown; status?: unknown };
+  const msg = typeof o.message === "string" ? o.message : typeof e === "string" ? e : "";
+  const status = Number(o.statusCode ?? o.status) || 0;
+  if (/row-level security|permission denied|unauthori[sz]ed/i.test(msg) || status === 403) {
+    return `The NDIS plan couldn’t be attached: only active owners and admins of an active plan-management firm can attach plans for it. ${NOTHING_SENT}`;
+  }
+  const why = describeSaveError(e, { entity: "NDIS plan", verb: "upload", fallback: "The NDIS plan couldn’t be uploaded. Please try again." });
+  return `${why} ${NOTHING_SENT}`;
 }
 
 // ── Plan extraction → onboarding draft (G9b) ──────────────────────────────────────────────────────

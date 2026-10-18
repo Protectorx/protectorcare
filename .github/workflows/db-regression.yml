@@ -123,6 +123,7 @@ jobs:
             pm_gaps_regression.sql \
             pm_gaps_review_regression.sql \
             pm_inbound_email_admin_regression.sql \
+            pm_onboarding_upload_regression.sql \
             worker_onboarding_readiness_regression.sql \
             worker_gaps_round4_regression.sql \
             auditor_admin_gaps_regression.sql \
