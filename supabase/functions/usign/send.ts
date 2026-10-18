@@ -1,9 +1,8 @@
 // USIGN — send an envelope for signature (staff, JWT). Mints a link token for the
 // first recipient (sequential routing), sets access codes for access_code recipients,
 // enqueues the magic-link email, and moves the envelope to 'sent'. Subsequent
-// recipients are emailed as routing advances (usign-sign).
+// recipients are emailed as routing advances (usign-public/sign).
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { mintAndInvite, genAccessCode, hashAccessCode } from "../_shared/usign-auth.ts";
 
 const cors = {
@@ -17,7 +16,7 @@ const json = (b: unknown, s = 200) =>
 
 const TOKEN_TTL_DAYS = 30;
 
-serveWithSentry("usign-send", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -81,4 +80,4 @@ serveWithSentry("usign-send", async (req) => {
   });
 
   return json({ ok: true, sent_to: first.email, access_codes: issuedCodes });
-});
+}

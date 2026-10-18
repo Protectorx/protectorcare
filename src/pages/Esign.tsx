@@ -31,7 +31,7 @@ export default function Esign() {
 
   const handleVerify = async (envelopeId: string) => {
     setVerifyingId(envelopeId);
-    const { data, error } = await supabase.functions.invoke("usign-verify", { body: { envelope_id: envelopeId } });
+    const { data, error } = await supabase.functions.invoke("usign/verify", { body: { envelope_id: envelopeId } });
     setVerifyingId(null);
     if (error || data?.error) { toast.error("Could not verify"); return; }
     setVerifyResult(data);
@@ -39,7 +39,7 @@ export default function Esign() {
 
   const handleSend = async (envelopeId: string) => {
     setSendingId(envelopeId);
-    const { data, error } = await supabase.functions.invoke("usign-send", { body: { envelope_id: envelopeId } });
+    const { data, error } = await supabase.functions.invoke("usign/send", { body: { envelope_id: envelopeId } });
     setSendingId(null);
     if (error || data?.error) { toast.error(data?.error ? `Could not send: ${data.error}` : "Could not send"); return; }
     toast.success(`Sent to ${data.sent_to}`);

@@ -36,6 +36,30 @@ describe("routeOf (grouped edge functions: /functions/v1/<group>/<route>)", () =
     expect(routeOf("/accounting/billing/portal", "accounting")).toBe("billing");
   });
 
+  it("keeps usign and usign-public apart (one group name is a prefix of the other)", () => {
+    expect(routeOf("/functions/v1/usign/provision-key", "usign")).toBe("provision-key");
+    expect(routeOf("https://ref.supabase.co/functions/v1/usign/seal", "usign")).toBe("seal");
+    expect(routeOf("/usign/send", "usign")).toBe("send");
+    expect(routeOf("/usign/verify", "usign")).toBe("verify");
+    expect(routeOf("/functions/v1/usign-public/session", "usign-public")).toBe("session");
+    expect(routeOf("https://ref.supabase.co/functions/v1/usign-public/sign", "usign-public")).toBe("sign");
+    expect(routeOf("/usign-public/decline", "usign-public")).toBe("decline");
+
+    for (const route of ["session", "sign", "decline", "seal"]) {
+      expect(routeOf(`/functions/v1/usign-public/${route}`, "usign"), route).toBeNull();
+      expect(routeOf(`https://ref.supabase.co/functions/v1/usign-public/${route}`, "usign"), route).toBeNull();
+    }
+    for (const route of ["provision-key", "send", "seal", "verify", "sign"]) {
+      expect(routeOf(`/functions/v1/usign/${route}`, "usign-public"), route).toBeNull();
+      expect(routeOf(`https://ref.supabase.co/functions/v1/usign/${route}`, "usign-public"), route).toBeNull();
+    }
+    // The old standalone slugs belong to neither group.
+    expect(routeOf("/functions/v1/usign-seal", "usign")).toBeNull();
+    expect(routeOf("/functions/v1/usign-sign", "usign-public")).toBeNull();
+    expect(routeOf("/functions/v1/usign-public", "usign")).toBeNull();
+    expect(routeOf("/functions/v1/usign", "usign-public")).toBeNull();
+  });
+
   it("returns prototype-shaped names verbatim (router.ts resolves them with Object.hasOwn)", () => {
     expect(routeOf("/billing/constructor", "billing")).toBe("constructor");
     expect(routeOf("/billing/__proto__", "billing")).toBeNull();

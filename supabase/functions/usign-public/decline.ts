@@ -1,6 +1,5 @@
 // USIGN — decline to sign (anon). Marks the recipient + envelope declined.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { resolveRecipient, checkAccessCode } from "../_shared/usign-auth.ts";
 
 const cors = {
@@ -13,7 +12,7 @@ const json = (b: unknown, s = 200) =>
 const clientIp = (req: Request) =>
   req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || null;
 
-serveWithSentry("usign-decline", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -41,4 +40,4 @@ serveWithSentry("usign-decline", async (req) => {
   });
 
   return json({ ok: true });
-});
+}

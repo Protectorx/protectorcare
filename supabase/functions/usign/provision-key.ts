@@ -4,7 +4,6 @@
 // ccss-set-key / the proda-activate-device pattern. The private key never leaves
 // the server.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { generateRsaKeyPair } from "../_shared/proda.ts";
 
 const corsHeaders = {
@@ -16,7 +15,7 @@ const corsHeaders = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-serveWithSentry("usign-provision-key", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -56,4 +55,4 @@ serveWithSentry("usign-provision-key", async (req) => {
   if (setErr) return json({ error: "provision_failed", detail: setErr.message }, 500);
 
   return json({ ok: true, authority_id: authorityId, public_key_jwk: kp.publicKeyJwk, fingerprint: kp.fingerprint });
-});
+}

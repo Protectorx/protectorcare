@@ -2,7 +2,6 @@
 // routing turn + optional access code, and returns the document (short-TTL signed
 // URL) + this signer's fields + consent requirement.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { resolveRecipient, checkAccessCode } from "../_shared/usign-auth.ts";
 
 const cors = {
@@ -16,7 +15,7 @@ const json = (b: unknown, s = 200) =>
 const clientIp = (req: Request) =>
   req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || null;
 
-serveWithSentry("usign-session", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -72,4 +71,4 @@ serveWithSentry("usign-session", async (req) => {
     })),
     consent_required: true,
   });
-});
+}

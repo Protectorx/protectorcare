@@ -1,10 +1,9 @@
 // USIGN — seal + certify a completed envelope. Flattens all signatures into the
 // PDF, SHA-256 hashes the result, RSA-signs the hash with the platform Vault key,
 // stores the sealed doc + a completion certificate, and records the seal on the
-// envelope. Invoked internally by usign-sign (service-role) or by staff (JWT).
+// envelope. Invoked internally by usign-public/sign (service-role) or by staff (JWT).
 // Idempotent: an already-sealed envelope replays.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { importRsaPrivateKey } from "../_shared/proda.ts";
 import { sealDocument, buildCertificate, type SealField } from "../_shared/usign-pdf.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
@@ -19,7 +18,7 @@ const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const hex = (buf: ArrayBuffer) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 
-serveWithSentry("usign-seal", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -27,8 +26,9 @@ serveWithSentry("usign-seal", async (req) => {
   const authHeader = req.headers.get("Authorization") || "";
   const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
 
-  // Internal (usign-sign) presents the vault service_role JWT; staff use their JWT. The claims check
-  // is safe only because this function is pinned verify_jwt=true (the gateway verified the signature).
+  // Internal (usign-public/sign) presents the vault service_role JWT; staff use their JWT. The claims
+  // check is safe only because the `usign` function is pinned verify_jwt=true (the gateway verified
+  // the signature).
   let staffTenant: string | null = null;
   const internal = isServiceRoleAuth(req);
   if (!internal) {
@@ -97,4 +97,4 @@ serveWithSentry("usign-seal", async (req) => {
   ]);
 
   return json({ ok: true, document_hash: documentHash, key_fingerprint: fingerprint });
-});
+}

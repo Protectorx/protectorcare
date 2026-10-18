@@ -55,7 +55,7 @@ export function isServiceRoleAuth(req: Request): boolean {
 // The runtime SUPABASE_SERVICE_ROLE_KEY is the new (non-JWT) key format. The gateway in front of a
 // verify_jwt=true function rejects it (401 before the function runs), and a verify_jwt=false target
 // never sees it verbatim either — so every internal hop that sent it (worker invites → send-
-// transactional-email, usign-sign → usign-seal, agent-trigger → agent-engine, dlq-processor →
+// transactional-email, usign-public/sign → usign/seal, agent-trigger → agent-engine, dlq-processor →
 // agent-trigger, submit-form → scan-upload) failed. Internal calls now present the VAULT service_role
 // JWT — the key pg_cron already uses successfully — read through public._internal_service_jwt()
 // (service_role only). verify_jwt=true targets have it verified by the gateway (isServiceRoleAuth);
