@@ -42,6 +42,11 @@ serveWithSentry("mportal-document-url", async (req) => {
   const userClient = createClient(url, anonKey, { global: { headers: fwd }, auth: { persistSession: false } });
   const { data, error } = await userClient.rpc("mportal_document_access", { _document_id: documentId });
   if (error) {
+    // anon has no EXECUTE on mportal_document_access: a caller who isn't signed in is unauthenticated, not
+    // a broken access check (the anon-key check above misses the legacy anon JWT under a publishable key).
+    if (error.code === "42501" && /permission denied for function/i.test(error.message || "")) {
+      return json({ error: "unauthenticated" }, 401);
+    }
     const status = DENIED[error.message];
     if (status) return json({ error: error.message }, status);
     console.error("[mportal-document-url] access check failed", error.message);
