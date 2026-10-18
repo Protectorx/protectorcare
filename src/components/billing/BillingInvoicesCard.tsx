@@ -1,4 +1,4 @@
-// The tenant's ProtectorCare subscription invoices, read live from Stripe (billing-invoices).
+// The tenant's ProtectorCare subscription invoices, read live from Stripe (billing/invoices).
 // A failed read is shown as an error — never as "no invoices".
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, FileDown } from "lucide-react";
@@ -22,7 +22,7 @@ export function BillingInvoicesCard({ tenantId }: { tenantId: string | null | un
     enabled: !!tenantId,
     meta: { errorInline: true },
     queryFn: async (): Promise<Result> => {
-      const { data, error } = await supabase.functions.invoke("billing-invoices", { body: {} });
+      const { data, error } = await supabase.functions.invoke("billing/invoices", { body: {} });
       if (error || (data as { error?: string } | null)?.error) {
         throw new Error(await edgeFunctionMessage(error, data, "Invoices could not be loaded from Stripe"));
       }

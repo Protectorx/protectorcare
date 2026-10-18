@@ -1,6 +1,6 @@
 // Provider-agnostic accounting integration core. Adapters (xero / quickbooks / myob) implement this
-// interface; the accounting-* edge functions orchestrate connect / callback / sync / disconnect
-// against whichever adapter the tenant is using.
+// interface; the `accounting` edge function (routes connect / sync / disconnect) and the
+// accounting-callback function orchestrate the flow against whichever adapter the tenant is using.
 // SECURITY: tokens live only in accounting_connections (RLS default-deny, service role only). Never
 // log or return tokens. Invoices are pushed as drafts wherever the provider supports it.
 

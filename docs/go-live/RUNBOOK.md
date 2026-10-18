@@ -154,6 +154,50 @@ link, and say so instead of claiming the email was sent.
 
 ---
 
+## Cutover — `billing` and `accounting` edge-function groups
+
+**Why:** production is at Supabase's 100-edge-function cap (100 slugs on 15 Oct). Nine functions
+now ship as routes of two, called at `/functions/v1/<group>/<route>` (`supabase/functions/billing`,
+`supabase/functions/accounting`, `_shared/router.ts`):
+`billing` = `portal`, `change-plan`, `sync-seats`, `resync`, `invoices`, `grace-sms` (formerly
+stripe-portal, stripe-change-plan, billing-sync-seats, billing-resync, billing-invoices,
+billing-grace-sms); `accounting` = `connect`, `sync`, `disconnect` (formerly accounting-connect,
+accounting-sync, accounting-disconnect). stripe-checkout, accounting-callback (its URL is
+registered with Xero/QBO/MYOB) and payments-webhook are unchanged.
+
+**Why the order matters:** the new frontend calls only the new paths and the old bundle only the
+old ones, with no fallback either way, and every push to `main` auto-deploys the frontend (1.5).
+So both groups must be live before the merge, and the old functions must outlive the old bundle:
+open tabs and the installed PWA keep running it until they reload. The two new slots have to be
+freed first. billing-invoices is not among the 15 Oct production slugs, so it frees nothing.
+
+- **C.1 [CLAUDE]** Delete `billing-resync` (99/100). Only platform admins call it
+  (/admin/tenant-billing); until C.6 their Resync button 404s, so if a resync is needed in that
+  window, call `billing/resync` directly.
+- **C.2 [CLAUDE]** `supabase functions deploy billing` (100/100; verify_jwt = true from
+  config.toml). Smoke without side effects: OPTIONS on each of the six routes returns the CORS
+  headers; POST `billing/nope` with a signed-in user's JWT returns 404 `unknown_route` listing the
+  six routes; POST `billing/invoices` as a tenant admin returns the invoice list.
+- **C.3 [CLAUDE]** Apply `supabase/migrations/20261017090000_billing_grace_sms_route.sql`:
+  `run_billing_grace_notices()` now posts to `/functions/v1/billing/grace-sms`. On the next hourly
+  run, confirm `billing/grace-sms` is invoked in the function logs.
+- **C.4 [CLAUDE]** Delete `billing-grace-sms` (99/100). Nothing calls it after C.3.
+- **C.5 [CLAUDE]** `supabase functions deploy accounting` (100/100). Smoke: OPTIONS on
+  `connect`, `sync`, `disconnect`; POST `accounting/nope` returns 404 listing the three routes.
+- **C.6 [JOINT]** Only now merge the branch to `main` (Vercel deploys the new bundle). Smoke on
+  the live domain: Subscription settings → "Manage billing & cancel" opens the Stripe portal; the
+  invoices card loads; Connect in the accounting dialog returns the provider's authorize URL.
+- **C.7 [CLAUDE]** Once the function logs show no invocations of the old slugs for 24 h, delete
+  stripe-portal, stripe-change-plan, billing-sync-seats, accounting-connect, accounting-sync and
+  accounting-disconnect (94/100).
+- **C.8 [CLAUDE]** Sentry now reports these as `billing/<route>` and `accounting/<route>` (tag
+  `route`); repoint any alert or saved search filtered on the old function names.
+
+**Rollback:** until C.7, revert the merge. The old bundle's functions are still deployed (except
+billing-resync, see C.1). `billing` stays deployed either way, so C.3 needs no rollback.
+
+---
+
 ## Quick reference — full secret/env inventory
 
 **Vercel (build-time):** `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`,

@@ -4,7 +4,6 @@
 // Stripe's invoice.upcoming webhook — this endpoint is the on-demand path.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getStripe } from "../_shared/stripe.ts";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { syncStripeSeatQuantity } from "../_shared/billing-seats.ts";
 
 const corsHeaders = {
@@ -16,7 +15,7 @@ const corsHeaders = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-serveWithSentry("billing-sync-seats", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -45,4 +44,4 @@ serveWithSentry("billing-sync-seats", async (req) => {
     console.error("billing-sync-seats failed", e);
     return json({ error: "seat_sync_failed", detail: (e as Error).message }, 500);
   }
-});
+}

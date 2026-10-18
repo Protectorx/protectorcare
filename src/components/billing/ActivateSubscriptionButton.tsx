@@ -20,7 +20,7 @@ export function ActivateSubscriptionButton({
   const activate = useMutation({
     mutationFn: async () => {
       if (activation === "pay_invoice") {
-        const { data, error } = await supabase.functions.invoke("stripe-portal", { body: { flow: "pay_invoice" } });
+        const { data, error } = await supabase.functions.invoke("billing/portal", { body: { flow: "pay_invoice" } });
         const url = (data as { url?: string } | null)?.url;
         if (error || !url) {
           let reason = "";

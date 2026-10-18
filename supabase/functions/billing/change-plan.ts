@@ -16,7 +16,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import type Stripe from "npm:stripe@17.5.0";
 import { getStripe } from "../_shared/stripe.ts";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth
@@ -30,7 +29,7 @@ const json = (b: unknown, s = 200) =>
 // Entitlement rank of a billing code (multi_segment is retired and resolves to business).
 const RANK: Record<string, number> = { starter: 1, professional: 2, business: 3, multi_segment: 3, enterprise: 4 };
 
-serveWithSentry("stripe-change-plan", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -145,4 +144,4 @@ serveWithSentry("stripe-change-plan", async (req) => {
   const effective = new Date(sub.current_period_end * 1000).toISOString();
   await admin.from("subscriptions").update({ pending_plan_code: target, pending_plan_effective_at: effective }).eq("id", row.id);
   return json({ mode: "scheduled", plan_code: target, interval: targetInterval, effective_at: effective });
-});
+}

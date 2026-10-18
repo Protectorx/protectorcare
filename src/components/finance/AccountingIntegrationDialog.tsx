@@ -11,7 +11,8 @@ import { Loader2, Link2, RefreshCw, Unplug, CheckCircle2 } from "lucide-react";
 // Multi-provider accounting integration (Xero, QuickBooks Online, MYOB). Connect, two-way sync
 // (push invoices as drafts + pull status), disconnect — one panel, one connection model.
 // Staged: each provider needs its own registered app (client id/secret as Supabase secrets) + the
-// accounting-* edge functions deployed. Until then Connect surfaces a clear "not configured" note.
+// `accounting` edge function (accounting/connect, accounting/sync, accounting/disconnect) and
+// accounting-callback deployed. Until then Connect surfaces a clear "not configured" note.
 const PROVIDERS = [
   { id: "xero", label: "Xero" },
   { id: "quickbooks", label: "QuickBooks Online" },
@@ -56,7 +57,7 @@ export function AccountingIntegrationDialog({ open, onOpenChange }: { open: bool
   };
 
   const connect = useMutation({
-    mutationFn: async (provider: string) => { setBusy(`connect:${provider}`); return await invoke("accounting-connect", provider); },
+    mutationFn: async (provider: string) => { setBusy(`connect:${provider}`); return await invoke("accounting/connect", provider); },
     onSuccess: (d) => { if (d?.authorizeUrl) window.location.href = d.authorizeUrl; },
     onError: (e: Error) => toast.error(e.message === "not_configured"
       ? "That provider isn't set up yet — an admin needs to register the app and set its client id/secret."
@@ -64,13 +65,13 @@ export function AccountingIntegrationDialog({ open, onOpenChange }: { open: bool
     onSettled: () => setBusy(null),
   });
   const sync = useMutation({
-    mutationFn: async (provider: string) => { setBusy(`sync:${provider}`); return await invoke("accounting-sync", provider); },
+    mutationFn: async (provider: string) => { setBusy(`sync:${provider}`); return await invoke("accounting/sync", provider); },
     onSuccess: (d) => { toast.success(`Synced — ${d?.pushed ?? 0} pushed, ${d?.pulled ?? 0} updated${d?.pushSkipped ? `, ${d.pushSkipped} skipped` : ""}`); qc.invalidateQueries({ queryKey: ["accounting_status"] }); qc.invalidateQueries({ queryKey: ["invoices"] }); },
     onError: (e: Error) => toast.error(e.message === "not_connected" ? "Connect this provider first." : "Sync failed."),
     onSettled: () => setBusy(null),
   });
   const disconnect = useMutation({
-    mutationFn: async (provider: string) => { setBusy(`disconnect:${provider}`); return await invoke("accounting-disconnect", provider); },
+    mutationFn: async (provider: string) => { setBusy(`disconnect:${provider}`); return await invoke("accounting/disconnect", provider); },
     onSuccess: () => { toast.success("Disconnected"); qc.invalidateQueries({ queryKey: ["accounting_status"] }); },
     onError: () => toast.error("Couldn't disconnect."),
     onSettled: () => setBusy(null),

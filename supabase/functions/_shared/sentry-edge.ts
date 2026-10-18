@@ -38,6 +38,39 @@ export async function withSentry<T>(
 }
 
 /**
+ * Wraps a handler with Sentry instrumentation without serving it — the
+ * per-request body of serveWithSentry, split out so _shared/router.ts can
+ * instrument each route of a grouped function under its own name.
+ * `extraTags` are added to captured events alongside `request_id`.
+ */
+export function withRequestSentry(
+  functionName: string,
+  handler: (req: Request) => Promise<Response>,
+  extraTags: Record<string, string | undefined> = {},
+): (req: Request) => Promise<Response> {
+  return async (req) => {
+    const requestId = getOrCreateRequestId(req);
+    // Errors are deliberately NOT caught here: the inner withSentry has already
+    // captured the exception, and letting it propagate is what makes Deno's
+    // runtime return a 500.
+    const response = await withSentry(
+      functionName,
+      () => handler(req),
+      { ...extraTags, request_id: requestId },
+    );
+    // Echo the correlation ID. Clone headers so the handler's own
+    // Content-Type / CORS headers are preserved.
+    const headers = new Headers(response.headers);
+    if (!headers.has("x-request-id")) headers.set("x-request-id", requestId);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  };
+}
+
+/**
  * Wraps a handler with Sentry instrumentation and serves it with Deno.serve.
  * Drop-in replacement for `Deno.serve(async (req) => { ... })`.
  *
@@ -53,24 +86,5 @@ export function serveWithSentry(
   functionName: string,
   handler: (req: Request) => Promise<Response>,
 ): void {
-  Deno.serve(async (req) => {
-    const requestId = getOrCreateRequestId(req);
-    // Errors are deliberately NOT caught here: the inner withSentry has already
-    // captured the exception, and letting it propagate is what makes Deno's
-    // runtime return a 500.
-    const response = await withSentry(
-      functionName,
-      () => handler(req),
-      { request_id: requestId },
-    );
-    // Echo the correlation ID. Clone headers so the handler's own
-    // Content-Type / CORS headers are preserved.
-    const headers = new Headers(response.headers);
-    if (!headers.has("x-request-id")) headers.set("x-request-id", requestId);
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
-  });
+  Deno.serve(withRequestSentry(functionName, handler));
 }

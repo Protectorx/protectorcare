@@ -1,7 +1,7 @@
 // Plan switching for a tenant — Desktop design → Tenant Admin → Apps & modules (plan cards,
 // plan detail, upgrade/downgrade confirmation). Pure: the prices come from subscription_plans,
 // the module sets from module-tiers (mirrors plan_default_modules() in the DB), and the switch
-// itself is server-side (trial-set-plan in trial, stripe-change-plan once a Stripe
+// itself is server-side (trial-set-plan in trial, billing/change-plan once a Stripe
 // subscription exists, Stripe Checkout otherwise).
 import { getDefaultModulesForPlan, PLATFORM_MODULES, type PlanTier } from "./module-tiers";
 import { MODULE_REGISTRY, CATEGORY_LABELS, type ERPModule } from "./modules";

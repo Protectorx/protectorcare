@@ -56,7 +56,7 @@ serveWithSentry("send-sms", async (req) => {
     // Two kinds of caller:
     //   * a signed-in user: the tenant is theirs (profiles), never taken from the body;
     //   * an internal server job (service_role JWT, verified by the gateway — this function keeps
-    //     verify_jwt=true), e.g. billing-grace-sms: it names the tenant in body.tenant_id. The same
+    //     verify_jwt=true), e.g. billing/grace-sms: it names the tenant in body.tenant_id. The same
     //     opt-out list, rate limit, idempotency and sms_logs record apply.
     const serviceCaller = isServiceRoleAuth(req);
     let userId: string | null = null;

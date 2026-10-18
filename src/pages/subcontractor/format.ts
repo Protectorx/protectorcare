@@ -7,7 +7,7 @@ export const shortDate = (iso: string) =>
 
 export const hhmm = (t: string | null) => (t ? t.slice(0, 5) : "—");
 
-// Result of the accounting-sync edge function (G6).
+// Result of the accounting/sync edge-function route (G6).
 export interface SyncResult {
   authorizeUrl?: string; pushed?: number; pulled?: number; pushSkipped?: number; pushErrors?: string[];
   remittancesPosted?: number; remittancesFailed?: number; remittancesNeedMapping?: number; remittancesNeedManual?: number;

@@ -1,5 +1,5 @@
 // Stripe subscription → subscriptions row + tenants.plan. Shared by payments-webhook (events) and
-// billing-resync (platform-admin repair: re-reads every live subscription from Stripe).
+// billing/resync (platform-admin repair: re-reads every live subscription from Stripe).
 // Setting tenants.plan fires trg_tenant_plan_sync_modules, which reallocates modules.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import type Stripe from "npm:stripe@17.5.0";
@@ -82,7 +82,7 @@ async function syncTenantSubscription(sb: () => SupabaseClient, fields: {
     : null;
   payload.past_due_since = pastDueSince;
 
-  // A scheduled downgrade (stripe-change-plan) is done once the subscription is on that plan, or
+  // A scheduled downgrade (billing/change-plan) is done once the subscription is on that plan, or
   // when no schedule remains (released or cancelled).
   if (existing?.pending_plan_code && (existing.pending_plan_code === fields.plan_code || fields.has_schedule === false)) {
     payload.pending_plan_code = null;
@@ -130,7 +130,7 @@ export async function handleSubscriptionEvent(
 ) {
   const tenantId = (subObj.metadata?.tenant_id as string) || "";
   const item = subObj.items?.data?.[0];
-  // The billed price is the truth: a plan switched by stripe-change-plan or in the Stripe portal
+  // The billed price is the truth: a plan switched by billing/change-plan or in the Stripe portal
   // changes the price, and subscription metadata can lag it. Metadata is only the fallback.
   let pricedCode = "";
   if (item?.price?.id) {

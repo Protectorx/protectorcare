@@ -1,4 +1,3 @@
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 /**
  * Sends the SMS part of the failed-payment grace notices (20260929090400).
  *
@@ -20,7 +19,7 @@ import { smsOutcome, type SendSmsInvoke } from "../_shared/billing-grace-sms.ts"
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-serveWithSentry("billing-grace-sms", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
   if (!isServiceRoleAuth(req)) return json(403, { error: "forbidden" });
 
@@ -52,4 +51,4 @@ serveWithSentry("billing-grace-sms", async (req) => {
     return json(500, { error: "record_failed", detail: recordErrors.slice(0, 5), counts });
   }
   return json(200, { claimed: (rows ?? []).length, ...counts });
-});
+}

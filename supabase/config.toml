@@ -2,8 +2,8 @@ project_id = "vdvjthiuabourrnhmgjr"
 
 [functions]
   # Accounting-provider OAuth redirect target (Xero / QuickBooks / MYOB) — the browser hits this with
-  # no Supabase JWT; the single-use `state` param is the CSRF gate. The other accounting-* functions
-  # keep verify_jwt on (they require an authed staff caller).
+  # no Supabase JWT; the single-use `state` param is the CSRF gate. The other accounting routes
+  # (the `accounting` function, below) keep verify_jwt on (they require an authed staff caller).
   [functions.accounting-callback]
     verify_jwt = false
   [functions.sitemap-xml]
@@ -111,6 +111,19 @@ project_id = "vdvjthiuabourrnhmgjr"
   [functions.scan-upload]
     verify_jwt = true
   [functions.deliver-webhooks]
+    verify_jwt = true
+  # ── grouped functions (_shared/router.ts): one deployment serving /functions/v1/<group>/<route>, to
+  #    stay under the 100-edge-function cap. verify_jwt applies to every route in the group.
+  # Pinned true: billing/grace-sms relies on gateway-verified service_role claims (isServiceRoleAuth) —
+  # public.run_billing_grace_notices posts to it with the vault service_role JWT. The other billing
+  # routes (portal, change-plan, sync-seats, resync, invoices) require an authed caller. Do not flip
+  # this off. stripe-checkout stays its own function (verify_jwt = false).
+  [functions.billing]
+    verify_jwt = true
+  # Pinned true: accounting/connect, accounting/sync and accounting/disconnect require an authed staff
+  # caller. accounting-callback stays its own function (verify_jwt = false, URL registered with the
+  # providers).
+  [functions.accounting]
     verify_jwt = true
 
 # Auth policy pinned in code (was dashboard-only/unversioned — ISO A.8.5, audit item 44).
