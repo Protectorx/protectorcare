@@ -1,6 +1,6 @@
 // Per-worker billing (pricing v4, 2026-09-23).
 //
-// One rule, used by stripe-checkout, payments-webhook (invoice.upcoming) and billing-sync-seats:
+// One rule, used by stripe-checkout, payments-webhook (invoice.upcoming) and billing/sync-seats:
 //   quantity = max(plan.min_seats, tenant_billable_seats(tenant))
 // tenant_billable_seats() is the single definition of a billable worker (active, non-deleted,
 // non-demo employee). Stripe quantity changes use proration_behavior "none": the NEXT invoice

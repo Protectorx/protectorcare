@@ -58,7 +58,7 @@ export interface SubscriptionPlanRow {
 
 /**
  * Whether a plan can be billed on this cycle: it needs a listed price AND a Stripe price id —
- * stripe-checkout / stripe-change-plan refuse the change ("plan_not_purchasable") without one.
+ * stripe-checkout / billing/change-plan refuse the change ("plan_not_purchasable") without one.
  */
 export function cycleAvailable(
   p: Pick<SubscriptionPlanRow, "monthly_price_cents" | "annual_price_cents" | "stripe_price_monthly_id" | "stripe_price_annual_id">,

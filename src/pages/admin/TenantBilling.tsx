@@ -1,7 +1,7 @@
 // Tenant billing — PRTCAS platform admin. Every tenant's billing lifecycle in one place: trial days
 // left, the 10-day payment grace, locked workspaces, scheduled plan changes and billable workers —
 // read from tenant_trial_status(), the function that drives each tenant's own banners. A platform
-// admin can re-read every live Stripe subscription (billing-resync) after missed webhooks.
+// admin can re-read every live Stripe subscription (billing/resync) after missed webhooks.
 import { useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -50,7 +50,7 @@ export default function TenantBilling() {
 
   const resync = useMutation({
     mutationFn: async (dryRun: boolean) => {
-      const { data, error } = await supabase.functions.invoke("billing-resync", { body: { dry_run: dryRun } });
+      const { data, error } = await supabase.functions.invoke("billing/resync", { body: { dry_run: dryRun } });
       if (error || (data as { error?: string } | null)?.error) throw new Error(await edgeFunctionMessage(error, data, "Stripe resync failed"));
       return data as Resync;
     },

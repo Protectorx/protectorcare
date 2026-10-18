@@ -1,6 +1,6 @@
 // One path for every plan switch in the app (Subscription settings, Apps & modules):
 //   trial (no card)            → trial-set-plan, free and instant
-//   live Stripe subscription   → stripe-change-plan: upgrade now (pro-rata), downgrade next cycle
+//   live Stripe subscription   → billing/change-plan: upgrade now (pro-rata), downgrade next cycle
 //   otherwise (expired / none) → Stripe Checkout
 //   enterprise                 → contact sales
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

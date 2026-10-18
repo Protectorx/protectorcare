@@ -14,7 +14,8 @@ import { SectionState, SubcontractorShell } from "./SubcontractorShell";
 import { AUD, syncOutcome, type SyncResult } from "./format";
 
 // Accounting integrations for the subcontractor's own books, through the same connect / sync /
-// disconnect edge functions every tenant uses (one connection per provider, tokens server-side).
+// disconnect routes of the `accounting` edge function every tenant uses (one connection per
+// provider, tokens server-side).
 async function invoke(fn: string, provider: string) {
   const { data, error } = await supabase.functions.invoke(fn, { body: { provider } });
   if (error) {
@@ -118,18 +119,18 @@ export default function SubAccounting() {
   }, [qc]);
 
   const run = useMutation({
-    mutationFn: async ({ fn, provider }: { fn: "accounting-connect" | "accounting-sync" | "accounting-disconnect"; provider: string }) => {
+    mutationFn: async ({ fn, provider }: { fn: "accounting/connect" | "accounting/sync" | "accounting/disconnect"; provider: string }) => {
       setBusy(`${fn}:${provider}`);
       return { fn, provider, data: await invoke(fn, provider) };
     },
     onSuccess: ({ fn, data, provider }) => {
-      if (fn === "accounting-connect" && data?.authorizeUrl) { window.location.href = data.authorizeUrl; return; }
-      if (fn === "accounting-sync") {
+      if (fn === "accounting/connect" && data?.authorizeUrl) { window.location.href = data.authorizeUrl; return; }
+      if (fn === "accounting/sync") {
         const o = syncOutcome(data);
         if (o.kind === "success") toast.success(o.text); else toast.warning(o.text);
         qc.invalidateQueries({ queryKey: ["accounting_sync_items", provider] });
       }
-      if (fn === "accounting-disconnect") toast.success("Disconnected — posting stops; history kept");
+      if (fn === "accounting/disconnect") toast.success("Disconnected — posting stops; history kept");
       qc.invalidateQueries({ queryKey: ["accounting_status"] });
     },
     onError: (e: Error) => toast.error(e.message === "not_configured"
@@ -163,14 +164,14 @@ export default function SubAccounting() {
                 tone={connected ? "accent" : "neutral"}
                 actions={connected ? (
                   <>
-                    <Button variant="outline" className="min-h-[42px]" disabled={busy !== null} onClick={() => run.mutate({ fn: "accounting-sync", provider: p.id })}>
-                      {busy === `accounting-sync:${p.id}` ? "Syncing…" : "Sync now"}
+                    <Button variant="outline" className="min-h-[42px]" disabled={busy !== null} onClick={() => run.mutate({ fn: "accounting/sync", provider: p.id })}>
+                      {busy === `accounting/sync:${p.id}` ? "Syncing…" : "Sync now"}
                     </Button>
-                    <Button variant="outline" className="min-h-[42px]" disabled={busy !== null} onClick={() => run.mutate({ fn: "accounting-disconnect", provider: p.id })}>Disconnect</Button>
+                    <Button variant="outline" className="min-h-[42px]" disabled={busy !== null} onClick={() => run.mutate({ fn: "accounting/disconnect", provider: p.id })}>Disconnect</Button>
                   </>
                 ) : (
-                  <Button className="min-h-[42px]" disabled={busy !== null} onClick={() => run.mutate({ fn: "accounting-connect", provider: p.id })}>
-                    {busy === `accounting-connect:${p.id}` ? "Connecting…" : "Connect"}
+                  <Button className="min-h-[42px]" disabled={busy !== null} onClick={() => run.mutate({ fn: "accounting/connect", provider: p.id })}>
+                    {busy === `accounting/connect:${p.id}` ? "Connecting…" : "Connect"}
                   </Button>
                 )}
               />

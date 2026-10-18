@@ -7,7 +7,7 @@
 //   checkout.session.completed (mode=subscription)  → capture customer/subscription
 //   customer.subscription.created|updated|deleted   → re-read the LIVE subscription from Stripe and
 //                                                     sync subscriptions + tenants.plan
-//   (plan switches on a live subscription: stripe-change-plan — never a second checkout)
+//   (plan switches on a live subscription: billing/change-plan — never a second checkout)
 //   customer.subscription.trial_will_end            → (3 days before the trial ends) email the billing
 //                                                     contact: first charge date, or "add a card"
 //   invoice.paid                                    → record first_paid_at (first money collected),

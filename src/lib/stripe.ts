@@ -40,12 +40,12 @@ async function functionError(error: unknown, data: unknown): Promise<string> {
 export type BillingCycle = "monthly" | "annual";
 export interface PlanChangeResult { mode: "upgraded" | "scheduled" | "unchanged"; plan_code: string; interval?: "month" | "year"; effective_at?: string }
 
-/** Change the plan of the tenant's live Stripe subscription in place (stripe-change-plan):
+/** Change the plan of the tenant's live Stripe subscription in place (billing/change-plan):
  *  upgrades now with a pro-rata charge, downgrades at the end of the cycle. */
 export async function changeStripePlan(planCode: string, cycle?: BillingCycle): Promise<PlanChangeResult> {
   const body: Record<string, string> = { plan_code: planCode };
   if (cycle) body.interval = cycle === "annual" ? "year" : "month";
-  const { data, error } = await supabase.functions.invoke("stripe-change-plan", { body });
+  const { data, error } = await supabase.functions.invoke("billing/change-plan", { body });
   if (error || (data as { error?: string } | null)?.error) {
     const code = await functionError(error, data);
     throw new Error(CHECKOUT_ERRORS[code] || code || (error as Error | null)?.message || "Could not change plan");

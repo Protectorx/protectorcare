@@ -40,7 +40,7 @@ describe("failed-payment grace: what the app says", () => {
   });
 });
 
-describe("billing-grace-sms: send-sms outcome → notice status", () => {
+describe("billing/grace-sms: send-sms outcome → notice status", () => {
   it("Twilio accepted = sent (never 'delivered')", () => {
     expect(smsOutcome({ ok: true, status: 200, data: { success: true, status: "queued", sid: "SM1" }, error: null }))
       .toEqual({ status: "sent", detail: "twilio queued SM1" });

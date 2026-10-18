@@ -1,5 +1,4 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { getAdapter } from "../_shared/accounting/registry.ts";
 import { ownerColumns, ownerFilter, resolveAccountingOwner } from "../_shared/accounting/owner.ts";
 import { getValidAccessToken } from "../_shared/accounting/core.ts";
@@ -13,7 +12,7 @@ const corsHeaders = {
 };
 const PUSH_CAP = 25, PULL_CAP = 50;
 
-serveWithSentry("accounting-sync", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   try {
@@ -150,4 +149,4 @@ serveWithSentry("accounting-sync", async (req) => {
     console.error("accounting-sync error:", err);
     return json({ error: "internal_error" }, 500);
   }
-});
+}

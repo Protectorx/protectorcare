@@ -60,7 +60,7 @@ serveWithSentry("stripe-checkout", async (req) => {
     const { data: { user }, error: authErr } = await admin.auth.getUser(bearer);
     if (authErr || !user) return json({ error: "Unauthorized" }, 401);
 
-    // Buying for the tenant is an admin act (stripe-portal already required this; checkout didn't,
+    // Buying for the tenant is an admin act (billing/portal already required this; checkout didn't,
     // so any employee could start a subscription on the tenant's behalf).
     const isAdmin = (await admin.rpc("has_role", { _user_id: user.id, _role: "company_admin" })).data === true ||
       (await admin.rpc("has_role", { _user_id: user.id, _role: "platform_admin" })).data === true;
@@ -69,7 +69,7 @@ serveWithSentry("stripe-checkout", async (req) => {
     const { data: tenantId } = await admin.rpc("get_user_tenant_id", { _user_id: user.id });
     if (!tenantId) return json({ error: "No tenant" }, 403);
 
-    // A tenant with a live subscription changes plan in place (stripe-change-plan). A second
+    // A tenant with a live subscription changes plan in place (billing/change-plan). A second
     // checkout would create a second subscription and bill twice.
     const { data: liveSub } = await admin
       .from("subscriptions")
@@ -79,7 +79,7 @@ serveWithSentry("stripe-checkout", async (req) => {
       .not("stripe_subscription_id", "is", null)
       // unpaid / incomplete subscriptions still exist in Stripe and can still be paid (the open
       // invoice): a second checkout next to one would bill twice. Those activate by paying the
-      // invoice (stripe-portal {flow:'pay_invoice'}).
+      // invoice (billing/portal {flow:'pay_invoice'}).
       .in("status", ["active", "trialing", "past_due", "unpaid", "incomplete"])
       .limit(1)
       .maybeSingle();

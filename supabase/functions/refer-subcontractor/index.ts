@@ -45,6 +45,11 @@ serveWithSentry("refer-subcontractor", async (req) => {
       _legal_name: legal_name, _abn: abn, _contact_email: contact_email, _trading_name: trading_name,
     });
     if (error) {
+      // anon has no EXECUTE on refer_provider_subcontractor, so a caller who isn't signed in lands here
+      // (the anon-key check above misses the legacy anon JWT when the runtime key is a publishable key).
+      if (error.code === "42501" && /permission denied for function/i.test(error.message || "")) {
+        return json(401, { error: "not_authenticated" });
+      }
       const code = (error.message || "").split(":")[0].trim();
       if (code === "subcontractor_registered_provider") {
         return json(422, { error: code, detail: "That business is a registered provider (it is on the NDIS or aged care provider register), so it can't be a PRTCAS subcontractor. A registered provider signs up for its own tenancy." });
