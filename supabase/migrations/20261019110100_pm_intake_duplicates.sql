@@ -218,7 +218,7 @@ declare
   v_sub numeric; v_sum numeric := 0; v_l jsonb; v_i integer := 0; v_qty numeric; v_price numeric; v_item text;
   v_date date; v_desc text; v_unit text; v_invoice uuid; v_review uuid; v_first_item text; v_problems integer;
   v_name text := btrim(coalesce(_provider_name, '')); v_number text := btrim(coalesce(_invoice_number, ''));
-  v_dup uuid;
+  v_dup uuid; v_constraint text;
 begin
   if v_uid is null then raise exception 'unauthenticated'; end if;
   if public.current_user_is_auditor() then raise exception 'read_only'; end if;
@@ -286,8 +286,11 @@ begin
        v_uid)
     returning id into v_invoice;
   exception when unique_violation then
-    -- Only invoices_tenant_number_live_uq can fire here (the id is generated).
-    raise exception 'invoice_number_in_use';
+    -- A racing insert took the number between the check above and this insert. Any OTHER unique
+    -- violation (e.g. from a trigger) is a real failure and is raised as it is, never relabelled.
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint = 'invoices_tenant_number_live_uq' then raise exception 'invoice_number_in_use'; end if;
+    raise;
   end;
 
   v_i := 0;
