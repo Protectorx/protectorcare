@@ -11,6 +11,7 @@ import { DesignTable } from "@/components/admin/design";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { parseAmountToCents, paymentErrorMessage, paidToast, validatePayment } from "@/lib/public-sales";
+import { releaseErrorMessage } from "@/lib/upload-quarantine";
 
 const CLAIM_TYPES = new Set(["reimbursement", "provider_invoice", "plan_review"]);
 
@@ -253,7 +254,7 @@ export default function SubmissionsInbox() {
   // Manual-release compensating control — the RPC enforces platform_admin / company_admin-in-tenant.
   const releaseAttachment = async (path: string) => {
     const { error } = await sb.rpc("release_quarantined_upload", { _bucket: "intake-uploads", _path: path });
-    if (error) { toast.error(/forbidden/i.test(error.message) ? "Only an admin can release a quarantined file." : "Couldn't release the file."); return; }
+    if (error) { toast.error(releaseErrorMessage(error.message)); return; }
     toast.success("File released after manual review — you can open it now.");
   };
 

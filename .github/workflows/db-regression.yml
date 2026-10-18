@@ -155,6 +155,7 @@ jobs:
             release_review_regression.sql \
             tenant_groups_rls_regression.sql \
             mportal_designated_coordinator_regression.sql \
+            upload_release_tenant_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then
