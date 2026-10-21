@@ -27,6 +27,11 @@
 --       shift with no plan carries a plain-language blocker
 --   E14 hygiene: definer functions pin search_path, writers are VOLATILE, internals are not executable by
 --       app roles, the trigger is DEFERRABLE INITIALLY DEFERRED, the auditor write gate stays at 0
+--   E15 (20261019102000) a management-type change saved while the plan was NOT live (in the same save
+--       that took it out of Active, or a later one) takes effect when the plan is made live again, from
+--       today; the earlier version stays billable for its own dates. Readiness reports the new route.
+--   E16 an explicit set_engagement_classification still stands over a status flip (E7 again, after the
+--       resync rule)
 
 \set ON_ERROR_STOP on
 begin;
@@ -36,6 +41,7 @@ declare
   v_t uuid; v_t2 uuid; v_mgr uuid; v_emp uuid; v_mgr2 uuid;
   c1 uuid; c2 uuid; c3 uuid; c4 uuid; c5 uuid; c6 uuid; c7 uuid; c8 uuid; c9 uuid; c_other uuid;
   p1 uuid; p2 uuid; p3 uuid; p4 uuid; p5 uuid; p6 uuid; p7 uuid; p9 uuid; p_other uuid;
+  c10 uuid; c11 uuid; p10 uuid; p11 uuid;
   s1 uuid; s2 uuid; s3 uuid; s4 uuid; s5 uuid; s8 uuid;
   v_item text := '01_011_0107_1_1';
   v_start date := current_date - 30;
@@ -255,6 +261,63 @@ begin
      or j->'results'->0->>'reason' is distinct from 'no_engagement_for_service_date'
      or coalesce(j->'results'->0->>'blocker', '') not ilike '%ECA Eight has no NDIS care plan covering%' then
     fails := fails || '[E13 ' || coalesce(j::text, 'null') || '] ';
+  end if;
+
+  -- ---- E15: a change saved while the plan was not live applies when it is live again ---------------------
+  insert into public.clients (tenant_id, name, segment) values (v_t, 'ECA Ten', 'ndis') returning id into c10;
+  insert into public.clients (tenant_id, name, segment) values (v_t, 'ECA Eleven', 'ndis') returning id into c11;
+  -- (a) status out of Active and the management type changed in ONE save, then Active again
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, management_type, plan_start_date, plan_end_date, total_budget)
+  values (v_t, c10, 'ndis', 'ndis', 'active', 'plan_managed', v_start, current_date + 300, 1000) returning id into p10;
+  set constraints all immediate; set constraints all deferred;
+  update public.care_plans set status = 'under_review', management_type = 'self_managed' where id = p10;
+  set constraints all immediate; set constraints all deferred;
+  if exists (select 1 from public.engagement_classifications where care_plan_id = p10 and version > 1) then
+    fails := fails || '[E15a a plan that is not live was re-classified] ';
+  end if;
+  update public.care_plans set status = 'active' where id = p10;
+  set constraints all immediate; set constraints all deferred;
+  select ec.* into r from public.engagement_classifications ec where ec.care_plan_id = p10 and ec.effective_to is null;
+  if r.id is null or r.config_key <> 'ndis.self_managed' or r.status <> 'active' or r.version <> 2 or r.effective_from <> current_date then
+    fails := fails || '[E15b plan made live again kept its old route: ' || coalesce(row_to_json(r)::text, 'none') || '] ';
+  end if;
+  if public.resolve_engagement_config(p10, current_date - 5)->>'config_key' is distinct from 'ndis.plan_managed'
+     or coalesce((public.resolve_engagement_config(p10, current_date - 5)->>'claimable')::boolean, false) is not true then
+    fails := fails || '[E15c earlier dates lost their own classification] ';
+  end if;
+  if public.care_plan_billing_readiness(array[p10])->0->>'config_key' is distinct from 'ndis.self_managed' then
+    fails := fails || '[E15d readiness still reports the old route] ';
+  end if;
+  -- (b) out of Active, then the management type changed in a separate save, then Active again
+  insert into public.care_plans (tenant_id, client_id, plan_type, segment, status, management_type, plan_start_date, plan_end_date, total_budget)
+  values (v_t, c11, 'ndis', 'ndis', 'active', 'ndia_managed', v_start, current_date + 300, 1000) returning id into p11;
+  set constraints all immediate; set constraints all deferred;
+  update public.care_plans set status = 'expired' where id = p11;
+  set constraints all immediate; set constraints all deferred;
+  update public.care_plans set management_type = 'plan_managed' where id = p11;
+  set constraints all immediate; set constraints all deferred;
+  update public.care_plans set status = 'active' where id = p11;
+  set constraints all immediate; set constraints all deferred;
+  if (select config_key from public.engagement_classifications where care_plan_id = p11 and effective_to is null) is distinct from 'ndis.plan_managed' then
+    fails := fails || '[E15e NDIA-managed route kept after the plan became plan-managed] ';
+  end if;
+  -- (c) clearing the management type while not live never downgrades the active route
+  update public.care_plans set status = 'expired', management_type = null where id = p11;
+  set constraints all immediate; set constraints all deferred;
+  update public.care_plans set status = 'active' where id = p11;
+  set constraints all immediate; set constraints all deferred;
+  if (select status || ':' || config_key from public.engagement_classifications where care_plan_id = p11 and effective_to is null)
+     is distinct from 'active:ndis.plan_managed' then
+    fails := fails || '[E15f missing data downgraded an active classification] ';
+  end if;
+
+  -- ---- E16: an explicit classification still stands over a status flip (after the resync rule) ---------
+  update public.care_plans set status = 'under_review' where id = p6;
+  set constraints all immediate; set constraints all deferred;
+  update public.care_plans set status = 'active' where id = p6;
+  set constraints all immediate; set constraints all deferred;
+  if (select count(*) from public.engagement_classifications where care_plan_id = p6) <> 1 then
+    fails := fails || '[E16 explicit classification overridden by a status flip] ';
   end if;
 
   -- ---- E10: readiness RPC scope ------------------------------------------------------------------------
