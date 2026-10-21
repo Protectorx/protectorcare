@@ -4,7 +4,7 @@
 // amount, marked as derived, instead of "$0.00". The participant / family / register views render the
 // stored agreement (fixed in 20261019120300; see supabase/tests/service_agreement_line_amounts_regression.sql).
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { linesTotal, supportAmountShown, supportLineAmount } from "@/lib/service-agreements";
 import { lineDetail } from "@/lib/portal-docs";
@@ -77,5 +77,29 @@ describe("CarePlanSupportsEditor (E2E #8)", () => {
     expect(screen.getByText("$2,500.00")).toBeTruthy();
     // the genuinely unpriced line still reads $0.00 — nothing is made up for it
     expect(screen.getByText("$0.00")).toBeTruthy();
+  });
+
+  it("opens an unstated amount blank (as its hint says), showing hours × rate as the placeholder", async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CarePlanSupportsEditor carePlanId="cp-1" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Core" }));
+    const amount = (await screen.findByLabelText("Allocated ($)")) as HTMLInputElement;
+    expect(amount.value).toBe("");
+    expect(amount.placeholder).toBe("8107.20");
+    expect(screen.getByText("Leave blank to use hours × unit price.")).toBeTruthy();
+  });
+
+  it("opens a stated amount as stated", async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CarePlanSupportsEditor carePlanId="cp-1" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Capacity" }));
+    const amount = (await screen.findByLabelText("Allocated ($)")) as HTMLInputElement;
+    expect(amount.value).toBe("2500");
   });
 });

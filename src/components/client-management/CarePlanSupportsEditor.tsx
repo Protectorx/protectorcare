@@ -14,7 +14,7 @@ import { Pencil, Plus } from "lucide-react";
 import { QueryError } from "@/components/QueryError";
 import { reportSaveSuccess } from "@/lib/form-feedback";
 import { coordinationErrorMessage, formatMoney } from "@/lib/coordination";
-import { supportAmountShown } from "@/lib/service-agreements";
+import { supportAmountShown, supportLineAmount } from "@/lib/service-agreements";
 import { toast } from "sonner";
 
 interface SupportRow {
@@ -117,7 +117,9 @@ export default function CarePlanSupportsEditor({ carePlanId }: { carePlanId: str
       support_category: r.support_category ?? "",
       item_code: r.item_code ?? "",
       description: r.description ?? "",
-      allocated_amount: r.allocated_amount != null ? String(r.allocated_amount) : "",
+      // The column's 0 means "no amount stated" (NOT NULL DEFAULT 0, E2E #8): open it blank, as the
+      // field's hint says, rather than as a "$0" the agreement does not use. Saving blank keeps 0.
+      allocated_amount: r.allocated_amount != null && Number(r.allocated_amount) !== 0 ? String(r.allocated_amount) : "",
       allocated_hours: r.allocated_hours != null ? String(r.allocated_hours) : "",
       unit_price: r.unit_price != null ? String(r.unit_price) : "",
     });
@@ -208,7 +210,10 @@ export default function CarePlanSupportsEditor({ carePlanId }: { carePlanId: str
               </div>
               <div>
                 <Label htmlFor="sup-amt">Allocated ($)</Label>
-                <Input id="sup-amt" type="number" min="0" step="0.01" inputMode="decimal" value={form.allocated_amount} onChange={(e) => set("allocated_amount", e.target.value)} />
+                <Input id="sup-amt" type="number" min="0" step="0.01" inputMode="decimal" value={form.allocated_amount}
+                  placeholder={supportLineAmount(null, form.allocated_hours, form.unit_price) > 0
+                    ? supportLineAmount(null, form.allocated_hours, form.unit_price).toFixed(2) : undefined}
+                  onChange={(e) => set("allocated_amount", e.target.value)} />
                 {errors.allocated_amount && <p className="mt-1 text-xs text-destructive">{errors.allocated_amount}</p>}
                 {!errors.allocated_amount && <p className="mt-1 text-xs text-muted-foreground">Leave blank to use hours × unit price.</p>}
               </div>
