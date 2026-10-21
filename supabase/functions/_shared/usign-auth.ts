@@ -1,4 +1,4 @@
-// USIGN signer-auth helpers, shared by the anon signing edge functions.
+// USIGN signer-auth helpers, shared by the anon signing routes (the `usign-public` edge function).
 // External signers are not auth.uid() users; they present a single-use link token
 // (sha256-hashed at rest, mirroring family_portal_user_from_token) plus an optional
 // out-of-band access code (PBKDF2, mirroring compliance-verify-email).
@@ -65,7 +65,7 @@ const SENDER_DOMAIN = "notify.prtcas.com.au";
 const FROM = `ProtectorCare <noreply@${SENDER_DOMAIN}>`;
 
 // Mint a fresh link token for a recipient, mark them 'sent', and enqueue their
-// magic-link invite email. Used by usign-send (first signer) and usign-sign (next
+// magic-link invite email. Used by usign/send (first signer) and usign-public/sign (next
 // signer on routing advance). Returns the plaintext token.
 export async function mintAndInvite(
   admin: Any,

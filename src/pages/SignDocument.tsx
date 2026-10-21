@@ -74,7 +74,7 @@ export default function SignDocument() {
 
   const loadSession = useCallback(async (accessCode?: string) => {
     setLoading(true); setError(null);
-    const { data, error: fnErr } = await supabase.functions.invoke("usign-session", { body: { token, access_code: accessCode } });
+    const { data, error: fnErr } = await supabase.functions.invoke("usign-public/session", { body: { token, access_code: accessCode } });
     setLoading(false);
     if (fnErr) { setError("Could not load this document."); return; }
     if (data?.needs_code) { setNeedsCode(true); return; }
@@ -124,7 +124,7 @@ export default function SignDocument() {
     if (!session) return;
     setSubmitting(true);
     const fields = session.fields.map((f) => ({ id: f.id, value: buildFieldValue(f) }));
-    const { data, error: fnErr } = await supabase.functions.invoke("usign-sign", {
+    const { data, error: fnErr } = await supabase.functions.invoke("usign-public/sign", {
       body: { token, access_code: code || undefined, consent, fields },
     });
     setSubmitting(false);
@@ -135,7 +135,7 @@ export default function SignDocument() {
   const decline = async () => {
     const reason = window.prompt("Reason for declining (optional):") ?? "";
     setSubmitting(true);
-    await supabase.functions.invoke("usign-decline", { body: { token, access_code: code || undefined, reason } });
+    await supabase.functions.invoke("usign-public/decline", { body: { token, access_code: code || undefined, reason } });
     setSubmitting(false);
     setOutcome("declined");
   };

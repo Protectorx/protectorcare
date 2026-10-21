@@ -1,6 +1,6 @@
 // USIGN — PDF sealing + completion certificate (pdf-lib). Flattens captured field
 // values (signatures/dates/text) onto the source PDF, and builds a standalone
-// completion certificate. Used by usign-seal.
+// completion certificate. Used by usign/seal.
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 
 // deno-lint-ignore no-explicit-any

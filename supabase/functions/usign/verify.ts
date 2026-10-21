@@ -2,7 +2,6 @@
 // PDF's SHA-256 and verifies the stored RSA signature against the public key that
 // sealed it (matched by fingerprint, so key rotation still verifies old docs).
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -20,7 +19,7 @@ function b64ToBytes(b64: string): Uint8Array {
   return a;
 }
 
-serveWithSentry("usign-verify", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -84,4 +83,4 @@ serveWithSentry("usign-verify", async (req) => {
     sealed_url: sealedSigned?.signedUrl ?? null,
     certificate_url: certSigned?.signedUrl ?? null,
   });
-});
+}
