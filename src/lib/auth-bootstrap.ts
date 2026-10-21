@@ -57,3 +57,16 @@ const PUBLIC_AUTH_PATHS = new Set([
 export function redirectsOnSessionLoss(pathname: string): boolean {
   return !PUBLIC_AUTH_PATHS.has(pathname) && !pathname.startsWith("/family") && !pathname.startsWith("/auditor");
 }
+
+/**
+ * Whether sign-in should try to link this login to its staff record (link_my_employee_record, E2E #5).
+ * An auditor can never have one — and the RPC's UPDATE on employees is refused for them by the
+ * auditor write block (42501 → 403 on every page load). A pure participant / family portal identity
+ * isn't staff either. Every other role keeps the link (a worker, manager or admin created in HR or by
+ * CSV invite is only ever linked here).
+ */
+export function mayLinkEmployeeRecord(roles: readonly string[]): boolean {
+  if (roles.includes("auditor")) return false;
+  if (roles.length > 0 && roles.every((r) => r === "client" || r === "family")) return false;
+  return true;
+}
