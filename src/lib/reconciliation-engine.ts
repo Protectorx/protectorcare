@@ -20,6 +20,18 @@ interface Invoice {
   due_date: string;
   status: string;
   partner_id: string | null;
+  invoice_type?: string | null;
+  source_type?: string | null;
+}
+
+/**
+ * A provider's invoice that a plan-management firm received (payable, source pm_intake). It is the
+ * firm's to pay, it carries the PROVIDER's own number — unique per provider, not per tenant, since
+ * 20261019110200_pm_invoice_numbers_per_provider.sql — and it never appears on the tenant's own bank
+ * statement. Matching a bank line to it by reference would link the tenant's money to someone else's bill.
+ */
+export function isPlanManagerIntakePayable(inv: Pick<Invoice, "invoice_type" | "source_type">): boolean {
+  return inv.invoice_type === "payable" && inv.source_type === "pm_intake";
 }
 
 interface Payment {
@@ -131,7 +143,9 @@ export function computeMatches(
   payments: Payment[]
 ): MatchResult[] {
   const unmatched = transactions.filter((t) => t.status === "unmatched");
-  const openInvoices = invoices.filter((i) => ["sent", "draft", "overdue"].includes(i.status));
+  // The tenant's own invoices only: a plan manager's received provider invoice may share a number with one
+  // of the tenant's (numbers are checked per provider), and it is never paid into this account.
+  const openInvoices = invoices.filter((i) => ["sent", "draft", "overdue"].includes(i.status) && !isPlanManagerIntakePayable(i));
   const results: MatchResult[] = [];
 
   for (const tx of unmatched) {
