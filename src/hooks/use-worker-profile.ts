@@ -46,6 +46,9 @@ export function useThreadsDetail() {
   const token = useToken();
   return useQuery({
     queryKey: ["wm-threads", "detail", token], enabled: !!token, retry: false, refetchInterval: 30_000,
+    // Messages renders this query's errors itself (the "needs a staff login" note for no_account, a
+    // retry card otherwise); the app-wide toast would repeat it with the raw code (E2E bug #6).
+    meta: { errorInline: true },
     queryFn: async () => (await call<ThreadDetail[]>("worker_mobile_get_threads_detail", { _session_token: token })) ?? [],
   });
 }

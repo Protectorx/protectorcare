@@ -105,6 +105,7 @@ export function workerMobileError(e: unknown): string {
     invalid_phone: "mobile not valid",
     email_in_use: "that email belongs to another worker",
     onboarding_closed: "onboarding has closed",
+    no_account: "This needs a staff login linked to your worker record. Ask your manager to set one up.",
     "Invalid or expired session": "Your session has ended — sign in again.",
     "No open attendance to clock out": "You haven't checked in to this shift yet.",
   };

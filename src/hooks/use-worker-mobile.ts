@@ -239,7 +239,7 @@ export function useRequestLeave() {
 export function useThreads() {
   const token = useToken();
   return useQuery({
-    queryKey: ["wm-threads", token], enabled: !!token, refetchInterval: 30_000, retry: false,
+    queryKey: ["wm-threads", token], enabled: !!token, refetchInterval: 30_000, retry: false, meta: { errorInline: true },
     queryFn: async () => (await call<MobileThread[]>("worker_mobile_get_threads", { _session_token: token })) ?? [],
   });
 }
@@ -247,7 +247,7 @@ export function useThreads() {
 export function useThreadMessages(threadId: string | null) {
   const token = useToken();
   return useQuery({
-    queryKey: ["wm-messages", token, threadId], enabled: !!token && !!threadId, refetchInterval: 15_000,
+    queryKey: ["wm-messages", token, threadId], enabled: !!token && !!threadId, refetchInterval: 15_000, meta: { errorInline: true },
     queryFn: async () => ((await call<MobileMessage[]>("worker_mobile_get_messages", { _session_token: token, _thread_id: threadId })) ?? []).slice().reverse(),
   });
 }

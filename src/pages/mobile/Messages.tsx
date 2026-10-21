@@ -89,6 +89,7 @@ function Thread({ threadId, name, role, onBack, onCreated }: { threadId: string 
       </div>
       <div style={{ flex: 1, overflow: "auto", display: "flex", flexDirection: "column", gap: 10, padding: "14px 0" }}>
         {!threadId && <div style={{ fontSize: 13, color: "var(--color-neutral-600)" }}>Your message goes to your organisation’s managers.</div>}
+        {msgs.isError && <LoadError what="this conversation" onRetry={() => msgs.refetch()} busy={msgs.isFetching} />}
         {(msgs.data ?? []).map((m) => (
           <div key={m.id} style={{ alignSelf: m.mine ? "flex-end" : "flex-start", maxWidth: "82%", display: "flex", flexDirection: "column", alignItems: m.mine ? "flex-end" : "flex-start" }}>
             <div style={{ padding: "10px 12px", fontSize: 13, lineHeight: 1.5, whiteSpace: "pre-line", background: m.mine ? "var(--color-accent-100)" : "var(--color-neutral-200)", color: m.mine ? "var(--color-accent-900)" : "var(--color-text)", border: `1px solid ${m.mine ? "var(--color-accent-300)" : "var(--color-neutral-300)"}` }}>{m.body ?? "(message unavailable)"}</div>
