@@ -62,10 +62,15 @@ export function useMobileAlerts() {
   });
 }
 
+// Every query a shift action changes. "wm-shift" (the one-shift detail behind Check in / On shift /
+// Complete) was missing, so after a successful check-in On shift read the cached pre-check-in shift
+// (checked_in_at null) and sent the worker straight back to Check in (E2E bug #7).
+export const SHIFT_ACTION_QUERY_KEYS = ["wm-upcoming", "wm-offers", "wm-alerts", "worker-mobile-shifts-today", "wm-shift"] as const;
+
 function useInvalidate() {
   const qc = useQueryClient();
   return () => {
-    for (const k of ["wm-upcoming", "wm-offers", "wm-alerts", "worker-mobile-shifts-today"]) qc.invalidateQueries({ queryKey: [k] });
+    for (const k of SHIFT_ACTION_QUERY_KEYS) qc.invalidateQueries({ queryKey: [k] });
   };
 }
 
@@ -82,16 +87,21 @@ export function useRespondOffer() {
 
 export function useCheckIn() {
   const token = useToken();
+  const qc = useQueryClient();
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: async (shiftId: string) => {
       const pos = await getPosition();
       return call<CheckInResult>("worker_mobile_check_in", { _session_token: token, _shift_id: shiftId, _lat: pos.lat, _lng: pos.lng });
     },
-    onSuccess: (r) => {
+    onSuccess: async (r, shiftId) => {
       invalidate();
       const msg = checkInMessage(r);
       if (msg) toast.error(msg); else toast.success("Checked in");
+      // Wait for this shift's re-read (started by invalidate(); cancelRefetch: false joins it instead
+      // of restarting it) before the caller moves on to On shift, so that screen opens on the recorded
+      // check-in. The mutation stays pending — "Checking in…" — meanwhile.
+      await qc.refetchQueries({ queryKey: ["wm-shift", token, shiftId] }, { cancelRefetch: false });
     },
     onError: (e) => toast.error(workerMobileError(e)),
   });
