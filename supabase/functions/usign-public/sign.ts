@@ -2,7 +2,6 @@
 // marks the recipient signed, and advances sequential routing (emails the next
 // signer) or completes the envelope. Idempotent: a signed recipient replays.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { resolveRecipient, checkAccessCode, mintAndInvite } from "../_shared/usign-auth.ts";
 import { invokeInternalFunction } from "../_shared/service-auth.ts";
 
@@ -16,7 +15,7 @@ const json = (b: unknown, s = 200) =>
 const clientIp = (req: Request) =>
   req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || null;
 
-serveWithSentry("usign-sign", async (req) => {
+export async function handler(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -88,9 +87,9 @@ serveWithSentry("usign-sign", async (req) => {
   // Seal + certify (internal call with the vault service token — the runtime key was rejected by the
   // verify_jwt gateway and the discarded result hid it). Signing is complete either way; a seal failure
   // is recorded on the envelope's audit trail so staff can re-seal from the envelope.
-  const seal = await invokeInternalFunction<{ ok?: boolean; error?: string }>(admin, "usign-seal", { envelope_id: envelope.id }, 60_000);
+  const seal = await invokeInternalFunction<{ ok?: boolean; error?: string }>(admin, "usign/seal", { envelope_id: envelope.id }, 60_000);
   if (!seal.ok) {
-    console.error("usign-seal failed", seal.error);
+    console.error("usign/seal failed", seal.error);
     await admin.from("usign_audit_events").insert({
       envelope_id: envelope.id, tenant_id: envelope.tenant_id, event_type: "seal_failed",
       actor: "system", detail: { status: seal.status, error: String(seal.error ?? "").slice(0, 500) },
@@ -99,4 +98,4 @@ serveWithSentry("usign-sign", async (req) => {
   }
 
   return json({ ok: true, completed: true, sealed: true });
-});
+}

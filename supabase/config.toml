@@ -14,11 +14,10 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   [functions.compliance-verify-email]
     verify_jwt = false
-  [functions.usign-session]
-    verify_jwt = false
-  [functions.usign-sign]
-    verify_jwt = false
-  [functions.usign-decline]
+  # U-Sign external-signer routes (usign-public/session, /sign, /decline; _shared/router.ts): signers
+  # have no account, so each route authenticates the signer by link token (+ access code) itself.
+  # The staff / internal U-Sign routes are the `usign` function, pinned true below.
+  [functions.usign-public]
     verify_jwt = false
   [functions.stripe-checkout]
     verify_jwt = false
@@ -102,8 +101,6 @@ project_id = "vdvjthiuabourrnhmgjr"
     verify_jwt = false
   # ── pinned true: these trust gateway-verified service_role claims (isServiceRoleAuth) for internal
   #    callers, which is only safe while the gateway verifies the JWT. Do not flip these off.
-  [functions.usign-seal]
-    verify_jwt = true
   [functions.agent-engine]
     verify_jwt = true
   [functions.agent-trigger]
@@ -124,6 +121,12 @@ project_id = "vdvjthiuabourrnhmgjr"
   # caller. accounting-callback stays its own function (verify_jwt = false, URL registered with the
   # providers).
   [functions.accounting]
+    verify_jwt = true
+  # Pinned true: usign/seal relies on gateway-verified service_role claims (isServiceRoleAuth) —
+  # usign-public/sign calls it with the vault service_role JWT (invokeInternalFunction). The other
+  # usign routes (provision-key, send, verify) require an authed caller. Do not flip this off. The
+  # external-signer routes are the separate `usign-public` function (verify_jwt = false).
+  [functions.usign]
     verify_jwt = true
 
 # Auth policy pinned in code (was dashboard-only/unversioned — ISO A.8.5, audit item 44).

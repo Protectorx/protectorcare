@@ -46,28 +46,35 @@ can ✓.
 
 ## 4. Cryptographic seal (platform authority)
 - **One platform RSA keypair** (RSASSA-PKCS1-v1_5, 2048-bit, SHA-256) is the certifying authority —
-  generated server-side by `usign-provision-key` (platform_admin only), private key stored in Vault,
+  generated server-side by `usign/provision-key` (platform_admin only), private key stored in Vault,
   public JWK + fingerprint in `usign_signing_authority`. Reuses `_shared/proda.ts` (`generateRsaKeyPair`,
   `importRsaPrivateKey`, `crypto.subtle`).
 - **Sealing** (Phase 4): after the last signer completes, the PDF is flattened with all signatures
   (`pdf-lib`), the final bytes are SHA-256 hashed, the hash is RSA-signed with the Vault private key, and
   `{document_hash, seal_signature, seal_key_fingerprint}` are stored on the envelope. Any post-seal byte
   change → hash mismatch → signature invalid (tamper-evidence, non-repudiation).
-- **Verification** (`usign-verify`): recompute the sealed PDF's SHA-256 and verify the stored signature
+- **Verification** (`usign/verify`): recompute the sealed PDF's SHA-256 and verify the stored signature
   against the public key for the recorded fingerprint.
 
 ## 5. Flow (phased)
 - **Phase 1 (done):** schema, RLS gate, append-only audit, signing authority + Vault RPCs,
-  `usign-provision-key` fn. Verify RLS.
+  `usign/provision-key` route. Verify RLS.
 - **Phase 2:** staff prepare — upload PDF (`files` bucket, `${tenant}/usign/${envelopeId}/source.pdf`),
   create envelope + recipients (routing order) + place fields on the `pdfjs`-rendered PDF (normalized
   coords). Block wet-ink doc types.
-- **Phase 3:** `usign-send` (per-recipient token + magic-link email) → `/sign/:token` public page →
-  `usign-session` (resolve by token hash; access-code OTP challenge reusing `compliance-verify-email`
-  mechanics; return doc + fields + consent checkbox) → `usign-sign` (record signature, ip, timestamps;
-  emit audit; **sequential** advance to the next recipient) / `usign-decline`. Idempotency keys on
+- **Phase 3:** `usign/send` (per-recipient token + magic-link email) → `/sign/:token` public page →
+  `usign-public/session` (resolve by token hash; access-code OTP challenge reusing `compliance-verify-email`
+  mechanics; return doc + fields + consent checkbox) → `usign-public/sign` (record signature, ip, timestamps;
+  emit audit; **sequential** advance to the next recipient) / `usign-public/decline`. Idempotency keys on
   signing writes (23505 re-read pattern).
-- **Phase 4:** `usign-seal` + completion certificate PDF + `usign-verify`.
+- **Phase 4:** `usign/seal` + completion certificate PDF + `usign/verify`.
+
+**Edge functions:** the endpoints are routes of two functions, called at `/functions/v1/<group>/<route>`
+(`_shared/router.ts`; formerly seven standalone `usign-*` functions):
+`usign` = `provision-key`, `send`, `seal`, `verify` (verify_jwt = true — `seal` trusts the
+gateway-verified service_role claims of the internal call from `usign-public/sign`);
+`usign-public` = `session`, `sign`, `decline` (verify_jwt = false — external signers authenticate by
+link token + optional access code in-function).
 
 ## 6. Compliance mapping (ETA 1999 + NDIS)
 | Requirement | Mechanism |
@@ -101,5 +108,5 @@ can ✓.
   tamper-evidence/non-repudiation; upgradeable later.
 
 ## 9. One-time setup
-Platform operator calls `usign-provision-key` once (platform_admin JWT) to mint the certifying keypair.
+Platform operator calls `usign/provision-key` once (platform_admin JWT) to mint the certifying keypair.
 Returns the public JWK + fingerprint; the private key is written to Vault and never leaves the server.

@@ -108,7 +108,7 @@ link, and say so instead of claiming the email was sent.
 
 - **4.1 [OZZIE]** Authorize the signing-key creation (legal-identity artifact — one line:
   "provision it"). Optionally decide the signing display name.
-- **4.2 [CLAUDE]** Run `usign-provision-key`; verify `usign_signing_authority` has the key;
+- **4.2 [CLAUDE]** Run `usign/provision-key`; verify `usign_signing_authority` has the key;
   send + sign + seal + verify a throwaway document end-to-end.
 
 ## Phase 5 — Stripe live
@@ -195,6 +195,46 @@ freed first. billing-invoices is not among the 15 Oct production slugs, so it fr
 
 **Rollback:** until C.7, revert the merge. The old bundle's functions are still deployed (except
 billing-resync, see C.1). `billing` stays deployed either way, so C.3 needs no rollback.
+
+---
+
+## Cutover — `usign` and `usign-public` edge-function groups
+
+**Why:** same cap as above. The seven U-Sign functions now ship as routes of two
+(`supabase/functions/usign`, `supabase/functions/usign-public`, `_shared/router.ts`):
+`usign` = `provision-key`, `send`, `seal`, `verify` (formerly usign-provision-key, usign-send,
+usign-seal, usign-verify; verify_jwt = true, which `seal` relies on for the internal call);
+`usign-public` = `session`, `sign`, `decline` (formerly usign-session, usign-sign, usign-decline;
+verify_jwt = false, the signer authenticates by link token + access code in-function).
+start-agreement-esign is unchanged. No migration: no database function calls a U-Sign URL. Signing
+links point at the frontend `/sign/:token` page, so envelopes already sent keep working.
+
+**Why the order matters:** as above, the new bundle calls only the new paths and the old bundle only
+the old ones. In addition, the old usign-sign calls the old usign-seal and the new
+`usign-public/sign` calls `usign/seal`, so each pair has to stay deployed together. There is room:
+94/100 after C.7.
+
+- **U.1 [CLAUDE]** `supabase functions deploy usign` (95/100), then `supabase functions deploy
+  usign-public` (96/100), both reading verify_jwt from config.toml. Smoke without side effects:
+  OPTIONS on each of the seven routes returns the CORS headers; POST `usign/nope` with a signed-in
+  user's JWT returns 404 `unknown_route` listing the four routes; POST `usign-public/nope` returns
+  404 listing the three routes; POST `usign-public/session` with `{"token":"x"}` returns 404
+  `invalid_token`.
+- **U.2 [JOINT]** Only now merge the branch to `main` (Vercel deploys the new bundle). Smoke on the
+  live domain: send a throwaway envelope from /esign, sign it from the emailed link, confirm it
+  seals (`usign/seal` invoked in the function logs, sealed + certified audit events) and that Verify
+  reports it valid. Before 4.2 there is no signing key: `usign/seal` then answers 503
+  `signing_authority_not_provisioned` and the envelope records `seal_failed`, which still shows the
+  internal call reaches the new route.
+- **U.3 [CLAUDE]** Once the function logs show no invocations of the old slugs for 24 h, delete all
+  seven together: usign-provision-key, usign-send, usign-seal, usign-verify, usign-session,
+  usign-sign and usign-decline (89/100). Not usign-seal before usign-sign: a signer still on the old
+  bundle completes through the old usign-sign, which seals through the old usign-seal.
+- **U.4 [CLAUDE]** Sentry now reports these as `usign/<route>` and `usign-public/<route>` (tag
+  `route`); repoint any alert or saved search filtered on the old function names.
+
+**Rollback:** until U.3, revert the merge. The old functions are still deployed, and `usign` /
+`usign-public` can stay deployed alongside them.
 
 ---
 
