@@ -61,8 +61,12 @@ export default function ParticipantEngagementsTab() {
   }, [engagements]);
 
   const setEngagement = useMutation({
-    mutationFn: async ({ participant_id, entity_id, service_kind }: { participant_id: string; entity_id: string; service_kind: "pm" | "sc" }) =>
-      dbRpc("set_participant_engagement", { _participant_id: participant_id, _entity_id: entity_id, _service_kind: service_kind }),
+    // dbRpc resolves with { error } rather than rejecting: a refused call must reach onError, not the
+    // "Choice recorded" toast.
+    mutationFn: async ({ participant_id, entity_id, service_kind }: { participant_id: string; entity_id: string; service_kind: "pm" | "sc" }) => {
+      const { error } = await dbRpc("set_participant_engagement", { _participant_id: participant_id, _entity_id: entity_id, _service_kind: service_kind });
+      if (error) throw new Error(error.message);
+    },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["pe_engagements"] }); toast.success("Choice recorded"); },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -70,8 +74,10 @@ export default function ParticipantEngagementsTab() {
   // End an engagement without picking a replacement — the provider immediately loses access to the
   // participant (and their family). Mirrors the participant's own "stop working with" action.
   const disengage = useMutation({
-    mutationFn: async ({ participant_id, entity_id }: { participant_id: string; entity_id: string }) =>
-      dbRpc("disengage_subcontractor", { _participant_id: participant_id, _entity_id: entity_id }),
+    mutationFn: async ({ participant_id, entity_id }: { participant_id: string; entity_id: string }) => {
+      const { error } = await dbRpc("disengage_subcontractor", { _participant_id: participant_id, _entity_id: entity_id });
+      if (error) throw new Error(error.message);
+    },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["pe_engagements"] }); toast.success("Engagement ended — the provider can no longer see this participant."); },
     onError: (e: Error) => toast.error(e.message),
   });

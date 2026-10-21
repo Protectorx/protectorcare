@@ -44,7 +44,9 @@ export default function KnowledgeArticle() {
     counted.current = article.slug;
     rememberArticle(article.slug);
     const organic = typeof document !== "undefined" && isOrganicReferrer(document.referrer);
-    void dbRpc<boolean>("knowledge_article_record_view", { _slug: article.slug, _organic: organic }).catch(() => undefined);
+    // dbRpc resolves with { error } instead of rejecting; the rejection handler only covers a thrown
+    // client error. Neither may reach the reader.
+    dbRpc<boolean>("knowledge_article_record_view", { _slug: article.slug, _organic: organic }).then(undefined, () => undefined);
   }, [article?.slug]);
 
   if (isLoading) {
