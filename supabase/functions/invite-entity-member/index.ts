@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     const entityId: string | undefined = body?.entity_id;
     const email = String(body?.email || "").trim().toLowerCase();
     const fullName = body?.full_name ? String(body.full_name).trim() : null;
-    const memberRole = body?.role ? String(body.role).trim().slice(0, 40) : "member";
+    const requestedRole = body?.role ? String(body.role).trim().slice(0, 40) : null;
     if (!entityId) return json(400, { error: "entity_id required" });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(400, { error: "valid email required" });
 
@@ -91,6 +91,13 @@ Deno.serve(async (req) => {
     }
 
     // 5. Provision: link to entity, then the portal role for this kind of entity. Keep tenant-less (firewall).
+    // A re-invite (e.g. to resend the set-password email) keeps the member's existing role unless a role was
+    // asked for: the admin screen sends none, and overwriting it with "member" demoted an approved
+    // subcontractor's owner/admin, which cut them off its PRTCAS space (owners/admins only).
+    const { data: existingMember, error: existingErr } = await admin.from("business_entity_members")
+      .select("role").eq("entity_id", entityId).eq("user_id", invitedId).maybeSingle();
+    if (existingErr) return json(500, { error: "Could not read the entity's existing members", detail: existingErr.message });
+    const memberRole = requestedRole ?? existingMember?.role ?? "member";
     const { error: memErr } = await admin.from("business_entity_members")
       .upsert({ entity_id: entityId, user_id: invitedId, role: memberRole, active: true }, { onConflict: "entity_id,user_id" });
     if (memErr) return json(500, { error: "Could not link member" });

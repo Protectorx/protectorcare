@@ -21,6 +21,7 @@ import LegalNomineeControl from "./LegalNomineeControl";
 import type { LegalNominee } from "@/lib/legal-nominee";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { notifyTenantManagers } from "@/lib/notify-managers";
 import { errorId, reportSaveError } from "@/lib/form-feedback";
 import { invoiceDisplayNumber } from "@/lib/billing-week";
 import { EmailDeliveryBadge, useEmailDeliveryStatus } from "@/components/email/EmailDeliveryStatus";
@@ -236,12 +237,15 @@ export default function FamilyPortalTab() {
       // Access to someone's care record was just opened. Tell the tenant's staff, the same way the
       // self-service path does — a grant nobody hears about is a grant nobody can revoke in time.
       // notify_tenant_managers() is the definer RPC that reaches every manager/admin of the tenant;
-      // a client-side user_roles lookup only returns what RLS shows the caller.
-      void dbRpc("notify_tenant_managers", {
-        _title: "Family portal access granted",
-        _message: `Family portal access granted to ${grantedTo} for ${grantedFor}.`,
-        _type: "info",
-        _link: "/client-management",
+      // a client-side user_roles lookup only returns what RLS shows the caller. If the notice is
+      // refused, say so: the grant stands, but nobody else has been told about it.
+      void notifyTenantManagers({
+        title: "Family portal access granted",
+        message: `Family portal access granted to ${grantedTo} for ${grantedFor}.`,
+        type: "info",
+        link: "/client-management",
+      }).then((notSent) => {
+        if (notSent) toast.warning(`Your managers were not told about this access (${notSent}). Let them know yourself.`);
       });
       // Email the family their access link (code) automatically on generation. The outcome is
       // reported as it is: queued (not "sent"), not configured, or failed.
