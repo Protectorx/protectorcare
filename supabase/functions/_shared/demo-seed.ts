@@ -57,8 +57,15 @@ export const DEMO_TABLE_LABELS: Record<string, string> = {
   employees: "workers", employee_qualifications: "worker qualifications", client_shifts: "shifts",
   client_notes: "client notes", client_attendance: "attendance", shift_completion_steps: "shift completion records",
   products: "products", invoices: "invoices", projects: "projects", tasks: "tasks", incidents: "incidents",
-  knowledge_articles: "knowledge articles",
+  knowledge_articles: "knowledge articles", notifications: "notifications",
 };
+
+/** The sample notifications the seed creates; seed-demo-data's "clear" removes exactly these titles. */
+export const DEMO_NOTIFICATIONS: ReadonlyArray<{ title: string; message: string; type: string }> = [
+  { title: "Welcome to your demo workspace", message: "Explore every module — your data is pre-filled with realistic sample records tagged DEMO.", type: "info" },
+  { title: "Demo: 2 onboarding submissions awaiting review", message: "Two sample workers are waiting in HR → Onboarding Approvals.", type: "warning" },
+  { title: "Demo: 1 invoice overdue", message: "A sample invoice is overdue — check Finance → Invoices.", type: "warning" },
+];
 
 export interface DemoSeedOutcome {
   status: "complete" | "partial" | "failed";
@@ -559,14 +566,13 @@ export async function seedDemoData(supabase: any, tenantId: string, userId: stri
     { ...T, title: "Inviting your team", category: "Admin", body: "Use the invitation system in HR to onboard new workers — they receive a secure setup link by email." },
   ], null);
 
-  // ---------- Notifications (best-effort) ----------
-  try {
-    await supabase.from("notifications").insert([
-      { tenant_id: tenantId, user_id: userId, title: "Welcome to your demo workspace", body: "Explore every module — your data is pre-filled with realistic sample records tagged DEMO.", type: "info" },
-      { tenant_id: tenantId, user_id: userId, title: "2 onboarding submissions awaiting review", body: "Visit HR → Onboarding Approvals to review pending workers.", type: "warning" },
-      { tenant_id: tenantId, user_id: userId, title: "1 invoice overdue", body: "Check Finance for outstanding payments.", type: "warning" },
-    ]);
-  } catch { /* notifications schema may differ */ }
+  // ---------- Notifications ----------
+  // For the admin who created the workspace. They describe the demo rows above (two onboarding
+  // submissions, one overdue invoice) and say so. The text goes in `message`, the column the app reads:
+  // this insert used to write a `body` column that does not exist, and the refusal was discarded, so no
+  // demo notification ever landed while the seed still counted as complete. "Clear demo data" deletes
+  // them by these exact titles (notifications carry no is_demo_data flag).
+  await track("notifications", DEMO_NOTIFICATIONS.map((n) => ({ tenant_id: tenantId, user_id: userId, ...n })), null);
 
   return { ok: Object.keys(errors).length === 0, inserted, errors };
 }

@@ -5,7 +5,7 @@
 // onboarding toast / demo banner never claim success over a failed seed.
 import { describe, it, expect } from "vitest";
 import {
-  seedDemoData, summariseDemoSeed, recordDemoSeedOutcome, zonedIso, localDateIn,
+  seedDemoData, summariseDemoSeed, recordDemoSeedOutcome, zonedIso, localDateIn, DEMO_NOTIFICATIONS,
 } from "../../supabase/functions/_shared/demo-seed.ts";
 import { demoBannerState, readDemoSeedRecord, onboardingDemoToast } from "@/lib/demo-seed-status";
 
@@ -122,6 +122,25 @@ describe("seedDemoData — demo rows pass the real gates", () => {
     const out = summariseDemoSeed(res);
     expect(out.status).toBe("partial");
     expect(out.message).toMatch(/^Some sample data couldn't be loaded: shifts \(Cannot roster/);
+  });
+
+  it("sample notifications use the app's `message` column, are labelled, and a refusal is reported", async () => {
+    const f = fakeClient();
+    const res = await seedDemoData(f.client, "t1", "u1");
+    const notes = f.inserts.notifications;
+    expect(notes).toHaveLength(DEMO_NOTIFICATIONS.length);
+    for (const n of notes) {
+      expect(n).not.toHaveProperty("body"); // the column that does not exist (every insert was refused)
+      expect(String(n.message).length).toBeGreaterThan(0);
+      expect(n.user_id).toBe("u1");
+      expect(n.tenant_id).toBe("t1");
+      expect(String(n.title)).toMatch(/demo/i);
+    }
+    expect(res.inserted.notifications).toBe(DEMO_NOTIFICATIONS.length);
+
+    const refused = await seedDemoData(fakeClient({ failTables: { notifications: "permission denied" } }).client, "t1", "u1");
+    expect(refused.ok).toBe(false);
+    expect(summariseDemoSeed(refused).message).toMatch(/notifications \(permission denied\)/);
   });
 
   it("counts rows inserted without a select (they used to be reported as 0)", async () => {
