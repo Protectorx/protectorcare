@@ -2,10 +2,12 @@
 // invoice number): the reader's save failed on the intake dedupe index, extract-provider-invoice still
 // answered 200, the screen said "Details read from the document" over an unread row, and keying the
 // number again showed the raw "duplicate key value violates unique constraint invoices_tenant_number_live_uq".
+// Owner decision 2026-10-21: a provider's invoice numbers are checked PER PROVIDER within the firm, so two
+// providers can both send INV-001 and only the same provider re-sending it is a duplicate.
 // The database half is supabase/tests/pm_intake_duplicate_regression.sql; this covers the reply the
 // function builds, what the panel says, and the entry error wording.
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, renderHook, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
@@ -26,7 +28,7 @@ vi.mock("sonner", () => ({ toast }));
 
 import { replyAfterSave, SAVE_FAILED_DETAIL } from "../../supabase/functions/_shared/pm-intake-duplicate";
 import { readOutcome, rowDuplicate, duplicateMessage } from "@/lib/pm-intake-read";
-import { INVOICE_NUMBER_IN_USE, pmGapError } from "@/hooks/use-pm-gaps";
+import { DUPLICATE_INVOICE, WORKSPACE_NUMBER_IN_USE, pmGapError, useEnterIntakeInvoice } from "@/hooks/use-pm-gaps";
 import PmInvoiceIntakePanel from "@/components/entities/PmInvoiceIntakePanel";
 
 const ORIGINAL = {
@@ -94,14 +96,55 @@ describe("readOutcome", () => {
 });
 
 describe("pmGapError (entering an invoice)", () => {
-  it("never shows a raw unique violation", () => {
-    expect(pmGapError(new Error("duplicate key value violates unique constraint \"invoices_tenant_number_live_uq\""))).toBe(INVOICE_NUMBER_IN_USE);
-    expect(pmGapError(new Error("invoice_number_in_use"))).toBe(INVOICE_NUMBER_IN_USE);
+  it("a re-sent invoice is a duplicate of the SAME provider's invoice, never a raw unique violation", () => {
+    expect(pmGapError(new Error("duplicate_invoice"))).toBe(DUPLICATE_INVOICE);
+    // a racing entry that trips the per-provider index reads the same
+    expect(pmGapError(new Error("duplicate key value violates unique constraint \"invoices_pm_intake_provider_number_uq\""))).toBe(DUPLICATE_INVOICE);
+    expect(DUPLICATE_INVOICE).toMatch(/^This provider has already sent an invoice with this number \(same ABN, or the same provider name when there’s no ABN\)/);
+    expect(DUPLICATE_INVOICE).toMatch(/nothing was entered\.$/);
     expect(pmGapError(new Error("duplicate key value violates unique constraint \"pm_invoice_intake_dedupe_idx\""))).toMatch(/already in your intake/);
-    expect(pmGapError(new Error("duplicate_invoice"))).toMatch(/already been received or entered.*Nothing was entered/);
     const other = pmGapError(new Error("duplicate key value violates unique constraint \"something_else_key\""));
     expect(other).not.toMatch(/duplicate key|constraint|violates/);
     expect(pmGapError(new Error("Enter the provider’s name."))).toBe("Enter the provider’s name.");
+  });
+
+  it("the tenant-wide rule is gone: its retired code is not explained as a rule, and an un-migrated database is described as it is", () => {
+    const retired = pmGapError(new Error("invoice_number_in_use"));
+    expect(retired).not.toMatch(/invoice_number_in_use|on the platform already/);
+    expect(pmGapError(new Error("duplicate key value violates unique constraint \"invoices_tenant_number_live_uq\""))).toBe(WORKSPACE_NUMBER_IN_USE);
+    expect(WORKSPACE_NUMBER_IN_USE).not.toMatch(/duplicate key|constraint|violates/);
+  });
+});
+
+describe("useEnterIntakeInvoice", () => {
+  const input = (o: Partial<Parameters<ReturnType<typeof useEnterIntakeInvoice>["mutate"]>[0]> = {}) => ({
+    intakeId: "in-2", participantId: "p-1", providerName: "Other Provider", providerAbn: "98765432109", invoiceNumber: "E2E-INV-001",
+    invoiceDate: "2026-09-30", dueDate: "", total: 50, tax: 0,
+    lines: [{ description: null, support_item_number: null, service_date: "2026-09-28", quantity: 1, unit_price: 50 }], ...o,
+  });
+  function hook() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    return renderHook(() => useEnterIntakeInvoice("ent-1"), { wrapper });
+  }
+  beforeEach(() => { dbRpc.mockReset(); Object.values(toast).forEach((f) => f.mockReset()); });
+
+  it("a second provider's INV-001 is entered and says so", async () => {
+    dbRpc.mockResolvedValue({ data: { invoice_id: "inv-g", queued_for_review: true, lines: 1, problem_lines: 0 }, error: null });
+    const { result } = hook();
+    await act(async () => { await result.current.mutateAsync(input()); });
+    expect(dbRpc).toHaveBeenCalledWith("pm_enter_intake_invoice", expect.objectContaining({ _invoice_number: "E2E-INV-001", _provider_abn: "98765432109" }));
+    expect(toast.success).toHaveBeenCalledWith("Added to the claims board — 1 line, all within the price limits");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("the same provider re-sending it is refused with the per-provider sentence, not success", async () => {
+    dbRpc.mockResolvedValue({ data: null, error: { message: "duplicate_invoice", code: "P0001" } });
+    const { result } = hook();
+    await act(async () => { await result.current.mutateAsync(input({ providerName: "E2E Therapy Co", providerAbn: "51824753556" })).catch(() => undefined); });
+    expect(toast.error).toHaveBeenCalledWith(DUPLICATE_INVOICE);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
   });
 });
 
@@ -132,6 +175,14 @@ function mount(rows: unknown[]) {
 
 describe("PmInvoiceIntakePanel", () => {
   beforeEach(() => { dbRpc.mockReset(); invoke.mockReset(); Object.values(toast).forEach((f) => f.mockReset()); });
+
+  it("the entry dialog says numbers are checked per provider", async () => {
+    mount([row({ id: "fresh", provider_name: "Other Provider", provider_abn: "98765432109" })]);
+    fireEvent.click(await screen.findByRole("button", { name: "Add to claims board" }));
+    expect(await screen.findByText(/Invoice numbers are checked per provider/)).toBeTruthy();
+    expect(screen.getByText(/Another provider using the same number is fine\./)).toBeTruthy();
+    expect(screen.queryByText(/on the platform already/)).toBeNull();
+  });
 
   it("shows a re-sent copy as a duplicate of the entered invoice, set aside and not to process", async () => {
     mount([DUP_ROW, row({ id: ORIGINAL.intake_id, status: "converted", invoice_id: ORIGINAL.invoice_id })]);

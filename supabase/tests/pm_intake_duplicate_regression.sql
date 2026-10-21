@@ -1,8 +1,12 @@
--- E2E #22 (cluster b-plan-manager) — 20261019110100_pm_intake_duplicates.sql.
+-- E2E #22 (cluster b-plan-manager) — 20261019110100_pm_intake_duplicates.sql and the owner decision of
+-- 2026-10-21, 20261019110200_pm_invoice_numbers_per_provider.sql.
 -- A provider re-sends an invoice the plan-management firm already has (same ABN + invoice number):
 -- the reader's save files the copy as a duplicate linked to the original instead of failing on
--- pm_invoice_intake_dedupe_idx, the queue carries the link, entry refuses it with a code (never the raw
--- unique violation), and a number another live invoice of the tenant uses is refused in words too.
+-- pm_invoice_intake_dedupe_idx, the queue carries the link, and entry refuses it with a code (never the
+-- raw unique violation). Invoice numbers are checked PER PROVIDER within the firm: two providers can both
+-- use INV-001, the same provider cannot (the rule, and invoices_pm_intake_provider_number_uq behind it),
+-- and the tenant's own invoice numbers stay unique (invoices_tenant_number_live_uq). NDIA claim
+-- references stay unique in the firm when two providers' invoices share a number.
 -- Runs in CI against a database built from migrations; everything is rolled back.
 
 \set ON_ERROR_STOP on
@@ -13,6 +17,8 @@ declare
   v_t uuid; v_e uuid; v_e2 uuid; v_admin uuid; v_member uuid; v_x uuid; v_p uuid; v_p2 uuid;
   v_a uuid; v_b uuid; v_c uuid; v_d uuid; v_f uuid; v_g uuid; v_h uuid; v_h2 uuid; v_o uuid; v_k uuid;
   v_inv uuid; v_j jsonb; v_n int; v_s text; v_ok boolean;
+  v_g2 uuid; v_inv_g uuid; v_inv_f uuid; v_inv_k uuid; v_rcv uuid; v_ref_a text; v_ref_g text; v_constraint text;
+  v_line50 jsonb := jsonb_build_array(jsonb_build_object('service_date', (current_date - 3)::text, 'quantity', 1, 'unit_price', 50));
   v_line jsonb := jsonb_build_array(jsonb_build_object('service_date', (current_date - 3)::text, 'quantity', 1, 'unit_price', 193.99));
   v_read jsonb := '{"provider_name":"E2E Therapy Co","provider_abn":"51824753556","invoice_number":"E2E-INV-001","invoice_date":"2026-09-30","total":193.99,"tax_amount":0}'::jsonb;
   fails text := '';
@@ -42,6 +48,9 @@ begin
   insert into public.pm_invoice_intake (tenant_id, entity_id, source, status) values (v_t, v_e, 'manual', 'received') returning id into v_h;   -- no-ABN original
   insert into public.pm_invoice_intake (tenant_id, entity_id, source, status) values (v_t, v_e, 'upload', 'received') returning id into v_h2;  -- no-ABN copy
   insert into public.pm_invoice_intake (tenant_id, entity_id, source, status) values (v_t, v_e, 'upload', 'received') returning id into v_k;   -- failed read
+  insert into public.pm_invoice_intake (tenant_id, entity_id, source, status) values (v_t, v_e, 'upload', 'received') returning id into v_g2;  -- other provider, re-sent
+  -- the tenant's own receivable, numbered by the tenant
+  insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type) values (v_t, 'PMD-OWN-0001', 10, 10, 'invoice') returning id into v_rcv;
 
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
@@ -117,12 +126,36 @@ begin
   -- D10: a different provider (other ABN) using the same number is NOT a duplicate on read…
   v_j := public.save_pm_intake_extraction(v_g, 'ok', '{"provider_name":"Other Provider","provider_abn":"98765432109","invoice_number":"E2E-INV-001","total":50}'::jsonb);
   if v_j->>'status' is distinct from 'extracted' then fails := fails || '[D10a ' || v_j::text || '] '; end if;
-  -- …but the tenant-wide invoice-number rule still applies at entry: refused in words, not the raw constraint
+  -- …and is entered: invoice numbers are the provider's own, checked per provider (owner decision 2026-10-21)
   begin
-    perform public.pm_enter_intake_invoice(v_g, v_p, 'Other Provider', '98765432109', 'E2E-INV-001', '2026-09-30', null, 50, 0,
-      jsonb_build_array(jsonb_build_object('service_date', (current_date - 3)::text, 'quantity', 1, 'unit_price', 50)));
-    fails := fails || '[D10b clashing number entered] ';
-  exception when others then if sqlerrm <> 'invoice_number_in_use' then fails := fails || '[D10b unexpected: ' || sqlerrm || '] '; end if; end;
+    v_j := public.pm_enter_intake_invoice(v_g, v_p, 'Other Provider', '98765432109', 'E2E-INV-001', '2026-09-30', null, 50, 0, v_line50);
+    v_inv_g := (v_j->>'invoice_id')::uuid;
+    if v_inv_g is null then fails := fails || '[D10b no invoice: ' || v_j::text || '] '; end if;
+  exception when others then fails := fails || '[D10b second provider''s INV-001 refused: ' || sqlerrm || '] '; end;
+  select count(*) into v_n from public.pm_invoice_intake where id = v_g and status = 'converted' and invoice_id = v_inv_g;
+  if v_n <> 1 then fails := fails || '[D10c second provider''s intake not entered] '; end if;
+
+  -- D10d: the same provider (98765432109) cannot use E2E-INV-001 twice, even when the rule misses the
+  --       original (here: its intake forced to rejected) — the per-provider index refuses the payable, and
+  --       entry reports it as the duplicate it is, not as a raw unique violation
+  perform set_config('role', 'postgres', true);
+  update public.pm_invoice_intake set status = 'rejected' where id = v_g;
+  perform set_config('role', 'authenticated', true);
+  begin
+    perform public.pm_enter_intake_invoice(v_g2, v_p, 'Other Provider', '98 765 432 109', 'e2e-inv-001 ', '2026-09-30', null, 50, 0, v_line50);
+    fails := fails || '[D10d same provider entered the same number twice] ';
+  exception when others then if sqlerrm <> 'duplicate_invoice' then fails := fails || '[D10d unexpected: ' || sqlerrm || '] '; end if; end;
+  perform set_config('role', 'postgres', true);
+  update public.pm_invoice_intake set status = 'converted' where id = v_g;
+  select status into v_s from public.pm_invoice_intake where id = v_g2;
+  if v_s is distinct from 'received' then fails := fails || '[D10d refused entry changed the intake: ' || coalesce(v_s, 'null') || '] '; end if;
+  perform set_config('role', 'authenticated', true);
+
+  -- D10e: a provider's number that the tenant uses on its OWN invoice does not block the plan manager
+  begin
+    v_j := public.pm_enter_intake_invoice(v_k, v_p, 'Third  Provider ', null, 'PMD-OWN-0001', '2026-09-30', null, 50, 0, v_line50);
+    v_inv_k := (v_j->>'invoice_id')::uuid;
+  exception when others then fails := fails || '[D10e tenant''s own number blocked a provider invoice: ' || sqlerrm || '] '; end;
 
   -- D11: firm isolation — another firm's identical invoice is not a duplicate of this firm's (and reveals nothing)
   perform set_config('request.jwt.claims', json_build_object('sub', v_x, 'role', 'authenticated')::text, true);
@@ -130,10 +163,12 @@ begin
   if v_j->>'status' is distinct from 'extracted' or v_j->'duplicate_of' <> 'null'::jsonb then fails := fails || '[D11a ' || v_j::text || '] '; end if;
   select count(*) into v_n from public.get_pm_intake_queue(v_e);
   if v_n <> 0 then fails := fails || '[D11b other firm reads this firm''s queue] '; end if;
+  -- …and the other firm enters it: numbers are checked within the firm and provider, not across the tenant
   begin
-    perform public.pm_enter_intake_invoice(v_f, v_p2, 'E2E Therapy Co', '51824753556', 'E2E-INV-001', '2026-09-30', null, 193.99, 0, v_line);
-    fails := fails || '[D11c same number entered twice in the tenant] ';
-  exception when others then if sqlerrm <> 'invoice_number_in_use' then fails := fails || '[D11c unexpected: ' || sqlerrm || '] '; end if; end;
+    v_j := public.pm_enter_intake_invoice(v_f, v_p2, 'E2E Therapy Co', '51824753556', 'E2E-INV-001', '2026-09-30', null, 193.99, 0, v_line);
+    v_inv_f := (v_j->>'invoice_id')::uuid;
+    if v_inv_f is null then fails := fails || '[D11c no invoice: ' || v_j::text || '] '; end if;
+  exception when others then fails := fails || '[D11c other firm refused: ' || sqlerrm || '] '; end;
 
   -- D12: only the firm's owners/admins save reads (unchanged)
   perform set_config('request.jwt.claims', json_build_object('sub', v_member, 'role', 'authenticated')::text, true);
@@ -146,10 +181,108 @@ begin
   perform set_config('role', 'postgres', true);
   perform set_config('request.jwt.claims', '', true);
 
-  -- D4b: after every attempt above, the provider's invoice E2E-INV-001 exists exactly once (read as the
-  --      owner: invoices RLS hides provider-tenant rows from plan managers)
-  select count(*) into v_n from public.invoices where tenant_id = v_t and invoice_number = 'E2E-INV-001' and deleted_at is null;
-  if v_n <> 1 then fails := fails || '[D4b invoice count ' || v_n || '] '; end if;
+  -- D4b: after every attempt above, each firm holds each provider's E2E-INV-001 exactly once (read as the
+  --      owner: invoices RLS hides provider-tenant rows from plan managers), keyed on firm + provider
+  select count(*) into v_n from public.invoices where tenant_id = v_t and lower(btrim(invoice_number)) = 'e2e-inv-001' and deleted_at is null;
+  if v_n <> 3 then fails := fails || '[D4b expected 3 live E2E-INV-001 payables, got ' || v_n || '] '; end if;
+  select count(*) into v_n from public.invoices
+   where id in (v_inv, v_inv_g, v_inv_f, v_inv_k) and invoice_type = 'payable' and source_type = 'pm_intake'
+     and ((id = v_inv and pm_entity_id = v_e and pm_provider_key = 'abn:51824753556')
+       or (id = v_inv_g and pm_entity_id = v_e and pm_provider_key = 'abn:98765432109')
+       or (id = v_inv_f and pm_entity_id = v_e2 and pm_provider_key = 'abn:51824753556')
+       or (id = v_inv_k and pm_entity_id = v_e and pm_provider_key = 'name:third provider'));
+  if v_n <> 4 then fails := fails || '[D4c payables not keyed on firm + provider (' || v_n || ' of 4)] '; end if;
+
+  -- D15: the tenant's OWN numbering is still unique across its own invoices…
+  begin
+    insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type) values (v_t, 'PMD-OWN-0001', 10, 10, 'invoice');
+    fails := fails || '[D15a tenant''s own number used twice] ';
+  exception when unique_violation then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint is distinct from 'invoices_tenant_number_live_uq' then fails := fails || '[D15a wrong constraint ' || coalesce(v_constraint, 'null') || '] '; end if;
+  end;
+  -- …including its own payables (only plan-manager intake payables are numbered per provider)
+  begin
+    insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type) values (v_t, 'PMD-OWN-0001', 10, 10, 'payable');
+    fails := fails || '[D15b tenant''s own payable reused its number] ';
+  exception when unique_violation then null; end;
+  -- …a provider's number does not block the tenant's own invoice…
+  begin
+    insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type) values (v_t, 'E2E-INV-001', 10, 10, 'invoice');
+  exception when others then fails := fails || '[D15c provider''s number blocked the tenant''s own invoice: ' || sqlerrm || '] '; end;
+  -- …and the tenant's counter still hands out distinct numbers that insert cleanly
+  begin
+    insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type)
+    select v_t, public.next_invoice_number(v_t, 'PMDN'), 10, 10, 'invoice' from generate_series(1, 2);
+    select count(distinct invoice_number) into v_n from public.invoices where tenant_id = v_t and invoice_number like 'PMDN-%';
+    if v_n <> 2 then fails := fails || '[D15d counter numbers ' || v_n || '] '; end if;
+  exception when others then fails := fails || '[D15d counter numbering failed: ' || sqlerrm || '] '; end;
+
+  -- D16: the per-provider index backs the rule directly — same firm + provider + number (case and spaces
+  --      ignored) is refused at the table, by name
+  begin
+    insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type, source_type, source_id)
+    values (v_t, ' e2e-inv-001', 10, 10, 'payable', 'pm_intake', v_b);   -- v_b: the flagged copy, same ABN as v_a
+    fails := fails || '[D16a same provider number inserted twice] ';
+  exception when unique_violation then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint is distinct from 'invoices_pm_intake_provider_number_uq' then fails := fails || '[D16a wrong constraint ' || coalesce(v_constraint, 'null') || '] '; end if;
+  end;
+  -- a PM-intake payable needs a real intake of the same tenant
+  begin
+    insert into public.invoices (tenant_id, invoice_number, subtotal, total, invoice_type, source_type, source_id)
+    values (v_t, 'PMD-GHOST-1', 10, 10, 'payable', 'pm_intake', gen_random_uuid());
+    fails := fails || '[D16b payable without an intake accepted] ';
+  exception when others then if sqlerrm <> 'pm_intake_source_invalid' then fails := fails || '[D16b unexpected: ' || sqlerrm || '] '; end if; end;
+
+  -- D17: the key belongs to PM-intake payables only and cannot be edited
+  update public.invoices set pm_entity_id = v_e, pm_provider_key = 'abn:00000000000' where id = v_rcv;
+  update public.invoices set pm_entity_id = v_e2, pm_provider_key = 'abn:00000000000' where id = v_inv;
+  select count(*) into v_n from public.invoices
+   where (id = v_rcv and pm_entity_id is null and pm_provider_key is null)
+      or (id = v_inv and pm_entity_id = v_e and pm_provider_key = 'abn:51824753556');
+  if v_n <> 2 then fails := fails || '[D17 key columns editable or set on a non-PM invoice] '; end if;
+
+  -- D18: schema — the tenant-wide index leaves PM-intake payables out; the per-provider index exists
+  select pg_get_indexdef(indexrelid) into v_s from pg_index where indexrelid = 'public.invoices_tenant_number_live_uq'::regclass and indisunique;
+  if v_s is null or v_s not like '%(tenant_id, invoice_number)%' or v_s not like '%deleted_at IS NULL%' or v_s not like '%pm_intake%' then
+    fails := fails || '[D18a tenant index ' || coalesce(v_s, 'missing') || '] ';
+  end if;
+  select pg_get_indexdef(indexrelid) into v_s from pg_index where indexrelid = 'public.invoices_pm_intake_provider_number_uq'::regclass and indisunique;
+  if v_s is null or v_s not like '%pm_entity_id, pm_provider_key, lower(btrim(invoice_number))%' or v_s not like '%deleted_at IS NULL%' then
+    fails := fails || '[D18b provider index ' || coalesce(v_s, 'missing') || '] ';
+  end if;
+
+  -- D19: Data migration import matches the tenant's own invoice, never a provider's PM payable
+  select count(*) into v_n from public.migration_find_duplicate(v_t, 'invoices', '{"invoice_number":"PMD-OWN-0001"}'::jsonb) m where m.match_id = v_rcv;
+  if v_n <> 1 then fails := fails || '[D19a own invoice not matched] '; end if;
+  select count(*) into v_n from public.migration_find_duplicate(v_t, 'invoices', '{"invoice_number":"E2E-INV-001"}'::jsonb) m
+   where m.match_id in (v_inv, v_inv_g, v_inv_f);
+  if v_n <> 0 then fails := fails || '[D19b import matched a provider''s PM payable] '; end if;
+  if position('pm_intake' in pg_get_functiondef('public.reissue_weekly_invoice(uuid,text)'::regprocedure)) = 0 then
+    fails := fails || '[D19c weekly re-issue still counts PM payables as the tenant''s numbers] ';
+  end if;
+
+  -- D20: NDIA claim references stay unique in the firm when two providers' invoices share a number
+  insert into ndis.papl_catalogue (item_number, item_name, unit, price_national, price_remote, effective_from)
+  values ('99_PMD_TEST_1', 'PMD regression item', 'H', 67.56, 94.58, '2020-07-01');
+  update public.pm_invoice_reviews set decision = 'approved' where invoice_id in (v_inv, v_inv_g) and entity_id = v_e;
+  get diagnostics v_n = row_count;
+  if v_n <> 2 then fails := fails || '[D20 fixture: ' || v_n || ' reviews approved] '; end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  begin
+    perform public.pm_draft_ndia_claims(v_inv, '[{"support_item_number":"99_PMD_TEST_1","delivered_from":"2026-09-20","hours":1,"unit_price":50}]');
+    perform public.pm_draft_ndia_claims(v_inv_g, '[{"support_item_number":"99_PMD_TEST_1","delivered_from":"2026-09-20","hours":1,"unit_price":50}]');
+  exception when others then fails := fails || '[D20a claim drafting failed: ' || sqlerrm || '] '; end;
+  perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', '', true);
+  select claim_reference into v_ref_a from public.pm_ndia_claims where invoice_id = v_inv;
+  select claim_reference into v_ref_g from public.pm_ndia_claims where invoice_id = v_inv_g;
+  if v_ref_a is distinct from 'E2E-INV-001-1' then fails := fails || '[D20b first invoice ref ' || coalesce(v_ref_a, 'null') || '] '; end if;
+  if v_ref_g is null or v_ref_g = v_ref_a or v_ref_g !~ '^E2E-INV-001-[0-9A-F]{6}-1$' or length(v_ref_g) > 50 then
+    fails := fails || '[D20c second provider''s ref ' || coalesce(v_ref_g, 'null') || '] ';
+  end if;
 
   -- D13: schema — the copy is outside the dedupe index, the status is allowed, the link cannot point at itself
   select pg_get_indexdef(indexrelid) into v_s from pg_index where indexrelid = 'public.pm_invoice_intake_dedupe_idx'::regclass;
@@ -174,6 +307,15 @@ begin
                    'public.pm_enter_intake_invoice(uuid,uuid,text,text,text,date,date,numeric,numeric,jsonb)'::regprocedure)
      and p.prosecdef and p.provolatile = 'v' and array_to_string(p.proconfig, ',') like '%search_path=%';
   if v_n <> 2 then fails := fails || '[D14d save/enter not volatile definer with pinned search_path] '; end if;
+  select count(*) into v_n from pg_proc p
+   where p.oid in ('public.pm_draft_ndia_claims(uuid,jsonb)'::regprocedure, 'public.tg_invoices_pm_intake_key()'::regprocedure)
+     and p.prosecdef and p.provolatile = 'v' and array_to_string(p.proconfig, ',') like '%search_path=%';
+  if v_n <> 2 then fails := fails || '[D14f claim drafting / key trigger not volatile definer with pinned search_path] '; end if;
+  if has_function_privilege('authenticated', 'public._pm_provider_key(text,text)', 'execute')
+     or has_function_privilege('anon', 'public._pm_provider_key(text,text)', 'execute')
+     or has_function_privilege('authenticated', 'public.tg_invoices_pm_intake_key()', 'execute') then
+    fails := fails || '[D14g provider-key helpers are callable by clients] ';
+  end if;
   if has_function_privilege('anon', 'public.get_pm_intake_queue(uuid)', 'execute') then fails := fails || '[D14e anon can read the queue] '; end if;
 
   if fails <> '' then

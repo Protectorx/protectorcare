@@ -13,9 +13,20 @@ async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> 
   return data as T;
 }
 
-/** E2E #22: the platform keeps invoice numbers unique across every live invoice of the provider tenant. */
-export const INVOICE_NUMBER_IN_USE =
-  "Another invoice on the platform already uses this invoice number, so this one can’t be entered under it — nothing was entered. If it’s a copy of an invoice you already have, reject it; if it’s a different invoice, contact support.";
+/**
+ * E2E #22 + owner decision 2026-10-21: a provider's invoice numbers are its own, so they are checked PER
+ * PROVIDER within the firm (same ABN — or, with no ABN, the same provider name — plus the same number).
+ * Another provider using the same number is not a duplicate.
+ */
+export const DUPLICATE_INVOICE =
+  "This provider has already sent an invoice with this number (same ABN, or the same provider name when there’s no ABN), and it has already been received or entered. A re-sent invoice can’t be paid twice, so nothing was entered.";
+
+/**
+ * Only a database still without 20261019110200_pm_invoice_numbers_per_provider.sql answers this way: it
+ * keeps every invoice number unique across the whole workspace. Said as it is, never as raw constraint text.
+ */
+export const WORKSPACE_NUMBER_IN_USE =
+  "Another invoice in this workspace already uses this invoice number, so nothing was entered. If it’s a copy of an invoice you already have, reject it.";
 
 const ERRORS: Array<[RegExp, string]> = [
   [/^not_authorised$/, "Only your firm’s owners and admins can do this."],
@@ -34,9 +45,9 @@ const ERRORS: Array<[RegExp, string]> = [
   [/^line_date_required$/, "Every line needs its service date."],
   [/^line_in_future$/, "A line’s service date is in the future."],
   [/^lines_do_not_match_total$/, "The lines don’t add up to the invoice before GST."],
-  [/^duplicate_invoice$/, "This provider invoice (same ABN and invoice number) has already been received or entered — a re-sent invoice can’t be paid twice. Nothing was entered."],
-  [/^invoice_number_in_use$|invoices_tenant_number_live_uq/, INVOICE_NUMBER_IN_USE],
+  [/^duplicate_invoice$|invoices_pm_intake_provider_number_uq/, DUPLICATE_INVOICE],
   [/pm_invoice_intake_dedupe_idx/, "This provider invoice (same ABN and invoice number) is already in your intake — a re-sent invoice can’t be entered or paid twice."],
+  [/invoices_tenant_number_live_uq/, WORKSPACE_NUMBER_IN_USE],
   [/^no_email_on_file$/, "There’s no email address on file for this participant. Ask the provider to add it to their record."],
   [/^email_suppressed$/, "Email to this participant’s address has bounced or been unsubscribed, so nothing was sent."],
   [/^period_in_future$/, "The statement period can’t end in the future."],

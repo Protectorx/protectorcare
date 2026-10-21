@@ -536,8 +536,9 @@ export default function PmInvoiceIntakePanel({ entityId }: { entityId: string })
               </div>
 
               <p className="text-[11px] text-muted-foreground">
-                Entering this creates a payable invoice and sends it for approval. It is checked against invoices already
-                entered for the same provider ABN and number, so a re-sent invoice cannot be paid twice.
+                Entering this creates a payable invoice and sends it for approval. Invoice numbers are checked per provider:
+                it is compared with invoices your firm already has from the same provider (same ABN, or the same name when
+                there’s no ABN), so a re-sent invoice can’t be paid twice. Another provider using the same number is fine.
               </p>
             </div>
           )}
