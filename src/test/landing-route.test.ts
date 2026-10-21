@@ -27,6 +27,15 @@ describe("landingRouteForRoles", () => {
     expect(landingRouteForRoles(["company_admin", "family"])).toBe("/dashboard");
   });
 
+  it("sends an approved subcontractor owner to the provider portal, PM/SC partners to /entity (E2E #2)", () => {
+    // BR-1: an approved care-provider subcontractor works in its PRTCAS-managed space. A login approved
+    // before the role fix can still carry the applicant-stage 'partner' next to 'provider'.
+    expect(landingRouteForRoles(["partner", "provider"])).toBe("/provider-portal");
+    expect(landingRouteForRoles(["provider", "partner"])).toBe("/provider-portal");
+    // PM / SC firm members (and applicants still onboarding) only hold 'partner'.
+    expect(landingRouteForRoles(["partner"])).toBe("/entity");
+  });
+
   it("falls back to /dashboard while roles are still loading (empty set)", () => {
     // The known race: Login fires before roles resolve. DashboardHome is the backstop that
     // re-routes auditor/employee once roles arrive.

@@ -137,15 +137,16 @@ export function ProtectedRoute({ children, requiredRoles, moduleId }: ProtectedR
   // the scoped onboarding portal BEFORE the onboarding guard, so they can never self-promote. Once
   // PRTCAS approves them, record_onboarding_review mints their OWN tenant + company_admin, and they
   // fall through to the full business app (participant/family features remain reachable at /entity).
-  if (roles.includes("partner") && !tenant) {
-    return <Navigate to="/entity" replace />;
-  }
   // Subcontractor providers: tenant-less, they use the provider portal. Since BR-1 (owner decision 2) an
   // approved care-provider subcontractor gets a PRTCAS-managed space there — no tenant of its own — so it
   // stays on /provider-portal; only legacy subcontractors approved before that have an own tenant. The
-  // self-provision route (atomic-onboard) is still guarded server-side.
+  // self-provision route (atomic-onboard) is still guarded server-side. Checked BEFORE 'partner' (E2E #2):
+  // an approved subcontractor owner may still hold the applicant-stage 'partner' role.
   if (roles.includes("provider") && !tenant) {
     return <Navigate to="/provider-portal" replace />;
+  }
+  if (roles.includes("partner") && !tenant) {
+    return <Navigate to="/entity" replace />;
   }
 
   // Show onboarding whenever a logged-in user has no tenant.
