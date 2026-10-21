@@ -27,6 +27,7 @@ import {
   ACCEPTED_EXTENSIONS, effectiveSegmentOf, extractDocumentText, parseExtractedData, planExtractionPrompt, segmentMismatch, toNumber,
   type ExtractedData,
 } from "@/lib/plan-extraction";
+import { supportLineAmount } from "@/lib/service-agreements";
 
 interface CarePlanUploadProps {
   segment: "ndis" | "aged_care";
@@ -1047,7 +1048,13 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
                       <Input
                         className="col-span-3 sm:col-span-2"
                         type="number" min="0" step="0.01" inputMode="decimal"
-                        placeholder="$ total"
+                        // No amount stated → the service agreement prices the line as hours × rate (E2E #8).
+                        placeholder={supportLineAmount(null, row.allocated_hours, row.unit_price) > 0
+                          ? AUD.format(supportLineAmount(null, row.allocated_hours, row.unit_price))
+                          : "$ total"}
+                        title={supportLineAmount(null, row.allocated_hours, row.unit_price) > 0
+                          ? "No amount entered: the service agreement uses hours × rate"
+                          : undefined}
                         value={row.allocated_amount}
                         onFocus={e => e.target.select()}
                         onChange={e => setSupportField(i, "allocated_amount", e.target.value)}

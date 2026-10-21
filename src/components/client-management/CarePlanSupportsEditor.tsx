@@ -14,6 +14,7 @@ import { Pencil, Plus } from "lucide-react";
 import { QueryError } from "@/components/QueryError";
 import { reportSaveSuccess } from "@/lib/form-feedback";
 import { coordinationErrorMessage, formatMoney } from "@/lib/coordination";
+import { supportAmountShown } from "@/lib/service-agreements";
 import { toast } from "sonner";
 
 interface SupportRow {
@@ -168,7 +169,18 @@ export default function CarePlanSupportsEditor({ carePlanId }: { carePlanId: str
                     {r.review_status === "pending_review" && <Badge variant="outline" className="mt-1">Awaiting manager approval</Badge>}
                   </TableCell>
                   <TableCell className="hidden font-mono text-xs md:table-cell">{r.item_code || "—"}</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatMoney(r.allocated_amount != null ? Number(r.allocated_amount) : null)}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {(() => {
+                      // No amount stated (the column's 0) → the agreement prices the line as hours × rate; say so (E2E #8).
+                      const shown = supportAmountShown(r.allocated_amount, r.allocated_hours, r.unit_price);
+                      return (
+                        <>
+                          {formatMoney(shown.amount)}
+                          {shown.derived && <div className="text-xs text-muted-foreground">hours × rate</div>}
+                        </>
+                      );
+                    })()}
+                  </TableCell>
                   <TableCell className="hidden text-right tabular-nums md:table-cell">{r.allocated_hours ?? "—"}</TableCell>
                   <TableCell>
                     <Button variant="ghost" size="icon" aria-label={`Edit ${r.support_category}`} onClick={() => openEdit(r)}><Pencil className="h-4 w-4" /></Button>
@@ -198,6 +210,7 @@ export default function CarePlanSupportsEditor({ carePlanId }: { carePlanId: str
                 <Label htmlFor="sup-amt">Allocated ($)</Label>
                 <Input id="sup-amt" type="number" min="0" step="0.01" inputMode="decimal" value={form.allocated_amount} onChange={(e) => set("allocated_amount", e.target.value)} />
                 {errors.allocated_amount && <p className="mt-1 text-xs text-destructive">{errors.allocated_amount}</p>}
+                {!errors.allocated_amount && <p className="mt-1 text-xs text-muted-foreground">Leave blank to use hours × unit price.</p>}
               </div>
               <div>
                 <Label htmlFor="sup-hours">Hours</Label>
