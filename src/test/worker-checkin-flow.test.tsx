@@ -10,7 +10,7 @@ const toastFns = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastFns }));
 vi.mock("@/contexts/WorkerSessionContext", () => ({ useWorkerSession: () => ({ session: { token: "tok-1" } }) }));
 
-const server = { checkedInAt: null as string | null, calls: [] as string[] };
+const server = { checkedInAt: null as string | null, calls: [] as string[], failShift: false };
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function shiftRow() {
@@ -28,7 +28,7 @@ vi.mock("@/integrations/supabase/client", () => ({
       server.calls.push(fn);
       // A real round trip, so a stale cache and a refetch in flight can both be observed.
       await delay(15);
-      if (fn === "worker_mobile_get_shift") return { data: shiftRow(), error: null };
+      if (fn === "worker_mobile_get_shift") return server.failShift ? { data: null, error: { message: "network down" } } : { data: shiftRow(), error: null };
       if (fn === "worker_mobile_check_in") { server.checkedInAt = new Date().toISOString(); return { data: { ok: true, attendance_id: "a1" }, error: null }; }
       return { data: [], error: null };
     },
@@ -95,5 +95,30 @@ describe("worker app check-in → On shift (bug #7)", () => {
     );
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/m/shift/s1/checkin"));
     expect(await screen.findByRole("button", { name: /Check in — .* shift/ })).toBeInTheDocument();
+  });
+});
+
+describe("On shift when the re-read fails (bug #7)", () => {
+  it("shows the retry card instead of bouncing on the stale pre-check-in copy", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // The cache holds the pre-check-in shift; the server re-read then fails.
+    qc.setQueryData(["wm-shift", "tok-1", "s1"], shiftRow());
+    await qc.invalidateQueries({ queryKey: ["wm-shift"] }, { cancelRefetch: false }).catch(() => undefined);
+    server.failShift = true;
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/m/shift/s1/on"]}>
+          <Routes>
+            <Route path="/m/shift/:id/checkin" element={<CheckIn />} />
+            <Route path="/m/shift/:id/on" element={<OnShift />} />
+          </Routes>
+          <Where />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/Couldn’t load this shift/)).toBeInTheDocument();
+    await delay(60);
+    expect(screen.getByTestId("where")).toHaveTextContent("/m/shift/s1/on");
+    server.failShift = false;
   });
 });
