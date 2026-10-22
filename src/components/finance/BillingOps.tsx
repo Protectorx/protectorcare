@@ -129,7 +129,11 @@ export default function BillingOps({ hideHeading = false }: { hideHeading?: bool
                 ))}
               </ul>
             )}
-            <p className="mt-2 text-xs text-muted-foreground">Raise invoices on the From Shifts tab and claims under Client Management; they then appear here ready for a run.</p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Raise invoices on the{" "}
+              <Link to="/finance?tab=shifts" className="underline underline-offset-2 hover:text-foreground">From Shifts tab</Link>{" "}
+              and claims under Client Management; they then appear here ready for a run.
+            </p>
           </CardContent>
         </Card>
         <Card>

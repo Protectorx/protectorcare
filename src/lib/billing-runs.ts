@@ -6,8 +6,9 @@ export type Route = "ndia_managed" | "plan_managed" | "self_managed" | "aged_car
 
 export const RUN_TYPES: { type: RunType; label: string; route: Route; cadence: "week" | "month"; where: string | null; whereLabel: string }[] = [
   { type: "ndia_claim", label: "NDIA bulk claim", route: "ndia_managed", cadence: "week", where: "/client-management?tab=ndis_claims", whereLabel: "Claims" },
-  { type: "plan_managed_invoices", label: "Plan-managed invoices", route: "plan_managed", cadence: "week", where: null, whereLabel: "" },
-  { type: "self_managed_invoices", label: "Self-managed invoices", route: "self_managed", cadence: "week", where: null, whereLabel: "" },
+  // Plan- and self-managed shifts become invoices on Finance → From Shifts (bill_selected_shifts).
+  { type: "plan_managed_invoices", label: "Plan-managed invoices", route: "plan_managed", cadence: "week", where: "/finance?tab=shifts", whereLabel: "From Shifts" },
+  { type: "self_managed_invoices", label: "Self-managed invoices", route: "self_managed", cadence: "week", where: "/finance?tab=shifts", whereLabel: "From Shifts" },
   { type: "aged_care_statements", label: "Aged-care statements", route: "aged_care", cadence: "month", where: "/client-management?tab=aged_care_claims", whereLabel: "SaH claims" },
 ];
 
