@@ -18,14 +18,16 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Plus, Send, FlaskConical, CalendarClock, Undo2, FileText, Pencil, Trash2, Loader2, Info, Lock } from "lucide-react";
+import { Plus, Send, FlaskConical, CalendarClock, Undo2, FileText, Pencil, Trash2, Loader2, Info, Lock, AlertTriangle, RefreshCw } from "lucide-react";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { QueryError } from "@/components/QueryError";
 import { EmptyState } from "@/components/EmptyState";
 import {
-  AUDIENCE_OPTIONS, STATE_LABEL, STATUS_LABEL, campaignError, deliverySummary, isEditable, localInputToIso,
-  type AudienceCounts, type CampaignAudience, type CampaignReport, type EmailCampaign,
+  AUDIENCE_OPTIONS, EMAIL_NOT_SET_UP, STATE_LABEL, STATUS_LABEL, campaignError, deliveryReadiness, deliverySummary, isEditable,
+  localInputToIso, sendBlockedReason, sendNowMessage, testSendMessage,
+  type AudienceCounts, type CampaignAudience, type CampaignReport, type DeliveryReadiness, type EmailCampaign,
 } from "@/lib/email-campaigns";
+import { useEmailDomainConfig } from "@/hooks/use-email-domain";
 
 const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
   draft: "secondary", scheduled: "outline", sent: "default", cancelled: "secondary", failed: "destructive",
@@ -54,6 +56,14 @@ export default function EmailMarketing() {
   const [scheduleAt, setScheduleAt] = useState("");
   const [reportFor, setReportFor] = useState<EmailCampaign | null>(null);
   const [deleting, setDeleting] = useState<EmailCampaign | null>(null);
+  // Is outbound email set up at all? (The same check Settings → Email domain shows.) Without it nothing
+  // is delivered, so sending is refused here rather than reported as queued (E2E #11).
+  const emailConfig = useEmailDomainConfig({ enabled: !!tenantId && canManage });
+  const readiness: DeliveryReadiness = deliveryReadiness(emailConfig);
+  const blocked = sendBlockedReason(readiness);
+  // A test send goes straight out (no confirm step), so it also waits for the check to answer — the
+  // Send now confirm dialog does the same.
+  const testBlocked = blocked ?? (readiness === "checking" ? "Checking that outbound email is set up…" : null);
 
   const campaignsQ = useQuery({
     queryKey: ["email_campaigns", tenantId],
@@ -79,14 +89,19 @@ export default function EmailMarketing() {
     mutationFn: (c: EmailCampaign) => rpc<{ queued: number; suppressed: number }>("email_campaign_send_now", { p_id: c.id }),
     onSuccess: (r) => {
       invalidate(); setConfirmSend(null);
-      toast.success(`Queued ${r.queued} email${r.queued === 1 ? "" : "s"}${r.suppressed ? ` · ${r.suppressed} skipped (unsubscribed or bounced)` : ""}. Delivery updates as the queue sends.`);
+      const m = sendNowMessage(r, readiness);
+      if (m.tone === "success") toast.success(m.text); else toast.warning(m.text, { duration: 10000 });
     },
     onError: (e: Error) => { setConfirmSend(null); toast.error(e.message); },
   });
 
   const sendTest = useMutation({
     mutationFn: (c: EmailCampaign) => rpc<{ to: string }>("email_campaign_send_test", { p_id: c.id }),
-    onSuccess: (r) => { invalidate(); toast.success(`Test queued to ${r.to}. It arrives once the email queue sends it (usually within a minute).`); },
+    onSuccess: (r) => {
+      invalidate();
+      const m = testSendMessage(r.to, readiness);
+      if (m.tone === "success") toast.success(m.text); else toast.warning(m.text, { duration: 10000 });
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -138,6 +153,28 @@ export default function EmailMarketing() {
             </AlertDescription>
           </Alert>
 
+          {readiness === "not_configured" && (
+            <Alert variant="destructive" data-testid="campaign-email-not-set-up">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertTitle>Email isn&apos;t being delivered</AlertTitle>
+              <AlertDescription>
+                {EMAIL_NOT_SET_UP} Sending and test sends are switched off here until it is. This is a platform setting — contact ProtectorCare support.
+              </AlertDescription>
+            </Alert>
+          )}
+          {readiness === "unknown" && (
+            <Alert data-testid="campaign-email-unchecked">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertTitle>Couldn&apos;t check whether email is being delivered</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                <span>{(emailConfig.error as Error | null)?.message ?? "The email configuration check failed."} You can still send, but check each campaign&apos;s Delivery column before relying on it.</span>
+                <Button size="sm" variant="outline" onClick={() => emailConfig.refetch()} disabled={emailConfig.isFetching}>
+                  <RefreshCw className={`mr-1 h-3.5 w-3.5 ${emailConfig.isFetching ? "animate-spin" : ""}`} />Check again
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Campaigns</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{campaignsQ.isSuccess ? campaigns.length : "—"}</p></CardContent></Card>
             <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Sent</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{campaignsQ.isSuccess ? sentCount : "—"}</p></CardContent></Card>
@@ -175,15 +212,15 @@ export default function EmailMarketing() {
                           {c.status === "sent" && <div className="mt-1 text-xs text-muted-foreground">{fmt(c.sent_at)}</div>}
                           {c.status === "failed" && c.last_error && <div className="mt-1 max-w-[220px] text-xs text-destructive">{campaignError(c.last_error)}</div>}
                         </TableCell>
-                        <TableCell className="text-sm">{deliverySummary(c.delivery)}</TableCell>
+                        <TableCell className="text-sm">{deliverySummary(c.delivery, readiness)}</TableCell>
                         <TableCell>
                           <div className="flex flex-wrap justify-end gap-1">
                             {isEditable(c.status) && (
                               <>
                                 <Button size="sm" variant="ghost" onClick={() => setDraft({ id: c.id, name: c.name, subject: c.subject ?? "", body_html: c.body_html ?? "", audiences: c.audiences })}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button>
-                                <Button size="sm" variant="ghost" disabled={sendTest.isPending} onClick={() => sendTest.mutate(c)}><FlaskConical className="mr-1 h-3.5 w-3.5" />Test to me</Button>
+                                <Button size="sm" variant="ghost" disabled={sendTest.isPending || !!testBlocked} title={testBlocked ?? undefined} onClick={() => sendTest.mutate(c)}><FlaskConical className="mr-1 h-3.5 w-3.5" />Test to me</Button>
                                 <Button size="sm" variant="ghost" onClick={() => { setScheduling(c); setScheduleAt(""); }}><CalendarClock className="mr-1 h-3.5 w-3.5" />Schedule</Button>
-                                <Button size="sm" onClick={() => setConfirmSend(c)}><Send className="mr-1 h-3.5 w-3.5" />Send now</Button>
+                                <Button size="sm" disabled={!!blocked} title={blocked ?? undefined} onClick={() => setConfirmSend(c)}><Send className="mr-1 h-3.5 w-3.5" />Send now</Button>
                               </>
                             )}
                             {c.status === "scheduled" && (
@@ -209,7 +246,7 @@ export default function EmailMarketing() {
 
       {draft && <CampaignEditor draft={draft} onChange={setDraft} onClose={() => setDraft(null)} onSave={() => save.mutate(draft)} saving={save.isPending} />}
 
-      <SendConfirm campaign={confirmSend} onCancel={() => setConfirmSend(null)} onConfirm={(c) => sendNow.mutate(c)} sending={sendNow.isPending} />
+      <SendConfirm campaign={confirmSend} readiness={readiness} onCancel={() => setConfirmSend(null)} onConfirm={(c) => sendNow.mutate(c)} sending={sendNow.isPending} />
 
       <Dialog open={!!scheduling} onOpenChange={(o) => !o && setScheduling(null)}>
         <DialogContent>
@@ -217,6 +254,11 @@ export default function EmailMarketing() {
             <DialogTitle>Schedule “{scheduling?.name}”</DialogTitle>
             <DialogDescription>It sends to the audience as it stands at that time. Times are in your local time zone.</DialogDescription>
           </DialogHeader>
+          {readiness === "not_configured" && (
+            <p className="text-sm text-destructive" data-testid="schedule-email-not-set-up">
+              Email isn&apos;t set up for this platform yet. If it still isn&apos;t when this campaign is due, nothing will be delivered.
+            </p>
+          )}
           <div className="space-y-2">
             <Label htmlFor="schedule-at">Send at</Label>
             <Input id="schedule-at" type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} />
@@ -233,7 +275,7 @@ export default function EmailMarketing() {
         </DialogContent>
       </Dialog>
 
-      {reportFor && <SendLog campaign={reportFor} onClose={() => setReportFor(null)} />}
+      {reportFor && <SendLog campaign={reportFor} readiness={readiness} onClose={() => setReportFor(null)} />}
 
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>
@@ -314,10 +356,11 @@ function CampaignEditor({ draft, onChange, onClose, onSave, saving }: {
   );
 }
 
-function SendConfirm({ campaign, onCancel, onConfirm, sending }: {
-  campaign: EmailCampaign | null; onCancel: () => void; onConfirm: (c: EmailCampaign) => void; sending: boolean;
+function SendConfirm({ campaign, readiness, onCancel, onConfirm, sending }: {
+  campaign: EmailCampaign | null; readiness: DeliveryReadiness; onCancel: () => void; onConfirm: (c: EmailCampaign) => void; sending: boolean;
 }) {
   const q = useAudience(campaign?.audiences ?? [], !!campaign);
+  const blocked = sendBlockedReason(readiness);
   return (
     <AlertDialog open={!!campaign} onOpenChange={(o) => !o && onCancel()}>
       <AlertDialogContent>
@@ -330,13 +373,16 @@ function SendConfirm({ campaign, onCancel, onConfirm, sending }: {
                 : !q.data ? <p>Counting recipients…</p>
                 : <p>This queues <span className="font-medium text-foreground">{q.data.deliverable}</span> email{q.data.deliverable === 1 ? "" : "s"}{q.data.suppressed ? ` (${q.data.suppressed} unsubscribed or bounced addresses are skipped)` : ""}. It can&apos;t be undone.</p>}
               {!campaign?.test_sent_at && <p>You haven&apos;t sent yourself a test of this campaign.</p>}
+              {blocked && <p className="text-destructive">{blocked}</p>}
+              {readiness === "checking" && <p>Checking that outbound email is set up…</p>}
+              {readiness === "unknown" && <p className="text-warning-emphasis">Couldn&apos;t confirm that outbound email is set up — the mail may not be delivered.</p>}
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={sending}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            disabled={sending || !q.data || q.data.deliverable === 0}
+            disabled={sending || !q.data || q.data.deliverable === 0 || !!blocked || readiness === "checking"}
             onClick={(e) => { e.preventDefault(); if (campaign) onConfirm(campaign); }}
           >
             {sending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Send now
@@ -347,7 +393,7 @@ function SendConfirm({ campaign, onCancel, onConfirm, sending }: {
   );
 }
 
-function SendLog({ campaign, onClose }: { campaign: EmailCampaign; onClose: () => void }) {
+function SendLog({ campaign, readiness, onClose }: { campaign: EmailCampaign; readiness: DeliveryReadiness; onClose: () => void }) {
   const q = useQuery({
     queryKey: ["email_campaign_report", campaign.id],
     queryFn: () => rpc<CampaignReport>("email_campaign_report", { p_id: campaign.id }),
@@ -358,7 +404,7 @@ function SendLog({ campaign, onClose }: { campaign: EmailCampaign; onClose: () =
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>Send log — {campaign.name}</DialogTitle>
-          <DialogDescription>{q.data ? deliverySummary(q.data.counts) : "What happened to each email, from the email queue's log."}</DialogDescription>
+          <DialogDescription>{q.data ? deliverySummary(q.data.counts, readiness) : "What happened to each email, from the email queue's log."}</DialogDescription>
         </DialogHeader>
         {q.isError ? <QueryError compact what="the send log" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
           : !q.data ? <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>

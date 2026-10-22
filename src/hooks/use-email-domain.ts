@@ -117,11 +117,16 @@ async function invokeDomainFn<T>(body: Record<string, unknown>, fallback: string
   return data as T;
 }
 
-export function useEmailDomainConfig() {
+/**
+ * Is outbound email set up for the platform (Amazon SES credentials present; the same check the email
+ * queue makes before it sends anything)? Company/platform admins and campaign senders (managers) may ask.
+ */
+export function useEmailDomainConfig(opts: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["email-domain-config"],
     queryFn: () => invokeDomainFn<EmailDomainConfig>({ action: "config" }, "Could not check the email configuration"),
     staleTime: 60_000,
+    enabled: opts.enabled ?? true,
   });
 }
 

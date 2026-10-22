@@ -5,11 +5,17 @@
  * Keyboard: Up/Down move the highlight, Enter opens the highlighted result (default: first),
  * Escape closes. RPC failure is surfaced as a visible line under the module results (and logged)
  * instead of masquerading as "No results".
+ *
+ * Phones (below the `sm` breakpoint): the header has no room for a 288px input next to the bell and
+ * the account menu (at 412px it pushed both off-screen and made every page scroll sideways), so the
+ * header shows a search icon instead. Tapping it opens the same search as a full-width bar over the
+ * header; it closes on Escape, the close button, a tap outside, or choosing a result.
  */
 import { useState, useRef, useEffect, useMemo } from "react";
 import { Search, Loader2, X, Users, UserCircle, ClipboardList, FileText, type LucideIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
@@ -61,6 +67,8 @@ export function GlobalSearch() {
 
   const [query, setQuery] = useState("");
   const [isOpen, setIsOpen] = useState(false);
+  /** Phones only: the full-width search bar over the header is showing. */
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [records, setRecords] = useState<RecordHit[]>([]);
   const [recordStatus, setRecordStatus] = useState<RecordStatus>("idle");
@@ -153,11 +161,17 @@ export function GlobalSearch() {
     const handler = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setIsOpen(false);
+        setMobileOpen(false);
       }
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
+
+  // The phone search bar opens straight into typing.
+  useEffect(() => {
+    if (mobileOpen) inputRef.current?.focus();
+  }, [mobileOpen]);
 
   const clear = () => {
     setQuery("");
@@ -166,9 +180,15 @@ export function GlobalSearch() {
     setIsOpen(false);
   };
 
+  const closeMobile = () => {
+    setIsOpen(false);
+    setMobileOpen(false);
+  };
+
   const select = (item: SearchItem) => {
     navigate(item.route);
     clear();
+    setMobileOpen(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -197,6 +217,7 @@ export function GlobalSearch() {
       case "Escape":
         e.preventDefault();
         setIsOpen(false);
+        setMobileOpen(false);
         inputRef.current?.blur();
         break;
     }
@@ -207,99 +228,132 @@ export function GlobalSearch() {
   const nothingFound = items.length === 0 && recordStatus !== "loading" && recordStatus !== "error";
 
   return (
-    <div ref={containerRef} className="relative">
-      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-      <Input
-        ref={inputRef}
-        role="combobox"
-        aria-expanded={showPanel}
-        aria-controls="global-search-listbox"
-        aria-activedescendant={showPanel ? activeId : undefined}
-        aria-autocomplete="list"
-        autoComplete="off"
-        spellCheck={false}
-        placeholder="Search modules, records..."
-        className="pl-9 pr-8 w-72 h-9 bg-muted border-0 focus-visible:ring-1"
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setIsOpen(true);
-        }}
-        onFocus={() => trimmed && setIsOpen(true)}
-        onKeyDown={handleKeyDown}
-      />
-      {query && (
-        <button
-          type="button"
-          aria-label="Clear search"
-          onClick={clear}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      )}
-
-      {showPanel && (
-        <div
-          id="global-search-listbox"
-          ref={listRef}
-          role="listbox"
-          aria-label="Search results"
-          className="absolute top-full left-0 mt-1 w-80 bg-popover text-popover-foreground border border-border shadow-md z-50 max-h-80 overflow-auto"
-        >
-          {groups.map((group) => (
-            <div key={group.label} role="group" aria-label={group.label}>
-              <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted/50">
-                {group.label}
-              </div>
-              {group.items.map((item, j) => {
-                const i = group.start + j;
-                const active = i === activeIndex;
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.key}
-                    id={`global-search-opt-${i}`}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    data-index={i}
-                    // Keep focus in the input so arrow keys keep working after a hover/click.
-                    onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => setActiveIndex(i)}
-                    onClick={() => select(item)}
-                    className={cn(
-                      "flex items-center gap-3 w-full px-3 py-2 text-left transition-colors",
-                      active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
-                    )}
-                  >
-                    <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium truncate">{item.title}</p>
-                      {item.subtitle && <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-
-          {recordStatus === "loading" && (
-            <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Searching records...
-            </div>
-          )}
-          {recordStatus === "error" && (
-            <p role="status" className="px-3 py-2 text-xs text-destructive border-t border-border">
-              Record search unavailable
-            </p>
-          )}
-          {nothingFound && (
-            <p className="text-sm text-muted-foreground text-center py-6">{`No matches for '${trimmed}'`}</p>
+    <>
+      {/* Phones: an icon in the header; the search itself opens as a bar over the header. */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn("h-8 w-8 sm:hidden", mobileOpen && "hidden")}
+        aria-label="Search modules and records"
+        title="Search"
+        aria-expanded={mobileOpen}
+        onClick={() => setMobileOpen(true)}
+        data-testid="global-search-open"
+      >
+        <Search className="h-4 w-4" />
+      </Button>
+      <div
+        ref={containerRef}
+        data-testid="global-search"
+        data-mobile-open={mobileOpen || undefined}
+        className={cn(
+          "relative",
+          mobileOpen
+            ? "fixed inset-x-0 top-0 z-50 flex h-14 items-center gap-2 border-b-2 bg-background px-3 sm:relative sm:inset-auto sm:z-auto sm:block sm:h-auto sm:border-b-0 sm:bg-transparent sm:px-0"
+            : "hidden sm:block",
+        )}
+      >
+        <div className="relative min-w-0 flex-1">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+          <Input
+            ref={inputRef}
+            role="combobox"
+            aria-expanded={showPanel}
+            aria-controls="global-search-listbox"
+            aria-activedescendant={showPanel ? activeId : undefined}
+            aria-autocomplete="list"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Search modules, records..."
+            className="pl-9 pr-8 w-full sm:w-56 lg:w-72 h-9 bg-muted border-0 focus-visible:ring-1"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setIsOpen(true);
+            }}
+            onFocus={() => trimmed && setIsOpen(true)}
+            onKeyDown={handleKeyDown}
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={clear}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
-      )}
-    </div>
+        {mobileOpen && (
+          <Button type="button" variant="ghost" size="sm" className="h-9 shrink-0 px-2 sm:hidden" onClick={closeMobile}>
+            Close
+          </Button>
+        )}
+
+        {showPanel && (
+          <div
+            id="global-search-listbox"
+            ref={listRef}
+            role="listbox"
+            aria-label="Search results"
+            className="absolute top-full left-0 mt-1 w-full max-h-[70vh] sm:w-80 sm:max-h-80 bg-popover text-popover-foreground border border-border shadow-md z-50 overflow-auto"
+          >
+            {groups.map((group) => (
+              <div key={group.label} role="group" aria-label={group.label}>
+                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted/50">
+                  {group.label}
+                </div>
+                {group.items.map((item, j) => {
+                  const i = group.start + j;
+                  const active = i === activeIndex;
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.key}
+                      id={`global-search-opt-${i}`}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-index={i}
+                      // Keep focus in the input so arrow keys keep working after a hover/click.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setActiveIndex(i)}
+                      onClick={() => select(item)}
+                      className={cn(
+                        "flex items-center gap-3 w-full px-3 py-2 text-left transition-colors",
+                        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+                      )}
+                    >
+                      <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium truncate">{item.title}</p>
+                        {item.subtitle && <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+
+            {recordStatus === "loading" && (
+              <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Searching records...
+              </div>
+            )}
+            {recordStatus === "error" && (
+              <p role="status" className="px-3 py-2 text-xs text-destructive border-t border-border">
+                Record search unavailable
+              </p>
+            )}
+            {nothingFound && (
+              <p className="text-sm text-muted-foreground text-center py-6">{`No matches for '${trimmed}'`}</p>
+            )}
+          </div>
+        )}
+      </div>
+    </>
   );
 }

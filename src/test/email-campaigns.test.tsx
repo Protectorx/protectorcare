@@ -8,7 +8,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  campaignError, deliverySummary, isEditable, localInputToIso, type DeliveryCounts, type EmailCampaign,
+  campaignError, deliveryReadiness, deliverySummary, isEditable, localInputToIso, sendBlockedReason, sendNowMessage, testSendMessage,
+  type DeliveryCounts, type EmailCampaign,
 } from "@/lib/email-campaigns";
 
 const rpc = vi.fn();
@@ -20,7 +21,13 @@ vi.mock("@/contexts/AuthContext", () => ({
 vi.mock("@/components/ModuleHeader", () => ({
   ModuleHeader: ({ title, actions }: { title: string; actions?: React.ReactNode }) => <div><h1>{title}</h1>{actions}</div>,
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
+// Settings → Email domain's configuration check (tenant-email-domain `config`): is Amazon SES set up?
+type ConfigQ = { data?: { ses_configured: boolean; region: string; feedback_configured: boolean }; isError: boolean; error: Error | null; isFetching: boolean; refetch: () => void };
+const READY: ConfigQ = { data: { ses_configured: true, region: "ap-southeast-2", feedback_configured: true }, isError: false, error: null, isFetching: false, refetch: vi.fn() };
+let emailConfig: ConfigQ = READY;
+vi.mock("@/hooks/use-email-domain", () => ({ useEmailDomainConfig: () => emailConfig }));
 
 import EmailMarketing from "@/pages/EmailMarketing";
 
@@ -80,7 +87,7 @@ describe("email campaign helpers", () => {
 });
 
 describe("Email Campaigns page", () => {
-  beforeEach(() => { rpc.mockReset(); roles = ["manager"]; });
+  beforeEach(() => { rpc.mockReset(); roles = ["manager"]; emailConfig = READY; Object.values(toast).forEach((f) => f.mockReset()); });
 
   it("no longer shows the 'Not sending yet' stub", async () => {
     rpc.mockResolvedValue({ data: [], error: null });
@@ -125,6 +132,7 @@ describe("Email Campaigns page", () => {
     const confirm = screen.getAllByRole("button", { name: /send now/i }).at(-1)!;
     fireEvent.click(confirm);
     await waitFor(() => expect(rpc).toHaveBeenCalledWith("email_campaign_send_now", { p_id: "c1" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Queued 3 emails · 1 skipped .*Delivery updates as the queue sends\.$/)));
   });
 
   it("test send goes to the caller via email_campaign_send_test", async () => {
@@ -136,5 +144,110 @@ describe("Email Campaigns page", () => {
     render(ui());
     fireEvent.click(await screen.findByRole("button", { name: /test to me/i }));
     await waitFor(() => expect(rpc).toHaveBeenCalledWith("email_campaign_send_test", { p_id: "c1" }));
+  });
+});
+
+// E2E #11: with Amazon SES not configured, "Send now" said "Queued 7 emails…" and nothing on the page
+// said that none of it would be delivered (queued mail is dropped after the queue's one-hour limit).
+describe("honest delivery when outbound email isn't set up", () => {
+  const ZEROD: DeliveryCounts = { ...ZERO };
+  it("deliveryReadiness follows the configuration check", () => {
+    expect(deliveryReadiness({ data: { ses_configured: true } })).toBe("ready");
+    expect(deliveryReadiness({ data: { ses_configured: false } })).toBe("not_configured");
+    expect(deliveryReadiness({ isError: true })).toBe("unknown");
+    expect(deliveryReadiness({})).toBe("checking");
+  });
+  it("only a known-good setup reports success; otherwise the toast says what will happen", () => {
+    expect(sendNowMessage({ queued: 7, suppressed: 0 }, "ready")).toEqual({ tone: "success", text: "Queued 7 emails. Delivery updates as the queue sends." });
+    expect(sendNowMessage({ queued: 7, suppressed: 0 }, "not_configured")).toMatchObject({ tone: "warning", text: expect.stringMatching(/None of it will be delivered/) });
+    expect(sendNowMessage({ queued: 1, suppressed: 2 }, "unknown")).toMatchObject({ tone: "warning", text: expect.stringMatching(/^Queued 1 email · 2 skipped.*Couldn't confirm/) });
+    expect(testSendMessage("me@x.test", "ready").tone).toBe("success");
+    expect(testSendMessage("me@x.test", "not_configured")).toMatchObject({ tone: "warning", text: expect.stringMatching(/won't arrive/) });
+    expect(sendBlockedReason("not_configured")).toMatch(/Amazon SES/);
+    expect(sendBlockedReason("ready")).toBeNull();
+    expect(sendBlockedReason("unknown")).toBeNull();
+  });
+  it("a campaign's waiting mail says it is not being sent", () => {
+    expect(deliverySummary({ ...ZEROD, queued: 7, pending: 7 }, "not_configured")).toBe("7 waiting in queue — not being sent (email isn't set up)");
+    expect(deliverySummary({ ...ZEROD, queued: 7, pending: 7 })).toBe("7 waiting in queue");
+  });
+
+  beforeEach(() => { rpc.mockReset(); roles = ["manager"]; Object.values(toast).forEach((f) => f.mockReset()); });
+
+  it("SES not configured: the page says so and Send now / Test to me are off", async () => {
+    emailConfig = { ...READY, data: { ses_configured: false, region: "ap-southeast-2", feedback_configured: false } };
+    rpc.mockImplementation(async (fn: string) => (fn === "email_campaign_list" ? { data: [draft, { ...sent, delivery: { ...ZEROD, queued: 7, pending: 7 } }], error: null } : { data: null, error: { message: "unexpected" } }));
+    render(ui());
+    expect(await screen.findByText("Email isn't being delivered")).toBeTruthy();
+    expect(screen.getByTestId("campaign-email-not-set-up").textContent).toMatch(/Amazon SES is not configured/);
+    const sendNow = await screen.findByRole("button", { name: /send now/i });
+    const test = screen.getByRole("button", { name: /test to me/i });
+    expect(sendNow).toBeDisabled();
+    expect(test).toBeDisabled();
+    expect(sendNow.getAttribute("title")).toMatch(/nothing would be delivered/);
+    fireEvent.click(sendNow);
+    fireEvent.click(test);
+    expect(rpc).not.toHaveBeenCalledWith("email_campaign_send_now", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("email_campaign_send_test", expect.anything());
+    expect(screen.getByText("7 waiting in queue — not being sent (email isn't set up)")).toBeTruthy();
+  });
+
+  it("SES not configured: scheduling is allowed but warns", async () => {
+    emailConfig = { ...READY, data: { ses_configured: false, region: "ap-southeast-2", feedback_configured: false } };
+    rpc.mockResolvedValue({ data: [draft], error: null });
+    render(ui());
+    fireEvent.click(await screen.findByRole("button", { name: /schedule/i }));
+    expect(await screen.findByTestId("schedule-email-not-set-up")).toBeTruthy();
+  });
+
+  it("configuration check failed: says it couldn't check, sending stays possible, and the result is a warning not a success", async () => {
+    emailConfig = { data: undefined, isError: true, error: new Error("Only company admins and managers can check the email configuration"), isFetching: false, refetch: vi.fn() };
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "email_campaign_list") return { data: [draft], error: null };
+      if (fn === "email_campaign_audience") return { data: { clients: 7, partners: 0, leads: 0, unique: 7, suppressed: 0, deliverable: 7 }, error: null };
+      if (fn === "email_campaign_send_now") return { data: { queued: 7, suppressed: 0 }, error: null };
+      return { data: null, error: { message: "unexpected" } };
+    });
+    render(ui());
+    expect(await screen.findByText("Couldn't check whether email is being delivered")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /send now/i }));
+    await screen.findByText(/Couldn't confirm that outbound email is set up — the mail may not be delivered/);
+    await waitFor(() => expect(screen.getByText(/This queues/)).toBeTruthy());
+    fireEvent.click(screen.getAllByRole("button", { name: /send now/i }).at(-1)!);
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith("email_campaign_send_now", { p_id: "c1" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/^Queued 7 emails\. Couldn't confirm/), expect.anything()));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("while the check is still answering, Test to me (no confirm step) waits; so does the Send now confirm", async () => {
+    // Reviewer follow-up: a test could be queued in the moment before the check said SES isn't set up.
+    emailConfig = { data: undefined, isError: false, error: null, isFetching: true, refetch: vi.fn() };
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "email_campaign_list") return { data: [draft], error: null };
+      if (fn === "email_campaign_audience") return { data: { clients: 7, partners: 0, leads: 0, unique: 7, suppressed: 0, deliverable: 7 }, error: null };
+      return { data: null, error: { message: "unexpected" } };
+    });
+    render(ui());
+    const test = await screen.findByRole("button", { name: /test to me/i });
+    expect(test).toBeDisabled();
+    expect(test.getAttribute("title")).toMatch(/Checking that outbound email is set up/);
+    fireEvent.click(test);
+    expect(rpc).not.toHaveBeenCalledWith("email_campaign_send_test", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: /send now/i }));
+    await screen.findByText(/Checking that outbound email is set up…/);
+    await waitFor(() => expect(screen.getByText(/This queues/)).toBeTruthy());
+    expect(screen.getAllByRole("button", { name: /send now/i }).at(-1)).toBeDisabled();
+  });
+
+  it("the configuration check is open to campaign senders, the domain actions stay admin-only", () => {
+    const fn = readFileSync(resolve(__dirname, "../../supabase/functions/tenant-email-domain/index.ts"), "utf8");
+    const config = fn.indexOf('if (action === "config") {');
+    const canSend = fn.indexOf('db.rpc("_email_campaign_can_manage"');
+    const adminGate = fn.indexOf('if (isAdmin !== true) return json({ error: "Only a company admin can manage the email domain" }, 403);');
+    const actions = fn.indexOf('if (!["add", "check", "remove"].includes(action))');
+    expect(config).toBeGreaterThan(0);
+    expect(canSend).toBeGreaterThan(config);
+    expect(adminGate).toBeGreaterThan(canSend);
+    expect(actions).toBeGreaterThan(adminGate);
   });
 });

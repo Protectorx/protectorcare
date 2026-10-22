@@ -1,8 +1,11 @@
 // Tenant sending domains on Amazon SES (Settings → Email domain). verify_jwt=true.
 //
 // Actions (POST JSON { action, ... }):
-//   config           any company/platform admin: is SES configured, which region, is bounce/complaint
-//                    tracking (SES_SNS_TOPIC_ARN) configured. Never returns a secret.
+//   config           any company/platform admin, or anyone who may send email campaigns (the tenant's
+//                    company admins and managers, _email_campaign_can_manage): is SES configured, which
+//                    region, is bounce/complaint tracking (SES_SNS_TOPIC_ARN) configured. Read-only and
+//                    never returns a secret. The campaign page uses it to say plainly when queued mail
+//                    will not be delivered (E2E #11).
 //   add              company admin of the caller's OWN tenant only (owner decision, PR #48 — a platform
 //                    admin cannot claim for an organisation): claim the domain (begin_tenant_email_domain),
 //                    create the tenant's configuration set + its SNS bounce/complaint destination,
@@ -180,9 +183,14 @@ serveWithSentry("tenant-email-domain", async (req) => {
   if (!tenantId) return json({ error: "No organisation" }, 403);
   const { data: isAdmin, error: adminErr } = await db.rpc("_is_tenant_email_admin", { p_uid: user.id, p_tenant: tenantId });
   if (adminErr) return json({ error: `Could not check your role: ${adminErr.message}` }, 500);
-  if (isAdmin !== true) return json({ error: "Only a company admin can manage the email domain" }, 403);
 
   if (action === "config") {
+    // Read-only, secret-free. Campaign senders (managers too) need to know whether mail is delivered.
+    if (isAdmin !== true) {
+      const { data: canSend, error: sendErr } = await db.rpc("_email_campaign_can_manage", { p_uid: user.id, p_tenant: tenantId });
+      if (sendErr) return json({ error: `Could not check your role: ${sendErr.message}` }, 500);
+      if (canSend !== true) return json({ error: "Only company admins and managers can check the email configuration" }, 403);
+    }
     return json({
       ses_configured: sesConfigured(),
       region: sesRegion(),
@@ -190,6 +198,7 @@ serveWithSentry("tenant-email-domain", async (req) => {
     });
   }
 
+  if (isAdmin !== true) return json({ error: "Only a company admin can manage the email domain" }, 403);
   if (!["add", "check", "remove"].includes(action)) return json({ error: "Unknown action" }, 400);
   if (!sesConfigured()) return json({ error: NOT_CONFIGURED, code: "ses_not_configured" }, 503);
   const api = ses();

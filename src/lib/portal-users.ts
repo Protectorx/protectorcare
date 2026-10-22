@@ -88,7 +88,34 @@ export function clientRows(clients: ClientLike[], familyCountByClient: Map<strin
 export interface FamilyLike {
   id: string; client_id: string | null; name: string | null; relationship: string | null; user_id: string | null;
   is_active: boolean | null; approval_status: string | null; revoked_at: string | null; verified_at: string | null;
+  /** The participant's sharing choice: 'full' or 'care' (20260928150000). */
+  access_scope: string | null;
+  /** When the choice was made (participant in the app, or staff recording a paper consent); null = not made yet. */
+  access_scope_set_at: string | null;
 }
+
+export type FamilyScope = "full" | "care" | "undecided";
+
+/**
+ * What a family contact can see, as the server decides it: until the participant (or staff recording
+ * their paper / verbal consent) makes the sharing choice, family see visits only; 'care' adds care
+ * notes and wellbeing; 'full' adds budget, statements, invoices & approvals, requests and the agreement.
+ */
+export function familyScope(f: Pick<FamilyLike, "access_scope" | "access_scope_set_at">): FamilyScope {
+  if (!f.access_scope_set_at) return "undecided";
+  return f.access_scope === "full" ? "full" : "care";
+}
+
+export const FAMILY_SCOPE_ACCESS: Record<FamilyScope, string> = {
+  full: "Full access — care updates, budget, statements, invoices & approvals",
+  care: "Care updates only — visits, care notes & wellbeing (no budget or invoices)",
+  undecided: "Visits only — the participant hasn't chosen what to share yet",
+};
+const FAMILY_SCOPE_SHORT: Record<FamilyScope, string> = {
+  full: "full access agreed",
+  care: "care updates only",
+  undecided: "sharing not chosen yet",
+};
 
 export function familyRows(family: FamilyLike[], clientName: Map<string, string>): PortalUserRow[] {
   return family.map((f) => {
@@ -96,9 +123,10 @@ export function familyRows(family: FamilyLike[], clientName: Map<string, string>
       : f.approval_status && f.approval_status !== "approved" ? "Pending"
       : f.user_id || f.verified_at ? "Active" : "Invited";
     const of = f.client_id ? clientName.get(f.client_id) : null;
+    const scope = familyScope(f);
     const access = status === "Pending" ? "Awaiting approval / client consent — no access yet"
       : status === "Suspended" ? (f.revoked_at ? `Revoked ${dateAu(f.revoked_at)}` : "Suspended")
-      : status === "Active" ? "Consented access to care updates" : "Access link sent — not yet opened";
+      : status === "Active" ? FAMILY_SCOPE_ACCESS[scope] : `Access link sent — not yet opened · ${FAMILY_SCOPE_SHORT[scope]}`;
     return { id: f.id, refId: f.client_id ?? f.id, name: f.name || "Family member", role: [f.relationship || "Family", of ? `of ${of}` : null].filter(Boolean).join(" "), access, status };
   });
 }
