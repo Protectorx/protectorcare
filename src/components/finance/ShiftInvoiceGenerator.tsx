@@ -1,14 +1,14 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { dbRpc } from "@/integrations/supabase/db";
 import {
-  billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap, groupRefusals, issueReasonText, payerLabel, summariseBillResults,
+  billingWeekLabel, billingWeekStart, groupRefusals, issueReasonText, payerLabel, summariseBillResults,
   type BillResult, type IssueResult, type RefusalGroup,
 } from "@/lib/billing-week";
+import { fetchUnbilledCompletedShifts } from "@/lib/unbilled-shifts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -36,30 +36,22 @@ export default function ShiftInvoiceGenerator() {
   // the next run or until dismissed, because each line says what to fix before invoicing again.
   const [refusals, setRefusals] = useState<RefusalGroup[]>([]);
 
-  // Fetch completed shifts that haven't been invoiced yet
-  const { data: completedShifts = [], isLoading, error: loadError, refetch } = useQuery({
+  // Completed shifts not yet on a live invoice (their participant's weekly invoice, or a legacy
+  // per-shift invoice) — the same rule as server billing and Billing Ops' "Delivered, not yet billed".
+  // Not filtered on compliance_status: the worker app never sets it (see lib/unbilled-shifts).
+  const { data: unbilled, isLoading, error: loadError, refetch } = useQuery({
     queryKey: ["uninvoiced_shifts", tenant?.id],
     queryFn: async () => {
       const today = new Date().toISOString().split("T")[0];
-      const { data: shifts, error } = await supabase
-        .from("client_shifts")
-        .select("*, employees(full_name), clients(name, email)")
-        .eq("status", "completed")
-        .eq("compliance_status", "completed")
-        .lte("shift_date", today) // F-022: never invoice future-dated shifts
-        .order("shift_date", { ascending: false })
-        .limit(200);
-      if (error) throw error;
-      // A shift is billed once it is a line on a live invoice (its participant's weekly invoice, or a
-      // legacy per-shift invoice). Scoped to the shifts on screen, so the lookup is never truncated.
-      const shiftIds = (shifts || []).map((s: any) => s.id as string);
-      if (shiftIds.length === 0 || !tenant) return [];
-      const billed = await fetchShiftInvoiceMap(tenant.id, shiftIds);
-      return (shifts || []).filter((s: any) => !billed.has(s.id));
+      return fetchUnbilledCompletedShifts<any>(tenant!.id, today);
     },
     enabled: !!tenant,
     staleTime: 15_000,
   });
+  const completedShifts: any[] = useMemo(() => unbilled?.shifts ?? [], [unbilled]);
+  // False only when the scan stopped before the oldest completed shift: then "everything is
+  // invoiced" would be a claim nobody checked.
+  const scanComplete = unbilled?.complete ?? true;
 
   // Weekly invoices still in draft: open weeks keep collecting shifts; closed weeks wait to be issued
   // (automatically from Monday 06:00 tenant time, or now with "Issue now").
@@ -314,8 +306,17 @@ export default function ShiftInvoiceGenerator() {
         <Card>
           <CardContent className="py-12 text-center">
             <CheckCircle2 className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
-            <p className="text-muted-foreground font-medium">Every completed shift is on an invoice</p>
-            <p className="text-sm text-muted-foreground mt-1">Complete more shifts in Client Management to bill them</p>
+            {scanComplete ? (
+              <>
+                <p className="text-muted-foreground font-medium">Every completed shift is on an invoice</p>
+                <p className="text-sm text-muted-foreground mt-1">Complete more shifts in Client Management to bill them</p>
+              </>
+            ) : (
+              <>
+                <p className="text-muted-foreground font-medium">The {unbilled?.scanned ?? 0} most recent completed shifts are all on an invoice</p>
+                <p className="text-sm text-muted-foreground mt-1">Older completed shifts weren't checked here.</p>
+              </>
+            )}
           </CardContent>
         </Card>
         {weeklyPanel}
@@ -356,7 +357,8 @@ export default function ShiftInvoiceGenerator() {
                 Completed Shifts Ready to Invoice
               </CardTitle>
               <CardDescription>
-                {completedShifts.length} shift(s) completed with full compliance — {ndisShiftCount} priced.
+                {completedShifts.length} completed shift(s) not yet on an invoice — {ndisShiftCount} priced.
+                {!scanComplete && ` Only the ${unbilled?.scanned ?? 0} most recent completed shifts were checked.`}
                 {" "}Selected shifts are added to each participant's invoice for that week, the same as automatic billing. Unpriced shifts can't be invoiced until a price is set.
               </CardDescription>
             </div>
