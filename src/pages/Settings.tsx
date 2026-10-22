@@ -923,7 +923,7 @@ function DemoDataCard() {
       const { data, error } = await supabase.functions.invoke("seed-demo-data", {
         body: { action },
       });
-      if (error || data?.error) {
+      if (error || data?.error || data?.success === false) {
         let msg = error?.message || data?.error || "Action failed";
         try {
           const ctx = (error as any)?.context;

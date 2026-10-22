@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { GuidedOnboardingWizard } from "@/components/onboarding/GuidedOnboardingWizard";
+import { onboardingDemoToast } from "@/lib/demo-seed-status";
 
 type Capability = "care.ndis" | "care.aged_care" | "care.childcare";
 const CAPABILITY_OPTIONS: { id: Capability; title: string; desc: string; icon: typeof ShieldCheck }[] = [
@@ -160,8 +161,17 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
         } catch { /* non-fatal — surfaced again as "Not declared" in Admin → Registration */ }
       }
 
-      toast.success(isDemo ? "Demo workspace ready! Loading sample data…" : "Workspace created! Reloading…");
-      setTimeout(() => window.location.reload(), 1000);
+      if (isDemo) {
+        // Success only when the whole sample set landed; otherwise say what didn't (the demo banner
+        // keeps showing it after the reload).
+        const t = onboardingDemoToast(data);
+        if (t.kind === "success") toast.success(t.title);
+        else toast.warning(t.title, { description: t.description, duration: 8000 });
+        setTimeout(() => window.location.reload(), t.kind === "success" ? 1000 : 5000);
+      } else {
+        toast.success("Workspace created! Reloading…");
+        setTimeout(() => window.location.reload(), 1000);
+      }
     } catch (err) {
       toast.error("Something went wrong");
     } finally {

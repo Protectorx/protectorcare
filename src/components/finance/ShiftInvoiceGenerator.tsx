@@ -6,8 +6,8 @@ import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { dbRpc } from "@/integrations/supabase/db";
 import {
-  billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap, issueReasonText, payerLabel, summariseBillResults,
-  type BillResult, type IssueResult,
+  billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap, groupRefusals, issueReasonText, payerLabel, summariseBillResults,
+  type BillResult, type IssueResult, type RefusalGroup,
 } from "@/lib/billing-week";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -32,6 +32,9 @@ export default function ShiftInvoiceGenerator() {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [previewOpen, setPreviewOpen] = useState(false);
+  // What the last "Add to weekly invoices" run refused and why. Kept on screen (a toast fades) until
+  // the next run or until dismissed, because each line says what to fix before invoicing again.
+  const [refusals, setRefusals] = useState<RefusalGroup[]>([]);
 
   // Fetch completed shifts that haven't been invoiced yet
   const { data: completedShifts = [], isLoading, error: loadError, refetch } = useQuery({
@@ -161,12 +164,6 @@ export default function ShiftInvoiceGenerator() {
     }, 0);
   }, [groupedByClient]);
 
-  const REASONS: Record<string, string> = {
-    no_unit_price: "no price", no_hours: "no hours", zero_total: "zero total", not_completed: "not completed",
-    unauthorized_subcontractor: "subcontractor delivery not authorised", segment_not_billable: "segment not billable",
-    shift_not_found: "not found",
-  };
-
   // Each selected shift becomes a line on its participant's invoice for that week and payer, through
   // the same server chain as automatic billing (budget debit and remittance per shift; claims and
   // plan-manager review when the week's invoice is issued). Unpriced shifts make the server refuse the
@@ -200,13 +197,15 @@ export default function ShiftInvoiceGenerator() {
         });
       }
       if (already.length > 0) toast.info(`${already.length} shift(s) were already invoiced — no duplicate created.`);
+      const byId = new Map(completedShifts.map((s: any) => [s.id, s]));
+      const groups = groupRefusals(refused, (id) => {
+        const s: any = byId.get(id);
+        return s ? `${s.clients?.name || "Shift"} ${s.shift_date}` : "Shift";
+      });
+      setRefusals(groups);
       if (refused.length > 0) {
-        const byId = new Map(completedShifts.map((s: any) => [s.id, s]));
         toast.error(`${refused.length} shift(s) were NOT invoiced`, {
-          description: refused.map((r) => {
-            const s: any = byId.get(r.shift_id);
-            return `${s?.clients?.name || "Shift"} ${s?.shift_date || ""}: ${REASONS[r.reason ?? ""] ?? r.reason ?? "refused"}`;
-          }).join("; "),
+          description: groups.length === 1 ? groups[0].text : "See \"Not invoiced\" above the shift list for what to fix.",
           duration: 12000,
         });
       }
@@ -326,8 +325,28 @@ export default function ShiftInvoiceGenerator() {
 
   const ndisShiftCount = completedShifts.filter((s: any) => Number(s.unit_price) > 0).length;
 
+  const refusalPanel = refusals.length > 0 && (
+    <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+      <div className="flex items-start justify-between gap-3">
+        <p className="font-medium flex items-center gap-1">
+          <AlertTriangle className="h-4 w-4" /> Not invoiced — {refusals.reduce((n, g) => n + g.shifts.length, 0)} shift(s)
+        </p>
+        <Button variant="ghost" size="sm" className="h-7 text-destructive" onClick={() => setRefusals([])}>Dismiss</Button>
+      </div>
+      <ul className="mt-1 space-y-1.5 list-disc pl-5">
+        {refusals.map((g) => (
+          <li key={g.text}>
+            {g.text}
+            {g.blocker && <span className="block text-xs opacity-80">Shifts: {g.shifts.map((x) => x.label).join("; ")}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
   return (
     <div className="space-y-4">
+      {refusalPanel}
       <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">

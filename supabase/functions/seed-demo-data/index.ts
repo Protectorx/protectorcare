@@ -82,13 +82,42 @@ serveWithSentry("seed-demo-data", async (req: Request) => {
           .eq("tenant_id", tenantId).eq("is_demo_data", true);
         results[table] = error ? `error: ${error.message}` : (count ?? 0);
       }
+      // The seed's sample notifications carry no is_demo_data flag: remove them by their exact titles.
+      {
+        const { DEMO_NOTIFICATIONS } = await import("../_shared/demo-seed.ts");
+        const { error, count } = await supabase
+          .from("notifications").delete({ count: "exact" })
+          .eq("tenant_id", tenantId).in("title", DEMO_NOTIFICATIONS.map((n) => n.title));
+        results.notifications = error ? `error: ${error.message}` : (count ?? 0);
+      }
+      const clearFailed = Object.entries(results).filter(([, v]) => typeof v === "string");
+      if (clearFailed.length > 0) {
+        return json({ success: false, error: `Some demo data couldn't be cleared: ${clearFailed.map(([t, v]) => `${t} (${v})`).join("; ")}`, cleared: results }, 207);
+      }
+      // Nothing demo left: drop the recorded seed outcome so the banner stops reporting it.
+      const { data: ts } = await supabase.from("tenant_settings").select("settings").eq("tenant_id", tenantId).maybeSingle();
+      if (ts?.settings && "demo_seed" in ts.settings) {
+        const { demo_seed: _dropped, ...rest } = ts.settings;
+        await supabase.from("tenant_settings").update({ settings: rest, updated_at: new Date().toISOString() }).eq("tenant_id", tenantId);
+      }
       return json({ success: true, cleared: results });
     }
 
-    // Load
-    const { seedDemoData } = await import("../_shared/demo-seed.ts");
-    await seedDemoData(supabase, tenantId, userId);
-    return json({ success: true, demo_seeded: true });
+    // Load — report exactly what landed; never "loaded" over a partial or failed seed (E2E #3).
+    const { seedDemoData, summariseDemoSeed, recordDemoSeedOutcome } = await import("../_shared/demo-seed.ts");
+    let outcome;
+    try {
+      outcome = summariseDemoSeed(await seedDemoData(supabase, tenantId, userId));
+    } catch (e) {
+      outcome = summariseDemoSeed(null, (e as Error).message);
+    }
+    const recordErr = await recordDemoSeedOutcome(supabase, tenantId, outcome);
+    if (recordErr) console.error("[seed-demo-data] outcome not recorded:", recordErr);
+    if (outcome.status !== "complete") {
+      return json({ success: false, demo_seeded: false, seed_status: outcome.status, error: outcome.message,
+                    seed_failed: outcome.failed, inserted: outcome.inserted }, outcome.status === "failed" ? 500 : 207);
+    }
+    return json({ success: true, demo_seeded: true, seed_status: "complete", inserted: outcome.inserted });
   } catch (err) {
     console.error("[seed-demo-data] fatal:", err);
     return json({ error: "internal_error" }, 500);

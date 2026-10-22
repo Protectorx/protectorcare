@@ -139,7 +139,63 @@ export type BillResult = {
   week_closed?: boolean;
   total?: number;
   reason?: string;
+  /** Plain-language "what to fix", set by bill_selected_shifts for engagement / classification refusals. */
+  blocker?: string;
+  /** The care plan the blocker is about (open it to fix the blocker). */
+  care_plan_id?: string;
 };
+
+/** Short wording for a refusal reason when the server sent no blocker sentence. */
+export const BILL_REFUSAL_REASONS: Record<string, string> = {
+  no_unit_price: "no price",
+  no_hours: "no hours",
+  zero_total: "zero total",
+  not_completed: "not completed",
+  unauthorized_subcontractor: "subcontractor delivery not authorised",
+  segment_not_billable: "segment not billable",
+  shift_not_found: "not found",
+  no_classification: "the care plan has no billing classification",
+  classification_pending: "the care plan's NDIS plan management type isn't set",
+  classification_superseded: "the plan classification for that date was replaced",
+  classification_not_claimable: "the care plan's classification isn't claimable",
+  config_missing: "the plan's billing route is not configured",
+  no_engagement_for_service_date: "no care plan covers the shift date",
+  ambiguous_engagement: "more than one care plan covers the shift date",
+  care_plan_not_for_client: "the shift is linked to another participant's care plan",
+};
+
+/** Why a shift was not invoiced: the server's blocker sentence when there is one, else a short reason. */
+export function refusalText(r: Pick<BillResult, "reason" | "blocker">): string {
+  const blocker = r.blocker?.trim();
+  if (blocker) return blocker;
+  return BILL_REFUSAL_REASONS[r.reason ?? ""] ?? (r.reason ? r.reason.replace(/_/g, " ") : "refused");
+}
+
+export type RefusalGroup = {
+  text: string;
+  /** true when `text` is the server's blocker sentence (list the shifts it covers under it). */
+  blocker: boolean;
+  shifts: Array<{ shift_id: string; label: string }>;
+  care_plan_id?: string;
+};
+
+/**
+ * Refused shifts grouped by what blocks them. A blocker sentence already names the participant and the
+ * plan, so shifts sharing one are listed once with their dates; a bare reason is listed per shift.
+ */
+export function groupRefusals(refused: BillResult[], labelOf: (shiftId: string) => string): RefusalGroup[] {
+  const groups = new Map<string, RefusalGroup>();
+  for (const r of refused) {
+    const label = labelOf(r.shift_id);
+    const blocker = r.blocker?.trim();
+    const key = blocker ? `b:${blocker}` : `s:${r.shift_id}`;
+    const text = blocker ? blocker : `${label}: ${refusalText(r)}`;
+    const g = groups.get(key) ?? { text, blocker: !!blocker, shifts: [], care_plan_id: r.care_plan_id };
+    g.shifts.push({ shift_id: r.shift_id, label });
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
 
 export type IssueResult = {
   issued: boolean;

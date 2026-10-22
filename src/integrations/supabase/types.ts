@@ -17322,46 +17322,46 @@ export type Database = {
       schads_worker_mapping: {
         Row: {
           basis: string | null
-          classification_level: number
+          classification_level: number | null
           confirmed_at: string | null
           confirmed_by: string | null
           created_at: string
           employee_id: string
-          employment_type: string
+          employment_type: string | null
           id: string
           pay_point: number
           status: string
-          stream: string
+          stream: string | null
           tenant_id: string
           updated_at: string
         }
         Insert: {
           basis?: string | null
-          classification_level: number
+          classification_level?: number | null
           confirmed_at?: string | null
           confirmed_by?: string | null
           created_at?: string
           employee_id: string
-          employment_type: string
+          employment_type?: string | null
           id?: string
           pay_point?: number
           status?: string
-          stream: string
+          stream?: string | null
           tenant_id: string
           updated_at?: string
         }
         Update: {
           basis?: string | null
-          classification_level?: number
+          classification_level?: number | null
           confirmed_at?: string | null
           confirmed_by?: string | null
           created_at?: string
           employee_id?: string
-          employment_type?: string
+          employment_type?: string | null
           id?: string
           pay_point?: number
           status?: string
-          stream?: string
+          stream?: string | null
           tenant_id?: string
           updated_at?: string
         }

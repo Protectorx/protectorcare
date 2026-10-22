@@ -1,5 +1,7 @@
 // Entity-specific side effects to run when a generic approval reaches a FINAL status. Keeps the
 // generic ApprovalInbox generic while each entity type runs its real cascade + automations.
+// Returns a warning the caller must show when the decision went through but something still needs
+// a person (a care plan approved whose shifts can't be invoiced yet).
 //   care_plan: approve/reject_pending_care_plan RPC (activation cascade) + AI learning loop.
 //              Step role MUST be manager or company_admin (approve_pending_care_plan enforces
 //              it, and my_pending_approvals only surfaces a step to holders of its role).
@@ -8,6 +10,7 @@ import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { recordAiFeedback } from "@/lib/ai-learning";
 import { onExpenseApproved } from "@/lib/automations/expenses-finance";
 import { onLeaveApproved } from "@/lib/automations/timeoff-attendance";
+import { billingWarnings, type ApprovalResult } from "@/lib/intake-chain";
 
 export interface ApprovalContext { tenantId?: string | null; userId?: string | null }
 
@@ -17,14 +20,17 @@ export async function finaliseApproval(
   status: "approved" | "rejected",
   notes?: string,
   ctx?: ApprovalContext,
-): Promise<void> {
+): Promise<string | void> {
   if (!entityId) return;
 
   if (entityType === "care_plan") {
     if (status === "approved") {
-      const { error } = await dbRpc("approve_pending_care_plan", { _care_plan_id: entityId });
+      const { data, error } = await dbRpc<ApprovalResult>("approve_pending_care_plan", { _care_plan_id: entityId });
       if (error) throw new Error((error as { message?: string }).message || "Care plan activation failed");
       await recordAiFeedback("care_plan_extraction", "approved", { refId: entityId });
+      // Approved, but its shifts can't be invoiced until a detail is filled in: hand that back to say so.
+      const warnings = data ? billingWarnings([{ ...data, care_plan_id: entityId, ok: true }]) : [];
+      return warnings[0];
     } else {
       const { error } = await dbRpc("reject_pending_care_plan", { _care_plan_id: entityId, _notes: notes || "Rejected via approvals" });
       if (error) throw new Error((error as { message?: string }).message || "Care plan rejection failed");

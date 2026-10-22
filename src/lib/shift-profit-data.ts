@@ -45,6 +45,9 @@ export async function fetchShiftProfit(tenantId: string, from: string, to: strin
   ]);
   if (shiftsRes.error) throw new Error(shiftsRes.error.message);
   if (holidaysRes.error) throw new Error(`Couldn't load public holidays: ${holidaysRes.error.message}`);
+  // A failed rate / classification read must not read as "no award rates" or "unmapped workers".
+  if (ratesRes.error) throw new Error(`Couldn't load award rates: ${ratesRes.error.message}`);
+  if (mappingRes.error) throw new Error(`Couldn't load worker classifications: ${mappingRes.error.message}`);
 
   const holidays = (holidaysRes.data ?? []).map((h: any) => String(h.holiday_date).slice(0, 10));
   const rates = (ratesRes.data ?? []) as any[];
