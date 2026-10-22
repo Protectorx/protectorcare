@@ -32,6 +32,33 @@ export function linesTotal(lines: AgreementLine[]): number {
   return round2(lines.reduce((s, l) => s + lineAmount(l), 0));
 }
 
+const asNumber = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * A care-plan support's amount as the service agreement prices it (mirrors
+ * public._support_line_amount, E2E #8): the allocated amount when one is stated (> 0), otherwise
+ * hours × unit price. care_plan_supports.allocated_amount is NOT NULL DEFAULT 0, so a 0 there means
+ * "no amount stated" — never "$0.00 for 120 h at $67.56/h".
+ */
+export function supportLineAmount(allocated: unknown, hours: unknown, unitPrice: unknown): number {
+  const a = asNumber(allocated);
+  if (a !== null && a !== 0) return round2(a);
+  return round2((asNumber(hours) ?? 0) * (asNumber(unitPrice) ?? 0));
+}
+
+/** What a support list shows for a line: its stated amount, or hours × rate marked as derived. */
+export function supportAmountShown(allocated: unknown, hours: unknown, unitPrice: unknown): { amount: number | null; derived: boolean } {
+  const a = asNumber(allocated);
+  if (a !== null && a !== 0) return { amount: round2(a), derived: false };
+  const derived = supportLineAmount(null, hours, unitPrice);
+  if (derived > 0) return { amount: derived, derived: true };
+  return { amount: a, derived: false };
+}
+
 export const THRESHOLD_LABEL: Record<Exclude<Threshold, null>, string> = {
   ok: "On track",
   ending: "Ends within 30 days",

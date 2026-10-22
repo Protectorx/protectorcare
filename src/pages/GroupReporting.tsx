@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2, Building2, ShieldCheck, Info, LogOut } from "lucide-react";
 import { ModuleHeader } from "@/components/ModuleHeader";
+import { pickReportingGroup, type GroupRow, type MembershipRow } from "@/lib/groupReporting";
 
 type Member = {
   tenant_id: string; tenant_name: string; is_self: boolean;
@@ -36,23 +37,26 @@ export default function GroupReporting() {
   const [newName, setNewName] = useState("");
   const [inviteSlug, setInviteSlug] = useState("");
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error: loadError, refetch } = useQuery({
     queryKey: ["tenant-groups", tenant?.id],
     enabled: !!tenant?.id,
     queryFn: async () => {
       const { data: groups, error } = await dbUntyped.from("tenant_groups").select("id, name, owner_tenant_id");
-      if (error) throw error;
+      if (error) throw new Error(error.message);
       const { data: memberships, error: error2 } = await dbUntyped.from("tenant_group_members")
         .select("group_id, tenant_id, status").eq("tenant_id", tenant!.id);
-      if (error2) throw error2;
-      const first = (groups ?? [])[0];
+      if (error2) throw new Error(error2.message);
+      // The group to report on is one this organisation owns or has JOINED. A group it was only
+      // invited to is visible (so it can answer the invitation) but has no rollup until it accepts.
+      const activeGroup = pickReportingGroup(
+        (groups ?? []) as GroupRow[], (memberships ?? []) as MembershipRow[], tenant!.id);
       let rollup: Rollup | null = null;
-      if (first) {
-        const { data: r, error: error3 } = await dbRpc<Rollup>("group_rollup", { _group_id: first.id, _from: null, _to: null });
-        if (error3) throw error3;
+      if (activeGroup) {
+        const { data: r, error: error3 } = await dbRpc<Rollup>("group_rollup", { _group_id: activeGroup.id, _from: null, _to: null });
+        if (error3) throw new Error(error3.message);
         rollup = (r ?? null) as Rollup | null;
       }
-      return { groups: groups ?? [], memberships: memberships ?? [], rollup, activeGroup: first ?? null };
+      return { groups: (groups ?? []) as GroupRow[], memberships: (memberships ?? []) as MembershipRow[], rollup, activeGroup };
     },
   });
 
@@ -99,7 +103,18 @@ export default function GroupReporting() {
     </CardContent></Card>;
   }
 
-  const pending = (data?.memberships ?? []).filter((m: any) => m.status === "invited");
+  // A failed load is never shown as "no group yet" — that would invite creating a second group.
+  if (isError) {
+    return <Card><CardContent className="py-10 space-y-3 text-sm">
+      <p className="text-destructive" role="alert">
+        Couldn't load your group reporting: {(loadError as Error)?.message ?? "unknown error"}
+      </p>
+      <Button size="sm" variant="outline" onClick={() => refetch()}>Try again</Button>
+    </CardContent></Card>;
+  }
+
+  const pending = (data?.memberships ?? []).filter((m) => m.status === "invited");
+  const groupName = (id: string) => (data?.groups ?? []).find((g) => g.id === id)?.name;
   const roll = data?.rollup;
   const totals = (roll?.members ?? []).reduce(
     (a, m) => ({ clients: a.clients + m.clients, staff: a.staff + m.staff, shifts: a.shifts + m.shifts,
@@ -137,8 +152,9 @@ export default function GroupReporting() {
               Your organisation has been invited to a group. Until you accept, <strong>nothing is
               shared</strong>.
             </p>
-            {pending.map((m: any) => (
-              <div key={m.group_id} className="flex gap-2">
+            {pending.map((m) => (
+              <div key={m.group_id} className="flex flex-wrap items-center gap-2">
+                {groupName(m.group_id) && <span className="text-sm font-medium">{groupName(m.group_id)}</span>}
                 <Button size="sm" disabled={respond.isPending}
                   onClick={() => respond.mutate({ groupId: m.group_id, accept: true })}>Accept</Button>
                 <Button size="sm" variant="outline" disabled={respond.isPending}

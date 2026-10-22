@@ -42,3 +42,31 @@ export function startsNewSession(event: string, incomingUserId: string | null, l
   if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return false;
   return incomingUserId !== loadedUserId;
 }
+
+// Routes where a "session_expired" redirect would loop or be wrong.
+const PUBLIC_AUTH_PATHS = new Set([
+  "/", "/login", "/signup", "/reset-password", "/forgot-password",
+  "/auth/callback", "/family", "/family-portal", "/auditor",
+  // The phone sign-in signs a login back out on purpose when it has no worker, participant, family
+  // or caseload profile, and then says why. A redirect to /login?reason=session_expired would hide
+  // that message behind a false "your session expired" (E2E #18).
+  "/m/login",
+]);
+
+/** Whether losing the session on `pathname` should send the user to /login?reason=session_expired. */
+export function redirectsOnSessionLoss(pathname: string): boolean {
+  return !PUBLIC_AUTH_PATHS.has(pathname) && !pathname.startsWith("/family") && !pathname.startsWith("/auditor");
+}
+
+/**
+ * Whether sign-in should try to link this login to its staff record (link_my_employee_record, E2E #5).
+ * An auditor can never have one — and the RPC's UPDATE on employees is refused for them by the
+ * auditor write block (42501 → 403 on every page load). A pure participant / family portal identity
+ * isn't staff either. Every other role keeps the link (a worker, manager or admin created in HR or by
+ * CSV invite is only ever linked here).
+ */
+export function mayLinkEmployeeRecord(roles: readonly string[]): boolean {
+  if (roles.includes("auditor")) return false;
+  if (roles.length > 0 && roles.every((r) => r === "client" || r === "family")) return false;
+  return true;
+}

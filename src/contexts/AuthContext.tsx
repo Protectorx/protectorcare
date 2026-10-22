@@ -7,13 +7,7 @@ import { setReadOnlyMode } from "@/lib/readonly-mode";
 import { cacheSession } from "@/lib/offline/auth-cache";
 import { refreshAllCaches, prefetchDailyShifts, isAnyCacheStale } from "@/lib/offline/cache";
 import { mfaReason, mfaStepRequired, normaliseMfaOptIn, normaliseTenantMfaPolicy, type Aal, type MfaOptIn } from "@/lib/mfa";
-import { AuthBootstrapError, isNoProfileRow, startsNewSession, withRetry } from "@/lib/auth-bootstrap";
-
-// Routes where a "session_expired" redirect would loop or be wrong.
-const PUBLIC_AUTH_PATHS = new Set([
-  "/", "/login", "/signup", "/reset-password", "/forgot-password",
-  "/auth/callback", "/family", "/family-portal", "/auditor",
-]);
+import { AuthBootstrapError, isNoProfileRow, mayLinkEmployeeRecord, redirectsOnSessionLoss, startsNewSession, withRetry } from "@/lib/auth-bootstrap";
 
 type AppRole = "platform_admin" | "company_admin" | "manager" | "employee" | "viewer" | "auditor" | "family" | "client" | "partner" | "provider";
 
@@ -166,9 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (
             wasAuthenticated &&
             typeof window !== "undefined" &&
-            !PUBLIC_AUTH_PATHS.has(window.location.pathname) &&
-            !window.location.pathname.startsWith("/family") &&
-            !window.location.pathname.startsWith("/auditor")
+            redirectsOnSessionLoss(window.location.pathname)
           ) {
             const next = encodeURIComponent(
               window.location.pathname + window.location.search,
@@ -238,14 +230,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           });
           if (stale()) return;
           setTenant(tenantData as Tenant);
-
-          // Link this login to its staff record (employees.user_id) by email, once. Staff created
-          // in HR or by CSV invite are never linked otherwise, which blocked check-in, the worker
-          // portal and shift completion for them — including the admin who signed up. Idempotent
-          // and best-effort; the DB function only ever links the caller's own uid.
-          dbUntyped.rpc("link_my_employee_record").then(({ error }: { error: { message: string } | null }) => {
-            if (error) console.warn("link_my_employee_record:", error.message);
-          });
         }
       }
 
@@ -262,6 +246,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const userRoles = rolesData.map((r) => r.role as AppRole);
       setRoles(userRoles);
+
+      // Link this login to its staff record (employees.user_id) by email, once. Staff created
+      // in HR or by CSV invite are never linked otherwise, which blocked check-in, the worker
+      // portal and shift completion for them — including the admin who signed up. Idempotent
+      // and best-effort; the DB function only ever links the caller's own uid. Not for auditors or
+      // participant / family logins, who have no staff record (E2E #5: an auditor's call was refused
+      // with a 403 on every page load).
+      if (profileData?.tenant_id && mayLinkEmployeeRecord(userRoles)) {
+        dbUntyped.rpc("link_my_employee_record").then(({ error }: { error: { message: string } | null }) => {
+          if (error) console.warn("link_my_employee_record:", error.message);
+        });
+      }
 
       // Authenticator Assurance Level + the user's MFA opt-in — drive the MFA step-up (A.8.5).
       await loadMfaState();
