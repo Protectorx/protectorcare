@@ -43,8 +43,8 @@ type CheckoutTarget =
 const fmt = (n: number) => `A$${n.toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function ComplianceDocs() {
-  const { user, tenant } = useAuth();
-  const { eligible, isLoading: accessLoading } = useComplianceDocsAccess();
+  const { user, tenant, isLoading: authLoading } = useAuth();
+  const { eligible, isLoading: accessLoading, isError: accessError, error: accessErr, refetch: retryAccess } = useComplianceDocsAccess();
   const [moduleFilter, setModuleFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [pending, setPending] = useState<CheckoutTarget | null>(null);
@@ -56,7 +56,7 @@ export default function ComplianceDocs() {
   const { profile: existingProfile } = useBusinessProfile({ enabled: !!user, emailHint: user?.email });
   const { checkoutBundle, checkoutDocument, loading: checkingOut } = useComplianceDocCheckout();
 
-  const { data: documents = [], isLoading } = useQuery({
+  const { data: documents = [], isLoading, error: documentsError, refetch: refetchDocuments } = useQuery({
     queryKey: ["compliance-documents"],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -70,7 +70,7 @@ export default function ComplianceDocs() {
     },
   });
 
-  const { data: entitlements = [] } = useQuery({
+  const { data: entitlements = [], error: entitlementsError, refetch: refetchEntitlements } = useQuery({
     queryKey: ["compliance-entitlements", user?.email],
     queryFn: async () => {
       if (!user?.email) return [];
@@ -166,9 +166,24 @@ export default function ComplianceDocs() {
 
   // Access is locked to registered NDIS/aged-care provider tenant admins. RLS + the
   // stripe-checkout gate enforce this server-side; this is the matching UI gate.
-  if (!user) return <Navigate to="/login" replace />;
-  if (accessLoading) {
+  // Wait for the session to be restored first: on a reload user is null until AuthContext has
+  // loaded, and redirecting then bounced a signed-in admin to /login (E2E bug #4).
+  if (authLoading || (user && accessLoading)) {
     return <div className="min-h-screen grid place-items-center bg-background"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+  if (!user) return <Navigate to="/login?next=/compliance-docs" replace />;
+  if (accessError) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-background px-6">
+        <div role="alert" className="max-w-md text-center">
+          <h1 className="text-xl font-semibold mb-2">We couldn't check your access to the compliance library</h1>
+          <p className="text-sm text-muted-foreground mb-6">
+            {(accessErr as { message?: string } | null)?.message || "The access check failed."} Nothing has been decided about your account — try again.
+          </p>
+          <Button onClick={() => void retryAccess()}>Try again</Button>
+        </div>
+      </div>
+    );
   }
   if (!eligible) {
     return (
@@ -288,7 +303,24 @@ export default function ComplianceDocs() {
             </div>
           )}
 
-          {!isLoading && filtered.length === 0 && (
+          {entitlementsError && (
+            <div role="alert" className="mb-6 rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm">
+              <p className="font-medium text-destructive">We couldn't check which documents you already own.</p>
+              <p className="text-muted-foreground mt-1">Documents you've bought may show as not owned until this loads. Don't buy them again — try again first.</p>
+              <Button variant="outline" size="sm" className="mt-2" onClick={() => void refetchEntitlements()}>Try again</Button>
+            </div>
+          )}
+
+          {documentsError && (
+            <div role="alert" className="text-center py-16">
+              <FileText className="h-12 w-12 text-muted-foreground/40 mx-auto mb-4" />
+              <h3 className="text-lg font-semibold mb-1">The document library couldn't be loaded</h3>
+              <p className="text-sm text-muted-foreground mb-4">{(documentsError as { message?: string }).message || "The request failed."}</p>
+              <Button variant="outline" onClick={() => void refetchDocuments()}>Try again</Button>
+            </div>
+          )}
+
+          {!isLoading && !documentsError && filtered.length === 0 && (
             <div className="text-center py-16">
               <FileText className="h-12 w-12 text-muted-foreground/40 mx-auto mb-4" />
               <h3 className="text-lg font-semibold mb-1">No documents found</h3>

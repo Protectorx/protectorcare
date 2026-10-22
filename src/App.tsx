@@ -53,6 +53,7 @@ const MobileShiftDone = lazy(() => import("./pages/mobile/ShiftDone"));
 // Participant / family / coordinator phone portals (Worker design: consent, ptabs, ftabs, ctabs).
 import { PortalLayout } from "@/components/mobile/PortalLayout";
 import { HelpAssistant } from "@/components/help/HelpAssistant";
+import { mobileRedirectTarget } from "@/lib/mobile-redirect";
 const PortalConsent = lazy(() => import("./pages/mobile/portal/Consent"));
 const PortalClientHome = lazy(() => import("./pages/mobile/portal/ClientHome"));
 const PortalClientNotes = lazy(() => import("./pages/mobile/portal/ClientNotes"));
@@ -312,16 +313,10 @@ function isMobileDevice(): boolean {
   return window.innerWidth <= 767 && navigator.maxTouchPoints > 0;
 }
 
-const NEVER_REDIRECT = new Set([
-  "/", "/landing", "/login", "/signup", "/join", "/pricing",
-  "/forgot-password", "/reset-password", "/privacy", "/terms",
-  "/unsubscribe", "/compliance-docs", "/compliance-docs/success",
-]);
-
 function MobileRedirector() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, roles } = useAuth();
+  const { user, roles, isLoading, loadError } = useAuth();
   useEffect(() => {
     // ?desktop=1 is a sticky escape hatch so staff can force the back-office on a phone.
     const params = new URLSearchParams(location.search);
@@ -329,50 +324,27 @@ function MobileRedirector() {
     let forceDesktop = false;
     try { forceDesktop = sessionStorage.getItem("force_desktop") === "1"; } catch { /* ignore */ }
 
-    const path = location.pathname;
-    if (path.startsWith("/m/")) return;
-    if (NEVER_REDIRECT.has(path)) return;
-    // Public / token-based external entry points must never be hijacked into the worker
-    // app — e-signature links and the family/client/auditor/provider portals are opened
-    // on phones by logged-out or token-authed visitors (no Supabase user).
-    if (path.startsWith("/sign/")) return;
-    if (path.startsWith("/accept-invite")) return;
-    if (["/family", "/family-portal", "/client", "/entity", "/auditor", "/auditor-portal", "/provider-portal"].some((p) => path === p || path.startsWith(p + "/"))) return;
-    // The coordinator workspace is responsive and is the only home of a coordinator who has no
-    // support-worker record: hijacking it to /worker would bounce straight back (WorkerPortal sends
-    // such a user to /coordination) — a redirect loop on phones.
-    if (path === "/coordination" || path.startsWith("/coordination/")) return;
-    // Public NDIS marketing site is fully responsive — never hijack it to the worker app.
-    if (["/about-us","/our-team","/our-partners","/conflict-of-interest","/services","/ndis","/knowledge","/faqs","/provider-resources","/provider-invoice","/participants-hub","/careers","/jobs","/refer","/referrals","/contact","/complaints","/terms-and-conditions","/events","/software","/pricing","/reimbursement","/bills","/request-plan-review","/submit-a-provider","/feedback","/privacy-complaints","/incidents","/plan-review","/whistleblower"].some((p) => path === p || path.startsWith(p + "/"))) return;
-    if (forceDesktop) return;
-    if (!isMobileDevice()) return;
-
-    // Only push worker/anonymous sessions into the mobile worker app. Staff (any
-    // non-employee role) and authenticated users still onboarding (no role yet)
-    // must reach the responsive back-office — previously EVERY mobile visitor was
-    // forced to /m/today → /m/login, locking managers/admins out entirely.
-    const isStaff = !!user && (roles ?? []).some((r) => r !== "employee");
-    const onboardingNoRole = !!user && (roles ?? []).length === 0;
-    if (isStaff || onboardingNoRole) return;
-
-    // Audit fix: an employee-only user with a Supabase login but NO mobile PIN session was
-    // force-navigated to /m/today, which bounced them to /m/login — a dead end that locked them
-    // out of /worker (which their auth already opens). Only hijack to the mobile app when a PIN
-    // session actually exists; otherwise the responsive worker portal is the right destination.
     let hasPinSession = false;
     try {
       const raw = localStorage.getItem("pc_worker_session");
       const parsed = raw ? JSON.parse(raw) : null;
       hasPinSession = !!parsed?.token && new Date(parsed.expires_at).getTime() > Date.now();
     } catch { /* treat as no session */ }
-    if (!hasPinSession) {
-      if (!!user && (path === "/worker" || path.startsWith("/worker/"))) return;
-      if (user) { navigate("/worker", { replace: true }); return; }
-      // Logged out entirely: the mobile login IS the right front door.
-    }
 
-    navigate("/m/today", { replace: true });
-  }, [location.pathname, location.search, navigate, user, roles]);
+    // Only workers are moved into the worker app, and only once the session has been restored —
+    // see src/lib/mobile-redirect.ts (E2E bug #19: staff reloading on a phone hit the PIN login).
+    const target = mobileRedirectTarget({
+      path: location.pathname,
+      isMobile: isMobileDevice(),
+      forceDesktop,
+      authLoading: isLoading,
+      signedIn: !!user,
+      roles: roles ?? [],
+      loadError: !!loadError,
+      hasPinSession,
+    });
+    if (target) navigate(target, { replace: true });
+  }, [location.pathname, location.search, navigate, user, roles, isLoading, loadError]);
   return null;
 }
 

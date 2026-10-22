@@ -1,8 +1,11 @@
-// Admin-triggered PM/SC entity member invite. Given an ACTIVE business_entities row and an email,
-// creates/links a Supabase auth account, emails the set-password invite, grants the "partner" app
-// role, and links the user to the entity via business_entity_members. Partners are intentionally
-// left tenant-less (no profiles.tenant_id) for RLS isolation — their only data window is the scoped
-// get_my_entities / get_entity_participants definer RPCs.
+// Admin-triggered entity member invite. Given an ACTIVE business_entities row and an email, creates/links
+// a Supabase auth account, emails the set-password invite, links the user to the entity via
+// business_entity_members, and grants the portal role through grant_entity_member_access():
+//   * PM / SC firm members, and applicants still onboarding → "partner" (the entity portal, /entity);
+//   * the owner/admin of an APPROVED care-provider subcontractor (BR-1) → linked to its NDIS provider, so
+//     "provider" (its PRTCAS-managed space at /provider-portal) — never "partner" (E2E bug #2).
+// Members are intentionally left tenant-less (no profiles.tenant_id) for RLS isolation — their only data
+// window is the scoped definer RPCs.
 //
 // Caller MUST be company_admin / platform_admin in the SAME tenant that owns the entity.
 
@@ -50,7 +53,7 @@ Deno.serve(async (req) => {
     const entityId: string | undefined = body?.entity_id;
     const email = String(body?.email || "").trim().toLowerCase();
     const fullName = body?.full_name ? String(body.full_name).trim() : null;
-    const memberRole = body?.role ? String(body.role).trim().slice(0, 40) : "member";
+    const requestedRole = body?.role ? String(body.role).trim().slice(0, 40) : null;
     if (!entityId) return json(400, { error: "entity_id required" });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(400, { error: "valid email required" });
 
@@ -87,16 +90,30 @@ Deno.serve(async (req) => {
       });
     }
 
-    // 5. Provision: link to entity, grant partner role. Keep tenant-less (firewall).
+    // 5. Provision: link to entity, then the portal role for this kind of entity. Keep tenant-less (firewall).
+    // A re-invite (e.g. to resend the set-password email) keeps the member's existing role unless a role was
+    // asked for: the admin screen sends none, and overwriting it with "member" demoted an approved
+    // subcontractor's owner/admin, which cut them off its PRTCAS space (owners/admins only).
+    const { data: existingMember, error: existingErr } = await admin.from("business_entity_members")
+      .select("role").eq("entity_id", entityId).eq("user_id", invitedId).maybeSingle();
+    if (existingErr) return json(500, { error: "Could not read the entity's existing members", detail: existingErr.message });
+    const memberRole = requestedRole ?? existingMember?.role ?? "member";
     const { error: memErr } = await admin.from("business_entity_members")
       .upsert({ entity_id: entityId, user_id: invitedId, role: memberRole, active: true }, { onConflict: "entity_id,user_id" });
     if (memErr) return json(500, { error: "Could not link member" });
-    await admin.from("user_roles").upsert({ user_id: invitedId, role: "partner" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+    const { data: portal, error: roleErr } = await admin.rpc("grant_entity_member_access", { _entity_id: entityId, _user_id: invitedId });
+    if (roleErr) {
+      console.error("invite-entity-member: grant_entity_member_access failed", roleErr.message);
+      return json(500, {
+        error: "access_not_granted",
+        detail: `${email} was ${invited ? "invited" : "found"} and linked to the entity, but their portal access could not be set up (${roleErr.message}). Send the invite again.`,
+      });
+    }
     if (fullName) {
       await admin.from("profiles").update({ full_name: fullName, updated_at: new Date().toISOString() }).eq("id", invitedId);
     }
 
-    return json(200, { ok: true, user_id: invitedId, email, invited });
+    return json(200, { ok: true, user_id: invitedId, email, invited, portal });
   } catch (_err) {
     return json(500, { error: "Internal server error" });
   }
