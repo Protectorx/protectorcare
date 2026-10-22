@@ -1,0 +1,40 @@
+# ProtectorCare Laya server on one Australian VM (e.g. AWS EC2 m7a.xlarge in ap-southeast-2).
+# TLS is terminated by Caddy with an automatic certificate for LAYA_DOMAIN; the Laya container is
+# not published on any host port. See docs/laya-hosting.md.
+#
+#   openssl rand -hex 32 > laya_api_key && chmod 600 laya_api_key
+#   LAYA_DOMAIN=laya.example.com.au docker compose up -d --build
+services:
+  laya:
+    build: .
+    image: protectorcare-laya:0.3.21
+    restart: unless-stopped
+    init: true
+    environment:
+      LAYA_API_KEY_FILE: /run/secrets/laya_api_key
+      LAYA_THREADS: "${LAYA_THREADS:-4}"        # = physical cores of the VM
+      OMP_NUM_THREADS: "${LAYA_THREADS:-4}"
+      LAYA_MAX_CONCURRENT: "${LAYA_MAX_CONCURRENT:-16}"
+      LAYA_ACCESS_LOG: "1"                      # method, path and status only; never request bodies
+    secrets: [laya_api_key]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 6g
+    expose: ["8000"]
+  caddy:
+    image: caddy:2.8.4
+    restart: unless-stopped
+    depends_on: [laya]
+    environment:
+      LAYA_DOMAIN: "${LAYA_DOMAIN:?set LAYA_DOMAIN to the server's DNS name}"
+    ports: ["443:443", "80:80"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+secrets:
+  laya_api_key:
+    file: ./laya_api_key
+volumes:
+  caddy-data:

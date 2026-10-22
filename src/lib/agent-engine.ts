@@ -3,11 +3,19 @@ import { emitEvent } from "@/lib/event-bus";
 import { logSession } from "@/lib/session-logger";
 import { getUserContext } from "@/lib/user-context";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
+import { isLayaAgentType } from "../../supabase/functions/_shared/laya";
 
 // ── Types ──
 
-export type AgentType = "sales" | "buyer" | "compliance" | "support" | "billing";
+// "laya": the Laya decisions agent (agent-trigger fast path, no LLM). Never created by
+// ensureDefaultAgents, and not by Settings either while the "Agent events" switch is unavailable (nothing
+// emits its events yet); everything it files is a pending approval.
+export type AgentType = "sales" | "buyer" | "compliance" | "support" | "billing" | "laya";
 export type AgentStatus = "active" | "paused" | "error";
+
+/** Whether Agents → Chat may talk to this agent through agent-engine. The Laya agent runs no LLM, so it
+ *  has no chat (agent-engine refuses it too). */
+export const agentHasChat = (type: string | null | undefined): boolean => !isLayaAgentType(type);
 
 export interface Agent {
   id: string;
@@ -159,6 +167,13 @@ const AGENT_BEHAVIOURS: Record<AgentType, {
     observeEvents: ["invoice_created", "payment_received", "invoice_overdue", "shift_completed", "service_delivered", "timesheet_logged"],
     systemPrompt: `You are the ProtectorCare Billing Agent. Generate invoices from shifts, reconcile payments, flag overdue accounts, and automate billing workflows.`,
     metrics: ["claim_success_rate", "invoice_accuracy", "collection_rate", "overdue_flagged"],
+  },
+  laya: {
+    observeEvents: ["communication_received", "document_uploaded", "feedback_received"],
+    // Not a prompt: the Laya agent runs no LLM. agent-trigger sends its events to laya-engine, which
+    // asks the organisation's own Laya server typed questions and files suggestions for a person.
+    systemPrompt: "Laya decisions: typed suggestions from the organisation's own Laya server, filed as pending approvals for a person to review. No LLM.",
+    metrics: ["suggestions_filed", "suggestions_accepted"],
   },
 };
 

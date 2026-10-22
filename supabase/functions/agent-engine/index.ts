@@ -6,6 +6,7 @@ import { fetchCorrectionHint } from "../_shared/ai-learning.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
 import { isServiceRoleAuth } from "../_shared/service-auth.ts";
+import { isLayaAgentType, LAYA_AGENT_NO_CHAT } from "../_shared/laya.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -159,6 +160,16 @@ serveWithSentry("agent-engine", async (req) => {
 
     const body = await req.json();
     const { agent_type, trigger_event, event_payload, messages, mode, agent_id, agent_config } = body;
+
+    // The Laya agent runs no LLM (agent-trigger sends its events to laya-engine). Without this, a chat or
+    // orchestrate call for it fell back to the Support agent's prompt and streamed LLM text under Laya's
+    // name (review fix, PR #58).
+    if (isLayaAgentType(agent_type)) {
+      return new Response(JSON.stringify({ error: "laya_agent_no_llm", detail: LAYA_AGENT_NO_CHAT }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     // ── Tenant resolution ──────────────────────────────────────────
     // The previous code trusted body.tenant_id unconditionally when

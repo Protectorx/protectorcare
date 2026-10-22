@@ -27,6 +27,7 @@ import { PROVIDER_ROUTES } from "@/lib/provider-workspace";
 import { useEntitySectionBadges } from "@/hooks/use-entity-badges";
 import { Tag } from "@/components/workspace/primitives";
 import { useSubNavBadges } from "@/hooks/use-sub-nav-badges";
+import { useLayaNavVisible } from "@/hooks/use-laya";
 
 type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "portals" | "platform";
 type SidebarGroupDef = { key: GroupKey; label: string; categories: ModuleCategory[] };
@@ -83,6 +84,8 @@ interface NavCtx {
   showAiConnection: boolean;
   /** Holds at least one ACTIVE coordinator assignment (my_coordination_access), whatever the app role. */
   isCoordinator: boolean;
+  /** Laya is switched on for the tenant: its review queue gets a sidebar entry. */
+  showLayaReview: boolean;
 }
 
 // Non-module destinations, placed in the design's groups. `lead` items render above the group's
@@ -147,6 +150,9 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "knowledge-admin", label: "Knowledge Hub (SEO)", icon: BookOpenText, route: "/knowledge-admin", group: "communications", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isPlatformAdmin },
   // PRTCAS-only (design's restricted list): AI & automations training register.
   { id: "ai-automations", label: "AI & automations", icon: Bot, route: "/admin/ai-automations", group: "ai", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin, badge: "ai_staged" },
+  // Laya's review queue (flagged notes, feedback, documents). Managers do these reviews, and document
+  // items never notify, so the queue needs a way in besides a notification link.
+  { id: "laya-review", label: "Laya review queue", icon: Bot, route: "/laya-review", group: "ai", lead: true, show: (c) => umbrella(c) && c.showLayaReview },
   // Platform, in the design's order: Apps & modules, Access & roles, Audit log, Audit Reports,
   // Regulatory Notices, NDIS Providers, White-label, ROI & telemetry — then the registry modules.
   { id: "apps-modules", label: "Apps & modules", icon: Boxes, route: "/apps", group: "platform", lead: true, show: (c) => c.isAdmin },
@@ -242,6 +248,9 @@ export function AppSidebar() {
     staleTime: 5 * 60_000,
   });
   const engagedRoute = (myEntities ?? []).some((e) => e.entity_type === "provider") ? "/provider-portal" : "/entity";
+  // Laya needs the AI Assistant module; the queue link shows only while Laya itself is switched on.
+  const layaOn = useLayaNavVisible(!isReadOnly && isModuleEnabled("ai")
+    && (roles.includes("manager") || roles.includes("company_admin") || roles.includes("platform_admin")));
   const devBypass = isDevBypass();
   const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(readWorkspaceView);
@@ -378,6 +387,7 @@ export function AppSidebar() {
     showOpsInbox: devBypass || isReadOnly || isModuleEnabled("manager-dashboard"),
     showSupportRequests: !isReadOnly && !isModuleEnabled("helpdesk"),
     isCoordinator: !isReadOnly && showsCoordinationNav(coordinationAccess) && isModuleEnabled("client-management"),
+    showLayaReview: layaOn,
   };
 
   // Provider Operations (a tenant's manager): the design's plan-gated provider sidebar.
@@ -545,6 +555,7 @@ export function AppSidebar() {
         )}
         {isProviderOps ? (
           <ProviderSidebarBody
+            layaOn={layaOn}
             collapsed={collapsed}
             tenantName={tenantName}
             isModuleEnabled={isModuleEnabled}
