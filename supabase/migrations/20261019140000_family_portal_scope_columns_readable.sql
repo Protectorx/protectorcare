@@ -12,9 +12,12 @@
 -- so an API read of any of them as a signed-in user failed with "permission denied for table
 -- family_portal_users" (Portals → Family portal, and Client Management → the client → Family Portal).
 --
--- Re-grant every column except the token material, exactly as 20260925150000 did. Which ROWS a user
--- sees is unchanged: RLS still limits it to tenant staff (family_portal_users_staff_read) and a family
--- member's own row. anon gets nothing. No function, table or policy changes.
+-- Re-grant every column except the token material, exactly as 20260925150000 did (revoke the table-level
+-- SELECT first, which also drops the old column grants, so a database whose grants drifted back to a
+-- table-level SELECT ends up with the token columns hidden again too). Which ROWS a user sees is
+-- unchanged: RLS still limits it to tenant staff (family_portal_users_staff_read) and a family member's
+-- own row. anon gets nothing. No function, table or policy changes.
+revoke select on public.family_portal_users from authenticated, anon;
 do $$
 declare v_cols text;
 begin
