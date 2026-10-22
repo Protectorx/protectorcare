@@ -60,7 +60,7 @@ async function load(tab: PortalKey, tenantId: string): Promise<PortalUserRow[]> 
     case "family": {
       const [fam, clients] = await Promise.all([
         rows<FamilyLike>(dbUntyped.from("family_portal_users")
-          .select("id, client_id, name, relationship, user_id, is_active, approval_status, revoked_at, verified_at")
+          .select("id, client_id, name, relationship, user_id, is_active, approval_status, revoked_at, verified_at, access_scope, access_scope_set_at")
           .eq("tenant_id", tenantId).order("created_at", { ascending: false })),
         rows<{ id: string; name: string }>(dbUntyped.from("clients").select("id, name").eq("tenant_id", tenantId)),
       ]);
