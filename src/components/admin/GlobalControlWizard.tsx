@@ -77,7 +77,7 @@ export function GlobalControlWizard() {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8" title="Control Wizard" aria-label="Open Control Wizard">
+        <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" title="Control Wizard" aria-label="Open Control Wizard">
           <Settings2 className="h-4 w-4" />
         </Button>
       </SheetTrigger>

@@ -44,16 +44,17 @@ export function AppLayout({ children }: AppLayoutProps) {
         <div className="min-h-screen flex w-full">
           <AppSidebar />
           <div className="flex-1 flex flex-col min-w-0">
-            {/* Fits a 360px phone: the search collapses to an icon below `sm` (GlobalSearch), the left
-                side may shrink, and the bell and account menu never leave the screen. */}
+            {/* Fits a 360px phone: the search collapses to an icon below `sm` (GlobalSearch). The menu
+                button and search never shrink or get covered; on the right only the sync-status chip
+                (OfflineIndicator) may shorten, so the bell and account menu never leave the screen. */}
             <header className="h-14 flex items-center justify-between gap-2 border-b-2 bg-background px-3 sm:px-7 shrink-0">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {/* Desktop: collapses the sidebar to its icon rail / expands it (also Ctrl/Cmd+B).
                     Mobile: opens the sidebar drawer. */}
                 <SidebarTrigger aria-label="Toggle sidebar" title="Toggle sidebar (Ctrl+B)" />
                 <GlobalSearch />
               </div>
-              <div className="flex shrink-0 items-center gap-1 sm:gap-3">
+              <div className="flex min-w-0 items-center justify-end gap-1 sm:gap-3">
                 <GlobalControlWizard />
                 <OfflineIndicator />
                 <NotificationCenter />

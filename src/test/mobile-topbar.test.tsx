@@ -99,10 +99,18 @@ describe("GlobalSearch on a phone", () => {
 describe("AppLayout header fits a 360px phone", () => {
   const src = (f: string) => readFileSync(resolve(__dirname, "..", f), "utf8");
 
-  it("the left side may shrink and the right cluster (bell, account menu) never does", () => {
+  it("the menu button and search never shrink (or get covered); only the sync chip on the right may shorten", () => {
+    // Reviewer follow-up: with a left side that could shrink, a long sync-status chip ("12 need attention
+    // Retry") slid over the menu button and search icon at 390–412px and pushed the page to 380px at 360px.
     const layout = src("components/AppLayout.tsx");
-    expect(layout).toMatch(/<div className="flex min-w-0 items-center gap-2">\s*\{\/\*[\s\S]*?\*\/\}\s*<SidebarTrigger/);
-    expect(layout).toContain('<div className="flex shrink-0 items-center gap-1 sm:gap-3">');
+    expect(layout).toMatch(/<div className="flex shrink-0 items-center gap-2">\s*\{\/\*[\s\S]*?\*\/\}\s*<SidebarTrigger/);
+    expect(layout).toContain('<div className="flex min-w-0 items-center justify-end gap-1 sm:gap-3">');
+    // Everything else on the right keeps its size.
+    expect(src("components/admin/GlobalControlWizard.tsx")).toMatch(/className="h-8 w-8 shrink-0" title="Control Wizard"/);
+    expect(src("components/NotificationCenter.tsx")).toMatch(/size="icon" className="relative shrink-0"/);
+    expect(src("components/AccountMenu.tsx")).toMatch(/relative flex h-8 w-8 shrink-0/);
+    // The chip is the one that may shorten.
+    expect(src("components/OfflineIndicator.tsx")).toMatch(/className=\{`flex min-w-0 max-w-full items-center[^`]*overflow-hidden/);
   });
 
   it("header popovers and sheets are capped at the screen width", () => {
