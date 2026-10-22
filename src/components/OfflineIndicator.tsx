@@ -80,7 +80,7 @@ export function OfflineIndicator() {
             handleManualSync();
           }
         }}
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+        className={`flex shrink-0 items-center gap-1.5 px-2 sm:gap-2 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
           !isOnline
             ? "bg-warning/15 text-warning-emphasis border border-warning/15"
             : isReconnecting
@@ -99,7 +99,8 @@ export function OfflineIndicator() {
             {pendingCount > 0 && (
               <Badge variant="secondary" className="text-[10px] px-1.5 py-0">{pendingCount} queued</Badge>
             )}
-            {lastSyncAt && <span className="text-[10px] opacity-70">Last sync: {formatTime(lastSyncAt)}</span>}
+            {/* Phones: the header has no room for it — the queue view (tap) shows the detail. */}
+            {lastSyncAt && <span className="hidden text-[10px] opacity-70 sm:inline">Last sync: {formatTime(lastSyncAt)}</span>}
           </>
         ) : isReconnecting ? (
           <>
@@ -130,7 +131,8 @@ export function OfflineIndicator() {
             ) : (
               <>
                 <Clock className="h-3.5 w-3.5" />
-                <span>Cache stale &gt;24h — tap to refresh</span>
+                <span className="sm:hidden">Cache &gt;24h old</span>
+                <span className="hidden sm:inline">Cache stale &gt;24h — tap to refresh</span>
               </>
             )}
           </>

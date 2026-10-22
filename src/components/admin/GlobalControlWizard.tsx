@@ -83,7 +83,7 @@ export function GlobalControlWizard() {
       </SheetTrigger>
       <SheetContent
         side="right"
-        className="w-[400px] sm:w-[440px] p-0 flex flex-col"
+        className="w-[400px] max-w-full sm:w-[440px] p-0 flex flex-col"
         description="Shortcuts for setting up, managing, importing and exporting your workspace."
       >
         <SheetHeader className="p-6 pb-4">
