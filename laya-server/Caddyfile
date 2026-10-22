@@ -1,0 +1,22 @@
+# TLS in front of the Laya container. The bearer key is checked by the Laya launcher itself on every
+# route except /livez; Caddy only terminates TLS, caps the body, and keeps request bodies out of logs.
+{$LAYA_DOMAIN} {
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy laya:8000 {
+		transport http {
+			read_timeout 60s
+		}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>Authorization delete
+			}
+		}
+	}
+	header -Server
+}

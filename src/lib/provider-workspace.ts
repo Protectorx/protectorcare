@@ -15,6 +15,8 @@ export interface ProviderNavEntry {
   route: string;
   /** Registry module the entry follows; omitted = always shown. */
   moduleId?: string;
+  /** Shown only while Laya is switched on for the tenant. */
+  requiresLaya?: boolean;
   badge?: ProviderBadgeKey;
 }
 
@@ -50,6 +52,8 @@ export const PROVIDER_MODULE_GROUPS: Array<{ key: string; label: string; moduleI
 export const PROVIDER_EXTRA_LINKS: Record<string, ProviderNavEntry[]> = {
   finance: [{ id: "profitability", label: "Shift Profitability", route: "/finance/profitability", moduleId: "reporting" }],
   hr: [{ id: "timesheet-approvals", label: "Timesheet Approvals", route: "/admin/timesheet-approvals" }],
+  // A manager does Laya's reviews; document items never notify, so the queue needs a way in.
+  ai: [{ id: "laya-review", label: "Laya review queue", route: "/laya-review", moduleId: "ai", requiresLaya: true }],
 };
 
 /** Modules whose routes are gated to tenant admins — a manager's sidebar must not advertise them. */

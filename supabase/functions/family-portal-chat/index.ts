@@ -117,33 +117,11 @@ serveWithSentry("family-portal-chat", async (req) => {
     });
     if (mErr) return json({ error: "Could not send message" }, 500);
 
-    // ── Laya AI Integration ──
-    try {
-      const layaRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/laya-engine`, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          state: text,
-          event_type: "family_chat",
-          tenant_id: session.tenant_id,
-        }),
-      });
-
-      if (layaRes.ok) {
-        const { decisions } = await layaRes.json();
-        const decision = decisions?.[0];
-
-        if (decision && decision.payload?.answers?.urgency?.score > 1.5) {
-          await supabase.from("chat_sessions").update({ status: "urgent" }).eq("id", session.id);
-        }
-      }
-    } catch (e) {
-      console.error("[LayaChat] Error calling laya-engine:", e);
-    }
-
+    // Laya urgency / team suggestion: NOT done here. The family's send must never wait on (or fail
+    // because of) a classifier. When the tenant has switched Laya on for Live Chat, the chat_messages
+    // insert above queues an assessment in the database (public.tg_laya_chat_message → laya_enqueue →
+    // pg_net → laya-engine) and the result appears to staff as a badge in Live Chat. Laya never
+    // changes chat_sessions.status and never replies to the family.
     return json({ ok: true, session_id: session.id, messages: await loadMessages(session.id) });
   }
 

@@ -9,7 +9,7 @@ import {
   getAgentScores, getAllScores, getAgentUsage, getUsageSummary,
   ensureDefaultAgents, getDeadLetterEvents,
   getBillingStatus, resumeAgent, getSystemAlerts, resolveAlert, evaluateHealth,
-  getBillingSnapshots, generateBillingSnapshot, getExecutionTrace,
+  getBillingSnapshots, generateBillingSnapshot, getExecutionTrace, agentHasChat,
   type Agent, type AgentType, type DeadLetterEvent, type BillingStatus,
   type SystemAlert, type BillingSnapshot,
 } from "@/lib/agent-engine";
@@ -33,12 +33,13 @@ import ReactMarkdown from "react-markdown";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog";
 import { QueryError } from "@/components/QueryError";
+import { LAYA_AGENT_NO_CHAT } from "../../supabase/functions/_shared/laya";
 
 const AGENT_ICONS: Record<AgentType, typeof Bot> = {
-  sales: Target, buyer: ShoppingBag, compliance: ShieldCheck, support: Headphones, billing: DollarSign,
+  sales: Target, buyer: ShoppingBag, compliance: ShieldCheck, support: Headphones, billing: DollarSign, laya: Bot,
 };
 const AGENT_COLORS: Record<AgentType, string> = {
-  sales: "text-info", buyer: "text-success", compliance: "text-warning-emphasis", support: "text-primary", billing: "text-destructive",
+  sales: "text-info", buyer: "text-success", compliance: "text-warning-emphasis", support: "text-primary", billing: "text-destructive", laya: "text-primary",
 };
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -50,6 +51,7 @@ export default function AgentsApp() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
+  const [tab, setTab] = useState("chat");
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -138,7 +140,8 @@ export default function AgentsApp() {
   });
 
   const sendChat = useCallback(async () => {
-    if (!chatInput.trim() || !selectedAgent || isStreaming) return;
+    // The Laya agent runs no LLM — never send its name to agent-engine's chat (it would refuse anyway).
+    if (!chatInput.trim() || !selectedAgent || isStreaming || !agentHasChat(selectedAgent.type)) return;
     const userMsg: ChatMessage = { role: "user", content: chatInput.trim() };
     const newMessages = [...chatMessages, userMsg];
     setChatMessages(newMessages); setChatInput(""); setIsStreaming(true);
@@ -276,9 +279,12 @@ export default function AgentsApp() {
       </div>
 
       {selectedAgent && (
-        <Tabs defaultValue="chat" className="space-y-4">
+        // No Chat tab for an agent without one (the Laya agent): it would have shown the Support agent's
+        // LLM answers under Laya's name (review fix, PR #58).
+        <Tabs value={!agentHasChat(selectedAgent.type) && tab === "chat" ? "approvals" : tab} onValueChange={setTab} className="space-y-4">
+          {!agentHasChat(selectedAgent.type) && <p className="text-xs text-muted-foreground">{LAYA_AGENT_NO_CHAT}</p>}
           <TabsList className="flex-wrap">
-            <TabsTrigger value="chat"><MessageSquare className="h-4 w-4 mr-1" /> Chat</TabsTrigger>
+            {agentHasChat(selectedAgent.type) && <TabsTrigger value="chat"><MessageSquare className="h-4 w-4 mr-1" /> Chat</TabsTrigger>}
             <TabsTrigger value="activity"><Activity className="h-4 w-4 mr-1" /> Activity</TabsTrigger>
             <TabsTrigger value="plans"><ListChecks className="h-4 w-4 mr-1" /> Plans</TabsTrigger>
             <TabsTrigger value="approvals">
@@ -302,7 +308,7 @@ export default function AgentsApp() {
           </TabsList>
 
           {/* Chat */}
-          <TabsContent value="chat">
+          {agentHasChat(selectedAgent.type) && <TabsContent value="chat">
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base flex items-center gap-2">Chat with {selectedAgent.name} <Badge variant="outline" className="text-[10px] capitalize">{selectedAgent.type}</Badge></CardTitle>
@@ -325,7 +331,7 @@ export default function AgentsApp() {
                 </div>
               </CardContent>
             </Card>
-          </TabsContent>
+          </TabsContent>}
 
           {/* Activity */}
           <TabsContent value="activity">

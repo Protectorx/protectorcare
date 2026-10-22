@@ -4,6 +4,7 @@ import { DeleteOrganisationWizard } from "@/components/admin/DeleteOrganisationW
 import { SSOConfigManager } from "@/components/admin/SSOConfigManager";
 import { MfaSettingsCard, TenantMfaPolicyCard } from "@/components/security/MfaSettingsCard";
 import { HelpAssistantAiCard } from "@/components/help/HelpAssistantAiCard";
+import { LayaSettingsCard } from "@/components/laya/LayaSettingsCard";
 import { KeyRound, Save, Loader2, Camera, Building2, UserPlus, Mail, Sliders, Eye, EyeOff, Bell, Globe, CreditCard, Package, Receipt, TrendingUp, Shield, Check } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTenantModules } from "@/hooks/use-tenant-modules";
@@ -290,6 +291,7 @@ export default function SettingsPage() {
                 </Button>
               </CardContent>
             </Card>
+            {tenant && <LayaSettingsCard />}
           </TabsContent>
         )}
 

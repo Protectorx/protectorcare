@@ -15,6 +15,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { docLabel } from "@/lib/compliance-docs";
 import { DOCUMENT_COMPLIANCE_BUCKETS, WORKER_DOCUMENT_TYPES } from "../../../supabase/functions/_shared/worker-document";
+import { useLayaDecisions } from "@/hooks/use-laya";
+import { decisionState, latestBySource, pct, type LayaDecision } from "@/lib/laya";
 
 interface DocRow {
   id: string; document_type: string; document_name: string; expiry_date: string | null; issued_date: string | null;
@@ -25,6 +27,21 @@ const scanKey = (bucket: string | null, path: string) => `${bucket || "complianc
 
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-AU", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 const typeLabel = (t: string) => WORKER_DOCUMENT_TYPES.find(([k]) => k === t)?.[1] ?? docLabel(t).replace(/_/g, " ");
+
+/** Laya's document-type check (Suggest mode). A suggestion only — ticking off stays a manager's job. */
+function LayaTypeHint({ d }: { d: LayaDecision | undefined }) {
+  if (!d) return null;
+  const st = decisionState(d);
+  if (st.kind === "error" || st.kind === "lost") return <span className="block text-xs normal-case text-muted-foreground">Laya couldn’t check the type{st.kind === "error" ? ` (${st.message})` : ""}.</span>;
+  if (st.kind === "pending") return <span className="block text-xs normal-case text-muted-foreground">Laya is checking the type…</span>;
+  const s = d.suggestions.find((x) => x.kind === "document_type");
+  if (!s || d.review_status) return null;
+  return (
+    <span className="block text-xs normal-case text-warning-emphasis">
+      Laya: looks like {typeLabel(s.value)} ({pct(s.confidence)}). A machine suggestion — open the file to check.
+    </span>
+  );
+}
 
 export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
   const qc = useQueryClient();
@@ -49,6 +66,8 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
       return { rows, scanError, scans: new Map(scans.map((s) => [scanKey(s.bucket, s.path), s.scan_status])) };
     },
   });
+  const laya = useLayaDecisions("document_compliance", docs.data?.rows.map((r) => r.id) ?? []);
+  const layaBy = latestBySource(laya.data ?? []);
   const verify = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.rpc("verify_document_compliance" as never, { _document_id: id } as never);
@@ -73,6 +92,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
           <p className="text-center text-muted-foreground py-8">No documents on file for this worker.</p>
         ) : (
           <>
+          {laya.error && <p role="alert" className="mb-2 text-xs text-destructive">Laya’s document-type checks couldn’t be loaded — none are shown below.</p>}
           {docs.data!.scanError && <p role="alert" className="mb-2 text-xs text-destructive">Virus-scan results couldn’t be loaded ({docs.data!.scanError}) — scan problems below may be missing.</p>}
           <Table>
             <TableHeader><TableRow>
@@ -85,7 +105,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: string }) {
                 return (
                   <TableRow key={d.id}>
                     <TableCell className="font-medium">{d.document_name}{d.source === "worker_mobile" && <span className="block text-xs text-muted-foreground">Uploaded by the worker · {fmt(d.created_at)}</span>}</TableCell>
-                    <TableCell className="capitalize">{typeLabel(d.document_type)}</TableCell>
+                    <TableCell className="capitalize">{typeLabel(d.document_type)}<LayaTypeHint d={layaBy.get(d.id)} /></TableCell>
                     <TableCell>{fmt(d.expiry_date)}</TableCell>
                     <TableCell className="space-x-1">
                       {expired ? <Badge variant="destructive">Expired</Badge> : d.verified_at ? <Badge variant="secondary">Checked</Badge> : d.status === "pending_review" ? <Badge variant="outline">Awaiting check</Badge> : null}

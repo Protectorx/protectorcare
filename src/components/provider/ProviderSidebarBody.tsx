@@ -2,7 +2,7 @@
 // Care Operations sections, Portals, then the module groups populated only from modules the tenant
 // has enabled, with "Apps & modules — <tenant>" leading Platform. Badges are live counts.
 import type { LucideIcon } from "lucide-react";
-import { Boxes, CalendarRange, ClipboardList, FileSignature, Gauge, Inbox, KanbanSquare, Receipt, ShieldCheck, Upload, CalendarClock, Timer, TrendingUp } from "lucide-react";
+import { Boxes, CalendarRange, ClipboardList, FileSignature, Gauge, Inbox, KanbanSquare, Receipt, ShieldCheck, Upload, CalendarClock, Timer, TrendingUp, Sparkles } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { GROUP_LABEL_CLASS, NAV_ACTIVE_CLASS, NAV_ITEM_CLASS } from "@/components/workspace/nav-styles";
@@ -17,9 +17,12 @@ import {
 const ICONS: Record<string, LucideIcon> = {
   pipeline: KanbanSquare, careplan: Upload, agreements2: FileSignature, roster: CalendarRange, compliance: ShieldCheck,
   costing: Receipt, capacity: Gauge, reviews: CalendarClock, portals: Inbox, profitability: TrendingUp, "timesheet-approvals": Timer,
+  "laya-review": Sparkles,
 };
 
 interface Props {
+  /** Laya is switched on for the tenant (its review queue link shows). */
+  layaOn: boolean;
   collapsed: boolean;
   tenantName: string;
   isModuleEnabled: (id: string) => boolean;
@@ -27,10 +30,10 @@ interface Props {
   href: (route: string) => string;
 }
 
-export function ProviderSidebarBody({ collapsed, tenantName, isModuleEnabled, siblingRoutes, href }: Props) {
+export function ProviderSidebarBody({ layaOn, collapsed, tenantName, isModuleEnabled, siblingRoutes, href }: Props) {
   const { data: counts } = useProviderNavCounts(true);
   const { enabledModuleIds } = useTenantModules();
-  const on = (e: ProviderNavEntry) => !e.moduleId || isModuleEnabled(e.moduleId);
+  const on = (e: ProviderNavEntry) => (!e.moduleId || isModuleEnabled(e.moduleId)) && (!e.requiresLaya || layaOn);
 
   const link = (key: string, label: string, Icon: LucideIcon, route: string, badge: string | null = null) => (
     <SidebarMenuItem key={key}>

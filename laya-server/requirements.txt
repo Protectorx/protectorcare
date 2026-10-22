@@ -1,0 +1,39 @@
+# Python dependencies of the ProtectorCare Laya server image, pinned. torch is installed separately,
+# from the PyTorch CPU index (see Dockerfile), so the image carries no CUDA libraries.
+#
+# laya itself is pinned by hash in laya-pin.txt and installed with --no-deps; everything it and its
+# `serve` extra need is listed here.
+
+# transformers / huggingface_hub / numpy: the versions Laya's own research reproduction pins
+# (research/README.md). The rest is what pip resolved for them on 2026-10-08 (Python 3.11, linux x86_64).
+transformers==4.57.1
+huggingface_hub==0.36.2
+numpy==2.3.5
+tokenizers==0.22.2
+safetensors==0.8.0
+fastapi==0.143.0
+starlette==1.7.0
+uvicorn==0.54.0
+python-multipart==0.0.32
+pydantic==2.14.0
+pydantic_core==2.50.0
+anyio==4.15.1
+h11==0.16.0
+click==8.5.0
+filelock==4.0.12
+fsspec==2026.9.0
+hf-xet==1.7.0
+packaging==26.3
+PyYAML==6.0.3
+regex==2026.9.29
+requests==2.34.2
+urllib3==2.8.0
+certifi==2026.7.22
+charset-normalizer==3.5.2
+idna==3.20
+tqdm==4.70.1
+typing_extensions==4.16.0
+typing-inspection==0.4.4
+annotated-types==0.8.0
+annotated-doc==0.0.5
+opentelemetry-api==1.45.1
