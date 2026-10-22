@@ -6,8 +6,10 @@
 import { describe, it, expect } from "vitest";
 import {
   seedDemoData, summariseDemoSeed, recordDemoSeedOutcome, zonedIso, localDateIn, DEMO_NOTIFICATIONS,
+  describeDemoClear,
 } from "../../supabase/functions/_shared/demo-seed.ts";
-import { demoBannerState, readDemoSeedRecord, onboardingDemoToast } from "@/lib/demo-seed-status";
+import { demoBannerState, readDemoSeedRecord, onboardingDemoToast, demoActionFailure } from "@/lib/demo-seed-status";
+import { readFileSync } from "node:fs";
 
 type Row = Record<string, unknown>;
 
@@ -205,5 +207,64 @@ describe("onboarding toast and demo banner — honest about the seed", () => {
   it("a complete seed shows the real counts; no demo rows → no banner", () => {
     expect(demoBannerState({ clients: 6, shifts: 14, invoices: 8 }, null, { status: "complete" }).text).toMatch(/6 clients · 14 shifts · 8 invoices/);
     expect(demoBannerState({ clients: 0, shifts: 0, invoices: 0 }, null, null).show).toBe(false);
+  });
+});
+
+// Owner decision 2026-10-21: "Clear demo data" really empties the demo workspace. The database does it in
+// one transaction (clear_demo_data, 20261021100000); these pin how the edge function and the app report it.
+describe("Clear demo data — one transaction, reported honestly", () => {
+  it("seed-demo-data clears through clear_demo_data, not table by table", () => {
+    const src = readFileSync("supabase/functions/seed-demo-data/index.ts", "utf8");
+    expect(src).toMatch(/rpc\("clear_demo_data"/);
+    expect(src).toMatch(/_notification_titles: DEMO_NOTIFICATIONS\.map/);
+    expect(src).not.toMatch(/SEED_TABLES/);
+    expect(src).not.toMatch(/\.delete\(/);
+  });
+
+  it("success only when the database reports the workspace emptied", () => {
+    const ok = describeDemoClear({ success: true, deleted: { clients: 6, shift_pay: 4, incidents: 4 } });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ success: true, cleared: { clients: 6, shift_pay: 4, incidents: 4 } });
+  });
+
+  it("a real record linked to demo data is named, and the user is told nothing was removed", () => {
+    const r = describeDemoClear({
+      success: false, reason: "real_records_linked", deleted: {},
+      links: [{ table: "client_shifts", column: "client_id", references: "clients", rows: 2 }],
+    });
+    expect(r.status).toBe(409);
+    expect(r.body.success).toBe(false);
+    expect(String(r.body.error)).toContain("2 shifts not tagged DEMO are linked to demo clients");
+    expect(String(r.body.error)).toContain("Nothing was removed");
+  });
+
+  it("a refused delete names the step and the database's reason; leftovers are listed", () => {
+    const refused = describeDemoClear({ success: false, reason: "delete_refused", step: "employees", error: "violates foreign key constraint \"x\"" });
+    expect(refused.status).toBe(409);
+    expect(String(refused.body.error)).toContain("removing workers was refused (violates foreign key constraint");
+    const left = describeDemoClear({ success: false, reason: "rows_left", step: "verify", left: { incidents: 1 } });
+    expect(String(left.body.error)).toContain("1 incidents");
+    expect(left.body.success).toBe(false);
+  });
+
+  it("a failed call is a failure without claiming nothing changed", () => {
+    for (const r of [describeDemoClear(null, "permission denied"), describeDemoClear(null, null), describeDemoClear({} as never)]) {
+      expect(r.status).toBe(500);
+      expect(r.body.success).toBe(false);
+      expect(String(r.body.error)).not.toContain("Nothing was removed");
+    }
+  });
+
+  it("the app shows the server's reason for a refused clear, not 'non-2xx status code'", async () => {
+    const body = { success: false, error: "Demo data wasn't cleared: 1 shifts not tagged DEMO is linked to demo clients." };
+    const httpError = Object.assign(new Error("Edge Function returned a non-2xx status code"), {
+      context: new Response(JSON.stringify(body), { status: 409, headers: { "Content-Type": "application/json" } }),
+    });
+    expect(await demoActionFailure(httpError, null)).toBe(body.error);
+    // a transport error without a JSON body keeps its own message
+    expect(await demoActionFailure(new Error("Failed to send a request"), null)).toBe("Failed to send a request");
+    // a 2xx answer that says it failed is a failure; a success is not
+    expect(await demoActionFailure(null, { success: false, error: "partial" })).toBe("partial");
+    expect(await demoActionFailure(null, { success: true })).toBeNull();
   });
 });

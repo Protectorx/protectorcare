@@ -58,6 +58,10 @@ export const DEMO_TABLE_LABELS: Record<string, string> = {
   client_notes: "client notes", client_attendance: "attendance", shift_completion_steps: "shift completion records",
   products: "products", invoices: "invoices", projects: "projects", tasks: "tasks", incidents: "incidents",
   knowledge_articles: "knowledge articles", notifications: "notifications",
+  // also removed by "Clear demo data" (clear_demo_data)
+  shift_pay: "shift pay", client_documents: "client documents", invoice_line_items: "invoice lines",
+  payroll_entries: "payroll entries", payroll_runs: "pay runs", proda_claim_queue: "PRODA claims",
+  tenant_settings: "the recorded seed outcome", audit: "the audit record",
 };
 
 /** The sample notifications the seed creates; seed-demo-data's "clear" removes exactly these titles. */
@@ -94,6 +98,46 @@ export function summariseDemoSeed(
 }
 
 /** Record the outcome where the app reads it (DemoModeBanner): tenant_settings.settings.demo_seed. */
+/** What public.clear_demo_data returns (one transaction: everything demo, or nothing and the reason). */
+export interface DemoClearResult {
+  success: boolean;
+  reason?: "real_records_linked" | "delete_refused" | "rows_left" | string;
+  deleted?: Record<string, number>;
+  links?: Array<{ table: string; column: string; references: string; rows: number }>;
+  step?: string | null;
+  error?: string | null;
+  left?: Record<string, number>;
+}
+
+/**
+ * seed-demo-data "clear": the HTTP answer for a clear_demo_data result. Success only when the database
+ * reports the workspace emptied; a refusal names what stopped it. clear_demo_data rolls a refused clear
+ * back, so a refusal can say nothing was removed. A failed call can't, so it doesn't.
+ */
+export function describeDemoClear(res: DemoClearResult | null | undefined, rpcError?: string | null):
+  { status: number; body: Record<string, unknown> } {
+  const label = (t: string) => DEMO_TABLE_LABELS[t] ?? t.replace(/_/g, " ");
+  if (rpcError || !res || typeof res.success !== "boolean") {
+    return { status: 500, body: { success: false, error: `Demo data couldn't be cleared: ${rpcError || "the database gave no answer"}.` } };
+  }
+  if (res.success) return { status: 200, body: { success: true, cleared: res.deleted ?? {} } };
+  let error: string;
+  if (res.reason === "real_records_linked") {
+    const parts = (res.links ?? []).map((l) => `${l.rows} ${label(l.table)} not tagged DEMO ${l.rows === 1 ? "is" : "are"} linked to demo ${label(l.references)}`);
+    error = `Demo data wasn't cleared: ${parts.join("; ") || "real records are linked to demo records"}. ` +
+      "Real records are never removed with the demo data: delete them or move them off the demo records, then clear again. Nothing was removed.";
+  } else if (res.reason === "rows_left") {
+    const left = Object.entries(res.left ?? {}).map(([t, n]) => `${n} ${label(t)}`).join(", ");
+    error = `Demo data wasn't cleared: some demo records couldn't be removed (${left || "unknown"}). Nothing was removed.`;
+  } else {
+    error = `Demo data wasn't cleared: removing ${res.step ? label(res.step) : "the demo data"} was refused (${res.error || "no reason given"}). Nothing was removed.`;
+  }
+  return {
+    status: 409,
+    body: { success: false, error, reason: res.reason ?? "delete_refused", links: res.links ?? [], step: res.step ?? null, left: res.left ?? {} },
+  };
+}
+
 export async function recordDemoSeedOutcome(supabase: any, tenantId: string, outcome: DemoSeedOutcome) {
   const { data, error } = await supabase.from("tenant_settings").select("settings").eq("tenant_id", tenantId).maybeSingle();
   if (error) return error.message;

@@ -5,7 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { demoBannerState, readDemoSeedRecord, type DemoCounts, type DemoSeedRecord } from "@/lib/demo-seed-status";
+import { demoActionFailure, demoBannerState, readDemoSeedRecord, type DemoCounts, type DemoSeedRecord } from "@/lib/demo-seed-status";
 
 export function DemoModeBanner() {
   const { profile } = useAuth();
@@ -45,9 +45,11 @@ export function DemoModeBanner() {
   const handleClear = async () => {
     setClearing(true);
     const { data, error } = await supabase.functions.invoke("seed-demo-data", { body: { action: "clear" } });
+    // A refused clear removes nothing and says why (e.g. a real record linked to demo data).
+    const failure = await demoActionFailure(error, data);
     setClearing(false);
-    if (error || data?.success === false) {
-      toast({ title: "Failed to clear demo data", description: error?.message ?? data?.error ?? "Unknown error", variant: "destructive" });
+    if (failure) {
+      toast({ title: "Demo data wasn't cleared", description: failure, variant: "destructive" });
       return;
     }
     toast({ title: "Demo data cleared", description: "Reloading workspace…" });

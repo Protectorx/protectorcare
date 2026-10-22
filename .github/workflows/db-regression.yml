@@ -163,6 +163,7 @@ jobs:
             service_agreement_line_amounts_regression.sql \
             subcontractor_owner_routing_regression.sql \
             family_portal_scope_regression.sql \
+            demo_data_clear_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then

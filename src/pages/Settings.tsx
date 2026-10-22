@@ -32,6 +32,7 @@ import { StoredImage } from "@/components/StoredImage";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import type { Database } from "@/integrations/supabase/types";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
+import { demoActionFailure } from "@/lib/demo-seed-status";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
 const ALL_ROLES: AppRole[] = ["company_admin", "manager", "employee", "viewer"];
@@ -923,18 +924,9 @@ function DemoDataCard() {
       const { data, error } = await supabase.functions.invoke("seed-demo-data", {
         body: { action },
       });
-      if (error || data?.error || data?.success === false) {
-        let msg = error?.message || data?.error || "Action failed";
-        try {
-          const ctx = (error as any)?.context;
-          if (ctx?.body) {
-            const txt = typeof ctx.body === "string" ? ctx.body : await new Response(ctx.body).text();
-            const parsed = JSON.parse(txt);
-            if (parsed?.error) msg = parsed.error;
-          }
-        } catch { /* ignore */ }
-        throw new Error(msg);
-      }
+      // The server's reason (a refused clear removes nothing and says what stopped it).
+      const failure = await demoActionFailure(error, data);
+      if (failure) throw new Error(failure);
       toast.success(action === "load" ? "Demo data loaded" : "Demo data cleared");
       setTimeout(() => window.location.reload(), 800);
     } catch (e) {

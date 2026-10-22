@@ -63,3 +63,29 @@ export function onboardingDemoToast(res: { demo_seeded?: boolean; seed_error?: s
     description: res?.seed_error || "The server didn't confirm that the sample data was created.",
   };
 }
+
+/**
+ * Why a seed-demo-data call (load / clear) failed, in the server's words; null when it succeeded.
+ * A refused clear answers 409 with { success:false, error }, which supabase.functions.invoke turns into a
+ * generic "non-2xx" error: the reason is read from the response so the user sees what stopped it.
+ */
+export async function demoActionFailure(
+  error: unknown,
+  data: { success?: boolean; error?: string } | null | undefined,
+): Promise<string | null> {
+  if (!error) {
+    if (data?.success === false || data?.error) return data?.error || "The server didn't confirm it.";
+    return null;
+  }
+  const ctx = (error as { context?: unknown } | null)?.context as
+    | { clone?: () => { json: () => Promise<unknown> }; body?: unknown }
+    | undefined;
+  try {
+    let body: unknown = null;
+    if (ctx && typeof ctx.clone === "function") body = await ctx.clone().json();
+    else if (ctx && typeof ctx.body === "string") body = JSON.parse(ctx.body);
+    const reason = (body as { error?: unknown } | null)?.error;
+    if (typeof reason === "string" && reason) return reason;
+  } catch { /* not a JSON answer: fall back to the transport error */ }
+  return (error as { message?: string } | null)?.message || "The request failed.";
+}

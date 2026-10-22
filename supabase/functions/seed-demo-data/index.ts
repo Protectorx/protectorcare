@@ -7,23 +7,14 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const SEED_TABLES = [
-  "shift_completion_steps", "client_attendance", "client_notes", "client_shifts",
-  "incidents", "tasks", "projects",
-  "budget_ledger", "funding_buckets", "care_plan_supports", "care_plan_goals", "care_plans",
-  "client_intake_progress", "referrals",
-  "invoices", "products", "employees",
-  "clients", "crm_deals", "crm_contacts", "partners",
-  "knowledge_articles",
-];
-
 serveWithSentry("seed-demo-data", async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
     // ── Production gate ──────────────────────────────────────────────
-    // This function inserts (and, on action="clear", deletes) bulk rows
-    // marked is_demo_data=true across 20+ tables under service-role.
+    // This function inserts (and, on action="clear", deletes through
+    // clear_demo_data) bulk rows marked is_demo_data=true across 20+ tables
+    // under service-role.
     // It must not be reachable in a live production tenant.
     //
     // Two ways to enable:
@@ -75,32 +66,20 @@ serveWithSentry("seed-demo-data", async (req: Request) => {
     const { action = "load" } = await req.json().catch(() => ({}));
 
     if (action === "clear") {
-      const results: Record<string, number | string> = {};
-      for (const table of SEED_TABLES) {
-        const { error, count } = await supabase
-          .from(table).delete({ count: "exact" })
-          .eq("tenant_id", tenantId).eq("is_demo_data", true);
-        results[table] = error ? `error: ${error.message}` : (count ?? 0);
-      }
-      // The seed's sample notifications carry no is_demo_data flag: remove them by their exact titles.
-      {
-        const { DEMO_NOTIFICATIONS } = await import("../_shared/demo-seed.ts");
-        const { error, count } = await supabase
-          .from("notifications").delete({ count: "exact" })
-          .eq("tenant_id", tenantId).in("title", DEMO_NOTIFICATIONS.map((n) => n.title));
-        results.notifications = error ? `error: ${error.message}` : (count ?? 0);
-      }
-      const clearFailed = Object.entries(results).filter(([, v]) => typeof v === "string");
-      if (clearFailed.length > 0) {
-        return json({ success: false, error: `Some demo data couldn't be cleared: ${clearFailed.map(([t, v]) => `${t} (${v})`).join("; ")}`, cleared: results }, 207);
-      }
-      // Nothing demo left: drop the recorded seed outcome so the banner stops reporting it.
-      const { data: ts } = await supabase.from("tenant_settings").select("settings").eq("tenant_id", tenantId).maybeSingle();
-      if (ts?.settings && "demo_seed" in ts.settings) {
-        const { demo_seed: _dropped, ...rest } = ts.settings;
-        await supabase.from("tenant_settings").update({ settings: rest, updated_at: new Date().toISOString() }).eq("tenant_id", tenantId);
-      }
-      return json({ success: true, cleared: results });
+      // One database transaction (clear_demo_data): every demo-flagged row of this tenant, the shift pay
+      // of demo shifts and workers, and the seed's sample notifications and recorded outcome — all of it,
+      // or nothing and the reason (a real record linked to demo data, or a refused delete). The old
+      // table-by-table deletes could never empty the workspace (statutory-retention guard on incidents,
+      // shift_pay foreign keys) and left it half-cleared.
+      const { DEMO_NOTIFICATIONS, describeDemoClear } = await import("../_shared/demo-seed.ts");
+      const { data, error } = await supabase.rpc("clear_demo_data", {
+        _tenant: tenantId,
+        _actor: userId,
+        _notification_titles: DEMO_NOTIFICATIONS.map((n) => n.title),
+      });
+      if (error) console.error("[seed-demo-data] clear failed:", error.message);
+      const { status, body } = describeDemoClear(data, error?.message ?? null);
+      return json(body, status);
     }
 
     // Load — report exactly what landed; never "loaded" over a partial or failed seed (E2E #3).
