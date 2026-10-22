@@ -57,10 +57,13 @@ export default function BankReconciliation() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("invoices")
-        .select("id, invoice_number, total, due_date, status, partner_id")
+        .select("id, invoice_number, total, due_date, status, partner_id, invoice_type, source_type")
         .eq("tenant_id", tenant!.id)
         .is("deleted_at", null)
         .in("status", ["sent", "draft", "overdue"])
+        // The tenant's own invoices only. A provider invoice a plan manager received (payable, pm_intake)
+        // carries the provider's number — which may equal one of ours — and is never paid into this account.
+        .or("invoice_type.neq.payable,source_type.is.null,source_type.neq.pm_intake")
         .order("due_date", { ascending: false })
         .limit(500);
       if (error) throw error;

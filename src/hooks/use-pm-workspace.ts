@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
-import { budgetPayload, pmWorkspaceError, safeFileName, type OnboardingDraft, type PmOnboardingRequest, type ValidationLine } from "@/lib/pm-workspace";
+import { budgetPayload, planUploadError, PmUserFacingError, pmWorkspaceError, safeFileName, type OnboardingDraft, type PmOnboardingRequest, type ValidationLine } from "@/lib/pm-workspace";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   const { data, error } = await dbRpc<T>(name, args);
@@ -47,7 +47,8 @@ export function useSubmitPmOnboarding(entityId: string) {
       if (file) {
         path = `${entityId}/${requestId}/${safeFileName(file.name)}`;
         const { error } = await supabase.storage.from("pm-onboarding").upload(path, file, { upsert: false, contentType: file.type || undefined });
-        if (error) throw new Error(error.message);
+        // Honest, plain-language reason; the request is not created when the plan didn't upload (E2E #16).
+        if (error) throw new PmUserFacingError(planUploadError(error));
       }
       return rpc<string>("submit_pm_onboarding", {
         _entity_id: entityId, _participant_name: draft.name.trim(), _email: draft.email || null, _phone: draft.phone || null,
