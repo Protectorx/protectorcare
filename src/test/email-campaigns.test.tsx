@@ -219,6 +219,26 @@ describe("honest delivery when outbound email isn't set up", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  it("while the check is still answering, Test to me (no confirm step) waits; so does the Send now confirm", async () => {
+    // Reviewer follow-up: a test could be queued in the moment before the check said SES isn't set up.
+    emailConfig = { data: undefined, isError: false, error: null, isFetching: true, refetch: vi.fn() };
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "email_campaign_list") return { data: [draft], error: null };
+      if (fn === "email_campaign_audience") return { data: { clients: 7, partners: 0, leads: 0, unique: 7, suppressed: 0, deliverable: 7 }, error: null };
+      return { data: null, error: { message: "unexpected" } };
+    });
+    render(ui());
+    const test = await screen.findByRole("button", { name: /test to me/i });
+    expect(test).toBeDisabled();
+    expect(test.getAttribute("title")).toMatch(/Checking that outbound email is set up/);
+    fireEvent.click(test);
+    expect(rpc).not.toHaveBeenCalledWith("email_campaign_send_test", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: /send now/i }));
+    await screen.findByText(/Checking that outbound email is set up…/);
+    await waitFor(() => expect(screen.getByText(/This queues/)).toBeTruthy());
+    expect(screen.getAllByRole("button", { name: /send now/i }).at(-1)).toBeDisabled();
+  });
+
   it("the configuration check is open to campaign senders, the domain actions stay admin-only", () => {
     const fn = readFileSync(resolve(__dirname, "../../supabase/functions/tenant-email-domain/index.ts"), "utf8");
     const config = fn.indexOf('if (action === "config") {');

@@ -61,6 +61,9 @@ export default function EmailMarketing() {
   const emailConfig = useEmailDomainConfig({ enabled: !!tenantId && canManage });
   const readiness: DeliveryReadiness = deliveryReadiness(emailConfig);
   const blocked = sendBlockedReason(readiness);
+  // A test send goes straight out (no confirm step), so it also waits for the check to answer — the
+  // Send now confirm dialog does the same.
+  const testBlocked = blocked ?? (readiness === "checking" ? "Checking that outbound email is set up…" : null);
 
   const campaignsQ = useQuery({
     queryKey: ["email_campaigns", tenantId],
@@ -215,7 +218,7 @@ export default function EmailMarketing() {
                             {isEditable(c.status) && (
                               <>
                                 <Button size="sm" variant="ghost" onClick={() => setDraft({ id: c.id, name: c.name, subject: c.subject ?? "", body_html: c.body_html ?? "", audiences: c.audiences })}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button>
-                                <Button size="sm" variant="ghost" disabled={sendTest.isPending || !!blocked} title={blocked ?? undefined} onClick={() => sendTest.mutate(c)}><FlaskConical className="mr-1 h-3.5 w-3.5" />Test to me</Button>
+                                <Button size="sm" variant="ghost" disabled={sendTest.isPending || !!testBlocked} title={testBlocked ?? undefined} onClick={() => sendTest.mutate(c)}><FlaskConical className="mr-1 h-3.5 w-3.5" />Test to me</Button>
                                 <Button size="sm" variant="ghost" onClick={() => { setScheduling(c); setScheduleAt(""); }}><CalendarClock className="mr-1 h-3.5 w-3.5" />Schedule</Button>
                                 <Button size="sm" disabled={!!blocked} title={blocked ?? undefined} onClick={() => setConfirmSend(c)}><Send className="mr-1 h-3.5 w-3.5" />Send now</Button>
                               </>
