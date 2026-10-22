@@ -123,6 +123,8 @@ jobs:
             pm_gaps_regression.sql \
             pm_gaps_review_regression.sql \
             pm_inbound_email_admin_regression.sql \
+            pm_onboarding_upload_regression.sql \
+            pm_intake_duplicate_regression.sql \
             worker_onboarding_readiness_regression.sql \
             worker_gaps_round4_regression.sql \
             auditor_admin_gaps_regression.sql \
@@ -153,6 +155,16 @@ jobs:
             shift_charge_reconciliation_regression.sql \
             billing_grace_regression.sql \
             release_review_regression.sql \
+            engagement_classification_activation_regression.sql \
+            schads_worker_mapping_regression.sql \
+            tenant_groups_rls_regression.sql \
+            mportal_designated_coordinator_regression.sql \
+            upload_release_tenant_regression.sql \
+            service_agreement_line_amounts_regression.sql \
+            subcontractor_owner_routing_regression.sql \
+            family_portal_scope_regression.sql \
+            demo_data_clear_regression.sql \
+            legacy_pm_convert_revoked_regression.sql \
             laya_decisions_regression.sql \
             ; do
             echo "Running $t…"

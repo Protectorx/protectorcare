@@ -26,7 +26,12 @@ export const dbUntyped = supabase as any;
 export function dbRpc<T = unknown>(
   fn: string,
   args?: Record<string, unknown>,
-) {
+): Promise<{ data: T | null; error: { message: string } | null }> {
+  // supabase.rpc() returns a PostgREST builder: a lazy thenable with no .catch/.finally that only
+  // sends the request when something calls .then(). The old `as Promise` cast hid that, so
+  // `dbRpc(...).catch(...)` threw "dbRpc(...).catch is not a function" (E2E #9: every Knowledge Hub
+  // article crashed) and a bare `void dbRpc(...)` never ran at all. Promise.resolve() adopts the
+  // builder — the request is sent now — and hands back a real Promise, so the declared type is true.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (supabase.rpc as any)(fn, args) as Promise<{ data: T | null; error: { message: string } | null }>;
+  return Promise.resolve((supabase.rpc as any)(fn, args));
 }

@@ -208,6 +208,8 @@ export interface RateReadiness {
   cutOver: boolean;              // safe to run award-priced payroll
   awardActive: number;          // active source='award_default' rows
   legacyActive: number;         // active source='legacy' rows (invented placeholder)
+  /** Every source='award_default' row, active or dormant. 0 = no award schedule loaded at all. */
+  awardLoaded: number;
   reason: string;
 }
 
@@ -216,20 +218,48 @@ export function computeRateReadiness(rows: { source: string | null; is_active: b
   const active = rows.filter((r) => r.is_active);
   const awardActive = active.filter((r) => r.source === "award_default").length;
   const legacyActive = active.filter((r) => r.source === "legacy").length;
+  const awardLoaded = rows.filter((r) => r.source === "award_default").length;
   if (legacyActive > 0) {
-    return { cutOver: false, awardActive, legacyActive,
+    return { cutOver: false, awardActive, legacyActive, awardLoaded,
       reason: "still resolving provisional (non-award) legacy rates — complete the award cutover before running pay" };
   }
   if (awardActive === 0) {
-    return { cutOver: false, awardActive, legacyActive, reason: "no active SCHADS award rates configured for this tenant" };
+    return { cutOver: false, awardActive, legacyActive, awardLoaded,
+      reason: awardLoaded > 0
+        ? "SCHADS award rates are loaded but not switched on for this tenant"
+        : "no SCHADS award rates are loaded for this tenant" };
   }
-  return { cutOver: true, awardActive, legacyActive, reason: "on award rates" };
+  return { cutOver: true, awardActive, legacyActive, awardLoaded, reason: "on award rates" };
 }
 
-/** Fetch + classify a tenant's SCHADS rate cutover readiness. */
+/** The step a person can take in the app to get onto award rates. Only meaningful when `r.cutOver` is false. */
+export function rateReadinessNextStep(r: RateReadiness): string {
+  if (r.legacyActive > 0 || r.awardLoaded > 0) {
+    return "Open Payroll → Award Cutover, confirm each active worker's classification, then choose \"Cut over to award rates\".";
+  }
+  return "A manager or admin can load them in Payroll → Award Cutover (\"Load award rates\").";
+}
+
+/**
+ * What a person sees when the payroll guard refuses a run: what is wrong and what THEY can do about it
+ * in the app (never an internal option name). Only meaningful when `r.cutOver` is false.
+ */
+export function payrollBlockedMessage(r: RateReadiness): string {
+  const problem = r.legacyActive > 0
+    ? "this organisation still prices pay on provisional (non-award) rates"
+    : r.awardLoaded > 0
+      ? "this organisation's SCHADS award rates are loaded but not switched on"
+      : "no SCHADS award rates are loaded for this organisation";
+  const after = r.legacyActive > 0 || r.awardLoaded > 0 ? "" : " Then preview the run again.";
+  return `Payroll can't run yet: ${problem}. ${rateReadinessNextStep(r)}${after}`;
+}
+
+/** Fetch + classify a tenant's SCHADS rate cutover readiness. A failed read throws — it is never
+ *  reported as "no award rates". */
 export async function getTenantRateReadiness(tenantId: string): Promise<RateReadiness> {
-  const { data } = await dbUntyped.from("schads_pay_rates")
+  const { data, error } = await dbUntyped.from("schads_pay_rates")
     .select("source, is_active").eq("tenant_id", tenantId);
+  if (error) throw new Error(`Couldn't check this organisation's award rates: ${error.message}`);
   return computeRateReadiness((data ?? []) as { source: string | null; is_active: boolean }[]);
 }
 

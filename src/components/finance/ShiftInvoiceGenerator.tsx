@@ -1,14 +1,14 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenantSettings } from "@/hooks/use-tenant-settings";
 import { triggerWorkflow } from "@/lib/workflow-trigger";
 import { dbRpc } from "@/integrations/supabase/db";
 import {
-  billingWeekLabel, billingWeekStart, fetchShiftInvoiceMap, issueReasonText, payerLabel, summariseBillResults,
-  type BillResult, type IssueResult,
+  billingWeekLabel, billingWeekStart, groupRefusals, issueReasonText, payerLabel, summariseBillResults,
+  type BillResult, type IssueResult, type RefusalGroup,
 } from "@/lib/billing-week";
+import { fetchUnbilledCompletedShifts } from "@/lib/unbilled-shifts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -32,31 +32,26 @@ export default function ShiftInvoiceGenerator() {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [previewOpen, setPreviewOpen] = useState(false);
+  // What the last "Add to weekly invoices" run refused and why. Kept on screen (a toast fades) until
+  // the next run or until dismissed, because each line says what to fix before invoicing again.
+  const [refusals, setRefusals] = useState<RefusalGroup[]>([]);
 
-  // Fetch completed shifts that haven't been invoiced yet
-  const { data: completedShifts = [], isLoading, error: loadError, refetch } = useQuery({
+  // Completed shifts not yet on a live invoice (their participant's weekly invoice, or a legacy
+  // per-shift invoice) — the same rule as server billing and Billing Ops' "Delivered, not yet billed".
+  // Not filtered on compliance_status: the worker app never sets it (see lib/unbilled-shifts).
+  const { data: unbilled, isLoading, error: loadError, refetch } = useQuery({
     queryKey: ["uninvoiced_shifts", tenant?.id],
     queryFn: async () => {
       const today = new Date().toISOString().split("T")[0];
-      const { data: shifts, error } = await supabase
-        .from("client_shifts")
-        .select("*, employees(full_name), clients(name, email)")
-        .eq("status", "completed")
-        .eq("compliance_status", "completed")
-        .lte("shift_date", today) // F-022: never invoice future-dated shifts
-        .order("shift_date", { ascending: false })
-        .limit(200);
-      if (error) throw error;
-      // A shift is billed once it is a line on a live invoice (its participant's weekly invoice, or a
-      // legacy per-shift invoice). Scoped to the shifts on screen, so the lookup is never truncated.
-      const shiftIds = (shifts || []).map((s: any) => s.id as string);
-      if (shiftIds.length === 0 || !tenant) return [];
-      const billed = await fetchShiftInvoiceMap(tenant.id, shiftIds);
-      return (shifts || []).filter((s: any) => !billed.has(s.id));
+      return fetchUnbilledCompletedShifts<any>(tenant!.id, today);
     },
     enabled: !!tenant,
     staleTime: 15_000,
   });
+  const completedShifts: any[] = useMemo(() => unbilled?.shifts ?? [], [unbilled]);
+  // False only when the scan stopped before the oldest completed shift: then "everything is
+  // invoiced" would be a claim nobody checked.
+  const scanComplete = unbilled?.complete ?? true;
 
   // Weekly invoices still in draft: open weeks keep collecting shifts; closed weeks wait to be issued
   // (automatically from Monday 06:00 tenant time, or now with "Issue now").
@@ -161,12 +156,6 @@ export default function ShiftInvoiceGenerator() {
     }, 0);
   }, [groupedByClient]);
 
-  const REASONS: Record<string, string> = {
-    no_unit_price: "no price", no_hours: "no hours", zero_total: "zero total", not_completed: "not completed",
-    unauthorized_subcontractor: "subcontractor delivery not authorised", segment_not_billable: "segment not billable",
-    shift_not_found: "not found",
-  };
-
   // Each selected shift becomes a line on its participant's invoice for that week and payer, through
   // the same server chain as automatic billing (budget debit and remittance per shift; claims and
   // plan-manager review when the week's invoice is issued). Unpriced shifts make the server refuse the
@@ -200,13 +189,15 @@ export default function ShiftInvoiceGenerator() {
         });
       }
       if (already.length > 0) toast.info(`${already.length} shift(s) were already invoiced — no duplicate created.`);
+      const byId = new Map(completedShifts.map((s: any) => [s.id, s]));
+      const groups = groupRefusals(refused, (id) => {
+        const s: any = byId.get(id);
+        return s ? `${s.clients?.name || "Shift"} ${s.shift_date}` : "Shift";
+      });
+      setRefusals(groups);
       if (refused.length > 0) {
-        const byId = new Map(completedShifts.map((s: any) => [s.id, s]));
         toast.error(`${refused.length} shift(s) were NOT invoiced`, {
-          description: refused.map((r) => {
-            const s: any = byId.get(r.shift_id);
-            return `${s?.clients?.name || "Shift"} ${s?.shift_date || ""}: ${REASONS[r.reason ?? ""] ?? r.reason ?? "refused"}`;
-          }).join("; "),
+          description: groups.length === 1 ? groups[0].text : "See \"Not invoiced\" above the shift list for what to fix.",
           duration: 12000,
         });
       }
@@ -315,8 +306,17 @@ export default function ShiftInvoiceGenerator() {
         <Card>
           <CardContent className="py-12 text-center">
             <CheckCircle2 className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
-            <p className="text-muted-foreground font-medium">Every completed shift is on an invoice</p>
-            <p className="text-sm text-muted-foreground mt-1">Complete more shifts in Client Management to bill them</p>
+            {scanComplete ? (
+              <>
+                <p className="text-muted-foreground font-medium">Every completed shift is on an invoice</p>
+                <p className="text-sm text-muted-foreground mt-1">Complete more shifts in Client Management to bill them</p>
+              </>
+            ) : (
+              <>
+                <p className="text-muted-foreground font-medium">The {unbilled?.scanned ?? 0} most recent completed shifts are all on an invoice</p>
+                <p className="text-sm text-muted-foreground mt-1">Older completed shifts weren't checked here.</p>
+              </>
+            )}
           </CardContent>
         </Card>
         {weeklyPanel}
@@ -326,8 +326,28 @@ export default function ShiftInvoiceGenerator() {
 
   const ndisShiftCount = completedShifts.filter((s: any) => Number(s.unit_price) > 0).length;
 
+  const refusalPanel = refusals.length > 0 && (
+    <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+      <div className="flex items-start justify-between gap-3">
+        <p className="font-medium flex items-center gap-1">
+          <AlertTriangle className="h-4 w-4" /> Not invoiced — {refusals.reduce((n, g) => n + g.shifts.length, 0)} shift(s)
+        </p>
+        <Button variant="ghost" size="sm" className="h-7 text-destructive" onClick={() => setRefusals([])}>Dismiss</Button>
+      </div>
+      <ul className="mt-1 space-y-1.5 list-disc pl-5">
+        {refusals.map((g) => (
+          <li key={g.text}>
+            {g.text}
+            {g.blocker && <span className="block text-xs opacity-80">Shifts: {g.shifts.map((x) => x.label).join("; ")}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
   return (
     <div className="space-y-4">
+      {refusalPanel}
       <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
@@ -337,7 +357,8 @@ export default function ShiftInvoiceGenerator() {
                 Completed Shifts Ready to Invoice
               </CardTitle>
               <CardDescription>
-                {completedShifts.length} shift(s) completed with full compliance — {ndisShiftCount} priced.
+                {completedShifts.length} completed shift(s) not yet on an invoice — {ndisShiftCount} priced.
+                {!scanComplete && ` Only the ${unbilled?.scanned ?? 0} most recent completed shifts were checked.`}
                 {" "}Selected shifts are added to each participant's invoice for that week, the same as automatic billing. Unpriced shifts can't be invoiced until a price is set.
               </CardDescription>
             </div>

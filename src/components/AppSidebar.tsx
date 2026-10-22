@@ -27,6 +27,7 @@ import { PROVIDER_ROUTES } from "@/lib/provider-workspace";
 import { useEntitySectionBadges } from "@/hooks/use-entity-badges";
 import { Tag } from "@/components/workspace/primitives";
 import { useSubNavBadges } from "@/hooks/use-sub-nav-badges";
+import { useCloseMobileSidebarOnNavigate } from "@/hooks/use-close-mobile-sidebar";
 import { useLayaNavVisible } from "@/hooks/use-laya";
 
 type GroupKey = "care" | "finance" | "hr" | "sales" | "operations" | "communications" | "ai" | "portals" | "platform";
@@ -218,6 +219,8 @@ function isDevBypass(): boolean {
 export function AppSidebar() {
   const { state, setOpen } = useSidebar();
   const collapsed = state === "collapsed";
+  // Phones: the drawer closes once a destination is picked (route change or a tap on a link in it).
+  const closeDrawerOnLinkTap = useCloseMobileSidebarOnNavigate();
   const { profile, tenant, roles, signOut, isReadOnly, user } = useAuth();
   const { isModuleEnabled, enabledModuleIds } = useTenantModules();
   const enabledCount = enabledModuleIds?.length ?? 0;
@@ -497,7 +500,7 @@ export function AppSidebar() {
         </SidebarHeader>
       )}
 
-      <SidebarContent className="gap-0 py-2">
+      <SidebarContent className="gap-0 py-2" onClickCapture={closeDrawerOnLinkTap}>
         {!collapsed && isPrtcasOperator && (
           <div role="radiogroup" aria-label="Signed in as">
             <div className={GROUP_LABEL_CLASS}>Signed in as</div>
@@ -565,7 +568,7 @@ export function AppSidebar() {
         ) : SIDEBAR_GROUPS.map(renderGroup)}
       </SidebarContent>
 
-      <SidebarFooter className="mt-auto gap-0 border-t-2 border-sidebar-border p-0">
+      <SidebarFooter className="mt-auto gap-0 border-t-2 border-sidebar-border p-0" onClickCapture={closeDrawerOnLinkTap}>
         <div
           ref={tenantMenuRef}
           onMouseLeave={handleTenantMenuLeave}

@@ -34,12 +34,14 @@ export default function OnShift() {
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => { if (shift && !draft) setDraft(loadShiftDraft(shift.id, shift.tasks)); }, [shift, draft]);
   useEffect(() => { if (shift && draft) saveShiftDraft(shift.id, draft); }, [shift, draft]);
-  // Not checked in (or already out) — back to the right place.
+  // Not checked in (or already out) — back to the right place. Decide only on data the server has just
+  // confirmed: while a refetch is in flight (or after it failed) the cached copy can predate the check-in
+  // (E2E bug #7). A failed re-read shows the retry card below instead.
   useEffect(() => {
-    if (!shift) return;
+    if (!shift || isFetching || isError) return;
     if (shift.checked_out_at || shift.status === "completed") navigate("/m/today", { replace: true });
     else if (!shift.checked_in_at) navigate(`/m/shift/${shift.id}/checkin`, { replace: true });
-  }, [shift, navigate]);
+  }, [shift, isFetching, isError, navigate]);
 
   if (isError) return <LoadError what="this shift" onRetry={() => refetch()} busy={isFetching} />;
   if (isLoading || !shift || !draft) {

@@ -285,6 +285,7 @@ export function portalError(e: unknown): string {
     family_access_care_only: "Only care updates are shared with you — ask for full access to do this.",
     not_a_portal_user: "This login isn’t linked to a participant or family record.",
     not_a_coordinator: "This login doesn’t have a caseload.",
+    onboarding_staff_only: "New participants are added to your caseload by a manager.",
     service_not_in_plan: "That service isn’t funded in the plan — pick one from the list.",
     service_required: "Pick a service first.",
     date_must_be_future: "Pick a day from tomorrow on.",

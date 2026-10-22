@@ -343,11 +343,17 @@ Deno.serve(async (req) => {
         attachment = linkErr ? "failed" : "stored";
         if (linkErr) console.error("[submit-form] attachment link failed", linkErr.code);
         // Quarantine record — the file is NOT servable to staff/AI until scan-upload marks it 'clean'.
-        await supabase.from("upload_scans").insert({
+        // The storage trigger (tg_storage_object_quarantine) has usually recorded this object already,
+        // WITHOUT a tenant or submission (the key isn't tenant-prefixed and this upload has no owner),
+        // so a plain insert hit the primary key and the attribution was lost — which later broke the
+        // manual release (E2E #17). Upsert only the attribution: scan_status is left to the scanner
+        // (it defaults to 'pending' when this is the first write).
+        const { error: scanRowErr } = await supabase.from("upload_scans").upsert({
           bucket: UPLOAD_BUCKET, path, tenant_id: tenantId, submission_id: submissionId,
           sha256: await sha256Hex(uploadBytes), declared_type: uploadExt,
-          size_bytes: uploadBytes.length, scan_status: "pending",
-        });
+          size_bytes: uploadBytes.length,
+        }, { onConflict: "bucket,path" });
+        if (scanRowErr) console.error("[submit-form] quarantine attribution failed (file stays quarantined)", scanRowErr.code);
         // Kick the internal AV scan worker now (vault service token — the runtime key 401'd at
         // scan-upload's verify_jwt gateway). Quarantine holds regardless of the outcome and the
         // scheduled sweep rescans any row still 'pending'; a failed kick is logged, not hidden.

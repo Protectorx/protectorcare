@@ -7,23 +7,14 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const SEED_TABLES = [
-  "shift_completion_steps", "client_attendance", "client_notes", "client_shifts",
-  "incidents", "tasks", "projects",
-  "budget_ledger", "funding_buckets", "care_plan_supports", "care_plan_goals", "care_plans",
-  "client_intake_progress", "referrals",
-  "invoices", "products", "employees",
-  "clients", "crm_deals", "crm_contacts", "partners",
-  "knowledge_articles",
-];
-
 serveWithSentry("seed-demo-data", async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
     // ── Production gate ──────────────────────────────────────────────
-    // This function inserts (and, on action="clear", deletes) bulk rows
-    // marked is_demo_data=true across 20+ tables under service-role.
+    // This function inserts (and, on action="clear", deletes through
+    // clear_demo_data) bulk rows marked is_demo_data=true across 20+ tables
+    // under service-role.
     // It must not be reachable in a live production tenant.
     //
     // Two ways to enable:
@@ -75,20 +66,37 @@ serveWithSentry("seed-demo-data", async (req: Request) => {
     const { action = "load" } = await req.json().catch(() => ({}));
 
     if (action === "clear") {
-      const results: Record<string, number | string> = {};
-      for (const table of SEED_TABLES) {
-        const { error, count } = await supabase
-          .from(table).delete({ count: "exact" })
-          .eq("tenant_id", tenantId).eq("is_demo_data", true);
-        results[table] = error ? `error: ${error.message}` : (count ?? 0);
-      }
-      return json({ success: true, cleared: results });
+      // One database transaction (clear_demo_data): every demo-flagged row of this tenant, the shift pay
+      // of demo shifts and workers, and the seed's sample notifications and recorded outcome — all of it,
+      // or nothing and the reason (a real record linked to demo data, or a refused delete). The old
+      // table-by-table deletes could never empty the workspace (statutory-retention guard on incidents,
+      // shift_pay foreign keys) and left it half-cleared.
+      const { DEMO_NOTIFICATIONS, describeDemoClear } = await import("../_shared/demo-seed.ts");
+      const { data, error } = await supabase.rpc("clear_demo_data", {
+        _tenant: tenantId,
+        _actor: userId,
+        _notification_titles: DEMO_NOTIFICATIONS.map((n) => n.title),
+      });
+      if (error) console.error("[seed-demo-data] clear failed:", error.message);
+      const { status, body } = describeDemoClear(data, error?.message ?? null);
+      return json(body, status);
     }
 
-    // Load
-    const { seedDemoData } = await import("../_shared/demo-seed.ts");
-    await seedDemoData(supabase, tenantId, userId);
-    return json({ success: true, demo_seeded: true });
+    // Load — report exactly what landed; never "loaded" over a partial or failed seed (E2E #3).
+    const { seedDemoData, summariseDemoSeed, recordDemoSeedOutcome } = await import("../_shared/demo-seed.ts");
+    let outcome;
+    try {
+      outcome = summariseDemoSeed(await seedDemoData(supabase, tenantId, userId));
+    } catch (e) {
+      outcome = summariseDemoSeed(null, (e as Error).message);
+    }
+    const recordErr = await recordDemoSeedOutcome(supabase, tenantId, outcome);
+    if (recordErr) console.error("[seed-demo-data] outcome not recorded:", recordErr);
+    if (outcome.status !== "complete") {
+      return json({ success: false, demo_seeded: false, seed_status: outcome.status, error: outcome.message,
+                    seed_failed: outcome.failed, inserted: outcome.inserted }, outcome.status === "failed" ? 500 : 207);
+    }
+    return json({ success: true, demo_seeded: true, seed_status: "complete", inserted: outcome.inserted });
   } catch (err) {
     console.error("[seed-demo-data] fatal:", err);
     return json({ error: "internal_error" }, 500);

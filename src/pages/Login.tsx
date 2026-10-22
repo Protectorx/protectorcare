@@ -31,8 +31,11 @@ export function landingRouteForRoles(roles: string[], coordination?: Pick<Coordi
   if (!isAdminish) {
     if (roles.includes("family")) return "/family";
     if (roles.includes("client")) return "/client";
-    if (roles.includes("partner")) return "/entity";
+    // 'provider' before 'partner' (E2E #2): an approved care-provider subcontractor's owner works in its
+    // PRTCAS-managed space (BR-1) — 'partner' is only the applicant-stage / PM-SC entity-portal role, and
+    // a login approved before 20261019130000 can still hold both. PM / SC members never hold 'provider'.
     if (roles.includes("provider")) return "/provider-portal";
+    if (roles.includes("partner")) return "/entity";
     if (roles.includes("auditor")) return "/auditor";
     if (roles.includes("employee")) return employeeHomeRoute(coordination);
   }

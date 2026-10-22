@@ -29,14 +29,15 @@ export function chatProblem(e: unknown): string | null {
 
 export function useChatOverview(enabled = true) {
   const token = useToken();
-  return useQuery({ queryKey: ["wm-chat", "overview", token], enabled: !!token && enabled, retry: false, refetchInterval: 30_000,
+  // Team chat / Knowledge render their own errors (chatProblem or a retry card): no app-wide toast too.
+  return useQuery({ queryKey: ["wm-chat", "overview", token], enabled: !!token && enabled, retry: false, refetchInterval: 30_000, meta: { errorInline: true },
     queryFn: () => call<ChatOverview>("worker_mobile_chat_overview", { _session_token: token }) });
 }
 
 export function useChatConversation(target: { kind: "channel" | "dm"; id: string } | null) {
   const token = useToken();
   return useQuery({
-    queryKey: ["wm-chat", "conv", target?.kind, target?.id, token], enabled: !!token && !!target, refetchInterval: 10_000,
+    queryKey: ["wm-chat", "conv", target?.kind, target?.id, token], enabled: !!token && !!target, refetchInterval: 10_000, meta: { errorInline: true },
     queryFn: async () => {
       const t = target!;
       const msgs = await call<ChatMessage[]>(t.kind === "channel" ? "worker_mobile_chat_messages" : "worker_mobile_chat_dm_thread",
@@ -71,7 +72,7 @@ export function useChatJoin() {
 
 export function useKbLibrary(enabled = true) {
   const token = useToken();
-  return useQuery({ queryKey: ["wm-kb", token], enabled: !!token && enabled, retry: false,
+  return useQuery({ queryKey: ["wm-kb", token], enabled: !!token && enabled, retry: false, meta: { errorInline: true },
     queryFn: async () => (await call<{ articles: KbArticle[] }>("worker_mobile_kb_library", { _session_token: token }))?.articles ?? [] });
 }
 

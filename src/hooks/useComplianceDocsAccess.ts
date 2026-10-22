@@ -22,5 +22,7 @@ export function useComplianceDocsAccess() {
     enabled: !!user,
     staleTime: 5 * 60_000,
   });
-  return { eligible: !!q.data, isLoading: q.isLoading, isFetched: q.isFetched };
+  // isError/error/refetch let the store page show a failed check as an error with a retry — never as
+  // "not available on your account" (an error is not an answer).
+  return { eligible: !!q.data, isLoading: q.isLoading, isFetched: q.isFetched, isError: q.isError, error: q.error, refetch: q.refetch };
 }

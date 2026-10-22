@@ -308,16 +308,28 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       // Non-fatal — admin can fix from /settings/care-services. Don't roll back tenant.
     }
 
+    // Demo workspace: the seed reports every table it could not fill. Report that to the caller and
+    // record it on the tenant (the app's demo banner reads it) — "demo_seeded" is true only when the
+    // whole sample set landed (E2E #3: per-table errors used to be discarded and the UI said "ready").
     let demo_seeded = false;
     let seed_error: string | null = null;
+    let seed_status: "complete" | "partial" | "failed" | null = null;
+    let seed_failed: Record<string, string> | null = null;
     if (seed_demo_data) {
+      const { seedDemoData, summariseDemoSeed, recordDemoSeedOutcome } = await import("../_shared/demo-seed.ts");
+      let outcome;
       try {
-        const { seedDemoData } = await import("../_shared/demo-seed.ts");
-        await seedDemoData(supabase, tenant.id, userId);
-        demo_seeded = true;
+        outcome = summariseDemoSeed(await seedDemoData(supabase, tenant.id, userId));
       } catch (e) {
-        seed_error = (e as Error).message;
+        outcome = summariseDemoSeed(null, (e as Error).message);
       }
+      demo_seeded = outcome.status === "complete";
+      seed_status = outcome.status;
+      seed_error = outcome.message;
+      seed_failed = Object.keys(outcome.failed).length ? outcome.failed : null;
+      const recordErr = await recordDemoSeedOutcome(supabase, tenant.id, outcome);
+      if (recordErr) console.error("[atomic-onboard] demo seed outcome not recorded:", recordErr);
+      if (!demo_seeded) console.error("[atomic-onboard] demo seed incomplete:", seed_error);
     }
 
     return new Response(JSON.stringify({
@@ -332,7 +344,9 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       modules_enabled: [...new Set(planConfig.modules)].length,
       capabilities_enabled: enabledCaps,
       demo_seeded,
+      seed_status,
       seed_error,
+      seed_failed,
     }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

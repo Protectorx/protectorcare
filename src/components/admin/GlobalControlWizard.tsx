@@ -77,13 +77,13 @@ export function GlobalControlWizard() {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8" title="Control Wizard" aria-label="Open Control Wizard">
+        <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" title="Control Wizard" aria-label="Open Control Wizard">
           <Settings2 className="h-4 w-4" />
         </Button>
       </SheetTrigger>
       <SheetContent
         side="right"
-        className="w-[400px] sm:w-[440px] p-0 flex flex-col"
+        className="w-[400px] max-w-full sm:w-[440px] p-0 flex flex-col"
         description="Shortcuts for setting up, managing, importing and exporting your workspace."
       >
         <SheetHeader className="p-6 pb-4">

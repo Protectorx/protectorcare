@@ -21,9 +21,13 @@ import FundsManagement from "./FundsManagement";
 import { usePrintDocument } from "@/hooks/use-print-document";
 import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { segmentOf, terminologyFor } from "@/lib/segment-config";
+import { billingBlockLabel, type BillingReadiness } from "@/lib/intake-chain";
+import { carePlanWriteFields, PLAN_MANAGEMENT_OPTIONS, UNSET_MANAGEMENT } from "@/lib/care-plan-form";
 
 interface CarePlanForm {
   plan_type: string;
+  /** NDIS plan management type, or UNSET_MANAGEMENT. Drives the plan's billing classification. */
+  management_type: string;
   ndis_number: string;
   plan_start_date: string;
   plan_end_date: string;
@@ -36,6 +40,7 @@ interface CarePlanForm {
 
 const emptyForm: CarePlanForm = {
   plan_type: "ndis",
+  management_type: UNSET_MANAGEMENT,
   ndis_number: "",
   plan_start_date: "",
   plan_end_date: "",
@@ -113,12 +118,28 @@ export default function CarePlansTab({ segment, clientId, coordinatorMode = fals
     enabled: !!tenantId,
   });
 
+  // Can each live plan's shifts be invoiced? (care_plan_billing_readiness: the plan's engagement
+  // classification, and if it is missing, what to fill in.) A failed lookup is shown, never hidden.
+  const livePlanIds = plans.filter((p: any) => p.review_status === "active").map((p: any) => p.id as string);
+  const readiness = useQuery({
+    queryKey: ["care_plan_billing_readiness", tenantId, livePlanIds.join(",")],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<BillingReadiness[]>("care_plan_billing_readiness", { _care_plan_ids: livePlanIds });
+      if (error) throw new Error(error.message);
+      return new Map((data ?? []).map((r) => [r.care_plan_id, r]));
+    },
+    enabled: !!tenantId && livePlanIds.length > 0,
+  });
+
   const save = useMutation({
     mutationFn: async () => {
       if (!selectedClientId) throw new Error("Please select a client");
       const payload: Record<string, unknown> = {
         client_id: selectedClientId,
-        plan_type: form.plan_type,
+        // plan_type + segment (+ management_type for NDIS) together: the plan's billing
+        // classification is recorded from them, and a plan whose two programme columns disagree
+        // can't be invoiced.
+        ...carePlanWriteFields(form.plan_type, form.management_type),
         ndis_number: form.ndis_number || null,
         plan_start_date: form.plan_start_date,
         plan_end_date: form.plan_end_date,
@@ -174,6 +195,7 @@ export default function CarePlansTab({ segment, clientId, coordinatorMode = fals
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["care_plans"] });
       qc.invalidateQueries({ queryKey: ["coordinator-caseload"] });
+      qc.invalidateQueries({ queryKey: ["care_plan_billing_readiness"] });
       reportSaveSuccess("Care plan", editId ? "updated" : "created");
       if (result?.fundingWarning) (coordinatorMode ? toast.info : toast.warning)(result.fundingWarning);
       setOpen(false);
@@ -192,7 +214,10 @@ export default function CarePlansTab({ segment, clientId, coordinatorMode = fals
     // can't silently blank it.
     const ndis = (await dbRpc<string | null>("decrypt_care_plan_ndis", { _care_plan_id: p.id })).data;
     setForm({
+      // A plan filed under a programme its plan_type disagrees with opens on the plan_type, so saving
+      // it makes the two agree (the billing readiness message asks for exactly that).
       plan_type: p.plan_type,
+      management_type: p.management_type || UNSET_MANAGEMENT,
       ndis_number: ndis || "",
       plan_start_date: p.plan_start_date,
       plan_end_date: p.plan_end_date,
@@ -291,6 +316,19 @@ export default function CarePlansTab({ segment, clientId, coordinatorMode = fals
                   <SelectItem value="private">Private</SelectItem>
                 </SelectContent>
               </Select>
+              {form.plan_type === "ndis" && (
+                <div>
+                  <label htmlFor="care-plan-management" className="text-sm text-muted-foreground">Plan management</label>
+                  <Select value={form.management_type} onValueChange={(v) => set("management_type", v)}>
+                    <SelectTrigger id="care-plan-management"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={UNSET_MANAGEMENT}>Not set — shifts can’t be invoiced</SelectItem>
+                      {PLAN_MANAGEMENT_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground mt-1">As stated on the participant’s NDIS plan. It decides who is invoiced or claimed for this plan’s shifts.</p>
+                </div>
+              )}
               {form.plan_type === "ndis" && (
                 <div>
                   <Input placeholder="NDIS Number (9 digits, starts with 43)" inputMode="numeric" maxLength={9} value={form.ndis_number} onChange={(e) => set("ndis_number", e.target.value)} {...fieldA11y(errors, "ndis_number", "care-plan-ndis")} />
@@ -406,6 +444,19 @@ export default function CarePlansTab({ segment, clientId, coordinatorMode = fals
                     {p.review_status === "pending_review" && (
                       <Badge variant="outline" className="ml-1 whitespace-nowrap">Awaiting manager approval</Badge>
                     )}
+                    {p.review_status === "active" && (() => {
+                      if (readiness.error) {
+                        return <Badge variant="outline" className="ml-1 whitespace-nowrap" title={(readiness.error as Error).message}>Billing status unavailable</Badge>;
+                      }
+                      const r = readiness.data?.get(p.id);
+                      const label = billingBlockLabel(r);
+                      return label ? (
+                        <>
+                          <Badge variant="outline" className="ml-1 whitespace-nowrap border-destructive/40 text-destructive">{label}</Badge>
+                          {r?.message && <p className="mt-1 max-w-[280px] text-xs text-destructive">{r.message}</p>}
+                        </>
+                      ) : null;
+                    })()}
                   </TableCell>
                   <TableCell>
                     <div className="flex gap-1">

@@ -14,6 +14,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { platformVisionConfigured, resolveTenantAi, visionRead } from "../_shared/tenant-ai.ts";
 import { lineIssues, normaliseInvoiceLines } from "../_shared/invoice-lines.ts";
+import { replyAfterSave } from "../_shared/pm-intake-duplicate.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*", // bearer-token auth; a pinned origin blocked every non-prod host (QA 2026-09-24)
@@ -187,7 +188,9 @@ Rules: use null for anything not clearly legible — never guess a figure or an 
 
     // Persist under the CALLER's identity, so the RPC's own membership check applies and the row
     // is attributable. Never write extraction results with the service-role client.
-    const { error: saveErr } = await anon.rpc("save_pm_intake_extraction", {
+    // A re-sent invoice (same ABN + number as one this firm already has) is saved as a flagged
+    // duplicate linked to the original — the RPC says so and the reply carries it (E2E #22).
+    const { data: savedRead, error: saveErr } = await anon.rpc("save_pm_intake_extraction", {
       _intake_id: intake_id,
       _status: "ok",
       _extraction: extracted,
@@ -195,7 +198,9 @@ Rules: use null for anything not clearly legible — never guess a figure or an 
     });
     if (saveErr) console.error("[extract-provider-invoice] save failed", saveErr.message);
 
-    return json(200, {
+    // A failed save is never reported as a successful read: replyAfterSave answers 500 with a
+    // plain-language detail, so the screen can't say "Details read" over an unchanged row.
+    const reply = replyAfterSave({
       available: true,
       flow: FLOW,
       extracted,
@@ -205,8 +210,8 @@ Rules: use null for anything not clearly legible — never guess a figure or an 
       // Advisory only: there is no auto-convert path. A person confirms every invoice before it
       // becomes payable, because the next step after this is money leaving a participant's plan.
       recommendation: issues.length === 0 && typeof confidence === "number" && confidence >= 0.9 ? "looks_clean" : "check_carefully",
-      saved: !saveErr,
-    });
+    }, saveErr, savedRead);
+    return json(reply.status, reply.body);
   } catch (err) {
     console.error("[extract-provider-invoice] fatal", err);
     return json(500, { error: "internal_error" });

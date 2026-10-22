@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Loader2, AlertTriangle, TrendingDown, TrendingUp, Info } from "lucide-react";
 import { totals, groupBy, leakage, type ProfitRow } from "@/lib/profitability";
 import { fetchShiftProfit } from "@/lib/shift-profit-data";
+import { rateReadinessNextStep } from "@/lib/schads-engine";
 
 const money = (n: number) =>
   n.toLocaleString("en-AU", { style: "currency", currency: "AUD", maximumFractionDigits: 0 });
@@ -80,9 +81,8 @@ export function ShiftProfitabilityPanel() {
               <div className="text-sm">
                 <p className="font-medium text-destructive">These margins are provisional</p>
                 <p className="text-muted-foreground">
-                  {data.readiness.reason}. {data.readiness.legacyActive} placeholder rate(s) are still
-                  active, so cost — and therefore every margin below — is not award-accurate. Complete
-                  the award cutover in Settings before acting on these numbers.
+                  {data.readiness.reason}, so cost — and therefore every margin below — is not
+                  award-accurate. {rateReadinessNextStep(data.readiness)}
                 </p>
               </div>
             </div>

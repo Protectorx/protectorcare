@@ -45,6 +45,17 @@ export function OfflineIndicator() {
   };
 
   const totalIssues = pendingCount + failedCount + conflictCount + manualCount;
+  // Items the user has to act on. Manual-review items count too: on their own they used to give an
+  // empty red chip (the label only checked failed / conflict).
+  const attentionCount = failedCount + conflictCount + manualCount;
+  /** The whole status in words (tooltip), since phones show a shortened label. */
+  const statusText = !isOnline
+    ? `Offline${pendingCount > 0 ? ` — ${pendingCount} change${pendingCount === 1 ? "" : "s"} queued` : ""}`
+    : isReconnecting ? "Reconnecting…"
+    : attentionCount > 0 ? `${attentionCount} queued change${attentionCount === 1 ? "" : "s"} need${attentionCount === 1 ? "s" : ""} attention — tap to review`
+    : pendingCount > 0 ? `Syncing ${pendingCount} queued change${pendingCount === 1 ? "" : "s"}…`
+    : staleCacheWarning ? (syncing ? "Refreshing cache…" : "Cached data is over 24 hours old — tap to refresh")
+    : "";
 
   // Nothing to show when online with no issues and no stale cache
   if (isOnline && !isReconnecting && totalIssues === 0 && !staleCacheWarning) return null;
@@ -80,12 +91,16 @@ export function OfflineIndicator() {
             handleManualSync();
           }
         }}
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+        // In the back-office header this is the one item that may shorten (min-w-0 + truncated text),
+        // so the menu button, search, bell and account menu always stay on a 360px screen. The full
+        // status is in the tooltip, and a tap opens the queue (per-item retry and Sync All).
+        title={statusText || undefined}
+        className={`flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden px-2 sm:gap-2 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
           !isOnline
             ? "bg-warning/15 text-warning-emphasis border border-warning/15"
             : isReconnecting
             ? "bg-info/15 text-info border border-info/15 animate-pulse"
-            : failedCount > 0 || conflictCount > 0 || manualCount > 0
+            : attentionCount > 0
             ? "bg-destructive/10 text-destructive border border-destructive/30"
             : staleCacheWarning
             ? "bg-warning/15 text-warning-emphasis border border-warning/15"
@@ -94,43 +109,49 @@ export function OfflineIndicator() {
       >
         {!isOnline ? (
           <>
-            <WifiOff className="h-3.5 w-3.5" />
-            <span>Offline</span>
+            <WifiOff className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Offline</span>
             {pendingCount > 0 && (
-              <Badge variant="secondary" className="text-[10px] px-1.5 py-0">{pendingCount} queued</Badge>
+              <Badge variant="secondary" className="shrink-0 text-[10px] px-1.5 py-0">
+                {pendingCount}<span className="hidden sm:inline">&nbsp;queued</span>
+              </Badge>
             )}
-            {lastSyncAt && <span className="text-[10px] opacity-70">Last sync: {formatTime(lastSyncAt)}</span>}
+            {/* Phones: the header has no room for it — the queue view (tap) shows the detail. */}
+            {lastSyncAt && <span className="hidden text-[10px] opacity-70 sm:inline">Last sync: {formatTime(lastSyncAt)}</span>}
           </>
         ) : isReconnecting ? (
           <>
-            <Wifi className="h-3.5 w-3.5" />
-            <span>Reconnecting…</span>
+            <Wifi className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Reconnecting…</span>
           </>
-        ) : failedCount > 0 || conflictCount > 0 ? (
+        ) : attentionCount > 0 ? (
           <>
-            <AlertCircle className="h-3.5 w-3.5" />
-            <span>{failedCount + conflictCount + manualCount} need attention</span>
-            <Button variant="ghost" size="sm" className="h-5 px-2 text-[10px]" onClick={(e) => { e.stopPropagation(); handleManualSync(); }} disabled={syncing}>
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate sm:hidden">{attentionCount} issue{attentionCount === 1 ? "" : "s"}</span>
+            <span className="hidden truncate sm:inline">{attentionCount} need attention</span>
+            {/* Phones: no inline Retry (no room); the queue the chip opens has Retry and Sync All. */}
+            <Button variant="ghost" size="sm" className="hidden h-5 px-2 text-[10px] sm:inline-flex" onClick={(e) => { e.stopPropagation(); handleManualSync(); }} disabled={syncing}>
               <RefreshCw className={`h-3 w-3 mr-1 ${syncing ? "animate-spin" : ""}`} />Retry
             </Button>
-            <ChevronDown className="h-3 w-3 opacity-50" />
+            <ChevronDown className="h-3 w-3 shrink-0 opacity-50" />
           </>
         ) : pendingCount > 0 ? (
           <>
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-            <span>Syncing {pendingCount}…</span>
+            <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${syncing ? "animate-spin" : ""}`} />
+            <span className="truncate">Syncing {pendingCount}…</span>
           </>
         ) : staleCacheWarning ? (
           <>
             {syncing ? (
               <>
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                <span>Refreshing cache…</span>
+                <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                <span className="truncate">Refreshing cache…</span>
               </>
             ) : (
               <>
-                <Clock className="h-3.5 w-3.5" />
-                <span>Cache stale &gt;24h — tap to refresh</span>
+                <Clock className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate sm:hidden">Cache &gt;24h old</span>
+                <span className="hidden truncate sm:inline">Cache stale &gt;24h — tap to refresh</span>
               </>
             )}
           </>

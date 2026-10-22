@@ -43,6 +43,17 @@ describe("buildPmBoard", () => {
   it("drops settled invoices (NDIA paid and provider paid)", () => {
     expect(board.flatMap((l) => l.cards).some((c) => c.invoiceId === "v5")).toBe(false);
   });
+  it("puts a re-sent copy in Exceptions as a duplicate, never in To Review (E2E #22)", () => {
+    const b = buildPmBoard({
+      intake: [{ id: "d1", status: "duplicate", extraction_status: "ok", created_at: "", provider_name: "E2E Therapy Co", invoice_number: "E2E-INV-001",
+        total: 193.99, participant_name: null, rejected_reason: null, duplicate_of_number: "E2E-INV-001" }],
+      invoices: [],
+    });
+    const at = (id: string) => b.find((l) => l.id === id)!.cards;
+    expect(at("to_review")).toEqual([]);
+    expect(at("exceptions").map((c) => [c.key, c.tag, c.action])).toEqual([["in-d1", "Duplicate — not entered", "enter"]]);
+    expect(at("exceptions")[0].sub).toBe("E2E Therapy Co · copy of E2E-INV-001");
+  });
 });
 
 describe("placeInvoice", () => {

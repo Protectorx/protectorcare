@@ -13708,6 +13708,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           due_date: string | null
+          duplicate_of: string | null
           entity_id: string
           extraction: Json | null
           extraction_error: string | null
@@ -13740,6 +13741,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           due_date?: string | null
+          duplicate_of?: string | null
           entity_id: string
           extraction?: Json | null
           extraction_error?: string | null
@@ -13772,6 +13774,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           due_date?: string | null
+          duplicate_of?: string | null
           entity_id?: string
           extraction?: Json | null
           extraction_error?: string | null
@@ -13801,6 +13804,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "pm_invoice_intake_duplicate_of_fkey"
+            columns: ["duplicate_of"]
+            isOneToOne: false
+            referencedRelation: "pm_invoice_intake"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "pm_invoice_intake_entity_id_fkey"
             columns: ["entity_id"]
@@ -17322,46 +17332,46 @@ export type Database = {
       schads_worker_mapping: {
         Row: {
           basis: string | null
-          classification_level: number
+          classification_level: number | null
           confirmed_at: string | null
           confirmed_by: string | null
           created_at: string
           employee_id: string
-          employment_type: string
+          employment_type: string | null
           id: string
           pay_point: number
           status: string
-          stream: string
+          stream: string | null
           tenant_id: string
           updated_at: string
         }
         Insert: {
           basis?: string | null
-          classification_level: number
+          classification_level?: number | null
           confirmed_at?: string | null
           confirmed_by?: string | null
           created_at?: string
           employee_id: string
-          employment_type: string
+          employment_type?: string | null
           id?: string
           pay_point?: number
           status?: string
-          stream: string
+          stream?: string | null
           tenant_id: string
           updated_at?: string
         }
         Update: {
           basis?: string | null
-          classification_level?: number
+          classification_level?: number | null
           confirmed_at?: string | null
           confirmed_by?: string | null
           created_at?: string
           employee_id?: string
-          employment_type?: string
+          employment_type?: string | null
           id?: string
           pay_point?: number
           status?: string
-          stream?: string
+          stream?: string | null
           tenant_id?: string
           updated_at?: string
         }
@@ -24941,7 +24951,7 @@ export type Database = {
           _intake_id: string
           _status: string
         }
-        Returns: undefined
+        Returns: Json
       }
       scanner_is_working: {
         Args: { _bucket: string; _within?: string }
