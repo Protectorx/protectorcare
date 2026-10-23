@@ -260,7 +260,9 @@ export default function SettingsPage() {
             </Card>
             <MfaSettingsCard />
             {(hasRole("company_admin") || hasRole("platform_admin")) && tenant && <TenantMfaPolicyCard />}
-            {/* seed-demo-data refuses production (404), so the card would be a dead control there. */}
+            {/* seed-demo-data refuses to LOAD in production (404), so the card stays out of production;
+                there, an admin clears demo data from the demo banner (shown while demo clients, shifts
+                or invoices exist). */}
             {!import.meta.env.PROD && <DemoDataCard />}
           </TabsContent>
 
