@@ -3,7 +3,7 @@
 // /planning and the body of /ops/roster. Rows are staff (with the pinned Vacant Shift row) or clients,
 // columns are days; Day / Weekly / Fortnightly / List. Add, edit, move (drag), assign, broadcast,
 // approve, complete, cancel and print shifts; templates; award flags and Publish; every open alert.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
@@ -28,7 +28,7 @@ import { usePrintDocument } from "@/hooks/use-print-document";
 import { useSchedule, type OpenAlert } from "@/hooks/use-schedule";
 import { flagCounts, flagsByShift, publishError, FLAG_LABEL } from "@/lib/roster";
 import {
-  activeFilterCount, buildRows, DEFAULT_FILTERS, dropPatch, filterShifts, moveBlock, PERIOD_LABEL, periodDays, periodLabel,
+  activeFilterCount, buildRows, DEFAULT_FILTERS, dropPatch, dropRefusal, filterShifts, moveBlock, PERIOD_LABEL, periodDays, periodLabel,
   periodWeeks, stepAnchor, time12, type ScheduleFilters, type SchedulePeriod, type ScheduleRow, type ScheduleRowMode, type ScheduleShift,
 } from "@/lib/schedule";
 import { approveShift, moveShift } from "@/lib/schedule-actions";
@@ -71,7 +71,9 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
   const { tenantId, user, roles, isReadOnly } = useAuth();
   const qc = useQueryClient();
   const { print, isPrinting } = usePrintDocument();
-  const canManage = !isReadOnly && (roles.includes("platform_admin") || roles.includes("company_admin") || roles.includes("manager"));
+  // Staff roles run the award checks and capacity (the server returns nothing to anyone else).
+  const isStaff = roles.includes("platform_admin") || roles.includes("company_admin") || roles.includes("manager");
+  const canManage = !isReadOnly && isStaff;
   const today = isoToday();
 
   const [anchor, setAnchor] = useState(initial?.date ?? today);
@@ -87,21 +89,29 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(initial?.panel === "alerts" || initial?.panel === "offers");
   const [alertsTab, setAlertsTab] = useState<"alerts" | "offers">(initial?.panel === "offers" ? "offers" : "alerts");
-  const [templatesOpen, setTemplatesOpen] = useState(initial?.panel === "templates");
+  const [templatesOpen, setTemplatesOpen] = useState(initial?.panel === "templates" && canManage);
   const [movingId, setMovingId] = useState<string | null>(null);
   const [approvingId, setApprovingId] = useState<string | null>(null);
 
-  // A deep link while the page is already open (help assistant, notification, alert link).
+  // A deep link while the page is already open (help assistant, notification, alert link). Each link
+  // applies once (the mount's link is already in the state above) and says the whole state: anything
+  // it doesn't ask for goes back to the default, so one link's drawer or filter doesn't leak into the next.
+  const appliedKey = useRef(initialKey);
   useEffect(() => {
-    if (!initialKey || !initial) return;
-    if (initial.period) setPeriod(initial.period);
+    if (!initialKey || initialKey === appliedKey.current || !initial) return;
+    appliedKey.current = initialKey;
+    setPeriod(initial.period ?? "week");
     if (initial.date) setAnchor(initial.date);
-    if (initial.vacant) setFilters((f) => ({ ...f, onlyVacant: true }));
-    if (initial.shiftId) setOpenId(initial.shiftId);
-    if (initial.panel === "alerts" || initial.panel === "offers") { setAlertsTab(initial.panel); setAlertsOpen(true); }
-    if (initial.panel === "templates") setTemplatesOpen(true);
+    setFilters((f) => ({ ...f, onlyVacant: !!initial.vacant }));
+    setOpenId(initial.shiftId ?? null);
+    if (initial.panel === "alerts" || initial.panel === "offers") setAlertsTab(initial.panel);
+    setAlertsOpen(initial.panel === "alerts" || initial.panel === "offers");
+    setTemplatesOpen(initial.panel === "templates" && canManage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialKey]);
+
+  // A selection belongs to the shifts on screen: a new period starts a new one.
+  useEffect(() => { setSelected(new Set()); }, [anchor, period]);
 
   const days = useMemo(() => periodDays(anchor, period), [anchor, period]);
   const weeks = useMemo(() => periodWeeks(anchor, period), [anchor, period]);
@@ -115,11 +125,12 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
     for (const a of data.alerts.data ?? []) if (a.shift_id) m.set(a.shift_id, [...(m.get(a.shift_id) ?? []), a]);
     return m;
   }, [data.alerts.data]);
-  const offersByShift = data.offers.data ?? new Map<string, number>();
+  const offersByShift = data.offers.error ? null : data.offers.data ?? new Map<string, number>();
   const visible = useMemo(() => filterShifts(all, filters, flagged), [all, filters, flagged]);
   const rows = useMemo(() => buildRows(visible, mode, data.capacity.data ?? [], filters), [visible, mode, data.capacity.data, filters]);
   const openShift = openId ? all.find((s) => s.id === openId) ?? null : null;
-  const selectedShifts = all.filter((s) => selected.has(s.id));
+  // Only what is on screen: a ticked shift hidden by a search or filter is not acted on.
+  const selectedShifts = visible.filter((s) => selected.has(s.id));
   const counts = flagCounts(data.flags);
   // Live (not cancelled) shifts per roster week — publishing an empty week is refused.
   const weekShiftCounts = useMemo(() => {
@@ -131,12 +142,15 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
     return m;
   }, [all]);
   const openAlerts = data.alerts.data?.length ?? 0;
+  const alertsLabel = data.alerts.isLoading ? "" : data.alerts.error ? " (?)" : ` (${openAlerts}${openAlerts >= 1000 ? "+" : ""})`;
   const loading = data.shifts.isLoading || data.capacity.isLoading;
   const loadError = (data.shifts.error ?? data.capacity.error) as Error | null;
 
   const toggle = (id: string) => setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const refresh = () => {
-    for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts", "shift_alerts"]) qc.invalidateQueries({ queryKey: [k] });
+    for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts", "shift_alerts", "shift_cost_estimate", "shift-offers-monitor"]) {
+      qc.invalidateQueries({ queryKey: [k] });
+    }
   };
   const ctx = { tenantId: tenantId!, userId: user?.id };
 
@@ -149,6 +163,8 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
   };
 
   const onDrop = async (s: ScheduleShift, row: ScheduleRow, date: string) => {
+    const refused = dropRefusal(s, { row, date }, mode);
+    if (refused) { toast.error(`Not moved: ${refused}`); return; }
     const patch = dropPatch(s, { row, date }, mode);
     if (!patch) return;
     const why = moveBlock(s);
@@ -160,6 +176,7 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
     if (r.ok) {
       const to = patch.employee_id === null ? "Vacant" : patch.employee_id ? row.name : s.employees?.full_name ?? "the same worker";
       toast.success(`Moved to ${to}${patch.shift_date ? ` on ${format(new Date(`${patch.shift_date}T00:00:00`), "EEE d MMM")}` : ""}.`);
+      if (r.warning) toast.warning(r.warning);
     } else {
       toast.error(`Not moved: ${r.reason}`);
     }
@@ -191,7 +208,8 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
     const a = document.createElement("a");
     a.href = url; a.download = `schedule-${days[0]}-to-${days[days.length - 1]}.csv`; a.click();
     URL.revokeObjectURL(url);
-    toast.success(`Exported ${visible.length} shift${visible.length === 1 ? "" : "s"}.`);
+    // A read-only (auditor) download is re-issued through the logged export guard, which can still refuse it.
+    if (!isReadOnly) toast.success(`Exported ${visible.length} shift${visible.length === 1 ? "" : "s"}.`);
   };
 
   return (
@@ -217,9 +235,10 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => { setAlertsTab("alerts"); setAlertsOpen(true); }}
             className={cn(openAlerts > 0 && "border-destructive text-destructive")}>
-            <Bell className="mr-1 h-4 w-4" />Alerts{data.alerts.isLoading ? "" : ` (${openAlerts}${openAlerts >= 1000 ? "+" : ""})`}
+            <Bell className="mr-1 h-4 w-4" />Alerts{alertsLabel}
           </Button>
-          <PublishControl weeks={data.weekFlags} publications={data.publications} canPublish={canManage} weekShiftCounts={weekShiftCounts} />
+          {/* Day view only holds one day, so "nothing rostered that week" is left to the server there. */}
+          <PublishControl weeks={data.weekFlags} publications={data.publications} canPublish={canManage} weekShiftCounts={period === "day" ? null : weekShiftCounts} />
           <Select value={period} onValueChange={(v) => setPeriod(v as SchedulePeriod)}>
             <SelectTrigger className="h-9 w-[140px]" aria-label="Period"><SelectValue /></SelectTrigger>
             <SelectContent>{(["day", "week", "fortnight", "list"] as const).map((p) => <SelectItem key={p} value={p}>{PERIOD_LABEL[p]}</SelectItem>)}</SelectContent>
@@ -262,7 +281,9 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
         </div>
         <span className="text-xs text-muted-foreground">
           {visible.length} shift{visible.length === 1 ? "" : "s"}
-          {data.flagsLoading ? " · checking awards…" : ` · ${counts.block} blocking · ${counts.warn} warning${counts.warn === 1 ? "" : "s"}`}
+          {!isStaff ? " · award checks are run by managers"
+            : data.flagsError ? " · award checks didn't run"
+            : data.flagsLoading ? " · checking awards…" : ` · ${counts.block} blocking · ${counts.warn} warning${counts.warn === 1 ? "" : "s"}`}
           {canManage && period !== "list" && " · drag a scheduled shift to move it"}
         </span>
       </div>
@@ -271,6 +292,8 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
       {data.flagsError && <p role="alert" className="text-xs text-destructive">Couldn't run the award checks: {data.flagsError.message}. Flags below may be missing.</p>}
       {data.holidays.error && <p role="alert" className="text-xs text-destructive">{(data.holidays.error as Error).message} Public-holiday marks may be missing.</p>}
       {data.alerts.error && <p role="alert" className="text-xs text-destructive">Couldn't load shift alerts: {(data.alerts.error as Error).message}</p>}
+      {data.offers.error && <p role="alert" className="text-xs text-destructive">Couldn't load the offers sent for vacant shifts: {(data.offers.error as Error).message}</p>}
+      {data.publications.some((p) => p.error) && <p role="alert" className="text-xs text-destructive">Couldn't check whether this period is published: {data.publications.find((p) => p.error)!.error!.message}</p>}
 
       {/* ── body ── */}
       {loading ? (
@@ -295,7 +318,9 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
         <ScheduleGrid rows={rows} days={days} mode={mode} today={today} holidays={data.holidays.data ?? new Set()} flagsByShift={byShift}
           alertsByShift={alertsByShift} offersByShift={offersByShift} canManage={canManage} selecting={selecting} selected={selected}
           movingId={movingId} periodStart={days[0]} periodEnd={days[days.length - 1]} onToggleSelect={toggle}
-          onOpen={(s) => setOpenId(s.id)} onAdd={onAdd} onDrop={onDrop} />
+          onOpen={(s) => setOpenId(s.id)} onAdd={onAdd} onDrop={onDrop}
+          upcomingVacant={{ count: data.upcomingVacant.data?.count ?? 0, next: data.upcomingVacant.data?.next ?? null, error: !!data.upcomingVacant.error }}
+          onJump={(d) => setAnchor(d)} />
       )}
 
       {data.flags.length > 0 && (
@@ -337,7 +362,7 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
         onPrint={() => openShift && print("shift_report", openShift.id)}
         onShowAlerts={() => { setAlertsTab("alerts"); setAlertsOpen(true); }}
       />
-      {openId && !data.shifts.isLoading && !openShift && (
+      {openId && !data.shifts.isLoading && !data.shifts.error && !openShift && (
         <OutOfRangeNotice onClose={() => setOpenId(null)} />
       )}
       <ShiftFormDialog open={form.open} onOpenChange={(o) => setForm((f) => ({ ...f, open: o }))} segment={segment} shift={form.shift} initial={form.initial}
@@ -349,8 +374,8 @@ export function ScheduleView({ segment, initial, initialKey }: Props) {
       {cancelId && (
         <CancellationDialog shiftId={cancelId} open={!!cancelId} onOpenChange={(o) => { if (!o) setCancelId(null); }} onCancelled={refresh} />
       )}
-      <AlertsSheet open={alertsOpen} tab={alertsTab} onTab={setAlertsTab} onOpenChange={setAlertsOpen} onShowShift={showShift} />
-      <Dialog open={templatesOpen} onOpenChange={setTemplatesOpen}>
+      <AlertsSheet open={alertsOpen} tab={alertsTab} onTab={setAlertsTab} onOpenChange={setAlertsOpen} onShowShift={showShift} readOnly={!canManage} />
+      <Dialog open={templatesOpen && canManage} onOpenChange={setTemplatesOpen}>
         <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Roster templates</DialogTitle>
@@ -392,14 +417,14 @@ function FiltersPopover({ filters, onChange }: { filters: ScheduleFilters; onCha
         <div className="space-y-1">
           <Label className="text-xs">Program</Label>
           <Select value={filters.segment} onValueChange={(v) => set("segment", v as ScheduleFilters["segment"])}>
-            <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8" aria-label="Program"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="all">All programs</SelectItem><SelectItem value="ndis">NDIS</SelectItem><SelectItem value="aged_care">Aged care</SelectItem></SelectContent>
           </Select>
         </div>
         <div className="space-y-1">
           <Label className="text-xs">Shifts</Label>
           <Select value={filters.status} onValueChange={(v) => set("status", v as ScheduleFilters["status"])}>
-            <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8" aria-label="Cancelled shifts"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="active">Hide cancelled</SelectItem><SelectItem value="all">All, including cancelled</SelectItem><SelectItem value="cancelled">Cancelled only</SelectItem></SelectContent>
           </Select>
         </div>
@@ -417,8 +442,9 @@ function FiltersPopover({ filters, onChange }: { filters: ScheduleFilters; onCha
 
 function PublishControl({ weeks, publications, canPublish, weekShiftCounts }: {
   weeks: { week: string; flags: { severity: string }[]; loading: boolean }[];
-  publications: { week: string; data: { published_at: string } | null; loading: boolean }[];
-  canPublish: boolean; weekShiftCounts: Record<string, number>;
+  publications: { week: string; data: { published_at: string } | null; loading: boolean; error: Error | null }[];
+  /** null = not known for whole weeks (Day view) — the server refuses an empty week itself. */
+  canPublish: boolean; weekShiftCounts: Record<string, number> | null;
 }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
@@ -434,7 +460,10 @@ function PublishControl({ weeks, publications, canPublish, weekShiftCounts }: {
   const info = weeks.map((w, i) => {
     const block = w.flags.filter((f) => f.severity === "block").length;
     const pub = publications[i]?.data;
-    const why = w.loading ? "Running the award checks…" : block > 0 ? `Fix the ${block} blocking flag${block === 1 ? "" : "s"} first` : !weekShiftCounts[w.week] ? "Nothing rostered that week" : null;
+    const why = w.loading ? "Running the award checks…"
+      : publications[i]?.error ? "Couldn't check whether it's already published"
+      : block > 0 ? `Fix the ${block} blocking flag${block === 1 ? "" : "s"} first`
+      : weekShiftCounts && !weekShiftCounts[w.week] ? "Nothing rostered that week" : null;
     return { week: w.week, block, pub, why };
   });
   const label = (i: typeof info[number]) => `${i.pub ? "Re-publish" : "Publish"} week of ${format(new Date(`${i.week}T00:00:00`), "d MMM")}`;

@@ -27,7 +27,8 @@ export function BulkEditBar({ shifts, onClear }: { shifts: ScheduleShift[]; onCl
   const ctx = { tenantId: tenantId!, userId: user?.id };
 
   // Billing items come from ONE segment's price table, so a mixed selection can't share one.
-  const segments = useMemo(() => new Set(shifts.map((s) => segmentOf(s.segment ?? s.clients ?? null))), [shifts]);
+  // The client's own program (as setBillingItem uses), not the shift's stored one.
+  const segments = useMemo(() => new Set(shifts.map((s) => segmentOf(s.clients?.segment ? s.clients : s.segment))), [shifts]);
   const segment = segments.size === 1 ? [...segments][0] : null;
   const cfg = segmentConfig(segment ?? "ndis");
   const unpriced = shifts.filter((s) => !(shiftBillingCode(s) && Number(s.unit_price) > 0));
@@ -66,10 +67,14 @@ export function BulkEditBar({ shifts, onClear }: { shifts: ScheduleShift[]; onCl
   });
 
   const finish = (title: string, outcomes: Outcome[]) => {
-    for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts"]) qc.invalidateQueries({ queryKey: [k] });
-    setResult({ title, outcomes });
+    for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts", "shift_cost_estimate", "shift-offers-monitor"]) {
+      qc.invalidateQueries({ queryKey: [k] });
+    }
     setMode(null);
-    if (outcomes.every((o) => o.ok)) onClear();
+    // All clean: say so and leave bulk edit (which unmounts this bar, so a dialog here would vanish).
+    // Anything refused or half-done keeps the bar open with the per-shift list.
+    if (outcomes.every((o) => o.ok && !o.warning)) { toast.success(title); onClear(); return; }
+    setResult({ title, outcomes });
   };
   const go = async (title: string, verb: string, fn: () => Promise<Outcome[]>) => {
     setBusy(true);
@@ -130,8 +135,8 @@ export function BulkEditBar({ shifts, onClear }: { shifts: ScheduleShift[]; onCl
           <ul className="max-h-80 divide-y overflow-y-auto text-sm">
             {(result?.outcomes ?? []).map((o) => (
               <li key={o.id} className="py-1.5">
-                <span className={o.ok ? "text-success" : "text-destructive"}>{o.ok ? "Done" : "Not done"}</span> — {o.label}
-                {!o.ok && <div className="text-xs text-muted-foreground">{o.reason}</div>}
+                <span className={!o.ok ? "text-destructive" : o.warning ? "text-warning-emphasis" : "text-success"}>{!o.ok ? "Not done" : o.warning ? "Done, with a problem" : "Done"}</span> — {o.label}
+                {(o.reason || o.warning) && <div className="text-xs text-muted-foreground">{o.ok ? o.warning : o.reason}</div>}
               </li>
             ))}
           </ul>

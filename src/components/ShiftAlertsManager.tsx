@@ -18,7 +18,11 @@ import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 
 /** Shift alerts across the whole organisation (not just the week on screen). `onShowShift` jumps the
  *  Schedule to an alert's shift. */
-export default function ShiftAlertsManager({ onShowShift }: { onShowShift?: (shiftId: string, shiftDate: string) => void } = {}) {
+export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
+  onShowShift?: (shiftId: string, shiftDate: string) => void;
+  /** Read-only viewers (auditors) see the alerts without the Resolve / Approve actions. */
+  readOnly?: boolean;
+} = {}) {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [tab, setTab] = useState("open");
@@ -114,7 +118,7 @@ export default function ShiftAlertsManager({ onShowShift }: { onShowShift?: (shi
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="open">{tab === "open" && !isLoading ? `Open (${alerts.length})` : "Open"}</TabsTrigger>
+          <TabsTrigger value="open">{tab === "open" && !isLoading && !loadError ? `Open (${alerts.length}${alerts.length >= 200 ? "+" : ""})` : "Open"}</TabsTrigger>
           <TabsTrigger value="resolved">Resolved</TabsTrigger>
         </TabsList>
 
@@ -155,12 +159,12 @@ export default function ShiftAlertsManager({ onShowShift }: { onShowShift?: (shi
                       )}
                     </TableCell>
                     <TableCell>
-                      {a.status !== "resolved" && a.alert_type === "hours_over_roster" && a.shift_id && (
+                      {!readOnly && a.status !== "resolved" && a.alert_type === "hours_over_roster" && a.shift_id && (
                         <Button size="sm" className="mr-1.5" disabled={approveOverrun.isPending} onClick={() => approveOverrun.mutate(a.shift_id)}>
                           Approve extra hours
                         </Button>
                       )}
-                      {a.status !== "resolved" && (
+                      {!readOnly && a.status !== "resolved" && (
                         <Button
                           size="sm"
                           variant="outline"

@@ -385,7 +385,11 @@ export default function ClientManagement() {
                     {visibleItems.map((item) => (
                       <button
                         key={item.id}
-                        onClick={() => setActiveTab(item.id)}
+                        onClick={() => {
+                          // A menu click is a fresh visit: the last deep link's drawer / filter isn't replayed.
+                          setScheduleLink((prev) => ({ initial: {}, key: prev.key }));
+                          setActiveTab(item.id);
+                        }}
                         className={cn(
                           "flex items-center gap-2.5 w-full px-3 py-2 text-sm rounded-md transition-colors",
                           activeTab === item.id
@@ -439,6 +443,12 @@ export default function ClientManagement() {
   );
 }
 
+/** YYYY-MM-DD that is a real calendar day (2026-02-31 is not). */
+const isRealDate = (d: string) => {
+  const t = Date.parse(`${d}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d;
+};
+
 /** The Schedule state a Client Management URL asks for (old tab ids included). */
 function scheduleInitial(params: URLSearchParams): ScheduleInitial {
   const legacy = legacyScheduleTab(params.get("tab") ?? "") ?? {};
@@ -447,7 +457,7 @@ function scheduleInitial(params: URLSearchParams): ScheduleInitial {
   return {
     ...legacy,
     ...(period && ["day", "week", "fortnight", "list"].includes(period) ? { period } : {}),
-    ...(date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? { date } : {}),
+    ...(date && isRealDate(date) ? { date } : {}),
     ...(params.get("shift") ? { shiftId: params.get("shift")! } : {}),
   };
 }

@@ -36,7 +36,7 @@ function OffersMonitor({ onShowShift }: { onShowShift: (shiftId: string, date: s
   });
   if (isLoading) return <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
   if (error) return <p role="alert" className="py-6 text-center text-sm text-destructive">Couldn't load offers: {(error as Error).message}</p>;
-  if (offers.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">No offers yet. Broadcast a vacant shift from the Vacant Shift row.</p>;
+  if (offers.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">No offers sent yet. Open a shift in the Vacant Shift row and click Broadcast.</p>;
   return (
     <ul className="divide-y">
       {offers.map((o) => (
@@ -52,9 +52,9 @@ function OffersMonitor({ onShowShift }: { onShowShift: (shiftId: string, date: s
   );
 }
 
-export function AlertsSheet({ open, tab, onTab, onOpenChange, onShowShift }: {
+export function AlertsSheet({ open, tab, onTab, onOpenChange, onShowShift, readOnly }: {
   open: boolean; tab: "alerts" | "offers"; onTab: (t: "alerts" | "offers") => void;
-  onOpenChange: (o: boolean) => void; onShowShift: (shiftId: string, date: string) => void;
+  onOpenChange: (o: boolean) => void; onShowShift: (shiftId: string, date: string) => void; readOnly: boolean;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -65,7 +65,7 @@ export function AlertsSheet({ open, tab, onTab, onOpenChange, onShowShift }: {
         </SheetHeader>
         <Tabs value={tab} onValueChange={(v) => onTab(v as "alerts" | "offers")} className="mt-4">
           <TabsList><TabsTrigger value="alerts">Shift alerts</TabsTrigger><TabsTrigger value="offers">Offers</TabsTrigger></TabsList>
-          <TabsContent value="alerts"><ShiftAlertsManager onShowShift={onShowShift} /></TabsContent>
+          <TabsContent value="alerts"><ShiftAlertsManager onShowShift={onShowShift} readOnly={readOnly} /></TabsContent>
           <TabsContent value="offers"><OffersMonitor onShowShift={onShowShift} /></TabsContent>
         </Tabs>
       </SheetContent>

@@ -47,7 +47,12 @@ export function ScheduleList({ shifts, flagsByShift, alertsByShift, selecting, s
                   </TableCell>
                 )}
                 <TableCell className="whitespace-nowrap font-medium">
-                  {day(s.shift_date)}
+                  {/* The row is clickable for the mouse; this button is the keyboard / screen-reader way in. */}
+                  <button type="button" className="text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={`Open shift: ${s.clients?.name ?? "client"}, ${day(s.shift_date)} ${time12(s.start_time)}`}
+                    onClick={(e) => { e.stopPropagation(); onOpen(s); }}>
+                    {day(s.shift_date)}
+                  </button>
                   {s.regulatory_override && <Badge variant="outline" className="ml-2 gap-1 border-warning text-[10px] text-warning-emphasis"><Shield className="h-3 w-3" />Override</Badge>}
                 </TableCell>
                 <TableCell className="whitespace-nowrap tabular-nums">{time12(s.start_time)} – {time12(s.end_time)}</TableCell>

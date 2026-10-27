@@ -15,8 +15,10 @@ interface Leave { id: string; type: string | null; start_date: string; end_date:
 interface Unavail { id: string; is_recurring: boolean; day_of_week: number | null; start_date: string | null; end_date: string | null; start_time: string | null; end_time: string | null; reason: string | null }
 interface Avail { id: string; day_of_week: number; start_time: string | null; end_time: string | null }
 
-export function AvailabilityPopover({ employeeId, name, capacity, hours, start, end }: {
+export function AvailabilityPopover({ employeeId, name, capacity, hours, weekTotal, start, end }: {
   employeeId: string; name: string; capacity: StaffRowSource | null; hours: number; start: string; end: string;
+  /** `hours` is the roster week's total (Day view), not the period's. */
+  weekTotal?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const q = useQuery({
@@ -40,13 +42,13 @@ export function AvailabilityPopover({ employeeId, name, capacity, hours, start, 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" className="text-left text-[11px] font-medium text-success underline-offset-2 hover:underline">View Availability</button>
+        <button type="button" aria-label={`View availability for ${name}`} className="text-left text-[11px] font-medium text-success underline-offset-2 hover:underline">View Availability</button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 text-sm">
         <p className="font-semibold">{name}</p>
         {capacity && (
           <p className="text-xs text-muted-foreground">
-            {hoursLine({ rostered_hours: hours, capacity_hours: capacity.capacity_hours })} this period
+            {hoursLine({ rostered_hours: hours, capacity_hours: capacity.capacity_hours })} {weekTotal ? "this week" : "this period"}
             {capacity.capacity_is_default ? " (default capacity)" : ""}
           </p>
         )}

@@ -8,7 +8,7 @@ import { segmentConfig, segmentOf, shiftBillingCode } from "@/lib/segment-config
 export type SchedulePeriod = "day" | "week" | "fortnight" | "list";
 export type ScheduleRowMode = "staff" | "client";
 
-export const PERIOD_LABEL: Record<SchedulePeriod, string> = { day: "Day", week: "Weekly", fortnight: "Fortnightly", list: "List" };
+export const PERIOD_LABEL: Record<SchedulePeriod, string> = { day: "Daily", week: "Weekly", fortnight: "Fortnightly", list: "List" };
 
 export interface ScheduleShift {
   id: string;
@@ -39,6 +39,8 @@ export interface StaffRowSource {
   employee_id: string;
   full_name: string;
   capacity_hours: number;
+  /** The roster week's (or weeks') live hours, from the server — Day view compares this with capacity. */
+  rostered_hours: number;
   capacity_is_default: boolean;
   leave_days: number;
   blocked_reason: string | null;
@@ -208,6 +210,55 @@ export function moveBlock(s: Pick<ScheduleShift, "status" | "is_locked" | "shift
 }
 
 export interface MovePatch { employee_id?: string | null; shift_date?: string }
+
+/** Priced = has a billing item and a rate. Its item, rate and budget hold were set for that day and time. */
+export const isPriced = (s: Pick<ScheduleShift, "unit_price" | "segment" | "ndis_support_item_number" | "service_type">) =>
+  !!shiftBillingCode(s) && Number(s.unit_price) > 0;
+
+/**
+ * Why a priced shift can't change day or time, or null. Its billing item was chosen for that day type and
+ * time band (weekday / Saturday / Sunday / evening items differ) and its budget hold was made for those
+ * hours; the database does not re-price or re-commit on a time change. A worker change keeps both.
+ */
+export function timeLock(s: Pick<ScheduleShift, "unit_price" | "segment" | "ndis_support_item_number" | "service_type">): string | null {
+  if (!isPriced(s)) return null;
+  const { t } = segmentConfig(segmentOf(s));
+  return `It is priced (${shiftBillingCode(s)}) for its day and hours — the ${t.billingItem} and the budget hold don't follow a move. Change the worker only, or cancel it and roster a new shift.`;
+}
+
+/** Why a drop can't be done, before any write (null = go ahead). */
+export function dropRefusal(
+  s: Pick<ScheduleShift, "client_id" | "shift_date" | "unit_price" | "segment" | "ndis_support_item_number" | "service_type">,
+  target: { row: ScheduleRow; date: string }, mode: ScheduleRowMode,
+): string | null {
+  if (mode === "client" && target.row.kind === "client" && target.row.id !== s.client_id) {
+    return "A shift stays with its client — drop it on another day in its own row.";
+  }
+  if (target.date !== s.shift_date) return timeLock(s);
+  return null;
+}
+
+type Timed = { shift_date: string; start_time: string | null; end_time: string | null };
+const mins = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + (m || 0); };
+/** [start, end) in minutes from midnight of `day`; a shift ending at or before its start runs past midnight. */
+function span(x: Timed, day: string): [number, number] | null {
+  if (!x.start_time || !x.end_time) return null;
+  const off = Math.round((Date.parse(`${x.shift_date}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 60000);
+  const a = mins(x.start_time);
+  let b = mins(x.end_time);
+  if (b <= a) b += 1440;
+  return [off + a, off + b];
+}
+/** The first of `others` whose hours overlap `candidate` (overnight shifts included), or null. */
+export function firstClash<T extends Timed>(candidate: Timed, others: readonly T[]): T | null {
+  const c = span(candidate, candidate.shift_date);
+  if (!c) return null;
+  for (const o of others) {
+    const r = span(o, candidate.shift_date);
+    if (r && r[0] < c[1] && c[0] < r[1]) return o;
+  }
+  return null;
+}
 
 /**
  * The update a drop asks for, or null when it changes nothing. Staff mode moves between workers (the

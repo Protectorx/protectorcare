@@ -24,7 +24,8 @@ import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
 import { gateShiftFunding, commitShiftFunding } from "@/lib/budget-consumption";
 import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 import { shiftHours } from "@/lib/roster";
-import type { ScheduleShift } from "@/lib/schedule";
+import { timeLock, type ScheduleShift } from "@/lib/schedule";
+import { withdrawOffers, workerClash } from "@/lib/schedule-actions";
 import {
   normalizeSegment, segmentOf, segmentConfig, resolveShiftBilling, toBillingItem, shiftBillingCode,
   type Segment, type BillingItem,
@@ -75,6 +76,8 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   // A priced shift already holds a budget commitment; its billing item is not changed here (the
   // commitment would not follow). Template-generated shifts have none yet — set it here.
   const billingLocked = editing && !!shiftBillingCode(shift!) && Number(shift!.unit_price) > 0;
+  // …and for the same reason its day and hours stay put (the item is for that day type and time band).
+  const timeLocked = editing ? timeLock(shift!) : null;
 
   const shiftStartIso = useMemo(
     () => (form.shift_date && form.start_time ? `${form.shift_date}T${form.start_time}:00` : ""),
@@ -86,7 +89,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   const isBlocked = !!(childcare && rosterCheck.data && !rosterCheck.data.ok);
 
   // General availability / leave conflict for the selected worker (warn + override, doesn't block).
-  const { data: rosterConflict } = useQuery({
+  const { data: rosterConflict, error: rosterConflictError } = useQuery({
     queryKey: ["roster_conflict", workerId, form.shift_date, form.start_time, form.end_time],
     queryFn: async () => {
       const { data, error } = await dbRpc<{ unavailable: boolean; on_leave: boolean }>("worker_roster_conflicts", {
@@ -98,6 +101,28 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
     enabled: open && !!workerId && !!form.shift_date,
   });
   const conflictLabel = rosterConflict?.on_leave ? "on approved leave" : rosterConflict?.unavailable ? "marked unavailable" : null;
+
+  // The worker's other shifts at these hours (the database doesn't stop a worker being double-booked).
+  const clash = useQuery({
+    queryKey: ["worker_clash", workerId, form.shift_date, form.start_time, form.end_time, shift?.id ?? null],
+    queryFn: () => workerClash(workerId, form.shift_date, form.start_time || null, form.end_time || null, shift?.id ?? null),
+    enabled: open && !!workerId && !!form.shift_date && !!form.start_time && !!form.end_time,
+  });
+  // Same worker, new date: the database's screening gate only runs when the worker changes.
+  const dateMoved = editing && !!workerId && workerId === shift!.employee_id && form.shift_date !== shift!.shift_date;
+  const screening = useQuery({
+    queryKey: ["worker_compliance_gap", workerId, form.shift_date],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<string | null>("worker_compliance_gap", { _employee: workerId, _on: form.shift_date });
+      if (error) throw error;
+      return data ?? null;
+    },
+    enabled: open && dateMoved && !!form.shift_date,
+  });
+  const screeningBlock = dateMoved
+    ? screening.error ? `Couldn't check the worker's screening for that date: ${(screening.error as Error).message}`
+      : screening.data ? `Cannot roster this worker on that date: ${screening.data}.` : null
+    : null;
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients", tenantId],
@@ -181,7 +206,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   };
 
   const invalidate = () => {
-    for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts"]) qc.invalidateQueries({ queryKey: [k] });
+    for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts", "shift_cost_estimate", "shift-offers-monitor"]) {
+      qc.invalidateQueries({ queryKey: [k] });
+    }
   };
 
   const save = useMutation({
@@ -200,8 +227,10 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
           // CLIENT's segment, with the other segment's column explicitly null.
           ...patch, created_by: user?.id,
         }, { tenantId: tenantId!, userId: user?.id });
-        if (g.bucketId) await commitShiftFunding(g.bucketId, g.cost, tenantId!, user?.id ?? "", shiftId);
-        void estimateAndStoreShiftCost({
+        if (g.bucketId && !(await commitShiftFunding(g.bucketId, g.cost, tenantId!, user?.id ?? "", shiftId))) {
+          toast.warning(`Created, but the budget hold of $${g.cost.toFixed(2)} wasn't recorded — the ${cfg.t.budget} still shows it as available.`);
+        }
+        await estimateAndStoreShiftCost({
           tenantId: tenantId!, shiftId, userId: user?.id, employeeId, shiftDate: form.shift_date,
           startTime: form.start_time, endTime: form.end_time, unitPrice: patch.unit_price,
           supportItemNumber: patch.ndis_support_item_number, serviceType: patch.service_type, segment: patch.segment,
@@ -212,8 +241,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
 
       const s = shift!;
       const update: Record<string, unknown> = {
-        employee_id: employeeId, shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time,
-        notes: form.notes, is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift, updated_at: new Date().toISOString(),
+        employee_id: employeeId, notes: form.notes, is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
+        updated_at: new Date().toISOString(),
+        ...(timeLocked ? {} : { shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time }),
       };
       let unitPrice = Number(s.unit_price) || null;
       let itemNumber = s.ndis_support_item_number;
@@ -228,8 +258,16 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
         commit = await gate(unitPrice, billing.patch);
       }
       await updateMutation("client_shifts", s.id, update, { tenantId: tenantId!, userId: user?.id });
-      if (commit?.bucketId) await commitShiftFunding(commit.bucketId, commit.cost, tenantId!, user?.id ?? "", s.id);
-      void estimateAndStoreShiftCost({
+      if (commit?.bucketId && !(await commitShiftFunding(commit.bucketId, commit.cost, tenantId!, user?.id ?? "", s.id))) {
+        toast.warning(`Saved, but the budget hold of $${commit.cost.toFixed(2)} wasn't recorded — the ${cfg.t.budget} still shows it as available.`);
+      }
+      // A filled shift, or one now on another day or at other hours, can't keep its old offers.
+      const moved = form.shift_date !== s.shift_date || form.start_time !== s.start_time?.slice(0, 5) || form.end_time !== s.end_time?.slice(0, 5);
+      if (!s.employee_id && (employeeId || moved)) {
+        const problem = await withdrawOffers(s.id);
+        if (problem) toast.warning(problem);
+      }
+      await estimateAndStoreShiftCost({
         tenantId: tenantId!, shiftId: s.id, userId: user?.id, employeeId, shiftDate: form.shift_date,
         startTime: form.start_time, endTime: form.end_time, unitPrice, supportItemNumber: itemNumber,
         serviceType, segment: s.segment, isSleepover: form.is_sleepover, isBrokenShift: form.is_broken_shift,
@@ -348,11 +386,12 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
             )}
           </div>
 
-          <Input type="date" aria-label="Date" value={form.shift_date} onChange={(e) => set("shift_date", e.target.value)} />
+          <Input type="date" aria-label="Date" value={form.shift_date} disabled={!!timeLocked} onChange={(e) => set("shift_date", e.target.value)} />
           <div className="grid grid-cols-2 gap-3">
-            <Input type="time" aria-label="Start time" value={form.start_time} onChange={(e) => set("start_time", e.target.value)} />
-            <Input type="time" aria-label="End time" value={form.end_time} onChange={(e) => set("end_time", e.target.value)} />
+            <Input type="time" aria-label="Start time" value={form.start_time} disabled={!!timeLocked} onChange={(e) => set("start_time", e.target.value)} />
+            <Input type="time" aria-label="End time" value={form.end_time} disabled={!!timeLocked} onChange={(e) => set("end_time", e.target.value)} />
           </div>
+          {timeLocked && <p className="text-xs text-muted-foreground">{timeLocked}</p>}
           <Input placeholder="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)} />
           <div className="flex flex-wrap gap-4 text-sm">
             <label className="flex cursor-pointer items-center gap-2">
@@ -372,6 +411,22 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
               isOverriding={createWithOverride.isPending}
             />
           )}
+          {screeningBlock && (
+            <div role="alert" className="flex items-start gap-2 border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{screeningBlock}</span>
+            </div>
+          )}
+          {clash.data && (
+            <div className="flex items-start gap-2 rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-xs text-warning-emphasis">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{clash.data} Saving double-books them — only do this for a shared (group) support.</span>
+            </div>
+          )}
+          {(clash.error || rosterConflictError) && (
+            <p role="alert" className="text-xs text-destructive">
+              Couldn't check this worker's {clash.error ? "other shifts" : "leave and availability"}: {((clash.error ?? rosterConflictError) as Error).message}
+            </p>
+          )}
           {conflictLabel && (
             <div className="flex items-start gap-2 rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-xs text-warning-emphasis">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -379,9 +434,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
             </div>
           )}
           {/* A disabled button swallows hover, so the reason lives on the wrapper. */}
-          <span title={missing ?? (isBlocked ? "The roster check blocks this worker — see above." : billingBlocked ? "Fix the billing item above." : undefined)} className="inline-flex">
+          <span title={missing ?? (isBlocked ? "The roster check blocks this worker — see above." : billingBlocked ? "Fix the billing item above." : screeningBlock ?? undefined)} className="inline-flex">
             <Button className="w-full" onClick={() => save.mutate()}
-              disabled={!!missing || save.isPending || isBlocked || billingBlocked}>
+              disabled={!!missing || save.isPending || isBlocked || billingBlocked || !!screeningBlock || (dateMoved && screening.isLoading)}>
               {save.isPending ? "Saving…" : editing ? "Save changes" : "Create Shift"}
             </Button>
           </span>

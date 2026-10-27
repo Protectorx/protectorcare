@@ -179,28 +179,33 @@ export function ShiftDetailSheet({
             )}
         </section>
 
+        {/* Print is for everyone who can see the shift (auditors' prints are watermarked and logged). */}
+        {completed && !canManage && (
+          <section className="mt-6 flex flex-wrap gap-2 border-t pt-4">
+            <PrintButton isPrinting={isPrinting} onPrint={onPrint} />
+          </section>
+        )}
         {canManage && !cancelled && (
           <section className="mt-6 flex flex-wrap gap-2 border-t pt-4">
+            {completed && <PrintButton isPrinting={isPrinting} onPrint={onPrint} />}
             {!completed && (
               <span title={moveReason ?? "Change the worker, date, time or billing item"} className="inline-flex">
-                <Button size="sm" variant="outline" disabled={!!moveReason} onClick={onEdit}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button>
+                <Button size="sm" variant="outline" disabled={!!moveReason} aria-describedby={moveReason ? "shift-edit-why" : undefined} onClick={onEdit}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button>
               </span>
             )}
+            {!completed && moveReason && <p id="shift-edit-why" className="order-last w-full text-xs text-muted-foreground">{moveReason}</p>}
             {vacant && !completed && (
               <Button size="sm" variant="outline" onClick={onBroadcast}><Megaphone className="mr-1 h-3.5 w-3.5" />Broadcast</Button>
             )}
             {s.status === "scheduled" && (
               <span title={blocked ?? `Approve this shift for ${s.clients?.name ?? "the client"} on ${s.shift_date}`} className="inline-flex">
-                <Button size="sm" disabled={approving} onClick={onApprove}><Check className="mr-1 h-3.5 w-3.5" />Approve</Button>
+                {/* Still clickable when blocked: the click says what is missing (a dead button just looks broken). */}
+                <Button size="sm" variant={blocked ? "outline" : "default"} disabled={approving} onClick={onApprove}><Check className="mr-1 h-3.5 w-3.5" />Approve</Button>
               </span>
             )}
-            {(s.status === "approved" || s.status === "scheduled") && !completed && (
+            {/* Completion records a worker's attendance, so a vacant shift has nothing to complete. */}
+            {(s.status === "approved" || s.status === "scheduled") && !completed && !vacant && (
               <Button size="sm" variant="outline" onClick={onComplete}><Shield className="mr-1 h-3.5 w-3.5" />Complete</Button>
-            )}
-            {completed && (
-              <Button size="sm" variant="outline" disabled={isPrinting} title="Print shift report with attendance + 7-step checklist (signed copy, logs to print_jobs)" onClick={onPrint}>
-                <Printer className="mr-1 h-3.5 w-3.5" />Print
-              </Button>
             )}
             {/* Cancellation goes through the two-rule-set dialog — never a bare status flip (addendum §5). */}
             {(s.status === "scheduled" || s.status === "draft") && (
@@ -210,5 +215,13 @@ export function ShiftDetailSheet({
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+function PrintButton({ isPrinting, onPrint }: { isPrinting: boolean; onPrint: () => void }) {
+  return (
+    <Button size="sm" variant="outline" disabled={isPrinting} title="Print shift report with attendance + 7-step checklist (signed copy, logs to print_jobs)" onClick={onPrint}>
+      <Printer className="mr-1 h-3.5 w-3.5" />Print
+    </Button>
   );
 }

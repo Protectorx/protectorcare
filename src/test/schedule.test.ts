@@ -2,7 +2,8 @@
 import { describe, it, expect } from "vitest";
 import {
   periodDays, periodWeeks, stepAnchor, periodLabel, buildRows, filterShifts, moveBlock, dropPatch, approvalBlock,
-  legacyScheduleTab, activeFilterCount, time12, DEFAULT_FILTERS, type ScheduleShift, type StaffRowSource,
+  legacyScheduleTab, activeFilterCount, time12, DEFAULT_FILTERS, firstClash, timeLock, dropRefusal, isPriced,
+  type ScheduleShift, type StaffRowSource, type ScheduleRow,
 } from "@/lib/schedule";
 
 const shift = (o: Partial<ScheduleShift> = {}): ScheduleShift => ({
@@ -14,7 +15,7 @@ const shift = (o: Partial<ScheduleShift> = {}): ScheduleShift => ({
   ...o,
 });
 const staff = (id: string, name: string): StaffRowSource => ({
-  employee_id: id, full_name: name, capacity_hours: 38, capacity_is_default: true, leave_days: 0, blocked_reason: null, status: "ok",
+  employee_id: id, full_name: name, capacity_hours: 38, rostered_hours: 0, capacity_is_default: true, leave_days: 0, blocked_reason: null, status: "ok",
 });
 
 describe("periods", () => {
@@ -136,4 +137,44 @@ it("card times read like the design", () => {
   expect(time12("12:30")).toBe("12:30pm");
   expect(time12("00:15")).toBe("12:15am");
   expect(time12(null)).toBe("—");
+});
+
+describe("worker double-booking check", () => {
+  const at = (shift_date: string, start_time: string, end_time: string) => ({ shift_date, start_time, end_time });
+  it("finds overlapping hours on the same day, not back-to-back ones", () => {
+    expect(firstClash(at("2026-10-28", "09:00", "13:00"), [at("2026-10-28", "12:00", "15:00")])).not.toBeNull();
+    expect(firstClash(at("2026-10-28", "09:00", "13:00"), [at("2026-10-28", "13:00", "15:00")])).toBeNull();
+    expect(firstClash(at("2026-10-28", "09:00", "13:00"), [at("2026-10-29", "09:00", "13:00")])).toBeNull();
+  });
+  it("sees an overnight shift from the day before running into the morning", () => {
+    expect(firstClash(at("2026-10-28", "06:00", "10:00"), [at("2026-10-27", "22:00", "07:00")])).not.toBeNull();
+    expect(firstClash(at("2026-10-28", "07:00", "10:00"), [at("2026-10-27", "22:00", "07:00")])).toBeNull();
+  });
+  it("sees a candidate overnight shift running into the next day's shift", () => {
+    expect(firstClash(at("2026-10-28", "22:00", "08:00"), [at("2026-10-29", "07:00", "11:00")])).not.toBeNull();
+  });
+  it("skips shifts without times", () => {
+    expect(firstClash(at("2026-10-28", "09:00", "13:00"), [{ shift_date: "2026-10-28", start_time: null, end_time: null }])).toBeNull();
+  });
+});
+
+describe("priced shifts keep their day and hours", () => {
+  it("locks a priced shift and leaves an unpriced one movable", () => {
+    expect(isPriced(shift())).toBe(true);
+    expect(timeLock(shift())).toMatch(/priced \(01_011_0107_1_1\)/);
+    expect(timeLock(shift({ unit_price: null }))).toBeNull();
+    expect(timeLock(shift({ ndis_support_item_number: null, unit_price: 0 }))).toBeNull();
+  });
+  it("refuses a priced shift dropped on another day but not on another worker the same day", () => {
+    const row = (kind: ScheduleRow["kind"], id: string | null): ScheduleRow => ({ key: `${kind}:${id}`, kind, id, name: "x", hours: 0, capacity: null, shifts: [] });
+    expect(dropRefusal(shift(), { row: row("staff", "e2"), date: "2026-10-29" }, "staff")).toMatch(/priced/);
+    expect(dropRefusal(shift(), { row: row("staff", "e2"), date: "2026-10-28" }, "staff")).toBeNull();
+    expect(dropRefusal(shift({ unit_price: null }), { row: row("staff", "e2"), date: "2026-10-29" }, "staff")).toBeNull();
+  });
+  it("keeps a shift in its own client row", () => {
+    const other: ScheduleRow = { key: "c:c2", kind: "client", id: "c2", name: "Other", hours: 0, capacity: null, shifts: [] };
+    const own: ScheduleRow = { ...other, key: "c:c1", id: "c1" };
+    expect(dropRefusal(shift({ unit_price: null }), { row: other, date: "2026-10-29" }, "client")).toMatch(/stays with its client/);
+    expect(dropRefusal(shift({ unit_price: null }), { row: own, date: "2026-10-29" }, "client")).toBeNull();
+  });
 });

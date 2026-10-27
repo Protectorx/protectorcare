@@ -18,6 +18,30 @@ export const SCHEDULE_SHIFT_COLUMNS =
 export interface OpenAlert { id: string; shift_id: string | null; severity: string; alert_type: string; title: string }
 export interface Publication { week_start: string; published_at: string; shift_count: number; warning_count: number }
 
+const MAX_SHIFTS = 20000;
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/** One row per worker across the period's weeks: capacity, rostered hours and leave add up. */
+function mergeWeeks(perWeek: StaffRowSource[][]): StaffRowSource[] {
+  if (perWeek.length === 1) return perWeek[0];
+  const m = new Map<string, StaffRowSource>();
+  for (const week of perWeek) for (const r of week) {
+    const prev = m.get(r.employee_id);
+    m.set(r.employee_id, prev ? {
+      ...prev,
+      capacity_hours: prev.capacity_hours + r.capacity_hours,
+      rostered_hours: prev.rostered_hours + r.rostered_hours,
+      leave_days: prev.leave_days + r.leave_days,
+      blocked_reason: prev.blocked_reason ?? r.blocked_reason,
+      capacity_is_default: prev.capacity_is_default || r.capacity_is_default,
+    } : r);
+  }
+  return [...m.values()];
+}
+
 export function useSchedule(days: string[], weeks: string[]) {
   const { tenantId } = useAuth();
   const start = days[0];
@@ -28,12 +52,24 @@ export function useSchedule(days: string[], weeks: string[]) {
     // "client_shifts" prefix: the completion wizard and other writers invalidate it.
     queryKey: ["client_shifts", "schedule", tenantId, start, end],
     enabled: on,
+    // Paged by what the server actually returned (its row cap may be lower than a page), so a busy
+    // fortnight is never silently cut short; `total` is the server's own count.
     queryFn: async (): Promise<ScheduleShift[]> => {
-      const { data, error } = await supabase.from("client_shifts").select(SCHEDULE_SHIFT_COLUMNS)
-        .eq("tenant_id", tenantId!).gte("shift_date", start).lte("shift_date", end)
-        .order("shift_date").order("start_time").limit(5000);
-      if (error) throw error;
-      return (data ?? []) as unknown as ScheduleShift[];
+      const rows: ScheduleShift[] = [];
+      let total = Infinity;
+      while (rows.length < total && rows.length < MAX_SHIFTS) {
+        const { data, error, count } = await supabase.from("client_shifts").select(SCHEDULE_SHIFT_COLUMNS, { count: "exact" })
+          .eq("tenant_id", tenantId!).gte("shift_date", start).lte("shift_date", end)
+          .order("shift_date").order("start_time").order("id").range(rows.length, rows.length + 999);
+        if (error) throw error;
+        if (count != null) total = count;
+        if (!data || data.length === 0) break;
+        rows.push(...(data as unknown as ScheduleShift[]));
+      }
+      if (rows.length < total && Number.isFinite(total)) {
+        throw new Error(`${total.toLocaleString()} shifts in this period — more than the Schedule shows at once (${rows.length.toLocaleString()}). Pick a shorter period.`);
+      }
+      return rows;
     },
   });
 
@@ -62,17 +98,27 @@ export function useSchedule(days: string[], weeks: string[]) {
     })),
   });
 
-  // Staff rows: every active worker with capacity, rostered hours, leave and a compliance block — the
-  // first week of the period (a fortnight shows the first week's capacity; hours are summed per row).
-  const capacity = useQuery({
-    queryKey: ["worker_capacity_week", tenantId, weeks[0]],
-    enabled: !!tenantId && !!weeks[0],
-    queryFn: async (): Promise<StaffRowSource[]> => {
-      const { data, error } = await dbRpc<StaffRowSource[]>("worker_capacity_week", { _week_start: weeks[0] });
-      if (error) throw new Error(error.message);
-      return (data ?? []).map((r) => ({ ...r, capacity_hours: Number(r.capacity_hours), leave_days: Number(r.leave_days) }));
-    },
+  // Staff rows: every active worker with capacity, rostered hours, leave and a compliance block, per
+  // roster week; a fortnight adds its two weeks up (capacity is compared with the period's hours).
+  const capacityWeeks = useQueries({
+    queries: weeks.map((week) => ({
+      queryKey: ["worker_capacity_week", tenantId, week],
+      enabled: !!tenantId,
+      queryFn: async (): Promise<StaffRowSource[]> => {
+        const { data, error } = await dbRpc<StaffRowSource[]>("worker_capacity_week", { _week_start: week });
+        if (error) throw new Error(error.message);
+        return (data ?? []).map((r) => ({
+          ...r, capacity_hours: Number(r.capacity_hours), rostered_hours: Number(r.rostered_hours), leave_days: Number(r.leave_days),
+        }));
+      },
+    })),
   });
+  const capacity = {
+    data: capacityWeeks.every((q) => q.data) ? mergeWeeks(capacityWeeks.map((q) => q.data!)) : undefined,
+    isLoading: capacityWeeks.some((q) => q.isLoading),
+    error: (capacityWeeks.find((q) => q.error)?.error ?? null) as Error | null,
+    refetch: () => capacityWeeks.forEach((q) => q.refetch()),
+  };
 
   // Open alerts across the whole tenant (the drawer's badge) — and per shift for the cards.
   const alerts = useQuery({
@@ -87,9 +133,9 @@ export function useSchedule(days: string[], weeks: string[]) {
   });
 
   // Pending offers per vacant shift in the period ("Offered to 3").
-  const vacantIds = (shifts.data ?? []).filter((s) => !s.employee_id && s.status !== "cancelled").map((s) => s.id);
+  const vacantIds = (shifts.data ?? []).filter((s) => !s.employee_id && s.status !== "cancelled").map((s) => s.id).sort();
   const offers = useQuery({
-    queryKey: ["shift-offers-monitor", tenantId, "schedule", start, end, vacantIds.length],
+    queryKey: ["shift-offers-monitor", tenantId, "schedule", vacantIds.join(",")],
     enabled: on && vacantIds.length > 0,
     queryFn: async (): Promise<Map<string, number>> => {
       const m = new Map<string, number>();
@@ -103,6 +149,21 @@ export function useSchedule(days: string[], weeks: string[]) {
     },
   });
 
+  // Vacant shifts from today on, across every period — the old Vacant Shifts board's reach — so the
+  // Vacant row never says "none" while later weeks have shifts to fill.
+  const today = localToday();
+  const upcomingVacant = useQuery({
+    queryKey: ["client_shifts", "upcoming-vacant", tenantId, today],
+    enabled: !!tenantId,
+    queryFn: async (): Promise<{ count: number; next: string | null }> => {
+      const { data, error, count } = await supabase.from("client_shifts").select("shift_date", { count: "exact" })
+        .eq("tenant_id", tenantId!).is("employee_id", null).in("status", ["scheduled", "draft"]).gte("shift_date", today)
+        .order("shift_date").limit(1);
+      if (error) throw error;
+      return { count: count ?? 0, next: (data?.[0] as { shift_date: string } | undefined)?.shift_date ?? null };
+    },
+  });
+
   const holidays = useQuery({
     queryKey: ["public_holidays_range", tenantId, start, end],
     enabled: on,
@@ -111,11 +172,13 @@ export function useSchedule(days: string[], weeks: string[]) {
 
   const flagList = flags.flatMap((q) => q.data ?? []);
   return {
-    shifts, capacity, alerts, offers, holidays,
+    shifts, capacity, alerts, offers, holidays, upcomingVacant,
     flags: flagList,
     flagsLoading: flags.some((q) => q.isLoading),
     flagsError: flags.find((q) => q.error)?.error as Error | undefined,
-    publications: weeks.map((w, i) => ({ week: w, data: publications[i]?.data ?? null, loading: publications[i]?.isLoading ?? true })),
+    publications: weeks.map((w, i) => ({
+      week: w, data: publications[i]?.data ?? null, loading: publications[i]?.isLoading ?? true, error: (publications[i]?.error ?? null) as Error | null,
+    })),
     weekFlags: weeks.map((w, i) => ({ week: w, flags: flags[i]?.data ?? [], loading: flags[i]?.isLoading ?? true })),
   };
 }

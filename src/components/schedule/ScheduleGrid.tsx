@@ -30,7 +30,8 @@ interface Props {
   holidays: Set<string>;
   flagsByShift: Map<string, RosterFlag[]>;
   alertsByShift: Map<string, OpenAlert[]>;
-  offersByShift: Map<string, number>;
+  /** null = the offers couldn't be loaded (cards say so instead of "Not offered yet"). */
+  offersByShift: Map<string, number> | null;
   canManage: boolean;
   selecting: boolean;
   selected: Set<string>;
@@ -41,13 +42,18 @@ interface Props {
   onOpen: (s: ScheduleShift) => void;
   onAdd: (row: ScheduleRow, date: string) => void;
   onDrop: (s: ScheduleShift, row: ScheduleRow, date: string) => void;
+  /** Vacant shifts from today on, across all periods (the old Vacant Shifts board's reach). */
+  upcomingVacant: UpcomingVacant;
+  onJump: (date: string) => void;
 }
+export interface UpcomingVacant { count: number; next: string | null; error: boolean }
 
 export function ScheduleGrid(p: Props) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  const dayW = p.days.length === 1 ? "minmax(320px,1fr)" : p.days.length > 7 ? "minmax(118px,1fr)" : "minmax(150px,1fr)";
-  const cols = `minmax(200px,230px) repeat(${p.days.length}, ${dayW})`;
+  // A week fits beside the app sidebar and Client Management's menu at 1440px+; a fortnight scrolls.
+  const dayW = p.days.length === 1 ? "minmax(320px,1fr)" : p.days.length > 7 ? "minmax(112px,1fr)" : "minmax(118px,1fr)";
+  const cols = `minmax(176px,220px) repeat(${p.days.length}, ${dayW})`;
   const byId = new Map(p.rows.flatMap((r) => r.shifts.map((s) => [s.id, s] as const)));
 
   const cellKey = (row: ScheduleRow, date: string) => `${row.key}|${date}`;
@@ -68,8 +74,9 @@ export function ScheduleGrid(p: Props) {
   return (
     <div className="overflow-x-auto border border-border" role="grid" aria-label="Schedule">
       <div style={{ gridTemplateColumns: cols }} className="grid min-w-max">
-        {/* header */}
-        <div className="sticky left-0 z-20 border-b-2 border-r border-border bg-background" role="columnheader" />
+        {/* header — role="row" wrappers use display:contents, so the cells stay on the CSS grid */}
+        <div role="row" className="contents">
+        <div className="sticky left-0 z-20 border-b-2 border-r border-border bg-background" role="columnheader" aria-label={p.mode === "staff" ? "Worker" : "Client"} />
         {p.days.map((d) => {
           const h = dayHeading(d);
           const isToday = d === p.today;
@@ -81,6 +88,7 @@ export function ScheduleGrid(p: Props) {
             </div>
           );
         })}
+        </div>
 
         {p.rows.map((row) => (
           <RowCells key={row.key} {...p} row={row} cellKey={cellKey} over={over} setOver={setOver} dragId={dragId}
@@ -91,7 +99,9 @@ export function ScheduleGrid(p: Props) {
   );
 }
 
-function RowHeader({ row, mode, periodStart, periodEnd }: { row: ScheduleRow; mode: ScheduleRowMode; periodStart: string; periodEnd: string }) {
+function RowHeader({ row, mode, periodStart, periodEnd, upcoming, onJump }: {
+  row: ScheduleRow; mode: ScheduleRowMode; periodStart: string; periodEnd: string; upcoming: UpcomingVacant; onJump: (date: string) => void;
+}) {
   if (row.kind === "vacant") {
     const n = row.shifts.filter((s) => s.status !== "cancelled").length;
     return (
@@ -99,23 +109,32 @@ function RowHeader({ row, mode, periodStart, periodEnd }: { row: ScheduleRow; mo
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">VS</span>
         <div className="min-w-0">
           <div className="text-[13px] font-bold text-primary">Vacant Shift</div>
-          <div className="text-[11px] text-muted-foreground">{n === 0 ? "No vacant shift at the moment" : `${n} to fill`}</div>
+          <div className="text-[11px] text-muted-foreground">{n === 0 ? "None this period" : `${n} to fill`}</div>
+          {upcoming.error ? <div role="alert" className="text-[10px] text-destructive">Couldn't count upcoming vacant shifts</div>
+            : upcoming.count > n && upcoming.next && (
+              <button type="button" className="text-left text-[10px] font-medium text-primary underline-offset-2 hover:underline" onClick={() => onJump(upcoming.next!)}>
+                {upcoming.count} from today · next {upcoming.next.slice(8, 10)}/{upcoming.next.slice(5, 7)}
+              </button>
+            )}
         </div>
       </div>
     );
   }
   const cap = row.capacity;
-  const over = cap && cap.capacity_hours > 0 && row.hours > cap.capacity_hours;
+  // Day view: the day's hours mean little against a weekly capacity, so the week's own total is shown.
+  const dayView = periodStart === periodEnd;
+  const shown = dayView && cap ? cap.rostered_hours : row.hours;
+  const over = cap && cap.capacity_hours > 0 && shown > cap.capacity_hours;
   return (
     <div className="flex items-start gap-2">
       <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold", tone(row.key))}>{initials(row.name)}</span>
       <div className="min-w-0">
         <div className="truncate text-[13px] font-bold" title={row.name}>{row.name}</div>
         {mode === "staff" && row.id && (
-          <AvailabilityPopover employeeId={row.id} name={row.name} capacity={cap} hours={row.hours} start={periodStart} end={periodEnd} />
+          <AvailabilityPopover employeeId={row.id} name={row.name} capacity={cap} hours={shown} weekTotal={dayView} start={periodStart} end={periodEnd} />
         )}
         <div className={cn("flex items-center gap-1 text-[11px] tabular-nums", over ? "font-semibold text-destructive" : "text-muted-foreground")}>
-          <Clock className="h-3 w-3" />{hoursText(row.hours)}{cap ? ` / ${cap.capacity_hours} h` : ""}
+          <Clock className="h-3 w-3" />{hoursText(shown)}{cap ? ` / ${cap.capacity_hours} h` : ""}{dayView && cap ? " this week" : ""}
         </div>
         {cap?.blocked_reason && <div className="truncate text-[10px] font-semibold text-destructive" title={cap.blocked_reason}>{cap.blocked_reason}</div>}
       </div>
@@ -130,9 +149,9 @@ function RowCells(p: Props & {
 }) {
   const { row } = p;
   return (
-    <>
+    <div role="row" className="contents">
       <div role="rowheader" className={cn("sticky left-0 z-10 border-b border-r border-border bg-background px-3 py-2", row.kind === "vacant" && "bg-primary/5")}>
-        <RowHeader row={row} mode={p.mode} periodStart={p.periodStart} periodEnd={p.periodEnd} />
+        <RowHeader row={row} mode={p.mode} periodStart={p.periodStart} periodEnd={p.periodEnd} upcoming={p.upcomingVacant} onJump={p.onJump} />
       </div>
       {p.days.map((d) => {
         const k = p.cellKey(row, d);
@@ -147,12 +166,13 @@ function RowCells(p: Props & {
               p.over === k && "bg-info/15 outline outline-2 -outline-offset-2 outline-info")}>
             {list.map((s) => (
               <ShiftCard key={s.id} s={s} mode={p.mode} flags={p.flagsByShift.get(s.id) ?? []} alerts={p.alertsByShift.get(s.id) ?? []}
-                offers={p.offersByShift.get(s.id) ?? 0} canDrag={p.canManage && !p.selecting && !moveBlock(s)} moving={p.movingId === s.id}
+                offers={p.offersByShift ? p.offersByShift.get(s.id) ?? 0 : null} canDrag={p.canManage && !p.selecting && !moveBlock(s)} moving={p.movingId === s.id}
                 selecting={p.selecting} selected={p.selected.has(s.id)} onToggle={() => p.onToggleSelect(s.id)}
                 onOpen={() => p.onOpen(s)} onDragStart={(e) => p.onDragStart(e, s)} onDragEnd={p.onDragEnd} />
             ))}
             {p.canManage && !p.selecting && (
-              <button type="button" onClick={() => p.onAdd(row, d)}
+              // Out of the tab order (rows × days stops); the toolbar's Add Shift is the keyboard path.
+              <button type="button" tabIndex={-1} onClick={() => p.onAdd(row, d)}
                 aria-label={`Add a shift${row.kind === "staff" ? ` for ${row.name}` : row.kind === "client" ? ` for ${row.name}` : " (vacant)"} on ${d}`}
                 className="flex w-full items-center justify-center py-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus:opacity-100 group-hover:opacity-100">
                 <Plus className="h-4 w-4" />
@@ -161,12 +181,12 @@ function RowCells(p: Props & {
           </div>
         );
       })}
-    </>
+    </div>
   );
 }
 
 function ShiftCard({ s, mode, flags, alerts, offers, canDrag, moving, selecting, selected, onToggle, onOpen, onDragStart, onDragEnd }: {
-  s: ScheduleShift; mode: ScheduleRowMode; flags: RosterFlag[]; alerts: OpenAlert[]; offers: number; canDrag: boolean; moving: boolean;
+  s: ScheduleShift; mode: ScheduleRowMode; flags: RosterFlag[]; alerts: OpenAlert[]; offers: number | null; canDrag: boolean; moving: boolean;
   selecting: boolean; selected: boolean; onToggle: () => void; onOpen: () => void;
   onDragStart: (e: DragEvent) => void; onDragEnd: () => void;
 }) {
@@ -209,7 +229,7 @@ function ShiftCard({ s, mode, flags, alerts, offers, canDrag, moving, selecting,
         <div className="truncate text-[12px] font-semibold" title={who}>{who}</div>
         {vacant && !cancelled && (
           <div className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-primary">
-            <Megaphone className="h-3 w-3" />{offers > 0 ? `Offered to ${offers}, awaiting` : "Not offered yet"}
+            <Megaphone className="h-3 w-3" />{offers === null ? "Offers unknown — couldn't load" : offers > 0 ? `Offered to ${offers}, awaiting` : "Not offered yet"}
           </div>
         )}
         {cancelled && <div className="text-[10px] font-semibold uppercase text-muted-foreground">Cancelled</div>}

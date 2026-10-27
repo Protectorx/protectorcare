@@ -212,8 +212,11 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
     onError: (e: any) => toast.error(e.message),
   });
 
+  // The Schedule passes the week on screen; a week already gone is never filled from a template.
+  const pastWeek = !!targetWeek && targetWeek < mondayOf(todayIso());
   const generateShifts = useMutation({
     mutationFn: async () => {
+      if (pastWeek) throw new Error("That week has passed — templates only generate into this week or a later one.");
       const { data: profile } = await supabase.from("profiles").select("tenant_id, id").single();
       if (!profile?.tenant_id) throw new Error("No tenant");
 
@@ -311,8 +314,8 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
         {selectedTemplate && (
           <>
             <Button variant="outline" onClick={() => setShiftOpen(true)}><Plus className="h-4 w-4 mr-1" />Add Shift</Button>
-            <Button onClick={() => generateShifts.mutate()} disabled={generateShifts.isPending}
-              title={`Create this template's shifts in the week of ${targetWeek ?? mondayOf(todayIso())}`}>
+            <Button onClick={() => generateShifts.mutate()} disabled={generateShifts.isPending || pastWeek}
+              title={pastWeek ? "That week has passed — go to this week or a later one on the Schedule to generate." : `Create this template's shifts in the week of ${targetWeek ?? mondayOf(todayIso())}`}>
               <Copy className="h-4 w-4 mr-1" />{targetWeek && targetWeek !== mondayOf(todayIso()) ? `Generate week of ${targetWeek}` : "Generate This Week"}
             </Button>
           </>
