@@ -153,6 +153,9 @@ describe("worker double-booking check", () => {
   it("sees a candidate overnight shift running into the next day's shift", () => {
     expect(firstClash(at("2026-10-28", "22:00", "08:00"), [at("2026-10-29", "07:00", "11:00")])).not.toBeNull();
   });
+  it("treats a shift ending at its start as empty, like the database's shift_span", () => {
+    expect(firstClash(at("2026-10-28", "09:00", "09:00"), [at("2026-10-28", "08:00", "17:00")])).toBeNull();
+  });
   it("skips shifts without times", () => {
     expect(firstClash(at("2026-10-28", "09:00", "13:00"), [{ shift_date: "2026-10-28", start_time: null, end_time: null }])).toBeNull();
   });

@@ -240,22 +240,25 @@ export function dropRefusal(
 
 type Timed = { shift_date: string; start_time: string | null; end_time: string | null };
 const mins = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + (m || 0); };
-/** [start, end) in minutes from midnight of `day`; a shift ending at or before its start runs past midnight. */
+/**
+ * [start, end) in minutes from midnight of `day` — the same span as the database's shift_span(): a shift
+ * ending before its start runs past midnight; one ending exactly at its start is empty and overlaps nothing.
+ */
 function span(x: Timed, day: string): [number, number] | null {
   if (!x.start_time || !x.end_time) return null;
   const off = Math.round((Date.parse(`${x.shift_date}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 60000);
   const a = mins(x.start_time);
   let b = mins(x.end_time);
-  if (b <= a) b += 1440;
+  if (b < a) b += 1440;
   return [off + a, off + b];
 }
 /** The first of `others` whose hours overlap `candidate` (overnight shifts included), or null. */
 export function firstClash<T extends Timed>(candidate: Timed, others: readonly T[]): T | null {
   const c = span(candidate, candidate.shift_date);
-  if (!c) return null;
+  if (!c || c[0] === c[1]) return null;
   for (const o of others) {
     const r = span(o, candidate.shift_date);
-    if (r && r[0] < c[1] && c[0] < r[1]) return o;
+    if (r && r[0] < r[1] && r[0] < c[1] && c[0] < r[1]) return o;
   }
   return null;
 }
