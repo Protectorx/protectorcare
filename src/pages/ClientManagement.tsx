@@ -9,13 +9,12 @@ import { dbRpc } from "@/integrations/supabase/db";
 import { Phone, PhoneOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Calendar, Award, Megaphone, Users2, Settings, Bell, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, Stethoscope, GitPullRequestArrow, FileSignature } from "lucide-react";
+import { ChevronDown, Users, FileText, Clock, CalendarDays, CalendarClock, Shield, BarChart3, Heart, Contact, BookOpen, Receipt, AlertTriangle, Pill, Award, Users2, Settings, DollarSign, MessageSquare, FileWarning, Sparkles, Upload, ShieldCheck, Stethoscope, GitPullRequestArrow, FileSignature } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ClientsTab from "@/components/client-management/ClientsTab";
 import NotesTab from "@/components/client-management/NotesTab";
 import DocumentsTab from "@/components/client-management/DocumentsTab";
 import AttendanceTab from "@/components/client-management/AttendanceTab";
-import ShiftsTab from "@/components/client-management/ShiftsTab";
 import ComplianceChecklistManager from "@/components/compliance/ComplianceChecklistManager";
 import ComplianceDashboard from "@/components/compliance/ComplianceDashboard";
 import CarePlansTab from "@/components/client-management/CarePlansTab";
@@ -30,9 +29,7 @@ import NDISServiceBookings from "@/components/client-management/NDISServiceBooki
 import NDISClaimsManager from "@/components/client-management/NDISClaimsManager";
 import IncidentsTab from "@/components/client-management/IncidentsTab";
 import EMARTab from "@/components/client-management/EMARTab";
-import RosteringTab from "@/components/client-management/RosteringTab";
 import CarerSkillsTab from "@/components/client-management/CarerSkillsTab";
-import ShiftOffersTab from "@/components/client-management/ShiftOffersTab";
 import FamilyPortalTab from "@/components/client-management/FamilyPortalTab";
 import CarePlanUpload from "@/components/client-management/CarePlanUpload";
 import ClientReviewQueue from "@/components/client-management/ClientReviewQueue";
@@ -51,7 +48,8 @@ import { DexReportTab } from "@/components/client-management/DexReportTab";
 import BusinessEntitiesAdmin from "@/components/entities/BusinessEntitiesAdmin";
 import ParticipantEngagementsTab from "@/components/entities/ParticipantEngagementsTab";
 import HcpPriceUploader from "@/components/finance/HcpPriceUploader";
-import ShiftAlertsManager from "@/components/ShiftAlertsManager";
+import { ScheduleView, type ScheduleInitial } from "@/components/schedule/ScheduleView";
+import { legacyScheduleTab, type SchedulePeriod } from "@/lib/schedule";
 import BudgetReports from "@/components/BudgetReports";
 import MessagingCenter from "@/components/MessagingCenter";
 import DocumentComplianceManager from "@/components/DocumentComplianceManager";
@@ -89,10 +87,9 @@ const NAV_GROUPS: NavGroup[] = [
     icon: CalendarDays,
     items: [
       { id: "compliance", label: "Compliance", icon: BarChart3 },
-      { id: "shift_alerts", label: "Shift Alerts", icon: Bell },
-      { id: "shifts", label: "Shifts", icon: CalendarDays },
-      { id: "rostering", label: "Rostering", icon: Calendar },
-      { id: "shift_offers", label: "Vacant Shifts", icon: Megaphone },
+      // One calendar for rostering (owner decision 2026-10-27): it replaced Shift Alerts, Shifts,
+      // Rostering and Vacant Shifts. Their old ?tab= ids open it in the matching state.
+      { id: "schedule", label: "Schedule", icon: CalendarDays },
       { id: "attendance", label: "Attendance", icon: Clock },
       { id: "rn_coverage", label: "RN Coverage", icon: Shield, agedCareOnly: true, residentialOnly: true },
       { id: "doc_compliance", label: "Worker Docs", icon: FileWarning },
@@ -189,7 +186,16 @@ export default function ClientManagement() {
   // Deep link: /client-management?tab=clients&create=1 (Control Wizard → "Add Clients", search
   // results). The tab is seeded from the URL once; ClientsTab handles `create=1` itself.
   const [searchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState(() => searchParams.get("tab") || "compliance");
+  const [activeTab, setActiveTab] = useState(() => {
+    const t = searchParams.get("tab") || "compliance";
+    return legacyScheduleTab(t) ? "schedule" : t;
+  });
+  // What a link into the Schedule asks for (?tab=shifts → List, ?tab=shift_alerts → the alerts
+  // drawer, ?tab=shift_offers → vacant shifts, plus ?date= and ?shift=). The key changes per link, so a
+  // link to the page that is already open still applies.
+  const [scheduleLink, setScheduleLink] = useState<{ initial: ScheduleInitial; key: string }>(() => ({
+    initial: scheduleInitial(searchParams), key: "mount",
+  }));
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     Operations: true,
     Clinical: false,
@@ -198,8 +204,12 @@ export default function ClientManagement() {
 
   // Follow the URL's ?tab= on every navigation (a "Take me there" link while this page is already
   // open doesn't remount it) and expand the menu group that holds that tab.
-  useUrlTab((t) => {
+  useUrlTab((raw) => {
+    const t = legacyScheduleTab(raw) ? "schedule" : raw;
     setActiveTab(t);
+    if (t === "schedule") {
+      setScheduleLink((prev) => ({ initial: scheduleInitial(new URLSearchParams(window.location.search)), key: `${prev.key}+` }));
+    }
     const group = NAV_GROUPS.find((g) => g.items.some((i) => i.id === t));
     if (group) setOpenGroups((prev) => (prev[group.title] ? prev : { ...prev, [group.title]: true }));
   });
@@ -243,10 +253,7 @@ export default function ClientManagement() {
     }
     switch (activeTab) {
       case "compliance": return <ComplianceDashboard />;
-      case "shift_alerts": return <ShiftAlertsManager />;
-      case "shifts": return <ShiftsTab segment={legacySegment} />;
-      case "rostering": return <RosteringTab segment={legacySegment} />;
-      case "shift_offers": return <ShiftOffersTab />;
+      case "schedule": return <ScheduleView segment={legacySegment} initial={scheduleLink.initial} initialKey={scheduleLink.key} />;
       case "attendance": return <AttendanceTab />;
       case "doc_compliance": return (
         <div className="space-y-6">
@@ -430,4 +437,17 @@ export default function ClientManagement() {
       )}
     </div>
   );
+}
+
+/** The Schedule state a Client Management URL asks for (old tab ids included). */
+function scheduleInitial(params: URLSearchParams): ScheduleInitial {
+  const legacy = legacyScheduleTab(params.get("tab") ?? "") ?? {};
+  const date = params.get("date");
+  const period = params.get("period") as SchedulePeriod | null;
+  return {
+    ...legacy,
+    ...(period && ["day", "week", "fortnight", "list"].includes(period) ? { period } : {}),
+    ...(date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? { date } : {}),
+    ...(params.get("shift") ? { shiftId: params.get("shift")! } : {}),
+  };
 }

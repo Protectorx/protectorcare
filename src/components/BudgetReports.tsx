@@ -48,7 +48,7 @@ const VARIANCE_LIMIT = 8;
 // from ?tab= on mount only, so an in-page <Link> would change the URL without switching the tab;
 // reloadDocument makes it a real navigation. Routes verified in src/App.tsx.
 const CARE_PLANS_TAB = "/client-management?tab=care_plans";
-const SHIFTS_TAB = "/client-management?tab=shifts";
+const SHIFTS_TAB = "/client-management?tab=schedule";
 
 type ClientOption = { id: string; name: string | null };
 

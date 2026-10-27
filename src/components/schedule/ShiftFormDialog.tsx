@@ -1,0 +1,392 @@
+// Create / edit a shift — the Shifts tab's Create Shift form, moved here when the Schedule replaced the
+// four Operations tabs. Every gate is unchanged: the client picker is limited to the view's segment,
+// billing items come from the client's own segment's price table (resolveShiftBilling refuses a
+// cross-segment pick), the commit-at-roster funding gate, the roster-time cost snapshot, the
+// availability / leave warning, and the childcare qualification block with its admin-only override.
+// The database re-checks everything on write (overlap, screening, qualifications, subcontractor
+// partition, pay lock) and its refusal is shown as the error.
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { AlertTriangle, DollarSign } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { insertMutation, updateMutation } from "@/lib/migrate-mutation";
+import { useTenantCapabilities } from "@/hooks/use-tenant-capabilities";
+import { useCanRosterEducator } from "@/hooks/use-can-roster-educator";
+import { RosteringBlockAlert } from "@/components/childcare/RosteringBlockAlert";
+import { dbUntyped, dbRpc } from "@/integrations/supabase/db";
+import { gateShiftFunding, commitShiftFunding } from "@/lib/budget-consumption";
+import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
+import { shiftHours } from "@/lib/roster";
+import type { ScheduleShift } from "@/lib/schedule";
+import {
+  normalizeSegment, segmentOf, segmentConfig, resolveShiftBilling, toBillingItem, shiftBillingCode,
+  type Segment, type BillingItem,
+} from "@/lib/segment-config";
+
+const VACANT = "__vacant";
+const hhmm = (t: string | null | undefined, d: string) => (t ? t.slice(0, 5) : d);
+
+export interface ShiftFormInitial { client_id?: string | null; employee_id?: string | null; shift_date?: string }
+
+interface Props {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The view's segment (page selector); limits the client picker. */
+  segment?: string | null;
+  /** Edit this shift; omitted = create. */
+  shift?: ScheduleShift | null;
+  /** Create: pre-filled from the calendar cell that was clicked. */
+  initial?: ShiftFormInitial;
+  onSaved?: (shiftId: string) => void;
+}
+
+const emptyForm = (i?: ShiftFormInitial, s?: ScheduleShift | null) => ({
+  client_id: s?.client_id ?? i?.client_id ?? "",
+  employee_id: s ? (s.employee_id ?? VACANT) : (i?.employee_id === null ? VACANT : i?.employee_id ?? ""),
+  shift_date: s?.shift_date ?? i?.shift_date ?? "",
+  start_time: hhmm(s?.start_time, "09:00"),
+  end_time: hhmm(s?.end_time, "17:00"),
+  notes: s?.notes ?? "",
+  // The chosen billing item id — an NDIS support item number OR a Support at Home service code,
+  // depending on the client's segment. Mapped to the right client_shifts column at submit.
+  billing_item_id: s ? (shiftBillingCode(s) ?? "") : "",
+  is_sleepover: !!s?.is_sleepover,
+  is_broken_shift: !!s?.is_broken_shift,
+});
+
+export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, onSaved }: Props) {
+  const { tenantId, user, roles } = useAuth();
+  const qc = useQueryClient();
+  const editing = !!shift;
+  const [form, setForm] = useState(() => emptyForm(initial, shift));
+  useEffect(() => { if (open) setForm(emptyForm(initial, shift)); }, [open, shift, initial]);
+
+  const viewSegment: Segment | null = normalizeSegment(segment);
+  const isAdmin = roles.includes("platform_admin") || roles.includes("company_admin");
+  const { childcare } = useTenantCapabilities();
+  const workerId = form.employee_id && form.employee_id !== VACANT ? form.employee_id : "";
+  // A priced shift already holds a budget commitment; its billing item is not changed here (the
+  // commitment would not follow). Template-generated shifts have none yet — set it here.
+  const billingLocked = editing && !!shiftBillingCode(shift!) && Number(shift!.unit_price) > 0;
+
+  const shiftStartIso = useMemo(
+    () => (form.shift_date && form.start_time ? `${form.shift_date}T${form.start_time}:00` : ""),
+    [form.shift_date, form.start_time],
+  );
+  const rosterCheck = useCanRosterEducator({
+    employeeId: workerId, shiftStart: shiftStartIso, enabled: open && childcare && !!workerId && !!shiftStartIso,
+  });
+  const isBlocked = !!(childcare && rosterCheck.data && !rosterCheck.data.ok);
+
+  // General availability / leave conflict for the selected worker (warn + override, doesn't block).
+  const { data: rosterConflict } = useQuery({
+    queryKey: ["roster_conflict", workerId, form.shift_date, form.start_time, form.end_time],
+    queryFn: async () => {
+      const { data, error } = await dbRpc<{ unavailable: boolean; on_leave: boolean }>("worker_roster_conflicts", {
+        _employee_id: workerId, _date: form.shift_date, _start: form.start_time || null, _end: form.end_time || null,
+      });
+      if (error) throw error;
+      return (data ?? null) as { unavailable: boolean; on_leave: boolean } | null;
+    },
+    enabled: open && !!workerId && !!form.shift_date,
+  });
+  const conflictLabel = rosterConflict?.on_leave ? "on approved leave" : rosterConflict?.unavailable ? "marked unavailable" : null;
+
+  const { data: clients = [] } = useQuery({
+    queryKey: ["clients", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("clients").select("id, name, segment").order("name");
+      if (error) throw error;
+      return data;
+    },
+    enabled: open && !!tenantId,
+  });
+  // Only clients filed under the view's segment: a client's OWN segment is what the money chain bills
+  // by, so rostering an aged-care client from the NDIS view (or vice versa) is refused.
+  const rosterableClients = useMemo(
+    () => (viewSegment ? clients.filter((c) => segmentOf(c) === viewSegment) : clients),
+    [clients, viewSegment],
+  );
+  const hiddenClientCount = clients.length - rosterableClients.length;
+  const selectedClient = useMemo(() => clients.find((c) => c.id === form.client_id) ?? null, [clients, form.client_id]);
+  const clientSegment: Segment = selectedClient ? segmentOf(selectedClient) : editing ? segmentOf(shift!) : (viewSegment ?? "ndis");
+  const cfg = segmentConfig(clientSegment);
+  const billingSource = cfg.billing;
+
+  const { data: employees = [] } = useQuery({
+    queryKey: ["employees_active", tenantId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("employees").select("id, full_name").eq("is_active", true).order("full_name");
+      if (error) throw error;
+      return data;
+    },
+    enabled: open && !!tenantId,
+  });
+
+  // Billing pick list — from the segment's OWN price table (ndis_price_guide / sah_price_guide).
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: billingItems = [] } = useQuery<BillingItem[]>({
+    queryKey: ["shift-billing-items", billingSource.table, tenantId, today],
+    queryFn: async () => {
+      const f = billingSource.filters;
+      let q = dbUntyped.from(billingSource.table).select(billingSource.selectColumns);
+      if (f.tenantScoped) q = q.eq("tenant_id", tenantId);
+      if (f.activeFlagColumn) q = q.eq(f.activeFlagColumn, true);
+      if (f.effectiveFromColumn) q = q.lte(f.effectiveFromColumn, today);
+      if (f.effectiveToColumn) q = q.or(`${f.effectiveToColumn}.is.null,${f.effectiveToColumn}.gte.${today}`);
+      q = q.order(billingSource.idColumn);
+      if (f.effectiveFromColumn) q = q.order(f.effectiveFromColumn, { ascending: false });
+      const { data, error } = await q;
+      if (error) throw error;
+      const seen = new Set<string>();
+      const items: BillingItem[] = [];
+      for (const row of (data || []) as Record<string, unknown>[]) {
+        const item = toBillingItem(billingSource.segment, row);
+        if (item && !seen.has(item.id)) { seen.add(item.id); items.push(item); }
+      }
+      return items;
+    },
+    enabled: open && !!tenantId,
+  });
+
+  // Resolve + guard the billing columns in BOTH directions; re-checked at submit.
+  const billing = useMemo(
+    () => resolveShiftBilling({ segment: clientSegment, itemId: form.billing_item_id, items: billingItems, viewSegment: editing ? null : viewSegment }),
+    [clientSegment, form.billing_item_id, billingItems, viewSegment, editing],
+  );
+  const selectedItem = billing.ok ? billing.item : null;
+  const billingBlocked = !billingLocked && !!form.client_id && !billing.ok;
+  const hours = shiftHours(form.start_time, form.end_time);
+
+  /** Commit-at-roster funding gate: hard-block a shift that would overspend a TRACKED budget. */
+  const gate = async (unitPrice: number | null, patch: { segment: string; ndis_support_item_number: string | null }) => {
+    const { t } = cfg;
+    const g = await gateShiftFunding({
+      clientId: form.client_id, segment: patch.segment, itemNumber: patch.ndis_support_item_number,
+      supportCategory: patch.segment === "ndis" ? (selectedItem?.name ?? null) : null, unitPrice, hours,
+    });
+    if (!g.allowed) {
+      throw new Error(g.reason === "unresolved_category"
+        ? `This ${t.billingItem} can't be matched to a funding category. Check the ${t.billingItemCode}, or record the ${t.person}'s ${t.budget} first.`
+        : `Insufficient funding: this shift ($${g.cost.toFixed(2)}) exceeds the ${t.person}'s remaining ${t.budget} for this category.`);
+    }
+    return g;
+  };
+
+  const invalidate = () => {
+    for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts"]) qc.invalidateQueries({ queryKey: [k] });
+  };
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const employeeId = workerId || null;
+      if (!editing) {
+        if (billing.ok === false) throw new Error(billing.message);
+        const { patch } = billing;
+        const g = await gate(patch.unit_price, patch);
+        const shiftId = crypto.randomUUID();
+        await insertMutation("client_shifts", {
+          id: shiftId, tenant_id: tenantId!, client_id: form.client_id, employee_id: employeeId,
+          shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time, notes: form.notes,
+          is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift,
+          // segment + ndis_support_item_number + service_type + unit_price from the resolved patch: the
+          // CLIENT's segment, with the other segment's column explicitly null.
+          ...patch, created_by: user?.id,
+        }, { tenantId: tenantId!, userId: user?.id });
+        if (g.bucketId) await commitShiftFunding(g.bucketId, g.cost, tenantId!, user?.id ?? "", shiftId);
+        void estimateAndStoreShiftCost({
+          tenantId: tenantId!, shiftId, userId: user?.id, employeeId, shiftDate: form.shift_date,
+          startTime: form.start_time, endTime: form.end_time, unitPrice: patch.unit_price,
+          supportItemNumber: patch.ndis_support_item_number, serviceType: patch.service_type, segment: patch.segment,
+          isSleepover: form.is_sleepover, isBrokenShift: form.is_broken_shift,
+        });
+        return shiftId;
+      }
+
+      const s = shift!;
+      const update: Record<string, unknown> = {
+        employee_id: employeeId, shift_date: form.shift_date, start_time: form.start_time, end_time: form.end_time,
+        notes: form.notes, is_sleepover: form.is_sleepover, is_broken_shift: form.is_broken_shift, updated_at: new Date().toISOString(),
+      };
+      let unitPrice = Number(s.unit_price) || null;
+      let itemNumber = s.ndis_support_item_number;
+      let serviceType = s.service_type;
+      let commit: { bucketId: string | null; cost: number } | null = null;
+      if (!billingLocked && form.billing_item_id) {
+        if (billing.ok === false) throw new Error(billing.message);
+        Object.assign(update, billing.patch);
+        unitPrice = billing.patch.unit_price;
+        itemNumber = billing.patch.ndis_support_item_number;
+        serviceType = billing.patch.service_type;
+        commit = await gate(unitPrice, billing.patch);
+      }
+      await updateMutation("client_shifts", s.id, update, { tenantId: tenantId!, userId: user?.id });
+      if (commit?.bucketId) await commitShiftFunding(commit.bucketId, commit.cost, tenantId!, user?.id ?? "", s.id);
+      void estimateAndStoreShiftCost({
+        tenantId: tenantId!, shiftId: s.id, userId: user?.id, employeeId, shiftDate: form.shift_date,
+        startTime: form.start_time, endTime: form.end_time, unitPrice, supportItemNumber: itemNumber,
+        serviceType, segment: s.segment, isSleepover: form.is_sleepover, isBrokenShift: form.is_broken_shift,
+      });
+      return s.id;
+    },
+    onSuccess: (id) => {
+      invalidate();
+      toast.success(editing ? "Shift updated" : "Shift created");
+      onOpenChange(false);
+      onSaved?.(id);
+    },
+    onError: (e: Error) => {
+      // DB-level regulatory hard-block surfaces here when the UI pre-check missed it.
+      const msg = e?.message ?? "Failed to save the shift";
+      if (msg.includes("Regulatory hard-block")) {
+        toast.error("Regulatory hard-block: this educator's qualifications are insufficient for this shift. Use the Override flow if you have authority and a documented reason.");
+        return;
+      }
+      toast.error(msg);
+    },
+  });
+
+  const createWithOverride = useMutation({
+    mutationFn: async ({ justification }: { justification: string }) => {
+      if (!rosterCheck.data || rosterCheck.data.ok) throw new Error("Override called but no block detected");
+      if (billing.ok === false) throw new Error(billing.message);
+      const { data, error } = await dbUntyped.rpc("create_shift_with_override", {
+        _shift: {
+          tenant_id: tenantId, client_id: form.client_id, employee_id: workerId, shift_date: form.shift_date,
+          start_time: form.start_time, end_time: form.end_time, notes: form.notes, ...billing.patch,
+        },
+        _justification: justification,
+        _blocked_reasons: rosterCheck.data.reasons,
+      });
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: () => {
+      invalidate();
+      qc.invalidateQueries({ queryKey: ["can-roster-educator"] });
+      toast.success("Shift created with regulatory override (logged)");
+      onOpenChange(false);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const set = (key: string, val: string) => setForm((f) => ({ ...f, [key]: val }));
+  const missing = !form.client_id ? `Choose the ${cfg.t.person}.` : !form.employee_id ? "Choose a worker, or Vacant to offer it later." : !form.shift_date ? "Pick the date." : null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{editing ? "Edit shift" : "Add shift"}</DialogTitle>
+          <DialogDescription>
+            {editing ? `${shift!.clients?.name ?? "Client"} — the client can't be changed; cancel and re-roster to move it to someone else.` : "Every roster check runs when you save."}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          {/* Changing the client can change the segment → the billing list; clear the pick. */}
+          <Select value={form.client_id} disabled={editing} onValueChange={(v) => setForm((f) => ({ ...f, client_id: v, billing_item_id: "" }))}>
+            <SelectTrigger aria-label={`${cfg.t.person}`}><SelectValue placeholder={`Select ${cfg.t.person}`} /></SelectTrigger>
+            <SelectContent>
+              {(editing ? clients.filter((c) => c.id === form.client_id) : rosterableClients).map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {!editing && hiddenClientCount > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {hiddenClientCount} client{hiddenClientCount === 1 ? " is" : "s are"} filed under the other segment and not listed —
+              shifts bill by the client's segment, so switch views or correct it under Clients first.
+            </p>
+          )}
+          <Select value={form.employee_id} onValueChange={(v) => set("employee_id", v)}>
+            <SelectTrigger aria-label="Worker"><SelectValue placeholder="Select worker" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={VACANT}>Vacant — offer it to workers later</SelectItem>
+              {employees.map((e) => <SelectItem key={e.id} value={e.id}>{e.full_name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+
+          <div>
+            <Label className="mb-1 block text-xs text-muted-foreground">
+              {billingSource.label} <span className="font-mono">[{cfg.t.segmentName}]</span>
+            </Label>
+            {billingLocked ? (
+              <p className="text-xs text-muted-foreground">
+                <span className="font-mono">{shiftBillingCode(shift!)}</span> at ${Number(shift!.unit_price).toFixed(2)} — this shift's budget is already committed at that rate,
+                so its {cfg.t.billingItem} isn't changed here. Cancel and re-roster it to bill a different item.
+              </p>
+            ) : (
+              <Select value={form.billing_item_id} onValueChange={(v) => set("billing_item_id", v)}>
+                <SelectTrigger aria-label={billingSource.label}><SelectValue placeholder={billingSource.placeholder} /></SelectTrigger>
+                <SelectContent className="max-h-[250px]">
+                  {billingItems.length === 0 && <div className="px-2 py-1.5 text-xs text-muted-foreground">{billingSource.emptyMessage}</div>}
+                  {billingItems.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      <span className="mr-2 font-mono text-xs">{p.id}</span>
+                      <span className="truncate">{p.name}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            {!billingLocked && selectedItem && (
+              <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                <DollarSign className="h-3 w-3" />
+                Rate: ${selectedItem.price.toFixed(2)}/{selectedItem.unit} · claims to {cfg.claim.routeLabel}
+              </div>
+            )}
+            {billingBlocked && billing.ok === false && (
+              <div className="mt-2 flex items-start gap-2 border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{billing.message}</span>
+              </div>
+            )}
+          </div>
+
+          <Input type="date" aria-label="Date" value={form.shift_date} onChange={(e) => set("shift_date", e.target.value)} />
+          <div className="grid grid-cols-2 gap-3">
+            <Input type="time" aria-label="Start time" value={form.start_time} onChange={(e) => set("start_time", e.target.value)} />
+            <Input type="time" aria-label="End time" value={form.end_time} onChange={(e) => set("end_time", e.target.value)} />
+          </div>
+          <Input placeholder="Notes (optional)" value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+          <div className="flex flex-wrap gap-4 text-sm">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4" checked={form.is_sleepover} onChange={(e) => setForm((f) => ({ ...f, is_sleepover: e.target.checked }))} />
+              Sleepover shift <span className="text-xs text-muted-foreground">(SCHADS allowance)</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4" checked={form.is_broken_shift} onChange={(e) => setForm((f) => ({ ...f, is_broken_shift: e.target.checked }))} />
+              Broken shift <span className="text-xs text-muted-foreground">(SCHADS allowance)</span>
+            </label>
+          </div>
+          {isBlocked && rosterCheck.data && (
+            <RosteringBlockAlert
+              reasons={rosterCheck.data.reasons}
+              canOverride={isAdmin && !editing}
+              onOverride={async (justification) => { await createWithOverride.mutateAsync({ justification }); }}
+              isOverriding={createWithOverride.isPending}
+            />
+          )}
+          {conflictLabel && (
+            <div className="flex items-start gap-2 rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-xs text-warning-emphasis">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>This worker is <b>{conflictLabel}</b> for this shift. You can still assign them — check first.</span>
+            </div>
+          )}
+          {/* A disabled button swallows hover, so the reason lives on the wrapper. */}
+          <span title={missing ?? (isBlocked ? "The roster check blocks this worker — see above." : billingBlocked ? "Fix the billing item above." : undefined)} className="inline-flex">
+            <Button className="w-full" onClick={() => save.mutate()}
+              disabled={!!missing || save.isPending || isBlocked || billingBlocked}>
+              {save.isPending ? "Saving…" : editing ? "Save changes" : "Create Shift"}
+            </Button>
+          </span>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

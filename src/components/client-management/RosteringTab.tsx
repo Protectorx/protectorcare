@@ -23,7 +23,9 @@ import { addDays, mondayOf, todayIso } from "@/lib/rn-coverage-week";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-export default function RosteringTab({ segment }: { segment?: string }) {
+/** Roster templates (Schedule → Add Shift → Templates). `weekStart` (a Monday) is the week "Generate"
+ *  fills — the week on screen in the Schedule; the current week when omitted. */
+export default function RosteringTab({ segment, weekStart: targetWeek }: { segment?: string; weekStart?: string }) {
   const qc = useQueryClient();
   const { tenantId, user, roles } = useAuth();
   const { childcare } = useTenantCapabilities();
@@ -41,7 +43,7 @@ export default function RosteringTab({ segment }: { segment?: string }) {
 
   // Template shifts have no concrete date — use today as the reference for the
   // qualification check ("could this educator work this template right now").
-  // The per-shift check in ShiftsTab will re-validate against the actual date
+  // The per-shift check in the Schedule's shift form re-validates against the actual date
   // when the template is later expanded.
   const todayAtTime = useMemo(() => {
     if (!shiftForm.start_time) return "";
@@ -219,7 +221,7 @@ export default function RosteringTab({ segment }: { segment?: string }) {
       // calendar dates so no UTC round-trip shifts a day. The old code took the NEXT occurrence
       // of each weekday from today, so a Monday template generated on a Thursday landed next
       // week (QA 2026-09-24).
-      const weekStart = mondayOf(todayIso());
+      const weekStart = targetWeek ?? mondayOf(todayIso());
       const shifts = templateShifts.map((ts: any) => {
         const dow = Number(ts.day_of_week); // 0 = Sunday … 6 = Saturday
         const offset = dow === 0 ? 6 : dow - 1; // Monday-based offset within the week
@@ -239,12 +241,13 @@ export default function RosteringTab({ segment }: { segment?: string }) {
       });
 
       await insertMutation("client_shifts", shifts);
-      return shifts.length;
+      return { count: shifts.length, weekStart };
     },
-    onSuccess: (count) => {
-      toast.success(`${count} shift${count === 1 ? "" : "s"} generated for this week (${mondayOf(todayIso())} to ${addDays(mondayOf(todayIso()), 6)})`, {
+    onSuccess: ({ count, weekStart }) => {
+      for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts"]) qc.invalidateQueries({ queryKey: [k] });
+      toast.success(`${count} shift${count === 1 ? "" : "s"} generated for the week ${weekStart} to ${addDays(weekStart, 6)}`, {
         // Templates carry no billing item, so generated shifts are unbillable until one is set.
-        description: "Set each shift's billing item (Shifts tab → Billing item) before it is completed — generated shifts have no support item or rate yet.",
+        description: "Set each shift's billing item before it is completed — generated shifts have no support item or rate yet. In the Schedule: Bulk edit → tick them → Set billing item.",
         duration: 10000,
       });
     },
@@ -308,8 +311,9 @@ export default function RosteringTab({ segment }: { segment?: string }) {
         {selectedTemplate && (
           <>
             <Button variant="outline" onClick={() => setShiftOpen(true)}><Plus className="h-4 w-4 mr-1" />Add Shift</Button>
-            <Button onClick={() => generateShifts.mutate()} disabled={generateShifts.isPending}>
-              <Copy className="h-4 w-4 mr-1" />Generate This Week
+            <Button onClick={() => generateShifts.mutate()} disabled={generateShifts.isPending}
+              title={`Create this template's shifts in the week of ${targetWeek ?? mondayOf(todayIso())}`}>
+              <Copy className="h-4 w-4 mr-1" />{targetWeek && targetWeek !== mondayOf(todayIso()) ? `Generate week of ${targetWeek}` : "Generate This Week"}
             </Button>
           </>
         )}
