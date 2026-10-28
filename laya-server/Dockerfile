@@ -4,7 +4,7 @@
 # in; laya comes from PyPI, pinned by SHA-256.
 #
 #   docker build -t protectorcare-laya:0.3.21 \
-#     --build-arg LAYA_SERVED_MODELS=multilingual \
+#     --build-arg LAYA_SERVED_MODELS=english \
 #     --build-arg LAYA_EXPECTED_SHA256='<JSON printed by the first reviewed build>' laya-server/
 ARG PYTHON_IMAGE=python:3.11-slim-bookworm
 
@@ -24,7 +24,8 @@ RUN pip install -r /tmp/requirements.txt \
 
 # Weights: downloaded ONCE, here, at a full commit SHA; digests recorded in MANIFEST.json and, from the
 # second build on, compared with LAYA_EXPECTED_SHA256 (the build fails on any difference).
-ARG LAYA_SERVED_MODELS=multilingual
+# english by default, matching laya.ts readLayaConfig; why: docs/laya-hosting.md §3.
+ARG LAYA_SERVED_MODELS=english
 ARG LAYA_WEIGHTS_REVISION=55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851
 ARG LAYA_EXPECTED_SHA256=
 COPY fetch_weights.py /tmp/fetch_weights.py
@@ -36,7 +37,7 @@ FROM ${PYTHON_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="ProtectorCare Laya decision server" \
       org.opencontainers.image.description="laya-serve 0.3.21 behind the ProtectorCare launcher; CPU; weights baked in" \
       org.opencontainers.image.licenses="Apache-2.0"
-ARG LAYA_SERVED_MODELS=multilingual
+ARG LAYA_SERVED_MODELS=english
 # TORCH_DISABLE_NATIVE_JIT: Laya #365 (torch 2.14 JIT needs a compiler this image does not carry).
 # HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE: the running server makes no outbound calls.
 ENV PATH="/opt/venv/bin:$PATH" \

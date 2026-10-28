@@ -5,7 +5,7 @@ The running server never downloads anything (protectorcare_laya.py sets HF_HUB_O
 to start if a file does not match this manifest). Rebuilding is the only way to change the weights.
 
 Args (environment, set as Docker build args):
-  LAYA_SERVED_MODELS      comma list from {multilingual, english}; default "multilingual"
+  LAYA_SERVED_MODELS      comma list from {english, multilingual}; default "english"
   LAYA_WEIGHTS_REVISION   commit SHA of the convaiinnovations/laya bundle repo; default is the SHA laya
                           0.3.21 lists as reviewed (laya/revisions.py PINNED_REVISIONS)
   LAYA_EXPECTED_SHA256    optional JSON {model: {relpath: sha256}} from a previous, reviewed build;
@@ -36,7 +36,7 @@ def sha256(path):
 def main():
     from huggingface_hub import snapshot_download
 
-    models = [m.strip().lower() for m in os.environ.get("LAYA_SERVED_MODELS", "multilingual").split(",") if m.strip()]
+    models = [m.strip().lower() for m in os.environ.get("LAYA_SERVED_MODELS", "english").split(",") if m.strip()]
     bad = [m for m in models if m not in SUBFOLDER]
     if not models or bad:
         sys.exit("fetch_weights: unsupported LAYA_SERVED_MODELS %r" % bad)

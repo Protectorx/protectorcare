@@ -18,10 +18,15 @@ Production URL: https://prtcas.com.au
 ```sh
 npm install                # installs deps + activates the husky pre-push hook
 cp .env.example .env       # fill in VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VITE_SUPABASE_PROJECT_ID
-supabase db push           # apply all migrations
-supabase functions deploy  # ship edge functions
+supabase start             # local stack
+supabase db reset --local  # build the local database from all migrations
 npm run dev                # http://localhost:8080
 ```
+
+Do not run `supabase db push` against production. Its migration history records most migrations under
+other versions than the files here (they were applied through the dashboard and the MCP connector), so the
+CLI sees ~390 files as unapplied: it refuses, and its suggested repair-then-push would replay them over
+production. Apply a new migration to production as a single migration, then check it there.
 
 ## Scripts
 
