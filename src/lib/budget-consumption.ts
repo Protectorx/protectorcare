@@ -156,9 +156,10 @@ export async function gateShiftFunding(shift: {
 }
 
 /** Commit a reserved amount against the resolved bucket (call after a successful roster). */
+/** True when the hold is recorded (or there is nothing to hold); false when the ledger write failed. */
 export async function commitShiftFunding(
   bucketId: string, cost: number, tenantId: string, userId: string, shiftId: string,
-): Promise<void> {
-  if (!bucketId || cost <= 0) return;
-  await commitFunding(bucketId, cost, tenantId, userId, "shift", shiftId);
+): Promise<boolean> {
+  if (!bucketId || cost <= 0) return true;
+  return commitFunding(bucketId, cost, tenantId, userId, "shift", shiftId);
 }

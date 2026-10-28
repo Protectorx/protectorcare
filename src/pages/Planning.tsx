@@ -9,12 +9,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { Loader2, CalendarDays, Users, UserX, ArrowRight, AlertCircle } from "lucide-react";
 import { ModuleHeader } from "@/components/ModuleHeader";
-import { RosterWeek } from "@/components/planning/RosterWeek";
+import { ScheduleView } from "@/components/schedule/ScheduleView";
 import { CapacityWeek } from "@/components/planning/CapacityWeek";
 
-// Org-wide roster OVERVIEW. Shift creation/editing lives in Client Management → Rostering
-// (per-client tools); this module is the read-first schedule across every client + worker so a
-// manager can see the whole roster, spot unassigned shifts, and jump in to fix them.
+// Rostering module. Week is the Schedule — the same calendar as Client Management → Operations →
+// Schedule (add, move, assign, broadcast, approve, publish). Capacity and the upcoming List stay here.
 
 const STATUS_STYLE: Record<string, string> = {
   scheduled: "bg-info/15 text-info",
@@ -90,8 +89,8 @@ export default function Planning() {
       <ModuleHeader
         moduleId="planning"
         title="Rostering"
-        description="The whole team's roster with award checks on every shift. Publish a week once nothing blocks it. Create and edit shifts in Client Management."
-        actions={<Button asChild><Link to="/client-management">Roster a shift <ArrowRight className="h-4 w-4 ml-1.5" /></Link></Button>}
+        description="The whole team's roster with award checks on every shift. Add, move and fill shifts on the calendar; publish a week once nothing blocks it."
+        actions={<Button asChild><Link to="/client-management?tab=schedule">Roster a shift <ArrowRight className="h-4 w-4 ml-1.5" /></Link></Button>}
       />
 
       <div role="tablist" className="flex gap-2">
@@ -101,7 +100,7 @@ export default function Planning() {
         ))}
       </div>
 
-      {view === "grid" ? <RosterWeek /> : view === "capacity" ? <CapacityWeek /> : (<>
+      {view === "grid" ? <ScheduleView /> : view === "capacity" ? <CapacityWeek /> : (<>
       {/* Summary strip */}
       <div className="grid gap-4 sm:grid-cols-3">
         <Card><CardContent className="flex items-center gap-3 p-4">
@@ -139,7 +138,7 @@ export default function Planning() {
           <div className="flex flex-col items-center py-16 text-center">
             <CalendarDays className="h-8 w-8 text-muted-foreground" />
             <p className="mt-3 text-sm text-muted-foreground">No shifts scheduled for {RANGE_LABELS[range].toLowerCase()}.</p>
-            <Button asChild variant="outline" size="sm" className="mt-4"><Link to="/client-management">Open Client Management to roster shifts</Link></Button>
+            <Button asChild variant="outline" size="sm" className="mt-4"><Link to="/client-management?tab=schedule">Open the Schedule to roster shifts</Link></Button>
           </div>
         ) : (
           <Table>

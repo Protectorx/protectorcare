@@ -232,7 +232,7 @@ export async function autoAssignShift(
   tenantId: string,
   shiftId: string,
   userId: string
-): Promise<{ assigned: boolean; employeeId?: string; fullName?: string }> {
+): Promise<{ assigned: boolean; employeeId?: string; fullName?: string; reason?: string }> {
   // dbUntyped: is_sleepover/is_broken_shift postdate the generated client types.
   const { data: shift } = await dbUntyped
     .from("client_shifts")
@@ -331,10 +331,13 @@ export async function autoAssignShift(
     return { assigned: false };
   }
 
-  await supabase
+  // The database can still refuse (e.g. the worker is double-booked by an overnight shift the ranking
+  // didn't see) — that is not an assignment.
+  const { error: assignError } = await supabase
     .from("client_shifts")
     .update({ employee_id: best.employeeId, status: "scheduled", updated_at: new Date().toISOString() })
     .eq("id", shiftId);
+  if (assignError) return { assigned: false, reason: assignError.message };
 
   // Persist the roster-time margin: what this assignment is expected to cost
   // and earn, under which award interpretation. Best-effort by contract.

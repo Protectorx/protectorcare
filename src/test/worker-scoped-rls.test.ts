@@ -86,21 +86,24 @@ d("Worker-scoped RLS isolation (within a tenant)", () => {
     if (cErr) throw cErr;
     ctx.client = (cli as any).id;
 
-    const seedFor = async (empId: string) => {
+    // Each worker gets their own window: a client can only have one shift at a time, and a worker
+    // can't be on two shifts at once (client_shifts_no_client_overlap / client_shift_worker_no_overlap).
+    const seedFor = async (empId: string, start: string, end: string, checkIn: string) => {
       const today = new Date().toISOString().split("T")[0];
-      const { data: s } = await (admin as any).from("client_shifts")
-        .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_date: today, start_time: "09:00", end_time: "17:00", status: "scheduled" }).select("id").single();
+      const { data: s, error: sErr } = await (admin as any).from("client_shifts")
+        .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_date: today, start_time: start, end_time: end, status: "scheduled" }).select("id").single();
+      if (sErr) throw sErr;
       const { data: a } = await (admin as any).from("client_attendance")
         // Check-in must sit inside the shift's window (tenant timezone, Australia/Sydney by default).
-        .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_id: (s as any).id, check_in: `${today}T12:00:00+10:00` }).select("id").single();
+        .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_id: (s as any).id, check_in: `${today}T${checkIn}:00+10:00` }).select("id").single();
       const { data: n } = await (admin as any).from("shift_notes")
         .insert({ tenant_id: ctx.tenant, client_id: ctx.client, employee_id: empId, shift_id: (s as any).id, note_type: "progress", content: "probe note" }).select("id").single();
       const { data: p } = await (admin as any).from("payslips")
         .insert({ tenant_id: ctx.tenant, employee_id: empId, period_start: today, period_end: today, gross_salary: 1000, deductions: 100, net_salary: 900, status: "paid" }).select("id").single();
       return { shift: (s as any).id, att: (a as any).id, note: (n as any).id, ps: (p as any).id };
     };
-    const sa = await seedFor(empA);
-    const sb = await seedFor(empB);
+    const sa = await seedFor(empA, "09:00", "12:30", "10:00");
+    const sb = await seedFor(empB, "13:00", "17:00", "14:00");
     ctx.workerA = { ...uA, emp: empA, ...sa };
     ctx.workerB = { ...uB, emp: empB, ...sb };
     ctx.manager = uM;
@@ -110,8 +113,9 @@ d("Worker-scoped RLS isolation (within a tenant)", () => {
     const today = new Date().toISOString().split("T")[0];
     const { data: cX } = await (admin as any).from("clients")
       .insert({ tenant_id: ctx.tenant, name: "WRLS Unrelated Client", status: "active" }).select("id").single();
-    const { data: shX } = await (admin as any).from("client_shifts")
-      .insert({ tenant_id: ctx.tenant, client_id: (cX as any).id, employee_id: empB, shift_date: today, start_time: "09:00", end_time: "17:00", status: "scheduled" }).select("id").single();
+    const { data: shX, error: shXErr } = await (admin as any).from("client_shifts")
+      .insert({ tenant_id: ctx.tenant, client_id: (cX as any).id, employee_id: empB, shift_date: today, start_time: "07:00", end_time: "08:30", status: "scheduled" }).select("id").single();
+    if (shXErr) throw shXErr;
     const sr = async (clientId: string, empId: string, shiftId: string) => {
       const { data } = await (admin as any).from("service_records")
         .insert({ tenant_id: ctx.tenant, client_id: clientId, employee_id: empId, shift_id: shiftId, service_date: today, service_type: "personal_care", hours: 2, rate: 50, total: 100, status: "draft" }).select("id").single();

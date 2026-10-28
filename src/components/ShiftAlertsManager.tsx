@@ -16,19 +16,25 @@ import { AlertTriangle, CheckCircle, Clock, MapPin, Shield, Bell, FileWarning, U
 import { format } from "date-fns";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 
-export default function ShiftAlertsManager() {
+/** Shift alerts across the whole organisation (not just the week on screen). `onShowShift` jumps the
+ *  Schedule to an alert's shift. */
+export default function ShiftAlertsManager({ onShowShift, readOnly = false }: {
+  onShowShift?: (shiftId: string, shiftDate: string) => void;
+  /** Read-only viewers (auditors) see the alerts without the Resolve / Approve actions. */
+  readOnly?: boolean;
+} = {}) {
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
   const [tab, setTab] = useState("open");
   const [resolveDialog, setResolveDialog] = useState<{ open: boolean; alertId: string | null }>({ open: false, alertId: null });
   const [resolutionNotes, setResolutionNotes] = useState("");
 
-  const { data: alerts = [], isLoading } = useQuery({
+  const { data: alerts = [], isLoading, error: loadError } = useQuery({
     queryKey: ["shift_alerts", tenant?.id, tab],
     queryFn: async () => {
       let query = dbUntyped
         .from("shift_alerts")
-        .select("*, employees(full_name), clients(name)")
+        .select("*, employees(full_name), clients(name), client_shifts:shift_id(shift_date, start_time)")
         .eq("tenant_id", tenant!.id)
         .order("created_at", { ascending: false })
         .limit(200);
@@ -112,7 +118,7 @@ export default function ShiftAlertsManager() {
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="open">Open ({alerts.filter((a: any) => a.status !== "resolved").length})</TabsTrigger>
+          <TabsTrigger value="open">{tab === "open" && !isLoading && !loadError ? `Open (${alerts.length}${alerts.length >= 200 ? "+" : ""})` : "Open"}</TabsTrigger>
           <TabsTrigger value="resolved">Resolved</TabsTrigger>
         </TabsList>
 
@@ -148,14 +154,17 @@ export default function ShiftAlertsManager() {
                     <TableCell className="text-sm">{a.clients?.name || "—"}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {format(new Date(a.created_at), "MMM d, HH:mm")}
+                      {a.client_shifts?.shift_date && (
+                        <div>Shift {format(new Date(`${a.client_shifts.shift_date}T00:00:00`), "EEE d MMM")}</div>
+                      )}
                     </TableCell>
                     <TableCell>
-                      {a.status !== "resolved" && a.alert_type === "hours_over_roster" && a.shift_id && (
+                      {!readOnly && a.status !== "resolved" && a.alert_type === "hours_over_roster" && a.shift_id && (
                         <Button size="sm" className="mr-1.5" disabled={approveOverrun.isPending} onClick={() => approveOverrun.mutate(a.shift_id)}>
                           Approve extra hours
                         </Button>
                       )}
-                      {a.status !== "resolved" && (
+                      {!readOnly && a.status !== "resolved" && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -164,13 +173,24 @@ export default function ShiftAlertsManager() {
                           <CheckCircle className="h-3.5 w-3.5 mr-1" /> Resolve
                         </Button>
                       )}
+                      {onShowShift && a.shift_id && a.client_shifts?.shift_date && (
+                        <Button size="sm" variant="link" className="h-auto px-1" onClick={() => onShowShift(a.shift_id, a.client_shifts.shift_date)}>
+                          Show on schedule
+                        </Button>
+                      )}
                       {a.status === "resolved" && (
                         <span className="text-xs text-success">✓ {a.resolution_notes?.slice(0, 30)}</span>
                       )}
                     </TableCell>
                   </TableRow>
                 ))}
-                {alerts.length === 0 && (
+                {isLoading && (
+                  <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">Loading alerts…</TableCell></TableRow>
+                )}
+                {!isLoading && loadError && (
+                  <TableRow><TableCell colSpan={7} role="alert" className="py-8 text-center text-destructive">Couldn't load alerts: {(loadError as Error).message}</TableCell></TableRow>
+                )}
+                {!isLoading && !loadError && alerts.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
                       {tab === "open" ? "No open alerts — all clear!" : "No resolved alerts"}

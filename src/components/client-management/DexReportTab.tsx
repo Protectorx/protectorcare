@@ -178,7 +178,7 @@ export function DexReportTab() {
                   (QFR is different: it's a financial return, so a zero quarter is still a legitimate submission —
                   that's why it lets you generate one.)
                   {" "}Pick another quarter above, or{" "}
-                  <Link to="/client-management?tab=shifts" reloadDocument className="underline underline-offset-2">
+                  <Link to="/client-management?tab=schedule&period=list" reloadDocument className="underline underline-offset-2">
                     check this period's shifts
                   </Link>.
                 </p>

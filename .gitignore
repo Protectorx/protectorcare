@@ -29,6 +29,7 @@ dist-ssr
 *.sw?
 
 supabase/.temp/
+supabase/.branches/
 
 supabase/Supabase keys.docx
 

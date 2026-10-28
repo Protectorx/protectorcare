@@ -167,6 +167,7 @@ jobs:
             demo_flag_guard_regression.sql \
             legacy_pm_convert_revoked_regression.sql \
             laya_decisions_regression.sql \
+            worker_shift_guards_regression.sql \
             shift_cost_estimates_rls_regression.sql \
             ; do
             echo "Running $t…"

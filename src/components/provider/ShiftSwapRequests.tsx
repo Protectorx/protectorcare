@@ -46,7 +46,7 @@ export function ShiftSwapRequests({ readOnly }: { readOnly: boolean }) {
       return { approved: v.approve, texts: data?.sms_queued ?? 0 };
     },
     onSuccess: ({ approved, texts }) => {
-      for (const k of ["shift_swap_requests", "roster_week_shifts", "roster_week_flags"]) qc.invalidateQueries({ queryKey: [k] });
+      for (const k of ["shift_swap_requests", "roster_week_shifts", "roster_week_flags", "client_shifts", "worker_capacity_week"]) qc.invalidateQueries({ queryKey: [k] });
       setDeclining(null); setReason("");
       const told = texts > 0 ? ` — app notices sent, ${texts} text${texts === 1 ? "" : "s"} queued (see Recent outcomes)` : " — app notices sent; no text could be queued (see Recent outcomes)";
       toast.success((approved ? "Swap approved, roster updated" : "Swap declined") + told);
