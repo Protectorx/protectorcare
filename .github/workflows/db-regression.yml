@@ -170,6 +170,7 @@ jobs:
             worker_shift_guards_regression.sql \
             shift_cost_estimates_rls_regression.sql \
             swap_blocker_overlap_regression.sql \
+            cross_tenant_function_guards_regression.sql \
             ; do
             echo "Running $t…"
             # Suites end in ROLLBACK, so a DEFERRABLE INITIALLY DEFERRED check never reaches commit. Run the

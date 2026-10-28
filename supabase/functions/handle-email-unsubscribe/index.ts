@@ -1,4 +1,5 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { maskEmail } from "../_shared/log.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const corsHeaders = {
@@ -125,7 +126,7 @@ serveWithSentry("handle-email-unsubscribe", async (req) => {
     return jsonResponse({ error: 'Failed to process unsubscribe' }, 500)
   }
 
-  console.log('Email unsubscribed', { email: tokenRecord.email })
+  console.log('Email unsubscribed', { email: maskEmail(tokenRecord.email) })
 
   return jsonResponse({ success: true })
 })

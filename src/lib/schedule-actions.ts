@@ -35,7 +35,7 @@ export async function workerBlock(
   billing: ShiftBilling = NO_BILLING,
 ): Promise<string | null> {
   if (sameWorker) {
-    const { data, error } = await dbRpc<string | null>("worker_compliance_gap", { _employee: employeeId, _on: date });
+    const { data, error } = await dbRpc<string | null>("roster_compliance_gap", { _employee: employeeId, _on: date });
     if (error) return `Couldn't check the worker's screening for ${dayText(date)}: ${error.message}`;
     if (data) return `Cannot roster this worker on ${dayText(date)}: ${data}.`;
   }

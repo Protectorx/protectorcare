@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
+import DOMPurify from "dompurify";
 import { dbRpc } from "@/integrations/supabase/db";
 import { PublicLayout } from "@/components/public/PublicLayout";
 import { Button } from "@/components/ui/button";
@@ -123,8 +124,9 @@ export default function KnowledgeArticle() {
           </aside>
         )}
 
-        {/* Enriched, first-party, admin-reviewed HTML from the enrichment pipeline. */}
-        <div className="prose dark:prose-invert mt-10 max-w-none prose-headings:tracking-tight prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-a:text-primary" dangerouslySetInnerHTML={{ __html: article.content_html ?? "" }} />
+        {/* Enriched HTML from the enrichment pipeline. An LLM writes it from source text, so it is sanitised
+            here: admin review is not a script filter, and this page is public. */}
+        <div className="prose dark:prose-invert mt-10 max-w-none prose-headings:tracking-tight prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-a:text-primary" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(article.content_html ?? "") }} />
 
         <div className="mt-12 rounded-lg border border-border bg-primary/5 p-6">
           <h2 className="text-lg font-semibold">Questions about your NDIS plan?</h2>

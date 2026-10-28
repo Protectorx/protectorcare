@@ -1,4 +1,5 @@
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
+import { maskEmail } from "../_shared/log.ts";
 import * as React from 'npm:react@18.3.1'
 import { renderAsync } from 'npm:@react-email/components@0.0.22'
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -561,7 +562,7 @@ serveWithSentry("send-transactional-email", async (req) => {
     })
   }
 
-  console.log('Transactional email enqueued', { templateName, effectiveRecipient, deliveryConfigured: DELIVERY_CONFIGURED })
+  console.log('Transactional email enqueued', { templateName, effectiveRecipient: maskEmail(effectiveRecipient), deliveryConfigured: DELIVERY_CONFIGURED })
   if (!DELIVERY_CONFIGURED) {
     console.warn('Email queued but SES is not configured — it will not be delivered until SES_AWS_ACCESS_KEY_ID / SES_AWS_SECRET_ACCESS_KEY are set', { templateName })
   }

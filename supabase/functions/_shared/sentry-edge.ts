@@ -1,7 +1,8 @@
 // Sentry initialisation for Deno edge functions.
 // Initialise once per cold start; the SDK is safe to import multiple times.
-import * as Sentry from "https://deno.land/x/sentry/index.mjs";
-import { getOrCreateRequestId } from "./log.ts";
+// Pinned: an unversioned deno.land/x URL runs whatever release is newest at each deploy, in every function.
+import * as Sentry from "https://deno.land/x/sentry@8.55.0/index.mjs";
+import { getOrCreateRequestId, scrubPii } from "./log.ts";
 
 let initialised = false;
 
@@ -14,6 +15,18 @@ export function initSentryEdge() {
     dsn,
     environment: Deno.env.get("DENO_DEPLOYMENT_ID") ? "production" : "development",
     tracesSampleRate: 0.1,
+    // Error messages often carry the row that failed (an email, a phone, an NDIS number): scrub them, as the
+    // web app does, before they leave for Sentry.
+    beforeSend(event) {
+      if (event.message) event.message = scrubPii(event.message);
+      for (const ex of event.exception?.values ?? []) {
+        if (ex.value) ex.value = scrubPii(ex.value);
+      }
+      for (const b of event.breadcrumbs ?? []) {
+        if (b.message) b.message = scrubPii(b.message);
+      }
+      return event;
+    },
   });
   initialised = true;
 }
