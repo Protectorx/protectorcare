@@ -42,12 +42,14 @@ export type ValidatedHelpAnswer =
 const clip = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 /** Same redaction as the guide picker: e-mail addresses, phone numbers and long ID numbers. */
-export function redactHelpQuestion(text: string): string {
+function redact(text: string): string {
   return String(text ?? "")
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
-    .replace(/\+?\d[\d\s()-]{6,}\d/g, "[number]")
-    .slice(0, HELP_ANSWER_MAX_QUESTION)
-    .trim();
+    .replace(/\+?\d[\d\s()-]{6,}\d/g, "[number]");
+}
+
+export function redactHelpQuestion(text: string): string {
+  return redact(text).slice(0, HELP_ANSWER_MAX_QUESTION).trim();
 }
 
 /** The screen context a caller sent, capped and shape-checked; null when unusable. */
@@ -85,10 +87,38 @@ export const HELP_ANSWER_SYSTEM_PROMPT = [
   'Reply with JSON only: {"off_topic": boolean, "intro": string, "steps": [{"text": string, "screen_id": string, "label": string | null}], "note": string | null}',
 ].join("\n");
 
-export function buildHelpAnswerMessages(question: string, screens: HelpScreenContext[]) {
+export const HELP_ANSWER_MAX_HISTORY = 2;
+export const HELP_ANSWER_MAX_HINT = 800;
+
+/** Earlier turns of the same conversation, so a follow-up ("and how do I assign a worker to it?") has context. */
+export type HelpHistoryTurn = { question: string; answer: string };
+
+export function sanitiseHelpHistory(raw: unknown): HelpHistoryTurn[] {
+  if (!Array.isArray(raw)) return [];
+  // Clean first, then keep the most recent: malformed trailing entries must not crowd out real turns.
+  return raw.slice(-20).flatMap((t) => {
+    if (!t || typeof t !== "object") return [];
+    const r = t as Record<string, unknown>;
+    const question = redactHelpQuestion(typeof r.question === "string" ? r.question : "");
+    const answer = redact(clip(r.answer, 400));
+    return question.length >= 2 ? [{ question, answer }] : [];
+  }).slice(-HELP_ANSWER_MAX_HISTORY);
+}
+
+/** Lessons from answers people said didn't help (src/lib/ai-learning.ts buildCorrectionHint), capped. */
+export function sanitiseHelpHint(raw: unknown): string {
+  return typeof raw === "string" ? redact(raw.replace(/\s+/g, " ")).slice(0, HELP_ANSWER_MAX_HINT).trim() : "";
+}
+
+export function buildHelpAnswerMessages(question: string, screens: HelpScreenContext[], history: HelpHistoryTurn[] = [], hint = "") {
+  const system = hint
+    ? `${HELP_ANSWER_SYSTEM_PROMPT}\n\nPeople said these earlier answers didn't help — answer differently:\n${hint}`
+    : HELP_ANSWER_SYSTEM_PROMPT;
+  const user: Record<string, unknown> = { question: redactHelpQuestion(question), screens };
+  if (history.length) user.earlier_in_this_conversation = history;
   return [
-    { role: "system", content: HELP_ANSWER_SYSTEM_PROMPT },
-    { role: "user", content: JSON.stringify({ question: redactHelpQuestion(question), screens }) },
+    { role: "system", content: system },
+    { role: "user", content: JSON.stringify(user) },
   ];
 }
 

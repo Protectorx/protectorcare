@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { ArrowRight, BookOpen, CircleHelp, Loader2, Send, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ArrowRight, BookOpen, CircleHelp, Loader2, MessageSquarePlus, Send, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
@@ -9,13 +9,20 @@ import { MODULE_REGISTRY } from "@/lib/modules";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HELP_LIBRARY_VERSION, type HelpGuide } from "@/lib/help/guides";
 import { guidesFor, redactQuestion, searchGuides, searchScreens } from "@/lib/help/search";
 import { helpAssistantVisibleOn } from "@/lib/help/surface";
 import { helpPersonasFor } from "@/lib/help/personas";
 import { findLabel, screensFor, type HelpPersona, type HelpScreen } from "@/lib/help/screens";
 import {
-  HELP_ANSWER_MAX_SCREENS, validateHelpAnswer, type RawHelpAnswer, type ValidatedHelpAnswer,
+  addTurn, getConversation, myConversations, setVerdict, startConversation,
+  type ConversationSummary, type HelpTurnKind, type StoredConversation,
+} from "@/lib/help/history";
+import { buildCorrectionHint, getAiStats, recordAiFeedback } from "@/lib/ai-learning";
+import {
+  HELP_ANSWER_MAX_HISTORY, HELP_ANSWER_MAX_SCREENS, validateHelpAnswer,
+  type HelpHistoryTurn, type RawHelpAnswer, type ValidatedHelpAnswer,
 } from "../../../supabase/functions/_shared/help-answer-ai";
 import { AnnotatedScreenshot } from "./AnnotatedScreenshot";
 import { cn } from "@/lib/utils";
@@ -23,12 +30,13 @@ import { cn } from "@/lib/utils";
 type WrittenAnswer = Extract<ValidatedHelpAnswer, { kind: "answer" }>;
 type TurnBody =
   | { kind: "question"; text: string }
-  | { kind: "answer"; question: string; guides: HelpGuide[]; via: "search" | "ai" }
-  | { kind: "written"; question: string; answer: WrittenAnswer; screens: HelpScreen[] }
+  | { kind: "answer"; question: string; guides: HelpGuide[]; via: "search" | "ai"; verdict?: boolean | null }
+  | { kind: "written"; question: string; answer: WrittenAnswer; screens: HelpScreen[]; verdict?: boolean | null }
   | { kind: "none"; question: string; note?: string; closest?: HelpScreen }
   | { kind: "off_topic"; question: string }
   | { kind: "guide"; guide: HelpGuide; question?: string };
 type Turn = TurnBody & { id: number };
+type AnsweredTurn = Extract<Turn, { kind: "answer" | "written" }>;
 
 const STARTERS = ["add-prices", "create-client", "turn-on-mfa", "update-my-details", "invite-team-member", "change-password"];
 
@@ -63,15 +71,61 @@ export function HelpAssistant() {
   return <HelpAssistantPanel personas={personas} />;
 }
 
+/** One line on what an earlier answer said — the context a follow-up question is asked in. */
+function summarise(t: AnsweredTurn): string {
+  if (t.kind === "written") return (t.answer.intro ?? t.answer.steps.map((s) => s.text).join(" ")).replace(/\*\*/g, "").slice(0, 400);
+  return `Guides shown: ${t.guides.map((g) => g.title).join("; ")}`.slice(0, 400);
+}
+
+/** A saved conversation back into turns, re-validated against today's screens and guides. */
+function turnsFromStored(conv: StoredConversation, visible: HelpGuide[], screens: HelpScreen[]): Array<{ body: TurnBody; serverId: string }> {
+  const out: Array<{ body: TurnBody; serverId: string }> = [];
+  let question = "";
+  for (const st of conv.turns) {
+    let body: TurnBody;
+    if (st.kind === "question") {
+      question = st.text ?? "";
+      body = { kind: "question", text: question };
+    } else if (st.kind === "guides") {
+      const guides = st.guide_ids.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
+      body = guides.length
+        ? { kind: "answer", question, guides, via: "search", verdict: st.verdict }
+        : { kind: "none", question, note: "Those guides aren't available to you any more. Ask again for an up-to-date answer." };
+    } else if (st.kind === "written") {
+      const used = st.screen_ids.map((id) => screens.find((s) => s.id === id)).filter(Boolean) as HelpScreen[];
+      const a = st.answer as { intro?: string | null; steps?: Array<{ text: string; screenId: string; label: string | null }>; note?: string | null } | null;
+      const v = validateHelpAnswer(
+        a ? { off_topic: false, intro: a.intro ?? null, note: a.note ?? null, steps: (a.steps ?? []).map((s) => ({ text: s.text, screen_id: s.screenId, label: s.label })) } : null,
+        used.map((s) => ({ id: s.id, title: s.title, labels: s.labels.map((l) => l.text) })),
+      );
+      body = v.kind === "answer"
+        ? { kind: "written", question, answer: v, screens: used, verdict: st.verdict }
+        : { kind: "none", question, note: "This answer used screens that have changed since. Ask again for an up-to-date answer." };
+    } else if (st.kind === "off_topic") {
+      body = { kind: "off_topic", question };
+    } else {
+      body = { kind: "none", question, note: st.text ?? undefined };
+    }
+    out.push({ body, serverId: st.id });
+  }
+  return out;
+}
+
 function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
   const { roles, isReadOnly } = useAuth();
   const { isModuleEnabled, isLoading: modulesLoading, error: modulesError } = useTenantModules();
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"ask" | "history">("ask");
   const [q, setQ] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const nextId = useRef(1);
   const endRef = useRef<HTMLDivElement>(null);
+  const conversation = useRef<string | null>(null);
+  const serverTurn = useRef(new Map<number, string>());
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const hint = useRef<string | null>(null);
 
   const staff = personas.includes("staff_admin") || personas.includes("staff_employee");
   // Cheap (a few dozen modules / guides / screens), so recomputed per render rather than memoised.
@@ -86,7 +140,42 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
 
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [turns, asking]);
 
-  const push = (t: TurnBody) => setTurns((prev) => [...prev, { ...t, id: nextId.current++ }]);
+  const push = (t: TurnBody): number => {
+    const id = nextId.current++;
+    setTurns((prev) => [...prev, { ...t, id }]);
+    return id;
+  };
+
+  // History is saved in order (a question before its answer) and never holds the conversation up; if
+  // saving fails the person is told once, rather than finding an empty "Your questions" later.
+  const save = (step: () => Promise<unknown>) => {
+    if (isReadOnly) return;
+    saving.current = saving.current.then(step).catch((e: unknown) => {
+      console.warn("help assistant: history not saved", e);
+      setHistoryError("Your questions aren't being saved right now, so this conversation won't appear under Your questions.");
+    });
+  };
+  const saveQuestion = (question: string) => save(async () => {
+    if (!conversation.current) conversation.current = await startConversation(personas[0], redactQuestion(question));
+    await addTurn(conversation.current, { kind: "question", text: redactQuestion(question) });
+  });
+  /** Push an answer-side turn and save it. */
+  const reply = (t: TurnBody) => {
+    const id = push(t);
+    const stored: { kind: HelpTurnKind; text?: string | null; guideIds?: string[]; screenIds?: string[]; answer?: unknown } | null =
+      t.kind === "written" ? { kind: "written", screenIds: t.answer.steps.map((s) => s.screenId), answer: { intro: t.answer.intro, steps: t.answer.steps, note: t.answer.note } }
+      : t.kind === "answer" ? { kind: "guides", guideIds: t.guides.map((g) => g.id) }
+      : t.kind === "off_topic" ? { kind: "off_topic" }
+      : t.kind === "none" ? { kind: "none", text: t.note ?? null, screenIds: t.closest ? [t.closest.id] : [] }
+      : null;
+    if (stored) {
+      save(async () => {
+        if (!conversation.current) return;
+        const saved = await addTurn(conversation.current, stored);
+        serverTurn.current.set(id, saved.id);
+      });
+    }
+  };
 
   // Questions nobody could answer go to the PRTCAS-only summary, so the next guides follow real demand.
   const logMiss = (reason: "no_answer" | "not_answered", question: string, ids: string[]) => {
@@ -95,6 +184,16 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
       _reason: reason, _query: redactQuestion(question).slice(0, 200), _guide_ids: ids.slice(0, 5),
       _library_version: HELP_LIBRARY_VERSION, _surface: "desktop",
     })).then((res) => { if (res?.error) console.warn("help assistant: couldn't record an unanswered question", res.error.message); });
+  };
+
+  const onVerdict = (t: AnsweredTurn, yes: boolean) => {
+    save(async () => { const sid = serverTurn.current.get(t.id); if (sid) await setVerdict(sid, yes); });
+    const ids = t.kind === "written" ? Array.from(new Set(t.answer.steps.map((s) => s.screenId))) : t.guides.map((g) => g.id);
+    if (!yes) logMiss("not_answered", t.question, ids);
+    // The learning loop: verdicts on written answers feed the "didn't help" hint sent with the next questions.
+    if (t.kind === "written") {
+      void recordAiFeedback("help_answer", yes ? "approved" : "rejected", { notes: `${redactQuestion(t.question).slice(0, 200)} → ${ids.join(", ")}` });
+    }
   };
 
   const pickGuides = async (question: string) => {
@@ -110,33 +209,34 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
       if (error) throw error;
       const ids: string[] = Array.isArray(data?.guide_ids) ? data.guide_ids : [];
       const picked = ids.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
-      if (picked.length) push({ kind: "answer", question, guides: picked, via: "ai" });
-      else { push({ kind: "none", question }); logMiss("no_answer", question, []); }
+      if (picked.length) reply({ kind: "answer", question, guides: picked, via: "ai" });
+      else { reply({ kind: "none", question }); logMiss("no_answer", question, []); }
     } catch {
-      push({ kind: "none", question, note: "The AI search couldn't be reached just now, and no guide matched your words. Try different words, or browse the guides below." });
+      reply({ kind: "none", question, note: "The AI search couldn't be reached just now, and no guide matched your words. Try different words, or browse the guides below." });
     } finally {
       setAsking(false);
     }
   };
 
-  const writeAnswer = async (question: string, offered: HelpScreen[]) => {
+  const writeAnswer = async (question: string, offered: HelpScreen[], history: HelpHistoryTurn[]) => {
     const context = offered.map((s) => ({ id: s.id, title: s.title, route: s.route, labels: s.labels.map((l) => l.text) }));
     setAsking(true);
     try {
+      if (hint.current === null) hint.current = buildCorrectionHint(await getAiStats("help_answer"), "past help answers people said didn't help");
       const { data, error } = await supabase.functions.invoke("ai-assistant", {
-        body: { mode: "help_answer", question: redactQuestion(question), screens: context },
+        body: { mode: "help_answer", question: redactQuestion(question), screens: context, history, ...(hint.current ? { hint: hint.current } : {}) },
       });
       if (error) throw error;
       // The server validated already; the browser checks again against its own library — this is the gate.
       const verdict = validateHelpAnswer((data?.answer ?? null) as RawHelpAnswer | null, context);
-      if (verdict.kind === "answer") push({ kind: "written", question, answer: verdict, screens: offered });
-      else if (verdict.kind === "off_topic") { push({ kind: "off_topic", question }); logMiss("no_answer", question, []); }
+      if (verdict.kind === "answer") reply({ kind: "written", question, answer: verdict, screens: offered });
+      else if (verdict.kind === "off_topic") { reply({ kind: "off_topic", question }); logMiss("no_answer", question, []); }
       else {
-        push({ kind: "none", question, closest: offered[0], note: "I couldn't put together a reliable answer from this app's screens. This is the closest screen — or try asking another way." });
+        reply({ kind: "none", question, closest: offered[0], note: "I couldn't put together a reliable answer from this app's screens. This is the closest screen — or try asking another way." });
         logMiss("no_answer", question, offered.map((s) => s.id));
       }
     } catch {
-      push({ kind: "none", question, closest: offered[0], note: "The AI couldn't be reached just now. This is the closest screen — or try again in a minute." });
+      reply({ kind: "none", question, closest: offered[0], note: "The AI couldn't be reached just now. This is the closest screen — or try again in a minute." });
     } finally {
       setAsking(false);
     }
@@ -146,17 +246,54 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     const question = raw.trim();
     if (!question || asking) return;
     setQ("");
+    const before = turns; // the conversation so far — the context a follow-up is asked in
     push({ kind: "question", text: question });
+    saveQuestion(question);
     // 1. A curated guide (verified steps) wins when one matches the words.
     const hits = searchGuides(question, visible, 3);
-    if (hits.length > 0) { push({ kind: "answer", question, guides: hits.map((h) => h.guide), via: "search" }); return; }
-    // 2. Otherwise a written answer from the screens this person can open.
-    const matches = writtenAi ? searchScreens(question, screens, HELP_ANSWER_MAX_SCREENS) : [];
-    if (matches.length > 0) { await writeAnswer(question, matches.map((m) => m.screen)); return; }
+    if (hits.length > 0) { reply({ kind: "answer", question, guides: hits.map((h) => h.guide), via: "search" }); return; }
+    // 2. Otherwise a written answer from the screens this person can open: the screens the question names,
+    //    then (for a follow-up) the screens the last written answer used.
+    const answered = before.filter((t): t is AnsweredTurn => t.kind === "answer" || t.kind === "written");
+    const lastWritten = [...answered].reverse().find((t): t is Extract<AnsweredTurn, { kind: "written" }> => t.kind === "written");
+    const offered: HelpScreen[] = [];
+    if (writtenAi) {
+      for (const s of [...searchScreens(question, screens, HELP_ANSWER_MAX_SCREENS).map((m) => m.screen), ...(lastWritten?.screens ?? [])]) {
+        if (offered.length < HELP_ANSWER_MAX_SCREENS && !offered.some((o) => o.id === s.id) && screens.some((x) => x.id === s.id)) offered.push(s);
+      }
+    }
+    if (offered.length > 0) {
+      const history = answered.slice(-HELP_ANSWER_MAX_HISTORY).map((t) => ({ question: redactQuestion(t.question), answer: summarise(t) }));
+      await writeAnswer(question, offered, history);
+      return;
+    }
     // 3. Staff without a screen match: the AI guide picker, when their organisation has AI on.
     if (guideAi) { await pickGuides(question); return; }
-    push({ kind: "none", question });
+    reply({ kind: "none", question });
     logMiss("no_answer", question, []);
+  };
+
+  const newConversation = () => {
+    setTurns([]);
+    conversation.current = null;
+    serverTurn.current.clear();
+    setHistoryError(null);
+    setTab("ask");
+  };
+
+  const openConversation = async (id: string) => {
+    const conv = await getConversation(id);
+    const restored = turnsFromStored(conv, visible, screens);
+    conversation.current = conv.id;
+    serverTurn.current.clear();
+    const next: Turn[] = restored.map(({ body, serverId }) => {
+      const localId = nextId.current++;
+      serverTurn.current.set(localId, serverId);
+      return { ...body, id: localId };
+    });
+    setTurns(next);
+    setHistoryError(null);
+    setTab("ask");
   };
 
   const description = writtenAi
@@ -184,97 +321,165 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
             <SheetDescription className="text-xs">{description}</SheetDescription>
           </SheetHeader>
 
-          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
-            <Bubble side="left">
-              <p>Ask how to do something — for example “how do I add prices?” or “turn on MFA”.</p>
-              {starters.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {starters.map((g) => (
-                    <button key={g.id} type="button" onClick={() => push({ kind: "guide", guide: g })}
-                      className="rounded-full border border-border bg-background px-2.5 py-1 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      {g.title}
-                    </button>
-                  ))}
-                </div>
+          <Tabs value={tab} onValueChange={(v) => setTab(v as "ask" | "history")} className="flex min-h-0 flex-1 flex-col">
+            <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+              <TabsList className="h-8">
+                <TabsTrigger value="ask" className="h-7 text-xs">Ask</TabsTrigger>
+                {!isReadOnly && <TabsTrigger value="history" className="h-7 text-xs">Your questions</TabsTrigger>}
+              </TabsList>
+              {turns.length > 0 && (
+                <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={newConversation}>
+                  <MessageSquarePlus className="mr-1 h-3.5 w-3.5" /> New question
+                </Button>
               )}
-            </Bubble>
+            </div>
 
-            {turns.map((t) => {
-              if (t.kind === "question") return <Bubble key={t.id} side="right">{t.text}</Bubble>;
-              if (t.kind === "off_topic") {
-                return <Bubble key={t.id} side="left"><p>I can only help with using this app. Try asking how to do something in it.</p></Bubble>;
-              }
-              if (t.kind === "none") {
-                return (
-                  <div key={t.id} className="space-y-2">
-                    <Bubble side="left">
-                      <p>{t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that."}</p>
-                      <p className="mt-1 text-xs text-muted-foreground">{t.note ?? (staff
-                        ? "Try other words, or browse all guides below. For anything else, ask your manager or administrator."
-                        : "Try asking another way.")}</p>
-                    </Bubble>
-                    {t.closest && (
-                      <div className="space-y-1.5 rounded-lg border border-border bg-card p-2">
-                        <AnnotatedScreenshot screen={t.closest} />
-                        <Button asChild size="sm" variant="outline"><Link to={t.closest.route} onClick={() => setOpen(false)}>Open {t.closest.title} <ArrowRight className="ml-1 h-3.5 w-3.5" /></Link></Button>
+            <TabsContent value="ask" className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">
+              <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
+                <Bubble side="left">
+                  <p>Ask how to do something — for example “how do I add prices?” or “turn on MFA”.</p>
+                  {starters.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {starters.map((g) => (
+                        <button key={g.id} type="button" onClick={() => push({ kind: "guide", guide: g })}
+                          className="rounded-full border border-border bg-background px-2.5 py-1 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          {g.title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </Bubble>
+
+                {turns.map((t) => {
+                  if (t.kind === "question") return <Bubble key={t.id} side="right">{t.text}</Bubble>;
+                  if (t.kind === "off_topic") {
+                    return <Bubble key={t.id} side="left"><p>I can only help with using this app. Try asking how to do something in it.</p></Bubble>;
+                  }
+                  if (t.kind === "none") {
+                    return (
+                      <div key={t.id} className="space-y-2">
+                        <Bubble side="left">
+                          <p>{t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that."}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">{t.note ?? (staff
+                            ? "Try other words, or browse all guides below. For anything else, ask your manager or administrator."
+                            : "Try asking another way.")}</p>
+                        </Bubble>
+                        {t.closest && (
+                          <div className="space-y-1.5 rounded-lg border border-border bg-card p-2">
+                            <AnnotatedScreenshot screen={t.closest} />
+                            <Button asChild size="sm" variant="outline"><Link to={t.closest.route} onClick={() => setOpen(false)}>Open {t.closest.title} <ArrowRight className="ml-1 h-3.5 w-3.5" /></Link></Button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              }
-              if (t.kind === "guide") return <GuideCard key={t.id} guide={t.guide} question={t.question} onNavigate={() => setOpen(false)} />;
-              if (t.kind === "written") {
-                return (
-                  <div key={t.id} className="space-y-2">
-                    <WrittenAnswerCard answer={t.answer} screens={t.screens} onNavigate={() => setOpen(false)} />
-                    <DidItAnswer onAnswer={(yes) => { if (!yes) logMiss("not_answered", t.question, t.answer.steps.map((s) => s.screenId)); }} />
-                  </div>
-                );
-              }
-              return (
-                <div key={t.id} className="space-y-2">
-                  <Bubble side="left">
-                    {t.via === "ai"
-                      ? <span className="inline-flex items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> AI picked {t.guides.length === 1 ? "this guide" : "these guides"} for your question:</span>
-                      : t.guides.length === 1 ? "Here's the guide:" : "These guides match — the best match is first:"}
-                  </Bubble>
-                  {t.guides.map((g, i) => <GuideCard key={g.id} guide={g} question={t.question} collapsed={i > 0} onNavigate={() => setOpen(false)} />)}
-                  <DidItAnswer onAnswer={(yes) => { if (!yes) logMiss("not_answered", t.question, t.guides.map((g) => g.id)); }} />
-                </div>
-              );
-            })}
-            {asking && <Bubble side="left"><span className="inline-flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Looking for an answer…</span></Bubble>}
+                    );
+                  }
+                  if (t.kind === "guide") return <GuideCard key={t.id} guide={t.guide} question={t.question} onNavigate={() => setOpen(false)} />;
+                  if (t.kind === "written") {
+                    return (
+                      <div key={t.id} className="space-y-2">
+                        <WrittenAnswerCard answer={t.answer} screens={t.screens} onNavigate={() => setOpen(false)} />
+                        <DidItAnswer initial={t.verdict ?? null} onAnswer={(yes) => onVerdict(t, yes)} />
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={t.id} className="space-y-2">
+                      <Bubble side="left">
+                        {t.via === "ai"
+                          ? <span className="inline-flex items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> AI picked {t.guides.length === 1 ? "this guide" : "these guides"} for your question:</span>
+                          : t.guides.length === 1 ? "Here's the guide:" : "These guides match — the best match is first:"}
+                      </Bubble>
+                      {t.guides.map((g, i) => <GuideCard key={g.id} guide={g} question={t.question} collapsed={i > 0} onNavigate={() => setOpen(false)} />)}
+                      <DidItAnswer initial={t.verdict ?? null} onAnswer={(yes) => onVerdict(t, yes)} />
+                    </div>
+                  );
+                })}
+                {asking && <Bubble side="left"><span className="inline-flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Looking for an answer…</span></Bubble>}
 
-            {staff && modulesError && (
-              <p role="alert" className="text-xs text-destructive">Couldn't check which modules your organisation has on, so guides for module pages are hidden. Reload to try again.</p>
-            )}
-            {visible.length > 0 && (
-              <details className="rounded-md border border-border">
-                <summary className="cursor-pointer px-3 py-2 text-sm font-medium"><BookOpen className="mr-1.5 inline h-4 w-4" />All guides ({visible.length})</summary>
-                <ul className="space-y-0.5 px-2 pb-2">
-                  {visible.map((g) => (
-                    <li key={g.id}>
-                      <button type="button" onClick={() => push({ kind: "guide", guide: g })}
-                        className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        {g.title}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <div ref={endRef} />
-          </div>
+                {historyError && <p className="text-xs text-muted-foreground">{historyError}</p>}
+                {staff && modulesError && (
+                  <p role="alert" className="text-xs text-destructive">Couldn't check which modules your organisation has on, so guides for module pages are hidden. Reload to try again.</p>
+                )}
+                {visible.length > 0 && (
+                  <details className="rounded-md border border-border">
+                    <summary className="cursor-pointer px-3 py-2 text-sm font-medium"><BookOpen className="mr-1.5 inline h-4 w-4" />All guides ({visible.length})</summary>
+                    <ul className="space-y-0.5 px-2 pb-2">
+                      {visible.map((g) => (
+                        <li key={g.id}>
+                          <button type="button" onClick={() => push({ kind: "guide", guide: g })}
+                            className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            {g.title}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                <div ref={endRef} />
+              </div>
 
-          <form className="flex gap-2 border-t p-3" onSubmit={(e) => { e.preventDefault(); void ask(q); }}>
-            <label htmlFor="help-assistant-q" className="sr-only">Your question</label>
-            <Input id="help-assistant-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="How do I…?" autoComplete="off" maxLength={300} />
-            <Button type="submit" size="icon" disabled={!q.trim() || asking} aria-label="Ask"><Send className="h-4 w-4" /></Button>
-          </form>
-          <p className="px-3 pb-2 text-[11px] text-muted-foreground">Don't type client names or personal details — the assistant is about how to use the app.</p>
+              <form className="flex gap-2 border-t p-3" onSubmit={(e) => { e.preventDefault(); void ask(q); }}>
+                <label htmlFor="help-assistant-q" className="sr-only">Your question</label>
+                <Input id="help-assistant-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="How do I…?" autoComplete="off" maxLength={300} />
+                <Button type="submit" size="icon" disabled={!q.trim() || asking} aria-label="Ask"><Send className="h-4 w-4" /></Button>
+              </form>
+              <p className="px-3 pb-2 text-[11px] text-muted-foreground">Don't type client names or personal details — the assistant is about how to use the app.</p>
+            </TabsContent>
+
+            {!isReadOnly && (
+              <TabsContent value="history" className="mt-0 min-h-0 flex-1 overflow-y-auto px-3 py-3 data-[state=inactive]:hidden">
+                {tab === "history" && <QuestionHistory onOpen={openConversation} />}
+              </TabsContent>
+            )}
+          </Tabs>
         </SheetContent>
       </Sheet>
     </>
+  );
+}
+
+const STATUS_LABEL: Record<ConversationSummary["status"], string> = {
+  answered: "Answered",
+  unanswered: "Not answered yet",
+  open: "Asked",
+};
+
+function QuestionHistory({ onOpen }: { onOpen: (id: string) => Promise<void> }) {
+  const [items, setItems] = useState<ConversationSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    myConversations(30)
+      .then((rows) => { if (live) setItems(rows); })
+      .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : "Couldn't load your questions."); });
+    return () => { live = false; };
+  }, []);
+
+  const open = async (id: string) => {
+    setOpening(id); setError(null);
+    try { await onOpen(id); } catch (e) { setError(e instanceof Error ? e.message : "Couldn't open that conversation."); } finally { setOpening(null); }
+  };
+
+  if (error) return <p role="alert" className="text-sm text-destructive">{error}</p>;
+  if (!items) return <p className="inline-flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading your questions…</p>;
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">You haven't asked anything yet. Questions you ask are kept here for 180 days.</p>;
+  return (
+    <ul className="space-y-1.5" aria-label="Your questions">
+      {items.map((c) => (
+        <li key={c.id}>
+          <button type="button" onClick={() => void open(c.id)} disabled={opening !== null}
+            className="w-full rounded-md border border-border bg-card px-3 py-2 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <span className="block truncate text-sm font-medium">{c.title}</span>
+            <span className="block text-xs text-muted-foreground">
+              {STATUS_LABEL[c.status]} · {new Date(c.updated_at).toLocaleDateString("en-AU", { day: "numeric", month: "short" })}
+              {opening === c.id && " · opening…"}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -327,8 +532,8 @@ function WrittenAnswerCard({ answer, screens, onNavigate }: { answer: WrittenAns
   );
 }
 
-function DidItAnswer({ onAnswer }: { onAnswer: (yes: boolean) => void }) {
-  const [answered, setAnswered] = useState<null | boolean>(null);
+function DidItAnswer({ initial = null, onAnswer }: { initial?: boolean | null; onAnswer: (yes: boolean) => void }) {
+  const [answered, setAnswered] = useState<null | boolean>(initial);
   if (answered !== null) {
     return <p role="status" className="text-xs text-muted-foreground">{answered ? "Glad that helped." : "Sorry about that — try asking another way, with the words you see on screen."}</p>;
   }
