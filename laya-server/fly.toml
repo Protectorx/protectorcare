@@ -1,7 +1,7 @@
 # Fly.io, Sydney. TLS is Fly's; the Laya launcher checks the bearer key. See docs/laya-hosting.md.
 #   fly apps create protectorcare-laya
 #   fly secrets set LAYA_API_KEY="$(openssl rand -hex 32)" -a protectorcare-laya
-#   fly deploy --build-arg LAYA_SERVED_MODELS=multilingual -a protectorcare-laya
+#   fly deploy --build-arg LAYA_SERVED_MODELS=english -a protectorcare-laya
 app = "protectorcare-laya"
 primary_region = "syd"
 

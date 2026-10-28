@@ -41,12 +41,11 @@ function triageAnswers(dept: number[], urgency: number[], safety: number, churn:
   if (v.ok === false) throw new Error(v.detail);
   return v.answers;
 }
-function incidentAnswers(p: number, sentiment = [1 / 3, 1 / 3, 1 / 3]): LayaAnswers {
+function incidentAnswers(p: number): LayaAnswers {
   const body = {
     model: "laya-rl-agent",
     answers: {
       incident_detected: { type: "noul", noul: p, confidence: Math.max(p, 1 - p), answer_confidence: Math.max(p, 1 - p) },
-      sentiment: { type: "score", score: 1, probabilities: Object.fromEntries(sentiment.map((x, i) => [String(i), r4(x)])), confidence: 0, answer_confidence: r4(Math.max(...sentiment)) },
     },
   };
   const v = validateLayaResponse(body, LAYA_SCHEMAS.worker_feedback);
@@ -199,9 +198,18 @@ describe("Settings → Laya connection: LAYA_MODEL must be one the server serves
     expect(r.model_problem).toMatch(/LAYA_MODEL "english" is not served by this Laya server \(it serves: multilingual\)/);
   });
   it("a served model is healthy, with no problem", async () => {
-    const url = await healthServer(["multilingual"]);
+    const url = await healthServer(["english"]);
     const r = await layaConnectionStatus((k) => ({ LAYA_URL: url } as Record<string, string>)[k], { probe: false });
     expect(r).toMatchObject({ healthy: true, model_loaded: true, model_problem: null });
+    const multi = await healthServer(["multilingual"]);
+    const m = await layaConnectionStatus((k) => ({ LAYA_URL: multi, LAYA_MODEL: "multilingual" } as Record<string, string>)[k], { probe: false });
+    expect(m).toMatchObject({ healthy: true, model_loaded: true, model_problem: null });
+  });
+  it("an image built before english became the default is Misconfigured until LAYA_MODEL=multilingual is set", async () => {
+    const url = await healthServer(["multilingual"]);
+    const r = await layaConnectionStatus((k) => ({ LAYA_URL: url } as Record<string, string>)[k], { probe: false });
+    expect(r).toMatchObject({ healthy: false, model_loaded: false });
+    expect(r.model_problem).toMatch(/LAYA_MODEL "english" is not served by this Laya server \(it serves: multilingual\)/);
   });
   it("the card has no 'loads on first use' wording and shows the problem as Misconfigured", () => {
     const card = code("src/components/laya/LayaSettingsCard.tsx");

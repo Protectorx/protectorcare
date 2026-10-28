@@ -93,21 +93,31 @@ container, and the edge function calls it over HTTPS.
 
 ## 3. Choose the checkpoint and size the server
 
-| | multilingual (default) | english |
+| | english (default) | multilingual |
 |---|---|---|
-| Encoder | mmBERT-base, 322M | ModernBERT-large, 421M |
-| Languages | 100+ (families write in many) | English only. It is confidently wrong on other scripts. |
-| CPU latency per question (4-core EPYC, m7a.xlarge, Laya BENCHMARKS.md) | ~193 ms | ~580 ms |
-| Text it reads | ~768 tokens of state | ~320 tokens of state |
-| Calibration as shipped | none fitted | fitted (ECE 0.466 → 0.081 after refit) |
+| Encoder | ModernBERT-large, 421M | mmBERT-base, 322M |
+| Languages | English only. It is confidently wrong on other scripts. | 100+ |
+| CPU latency per question (4-core EPYC, m7a.xlarge, Laya BENCHMARKS.md) | ~580 ms | ~193 ms |
+| Text it reads | ~320 tokens of state (about 1,300 characters; staff are told when a note was only partly read) | ~768 tokens of state |
+| Calibration as shipped | fitted (ECE 0.466 → 0.081 after refit) | none fitted |
+| On English care text (`laya-server/eval`, October 2026, this release's questions) | incidents flagged 10 of 22, no false alarms; emergencies flagged urgent 4 of 5, with 2 false alarms in 11 other messages | incidents flagged 16 of 22, with 2 false alarms in 20 routine notes; emergencies flagged urgent **0 of 5**: every message came back "needs a reply today" (Laya #131, a position bias on `score` questions) |
 
-ProtectorCare's question sets have 4 questions (triage), 2 (notes/feedback) and 1 (document type). On
-the multilingual checkpoint that is about **0.8 s**, **0.4 s** and **0.2 s** per decision on 4 CPU
-cores, and about 3× that on English. The server answers **one request at a time**. Up to
+**english is the default** because ProtectorCare's notes, chats and tickets are written in English,
+and on that text the multilingual checkpoint almost never raised the flags that notify managers (§7).
+Choose **multilingual** if most of an organisation's families or workers write in other languages:
+build with `--build-arg LAYA_SERVED_MODELS=multilingual` and set the secret `LAYA_MODEL=multilingual`.
+`LAYA_SERVED_MODELS=english,multilingual` serves both, and `LAYA_MODEL` then switches between them
+without a rebuild (more memory, and a longer start). One checkpoint answers every message; nothing
+picks a checkpoint per message by language yet.
+
+ProtectorCare's question sets have 4 questions (triage), 1 (notes/feedback) and 1 (document type). On
+the english checkpoint that is about **2.3 s**, **0.6 s** and **0.6 s** per decision on 4 CPU cores,
+and about a third of that on multilingual. The server answers **one request at a time**. Up to
 `LAYA_MAX_CONCURRENT` (16) requests wait for admission; any beyond that get 503, which ProtectorCare
-records as `laya_unavailable`. One 4-core instance therefore handles roughly 4,000 triage decisions
-an hour. That covers most providers, because every assessment runs in the background and nothing a
-person does waits on it.
+records as `laya_unavailable`. One 4-core instance therefore handles roughly 1,500 triage decisions
+an hour on english (about 4,000 on multilingual), and about 6,000 note, feedback or document checks.
+That covers most providers, because every assessment runs in the background and nothing a person
+does waits on it.
 
 One server serves every organisation, so `laya_enqueue` caps what one can send: **600 checks an hour
 per organisation**, and **30 an hour** for feedback from the public website form (no signed-in sender;
@@ -146,11 +156,11 @@ from PyPI, pinned by SHA-256.
 ```bash
 cd laya-server
 # First build: needs access to huggingface.co and download.pytorch.org.
-docker build -t protectorcare-laya:0.3.21 --build-arg LAYA_SERVED_MODELS=multilingual .
+docker build -t protectorcare-laya:0.3.21 --build-arg LAYA_SERVED_MODELS=english .
 # The build log ends with a line  LAYA_EXPECTED_SHA256={...}. Keep it (e.g. in this doc's change log or
 # your infra repo). Every later build passes it, so an upstream change to the weights fails the build:
-docker build -t protectorcare-laya:0.3.21 --build-arg LAYA_SERVED_MODELS=multilingual \
-  --build-arg LAYA_EXPECTED_SHA256='{"multilingual": {...}}' .
+docker build -t protectorcare-laya:0.3.21 --build-arg LAYA_SERVED_MODELS=english \
+  --build-arg LAYA_EXPECTED_SHA256='{"english": {...}}' .
 ```
 
 Push the image to a registry in Australia, for example ECR in `ap-southeast-2`.
@@ -183,9 +193,9 @@ service is offered in the Australian region before choosing it.
 ```bash
 curl -s https://laya.your-domain.com.au/livez                          # {"status":"ok"}
 curl -s -o /dev/null -w '%{http_code}\n' https://laya.your-domain.com.au/health   # 401 (key required)
-curl -s https://laya.your-domain.com.au/health -H "Authorization: Bearer $KEY"     # loaded: ["multilingual"]
+curl -s https://laya.your-domain.com.au/health -H "Authorization: Bearer $KEY"     # loaded: ["english"]
 curl -s https://laya.your-domain.com.au/v1/systemone -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
-  -d '{"model":"multilingual","state":"This is a test message.","questions":{"t":{"type":"noul","instructions":"Is this a test message?"}}}'
+  -d '{"model":"english","state":"This is a test message.","questions":{"t":{"type":"noul","instructions":"Is this a test message?","criteria":{"true":"yes, it is a test message","false":"no, it is a real message about a person"},"labels":{"true":"A","false":"B"}}}}'
 ```
 
 ## 6. Connect ProtectorCare
@@ -196,7 +206,7 @@ These steps are for the operator. Nothing in this PR deploys them.
    * `LAYA_URL`: `https://laya.your-domain.com.au` (no trailing path)
    * `LAYA_API_KEY`: the same key
    * `LAYA_HOST_REGION`: e.g. `ap-southeast-2` or `syd`
-   * optional `LAYA_MODEL`: `multilingual` (default) or `english`. It must be one the image serves:
+   * optional `LAYA_MODEL`: `english` (default) or `multilingual`. It must be one the image serves:
      the launcher loads every served checkpoint at start and refuses any other, so the settings card
      shows **Misconfigured** (and Laya cannot be switched on) when `LAYA_MODEL` is not in `/health`'s
      `loaded` list.
@@ -229,6 +239,33 @@ zero-shot decision engine":
 * The multilingual checkpoint ships with **no fitted temperatures**, so its probabilities are not
   calibrated.
 
+**What ProtectorCare measured (October 2026, `laya-server/eval`).** 73 hand-labelled synthetic texts
+went through this image's own serving path, at the default thresholds:
+
+| | before this release (multilingual, earlier wording) | this release (english, A/B option names) |
+|---|---|---|
+| incident notes flagged (of 22) | 3 | 10 |
+| routine notes flagged (of 20) | 0 | 0 |
+| emergencies flagged urgent (of 5) | 0 | 4, plus 2 false alarms in 11 other messages |
+| emergencies flagged as a safety concern (of 5) | 1 | 3, plus 1 false alarm in 17 |
+| team suggestions (19 labelled) | 9 right, 5 wrong | 11 right, 2 wrong |
+| document type (of 9) | 9 right | 8 right, 1 not shown |
+
+This release still misses 12 of the 22 incident notes:
+* a double medication dose, and tablets given to the wrong person;
+* a missed insulin dose, a seizure, self-harm and a fire;
+* a chair thrown through a cafe window, and a participant who went missing;
+* a worker locking a participant in a room, which is an unauthorised restrictive practice and reportable;
+* the three notes where a participant hit or grabbed a worker.
+
+Ten of the 12 score between 0.37 and 0.55. On this set, an incident threshold of 0.45 flagged 17 of
+22 with no false alarms. That is a reason to read the shadow evidence closely, not to lower the
+default on the strength of synthetic text.
+
+Re-run the eval (`laya-server/eval/README.md`) before changing a question, a default threshold or the
+checkpoint. Wording effects differ by checkpoint: the A/B names helped the incident question and hurt
+the safety question on english, so the safety question keeps its default names.
+
 Every default threshold therefore sits **above what an answer with no signal gives**, so a
 chance-level output never flags or notifies: urgent 0.5 (P of the top of three urgency levels; no
 signal is 0.33), high 0.75 (P of the top two; no signal is 0.67), safety 0.6 and incident 0.6 (yes/no;
@@ -241,6 +278,10 @@ Run Shadow for at least a few weeks. Then compare Laya's flags with what your te
 * helpdesk priority and category changes are already in `audit_logs`;
 * incidents lodged against the flagged shifts;
 * the reviews recorded in Suggest mode.
+
+The review queue lists only flagged decisions, so it can show false alarms but never a miss. To count
+misses, take the incidents lodged for shifts and look up `incident_detected` on those shifts' notes:
+`laya_decisions.answers` keeps the probability for every completed check, flagged or not.
 
 Fit thresholds (or temperatures, with `laya-evals`) on that evidence, run on Australian
 infrastructure with de-identified data. Only then switch to **Suggest**. Even in Suggest, Laya stays
@@ -271,6 +312,8 @@ reason, so an empty queue is never read as "Laya found nothing" while checks are
    refuses anything else.
 2. Update `laya-pin.txt` (version and SHA-256 from PyPI), and update `LAYA_VERSION` in
    `protectorcare_laya.py`.
-3. Run `laya-server/tests` and the vitest suite `src/test/laya-integration.test.ts`.
+3. Run `laya-server/tests` and the vitest suite `src/test/laya-integration.test.ts`. Run
+   `laya-server/parity` (any changed answer must be explained) and, when the answers change or the
+   weights do, `laya-server/eval` for the flags.
 4. Rebuild with the recorded `LAYA_EXPECTED_SHA256`. New weights mean a new reviewed revision, a new
    manifest and a fresh Shadow period.
