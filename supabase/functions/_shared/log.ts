@@ -95,6 +95,32 @@ export function logger(ctx: LoggerContext): Logger {
  * and echoed back to the caller in `X-Request-Id` so a customer's
  * "this failed at 10:42 PM" can be tied to exact log lines.
  */
+/**
+ * An email address fit for a log line: first character and domain only ("j***@example.com"), so a
+ * delivery can still be traced without writing the address itself into the function logs.
+ */
+export function maskEmail(email: unknown): string {
+  const s = typeof email === "string" ? email.trim() : "";
+  const at = s.lastIndexOf("@");
+  if (at < 1) return s ? "***" : "";
+  return `${s[0]}***${s.slice(at)}`;
+}
+
+// The same patterns the web app's Sentry scrubber uses (src/lib/sentry.ts).
+const PII_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
+  { pattern: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, replacement: "[email]" },
+  { pattern: /\b(?:\+?61|0)[\s-]?[2-478](?:[\s-]?\d){8}\b/g, replacement: "[phone]" },
+  { pattern: /\b\d{10}\b/g, replacement: "[id]" },
+  { pattern: /\b\d{4}\s?\d{5}\s?\d\b/g, replacement: "[medicare]" },
+];
+
+/** Emails, Australian phone numbers and 10-digit ids (NDIS, Medicare) replaced by placeholders. */
+export function scrubPii(input: string): string {
+  let out = input;
+  for (const { pattern, replacement } of PII_PATTERNS) out = out.replace(pattern, replacement);
+  return out;
+}
+
 export function getOrCreateRequestId(req: Request): string {
   const incoming = req.headers.get("x-request-id");
   if (incoming && /^[A-Za-z0-9_-]{6,128}$/.test(incoming)) return incoming;

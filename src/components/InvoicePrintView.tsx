@@ -126,9 +126,11 @@ export function InvoicePrintView({ invoice }: { invoice: InvoiceData }) {
     }
     const w = window.open("", "_blank");
     if (!w) return;
-    const color = s?.brand_color || "#1a1a2e";
+    // Both go into raw HTML in a same-origin window: a hex colour only, and the number escaped.
+    const color = /^#[0-9a-f]{3,8}$/i.test(s?.brand_color ?? "") ? s!.brand_color! : "#1a1a2e";
+    const title = String(invoice.invoice_number).replace(/[<>&"]/g, "");
     w.document.write(`
-      <html><head><title>Invoice ${invoice.invoice_number}</title>
+      <html><head><title>Invoice ${title}</title>
       <style>${buildStyles(color)}</style></head><body>${clone.innerHTML}</body></html>
     `);
     w.document.close();

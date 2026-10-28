@@ -105,9 +105,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   // Same worker, new date: re-screened for that day (the database refuses it too; this says why first).
   const dateMoved = editing && !!workerId && workerId === shift!.employee_id && form.shift_date !== shift!.shift_date;
   const screening = useQuery({
-    queryKey: ["worker_compliance_gap", workerId, form.shift_date],
+    queryKey: ["roster_compliance_gap", workerId, form.shift_date],
     queryFn: async () => {
-      const { data, error } = await dbRpc<string | null>("worker_compliance_gap", { _employee: workerId, _on: form.shift_date });
+      const { data, error } = await dbRpc<string | null>("roster_compliance_gap", { _employee: workerId, _on: form.shift_date });
       if (error) throw error;
       return data ?? null;
     },
