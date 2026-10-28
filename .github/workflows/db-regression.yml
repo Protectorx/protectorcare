@@ -171,7 +171,7 @@ jobs:
             ; do
             echo "Running $t…"
             # Suites end in ROLLBACK, so a DEFERRABLE INITIALLY DEFERRED check never reaches commit. Run the
-            # worker double-booking guard (20261028090000) just before the rollback, so every suite's
+            # worker double-booking guard (20261028100000) just before the rollback, so every suite's
             # client_shifts writes are checked against it, not only its own suite's.
             src="supabase/tests/$t"
             if [ "$(grep -v '^[[:space:]]*$' "$src" | tail -n1)" = "rollback;" ]; then
