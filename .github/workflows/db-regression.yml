@@ -164,6 +164,7 @@ jobs:
             subcontractor_owner_routing_regression.sql \
             family_portal_scope_regression.sql \
             demo_data_clear_regression.sql \
+            demo_flag_guard_regression.sql \
             legacy_pm_convert_revoked_regression.sql \
             laya_decisions_regression.sql \
             shift_cost_estimates_rls_regression.sql \

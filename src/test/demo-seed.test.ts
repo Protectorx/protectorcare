@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import {
   seedDemoData, summariseDemoSeed, recordDemoSeedOutcome, zonedIso, localDateIn, DEMO_NOTIFICATIONS,
-  describeDemoClear,
+  describeDemoClear, demoSeedRequestGate,
 } from "../../supabase/functions/_shared/demo-seed.ts";
 import { demoBannerState, readDemoSeedRecord, onboardingDemoToast, demoActionFailure } from "@/lib/demo-seed-status";
 import { readFileSync } from "node:fs";
@@ -266,5 +266,66 @@ describe("Clear demo data — one transaction, reported honestly", () => {
     // a 2xx answer that says it failed is a failure; a success is not
     expect(await demoActionFailure(null, { success: false, error: "partial" })).toBe("partial");
     expect(await demoActionFailure(null, { success: true })).toBeNull();
+  });
+});
+
+// Found in the 2026-10-23 production smoke test: atomic-onboard seeds a demo workspace in production and
+// the demo banner offers "Clear demo data" there, but seed-demo-data answered 404 to every production call
+// (load AND clear), so a production tenant could never remove its demo rows. Only LOAD is gated now.
+describe("seed-demo-data — production gate applies to load only", () => {
+  const src = readFileSync("supabase/functions/seed-demo-data/index.ts", "utf8");
+
+  it("production: load is hidden (404) unless ALLOW_DEMO_SEED; clear is offered", () => {
+    expect(demoSeedRequestGate({ action: "load" }, "production", false)).toEqual({ ok: false, status: 404, body: { error: "not_found" } });
+    expect(demoSeedRequestGate({}, "production", false)).toEqual({ ok: false, status: 404, body: { error: "not_found" } });
+    expect(demoSeedRequestGate({ action: "load" }, "production", true)).toEqual({ ok: true, action: "load" });
+    expect(demoSeedRequestGate({ action: "clear" }, "production", false)).toEqual({ ok: true, action: "clear" });
+  });
+
+  it("outside production both actions are offered; the default is load", () => {
+    expect(demoSeedRequestGate({ action: "clear" }, "development", false)).toEqual({ ok: true, action: "clear" });
+    expect(demoSeedRequestGate({ action: "load" }, "preview", false)).toEqual({ ok: true, action: "load" });
+    for (const body of [null, undefined, {}, [], "clear", 7]) {
+      expect(demoSeedRequestGate(body, "development", false)).toEqual({ ok: true, action: "load" });
+    }
+  });
+
+  it("any other action is refused (400), wherever it runs", () => {
+    for (const action of ["wipe", "", null, 1, "CLEAR"]) {
+      for (const env of ["production", "development"]) {
+        expect(demoSeedRequestGate({ action }, env, false)).toEqual({ ok: false, status: 400, body: { error: "invalid_action" } });
+      }
+    }
+  });
+
+  it("the function gates first, then requires a signed-in company / platform admin before any clear", () => {
+    const at = (s: string) => { const i = src.indexOf(s); expect(i, s).toBeGreaterThan(-1); return i; };
+    const gate = at("demoSeedRequestGate(await req.json().catch(() => null), environment, allowOverride)");
+    const bearer = at('if (!authHeader?.startsWith("Bearer ")) {');
+    const user = at('if (userError || !user?.id) return json({ error: "Unauthorized" }, 401);');
+    const tenant = at("const tenantId = profile?.tenant_id;");
+    const role = at('if (!roleRow) return json({ error: "forbidden" }, 403);');
+    const clear = at('if (action === "clear")');
+    expect(gate).toBeLessThan(bearer);
+    expect(bearer).toBeLessThan(user);
+    expect(user).toBeLessThan(tenant);
+    expect(tenant).toBeLessThan(role);
+    expect(role).toBeLessThan(clear);
+    // getUser (as atomic-onboard), not getClaims, which threw on the deployed supabase-js build
+    expect(src).toMatch(/await anon\.auth\.getUser\(token\)/);
+    expect(src).not.toMatch(/auth\.getClaims\(/);
+    // the tenant is the caller's own, from their profile; the body only picks the action
+    expect(src).toMatch(/\.from\("profiles"\)\.select\("tenant_id"\)\.eq\("id", userId\)/);
+    expect(src).toMatch(/rpc\("clear_demo_data", \{\s*_tenant: tenantId,/);
+    expect(src.match(/req\.(json|clone|text|formData)\(/g)).toEqual(["req.json("]);
+    // a user holding both admin roles is not refused
+    expect(src).toMatch(/\.in\("role", \["company_admin", "platform_admin"\]\)\s*\.limit\(1\)\s*\.maybeSingle\(\)/);
+  });
+
+  it("the demo banner offers Clear only to company / platform admins", () => {
+    const banner = readFileSync("src/components/DemoModeBanner.tsx", "utf8");
+    expect(banner).toMatch(/const canClear = hasRole\("company_admin"\) \|\| hasRole\("platform_admin"\);/);
+    expect(banner).toMatch(/\{canClear \? \(\s*<Button/);
+    expect(banner).toMatch(/\{canClear && <AlertDialog/);
   });
 });

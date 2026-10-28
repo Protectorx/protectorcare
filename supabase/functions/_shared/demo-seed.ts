@@ -138,6 +138,28 @@ export function describeDemoClear(res: DemoClearResult | null | undefined, rpcEr
   };
 }
 
+/**
+ * seed-demo-data's first check, before auth: which action, and is it offered here?
+ *   * the action is "load" (the default) or "clear"; anything else is refused (400);
+ *   * LOAD is hidden in production (404) unless ALLOW_DEMO_SEED is "true" — it inserts sample rows across
+ *     20+ tables with the service role;
+ *   * CLEAR is offered everywhere: onboarding seeds a demo workspace in production too, and "Clear demo
+ *     data" must work there. The caller is still checked afterwards (signed in, company / platform admin).
+ * `body` is the parsed request body, or null when there was none / it was not JSON.
+ */
+export function demoSeedRequestGate(body: unknown, environment: string, allowOverride: boolean):
+  { ok: true; action: "load" | "clear" } | { ok: false; status: number; body: { error: string } } {
+  const raw = body !== null && typeof body === "object" && !Array.isArray(body)
+    ? (body as Record<string, unknown>).action
+    : undefined;
+  const action = raw === undefined ? "load" : raw;
+  if (action !== "load" && action !== "clear") return { ok: false, status: 400, body: { error: "invalid_action" } };
+  if (action === "load" && environment === "production" && !allowOverride) {
+    return { ok: false, status: 404, body: { error: "not_found" } };
+  }
+  return { ok: true, action };
+}
+
 export async function recordDemoSeedOutcome(supabase: any, tenantId: string, outcome: DemoSeedOutcome) {
   const { data, error } = await supabase.from("tenant_settings").select("settings").eq("tenant_id", tenantId).maybeSingle();
   if (error) return error.message;

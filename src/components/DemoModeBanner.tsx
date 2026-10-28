@@ -8,7 +8,9 @@ import { toast } from "@/hooks/use-toast";
 import { demoActionFailure, demoBannerState, readDemoSeedRecord, type DemoCounts, type DemoSeedRecord } from "@/lib/demo-seed-status";
 
 export function DemoModeBanner() {
-  const { profile } = useAuth();
+  const { profile, hasRole } = useAuth();
+  // seed-demo-data clears only for a company / platform admin; anyone else would get a dead button.
+  const canClear = hasRole("company_admin") || hasRole("platform_admin");
   const [counts, setCounts] = useState<DemoCounts | null>(null);
   const [countsError, setCountsError] = useState<string | null>(null);
   const [seed, setSeed] = useState<DemoSeedRecord | null>(null);
@@ -66,10 +68,14 @@ export function DemoModeBanner() {
         </span>
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => setConfirmOpen(true)} disabled={clearing}>
-          {clearing ? "Clearing…" : "Clear demo data"}
-        </Button>
-        <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        {canClear ? (
+          <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => setConfirmOpen(true)} disabled={clearing}>
+            {clearing ? "Clearing…" : "Clear demo data"}
+          </Button>
+        ) : (
+          <span className="opacity-80">A company admin can clear it.</span>
+        )}
+        {canClear && <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Clear demo data?</AlertDialogTitle>
@@ -80,7 +86,7 @@ export function DemoModeBanner() {
               <AlertDialogAction onClick={handleClear}>Clear demo data</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
-        </AlertDialog>
+        </AlertDialog>}
         <button
           onClick={() => { try { sessionStorage.setItem("demo_banner_dismissed", "1"); } catch { /* storage blocked */ } setDismissed(true); }}
           className={warning ? "text-warning-emphasis" : "text-primary hover:text-primary"}
