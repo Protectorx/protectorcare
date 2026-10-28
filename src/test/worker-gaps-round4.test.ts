@@ -134,4 +134,12 @@ describe("G21 shift swap wording", () => {
     expect(swapError("swap_already_pending")).toMatch(/already/);
     expect(swapError("reason_required")).toMatch(/reason/);
   });
+  it("shows the database's own roster refusals instead of a generic error", () => {
+    const clash = "This worker already has a shift at that time (Mon 03 Nov 22:00 to 06:00, with Sam Lee). A worker can only be on one shift at a time — move or reassign one of them.";
+    expect(swapError(clash)).toBe(clash);
+    const screening = "Cannot roster this worker: NDIS worker screening expired (screening gate — no role may override; renew the document or choose another worker)";
+    expect(swapError(screening)).toBe(screening);
+    expect(swapError("swap_blocked: Ben Swap already has a shift at that time")).toBe("Ben Swap already has a shift at that time");
+    expect(swapError("some internal failure")).toBe("Something went wrong — try again.");
+  });
 });
