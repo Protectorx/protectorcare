@@ -49,3 +49,30 @@ jobs:
       # Closes SoA A.8.8 (technical vulnerability management).
       - name: Dependency vulnerability gate
         run: npx audit-ci --config audit-ci.jsonc
+
+  laya-audit:
+    name: Laya server dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pip-audit==2.10.1
+      # audit-ci above only sees the npm tree; the Laya server image is Python and was invisible to CI
+      # (Dependabot found a critical certifi and five transformers advisories there first). Audits the
+      # exact pins the image installs: requirements.txt, the hash-pinned laya, and the Dockerfile's torch.
+      # Any known vulnerability fails the build. To defer an assessed one, add --ignore-vuln <ID> here
+      # with the reason, and record it in the risk register like an audit-ci.jsonc entry.
+      - name: Python vulnerability gate (laya-server)
+        run: |
+          set -euo pipefail
+          printf 'torch==%s\n' "$(sed -n 's/^ARG TORCH_VERSION=//p' laya-server/Dockerfile)" > "$RUNNER_TEMP/torch.txt"
+          grep -q '^torch==[0-9]' "$RUNNER_TEMP/torch.txt" || { echo "TORCH_VERSION not found in laya-server/Dockerfile"; exit 1; }
+          # requirements.txt is fully pinned (no hashes); laya-pin.txt is hash-pinned, so it is audited
+          # separately (pip-audit applies hash mode to a whole run).
+          pip-audit --no-deps --disable-pip --progress-spinner off --vulnerability-service osv \
+            -r laya-server/requirements.txt -r "$RUNNER_TEMP/torch.txt"
+          pip-audit --require-hashes --disable-pip --progress-spinner off --vulnerability-service osv \
+            -r laya-server/laya-pin.txt

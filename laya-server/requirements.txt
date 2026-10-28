@@ -2,14 +2,20 @@
 # from the PyTorch CPU index (see Dockerfile), so the image carries no CUDA libraries.
 #
 # laya itself is pinned by hash in laya-pin.txt and installed with --no-deps; everything it and its
-# `serve` extra need is listed here.
+# `serve` extra need is listed here. CI audits this file (pip-audit, .github/workflows/ci.yml).
 
-# transformers / huggingface_hub / numpy: the versions Laya's own research reproduction pins
-# (research/README.md). The rest is what pip resolved for them on 2026-10-08 (Python 3.11, linux x86_64).
-transformers==4.57.1
-huggingface_hub==0.36.2
+# transformers / huggingface_hub / tokenizers: the 5.x line laya 0.3.21 is written for (its README names
+# transformers 5.x and huggingface_hub 1.x; laya/common.py carries the 4.x/5.x shims). 5.17.0 was the
+# current release when laya 0.3.21 shipped (2026-09-27) and is past every transformers advisory that was
+# open against 4.57.1 (all fixed by 5.10.0). Checked 2026-10-28 before leaving 4.57.1: the same inputs
+# through this launcher, on the multilingual checkpoint and all five platform schemas, give identical
+# /v1/systemone answers on both, and fetch_weights.py reproduces the same SHA-256 digests.
+# The rest is the dependency closure of that set (Python 3.11, linux x86_64). huggingface_hub 1.x uses
+# httpx instead of requests, so requests / urllib3 / charset-normalizer are no longer needed.
+transformers==5.17.0
+huggingface_hub==1.33.0
 numpy==2.3.5
-tokenizers==0.22.2
+tokenizers==0.23.3
 safetensors==0.8.0
 fastapi==0.143.0
 starlette==1.7.0
@@ -19,17 +25,25 @@ pydantic==2.14.0
 pydantic_core==2.50.0
 anyio==4.15.1
 h11==0.16.0
+httpx==0.28.1
+httpcore==1.0.9
 click==8.5.0
-filelock==4.0.12
+typer==0.27.3
+rich==15.0.0
+markdown-it-py==4.2.0
+mdurl==0.1.2
+Pygments==2.21.0
+shellingham==1.5.4
+# >= 4.2.1: GHSA-j8f7-rjxc-mr56, GHSA-8mx5-7m5m-r77g, GHSA-v4x8-3wr5-3wq8 (ReadWriteLock / SoftFileLock)
+filelock==4.2.4
 fsspec==2026.9.0
 hf-xet==1.7.0
 packaging==26.3
 PyYAML==6.0.3
 regex==2026.9.29
-requests==2.34.2
-urllib3==2.8.0
-certifi==2026.7.22
-charset-normalizer==3.5.2
+# >= 2026.10.19: GHSA-6q48-6c7w-9gw2 (emSign intermediates with compromised keys). fetch_weights.py
+# downloads the weights over TLS with this bundle at build time.
+certifi==2026.10.23
 idna==3.20
 tqdm==4.70.1
 typing_extensions==4.16.0
