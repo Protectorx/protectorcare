@@ -50,7 +50,7 @@ describe("help assistant AI model", () => {
     expect(block).toContain('platformProvider: platformAnthropic() ? "anthropic" : undefined');
     expect(block).toContain("auditor_read_only");
     expect(block).toContain('"check_rate_limit_window"');
-    expect(block).toContain("buildHelpAnswerMessages(question, screens)");
+    expect(block).toContain("buildHelpAnswerMessages(question, screens, sanitiseHelpHistory(body?.history), sanitiseHelpHint(body?.hint))");
     expect(block).toContain("redactHelpQuestion(body.question)");
     expect(block).toContain("validateHelpAnswer(answer, screens)");
   });

@@ -3,8 +3,8 @@
 // captured screens back up reaches the screen. These pin the gate.
 import { describe, expect, it } from "vitest";
 import {
-  buildHelpAnswerMessages, parseHelpAnswerReply, redactHelpQuestion, sanitiseScreenContext, validateHelpAnswer,
-  HELP_ANSWER_MAX_LABELS, HELP_ANSWER_MAX_SCREENS, HELP_ANSWER_MAX_STEPS, type RawHelpAnswer,
+  buildHelpAnswerMessages, parseHelpAnswerReply, redactHelpQuestion, sanitiseHelpHint, sanitiseHelpHistory, sanitiseScreenContext,
+  validateHelpAnswer, HELP_ANSWER_MAX_HINT, HELP_ANSWER_MAX_LABELS, HELP_ANSWER_MAX_SCREENS, HELP_ANSWER_MAX_STEPS, type RawHelpAnswer,
 } from "../../supabase/functions/_shared/help-answer-ai";
 import { nearlySame, searchScreens } from "@/lib/help/search";
 import { helpPersonasFor } from "@/lib/help/personas";
@@ -105,6 +105,35 @@ describe("parseHelpAnswerReply / sanitiseScreenContext / messages", () => {
     const msgs = buildHelpAnswerMessages("add jane@example.com, ph 0412 345 678", SCREENS);
     expect(msgs[1].content).not.toMatch(/jane@example\.com|0412 345 678/);
     expect(redactHelpQuestion("x".repeat(500)).length).toBe(300);
+  });
+});
+
+describe("follow-up context and the learning hint (PR C)", () => {
+  it("keeps the last two turns, redacted and capped", () => {
+    const h = sanitiseHelpHistory([
+      { question: "first", answer: "a" },
+      { question: "email jane@example.com", answer: "x".repeat(900) },
+      { question: "third", answer: "c" },
+      { question: "", answer: "dropped" },
+      "junk",
+    ]);
+    // The last two VALID turns: trailing junk doesn't crowd out real ones.
+    expect(h.map((t) => t.question)).toEqual(["email [email]", "third"]);
+    const two = sanitiseHelpHistory([{ question: "email jane@example.com", answer: "x".repeat(900) }, { question: "next", answer: "y" }]);
+    expect(two[0].question).toBe("email [email]");
+    expect(two[0].answer.length).toBe(400);
+    expect(sanitiseHelpHistory("nope")).toEqual([]);
+  });
+
+  it("caps and redacts the hint, and only adds it to the system prompt when there is one", () => {
+    expect(sanitiseHelpHint("x".repeat(5000)).length).toBeLessThanOrEqual(HELP_ANSWER_MAX_HINT);
+    expect(sanitiseHelpHint(42)).toBe("");
+    const withHint = buildHelpAnswerMessages("q?", SCREENS, [{ question: "before", answer: "Use Clients." }], "don't use Fleet");
+    expect(withHint[0].content).toContain("didn't help");
+    expect(JSON.parse(withHint[1].content).earlier_in_this_conversation).toEqual([{ question: "before", answer: "Use Clients." }]);
+    const plain = buildHelpAnswerMessages("q?", SCREENS);
+    expect(plain[0].content).not.toContain("didn't help");
+    expect(JSON.parse(plain[1].content).earlier_in_this_conversation).toBeUndefined();
   });
 });
 
