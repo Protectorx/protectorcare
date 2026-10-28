@@ -20,7 +20,7 @@ Why a launcher instead of plain `laya-serve`:
 
 Environment:
   LAYA_API_KEY_FILE / LAYA_API_KEY   bearer key, at least 32 characters (required; the file form is preferred)
-  LAYA_SERVED_MODELS                 comma list from {multilingual, english}; default "multilingual"
+  LAYA_SERVED_MODELS                 comma list from {english, multilingual}; default "english"
   LAYA_WEIGHTS_DIR                   default /opt/laya/weights (one subdirectory per model + MANIFEST.json)
   LAYA_HOST / LAYA_PORT              default 0.0.0.0 / 8000
   LAYA_THREADS / OMP_NUM_THREADS     set to the physical core count (Laya BENCHMARKS.md "threads")
@@ -46,7 +46,7 @@ def _die(msg: str) -> "None":
 
 
 def served_models(raw: Optional[str] = None) -> List[str]:
-    raw = os.environ.get("LAYA_SERVED_MODELS", "multilingual") if raw is None else raw
+    raw = os.environ.get("LAYA_SERVED_MODELS", "english") if raw is None else raw
     names = [x.strip().lower() for x in raw.split(",") if x.strip()]
     if not names:
         _die("LAYA_SERVED_MODELS is empty")

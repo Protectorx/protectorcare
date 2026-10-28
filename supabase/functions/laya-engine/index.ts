@@ -12,8 +12,8 @@
 // Callers treat every error as "no decision". All logic: ../_shared/laya-engine-core.ts.
 //
 // Secrets (Supabase → Edge Functions → Secrets): LAYA_URL, LAYA_API_KEY, LAYA_HOST_REGION (an
-// Australian region — health information stays in Australia), optional LAYA_MODEL (multilingual |
-// english, default multilingual) and LAYA_TIMEOUT_MS (default 15000). See docs/laya-hosting.md.
+// Australian region — health information stays in Australia), optional LAYA_MODEL (english |
+// multilingual, default english) and LAYA_TIMEOUT_MS (default 15000). See docs/laya-hosting.md.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";

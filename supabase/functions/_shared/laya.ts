@@ -35,7 +35,9 @@
 export type LayaQuestion =
   | { type: "choice"; instructions: string; criteria: Record<string, string> }
   | { type: "score"; instructions: string; criteria: string[] }
-  | { type: "noul"; instructions: string; criteria?: { true?: string; false?: string } };
+  // `labels` changes only the option names the model reads (default "false" / "true"); the answer is
+  // still P(true). Laya README "Honest limits" (#156): noul can follow those two words instead of the text.
+  | { type: "noul"; instructions: string; criteria?: { true?: string; false?: string }; labels?: { true: string; false: string } };
 
 export type LayaSchemaName = "triage" | "compliance" | "finance" | "worker_feedback" | "onboarding_guide";
 export type LayaQuestionSet = Record<string, LayaQuestion>;
@@ -58,9 +60,16 @@ export type LayaQuestionSet = Record<string, LayaQuestion>;
 //                       (20260816140000_phase5_claiming_gates.sql). Replaced with what a text model CAN
 //                       judge on plan-manager invoice email: payment-detail changes and phishing. NOT
 //                       wired yet — pm-invoice-email-inbound does not store email bodies (PR notes).
-//   worker_feedback     incident_detected now spells out what counts as an incident; sentiment kept.
+//   worker_feedback     incident_detected spells out what counts as an incident, and shows the model
+//                       the option names "A"/"B" instead of "true"/"false" (Laya #156: noul follows
+//                       those words). Measured on laya-server/eval: 3 of 22 incidents flagged with the
+//                       default names on multilingual, 10 of 22 with A/B on english, no false alarms
+//                       either way. sentiment REMOVED: nothing read it, and it was right on 9 of 15
+//                       test texts (it called "Lovely visit today…" negative).
 //   onboarding_guide    unchanged; NOT wired — the help assistant picks from ~80 guides, past Laya's
 //                       ~20-option budget, and its LLM picker stays.
+// Any change to a question here is re-measured with laya-server/eval (README there) before it ships;
+// wording effects differ by checkpoint (A/B names helped incident_detected and hurt safety_concern).
 export const LAYA_SCHEMAS: Record<LayaSchemaName, LayaQuestionSet> = {
   triage: {
     department: {
@@ -156,11 +165,7 @@ export const LAYA_SCHEMAS: Record<LayaSchemaName, LayaQuestionSet> = {
         true: "yes: an injury, fall, choking, assault, abuse, neglect, restraint or seclusion, a medication error, a missing person, self-harm, property damage or a near miss",
         false: "no: routine care or an ordinary update, with no harm or risk",
       },
-    },
-    sentiment: {
-      type: "score",
-      instructions: "What is the overall tone of the text?",
-      criteria: ["negative", "neutral", "positive"],
+      labels: { true: "A", false: "B" },
     },
   },
   onboarding_guide: {
@@ -255,7 +260,11 @@ export function readLayaConfig(env: (k: string) => string | undefined): LayaConf
       ? `LAYA_HOST_REGION "${region}" is not an Australian region — health information must stay in Australia.`
       : "LAYA_HOST_REGION is not set — declare the Australian region the Laya server runs in (e.g. ap-southeast-2).");
   }
-  const m = (env("LAYA_MODEL") ?? "multilingual").trim().toLowerCase();
+  // english by default: on English care text the multilingual checkpoint put every message at the middle
+  // urgency level (Laya #131, a position bias on `score`) and flagged 3 of 22 incidents; english ranks
+  // both far better (laya-server/eval). multilingual stays an option for organisations whose people
+  // write mostly in other languages, where english is confidently wrong.
+  const m = (env("LAYA_MODEL") ?? "english").trim().toLowerCase();
   if (m !== "english" && m !== "multilingual") return no(`LAYA_MODEL "${m}" is not supported — use multilingual or english.`);
   const t = Number(env("LAYA_TIMEOUT_MS") ?? "");
   const timeoutMs = Number.isFinite(t) && t > 0 ? Math.min(60_000, Math.max(1_000, Math.round(t))) : LAYA_DEFAULT_TIMEOUT_MS;
@@ -471,8 +480,15 @@ export async function checkLayaHealth(cfg: LayaConfig, fetchImpl: FetchLike = fe
 /** A fixed, person-free sentence for Settings → "Test a decision". Its answer is shown as what it is —
  *  a connectivity check — and is never stored as a decision about anyone. */
 export const LAYA_PROBE_STATE = "ProtectorCare connection test. This is a test message and is not about any person.";
+// Criteria and A/B names: asked bare, multilingual answered this sentence "yes 48%" (laya-server/eval),
+// which reads as a broken connection. With them it is 0.89 on multilingual and 0.85 on english.
 export const LAYA_PROBE_QUESTIONS: LayaQuestionSet = {
-  is_test: { type: "noul", instructions: "Is this a test message?" },
+  is_test: {
+    type: "noul",
+    instructions: "Is this a test message?",
+    criteria: { true: "yes, it is a test message", false: "no, it is a real message about a person" },
+    labels: { true: "A", false: "B" },
+  },
 };
 
 // ─────────────────────────────────────────── minimisation ────────────────────────────────────────
@@ -563,9 +579,12 @@ export const exceedsModelBudget = (chars: number, model: LayaModel) => chars > L
 
 // ─────────────────────────────────────────── thresholds ──────────────────────────────────────────
 
-/** Default thresholds. There is no calibration data for ProtectorCare text yet (the multilingual
- *  checkpoint ships with no fitted temperatures at all). Every default sits ABOVE what an answer with
- *  no signal gives, so a chance-level output never flags or notifies: 1/3 for the top of three urgency
+/** Default thresholds. There is no calibration data for ProtectorCare text yet (neither checkpoint is
+ *  fitted to it; the multilingual one ships with no fitted temperatures at all). On laya-server/eval,
+ *  10 of the 12 incidents english misses at 0.6 score 0.37–0.55, so a lower incident threshold would
+ *  catch more; the shadow period on real notes settles that, not a few dozen synthetic ones. Every
+ *  default sits ABOVE what an answer with no signal gives, so a chance-level output never flags or
+ *  notifies: 1/3 for the top of three urgency
  *  levels, 2/3 for the top two, 0.5 for a yes/no question. The flags that notify every manager (safety,
  *  incident) sit just above 0.5 — a false alarm costs a review and a notification each, a miss costs
  *  more. Refit after the shadow period. Mirrored in public._laya_default_thresholds() — a test keeps

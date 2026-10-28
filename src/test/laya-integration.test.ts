@@ -12,8 +12,8 @@ import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  callLaya, checkLayaHealth, effectiveThresholds, FEATURE_SCHEMA, LAYA_AGENT_ACTIONS, LAYA_SCHEMAS,
-  LAYA_THRESHOLD_DEFAULTS, layaAgentDecisions, mapDecision, minimiseForLaya, readLayaConfig,
+  callLaya, checkLayaHealth, effectiveThresholds, FEATURE_SCHEMA, LAYA_AGENT_ACTIONS, LAYA_PROBE_QUESTIONS,
+  LAYA_SCHEMAS, LAYA_THRESHOLD_DEFAULTS, layaAgentDecisions, mapDecision, minimiseForLaya, readLayaConfig,
   sanitiseLayaAgentDecision, validateLayaResponse,
   type LayaConfig, type LayaQuestion, type LayaQuestionSet,
 } from "../../supabase/functions/_shared/laya";
@@ -114,7 +114,7 @@ describe("Laya configuration — health data stays in Australia", () => {
     expect(readLayaConfig(env({ LAYA_URL: "https://laya.example.com", LAYA_API_KEY: "k", LAYA_HOST_REGION: "us-east-1" })))
       .toMatchObject({ ok: false, detail: expect.stringMatching(/not an Australian region/) });
     const ok = readLayaConfig(env({ LAYA_URL: "https://laya.example.com/", LAYA_API_KEY: "k", LAYA_HOST_REGION: "AP-SOUTHEAST-2" }));
-    expect(ok).toEqual({ ok: true, config: { url: "https://laya.example.com", apiKey: "k", model: "multilingual", timeoutMs: 15_000, region: "ap-southeast-2", local: false } });
+    expect(ok).toEqual({ ok: true, config: { url: "https://laya.example.com", apiKey: "k", model: "english", timeoutMs: 15_000, region: "ap-southeast-2", local: false } });
   });
   it("a local dev server may be plain http without a key or region", () => {
     expect(readLayaConfig(env({ LAYA_URL: "http://host.docker.internal:8765" }))).toMatchObject({ ok: true, config: { local: true, apiKey: null, region: "local" } });
@@ -296,13 +296,27 @@ describe("mapping answers to suggestions and flags", () => {
   });
 
   it("shift notes: a possible incident is flagged for review — unless an incident is already lodged for the shift", () => {
-    const a = answersOf("worker_feedback", { incident_detected: 0.62, sentiment: [0.6, 0.3, 0.1] });
+    const a = answersOf("worker_feedback", { incident_detected: 0.62 });
     expect(mapDecision("worker_feedback", a, { already_reported: false }, T)).toMatchObject({ flags: ["possible_incident"], notify: true });
     expect(mapDecision("worker_feedback", a, { already_reported: true }, T)).toMatchObject({ flags: [], notify: false, notes: ["incident_already_lodged"] });
-    const low = answersOf("worker_feedback", { incident_detected: 0.2, sentiment: [0.1, 0.8, 0.1] });
+    const low = answersOf("worker_feedback", { incident_detected: 0.2 });
     expect(mapDecision("worker_feedback", low, {}, T).flags).toEqual([]);
     // a tenant that lowers the threshold gets more review items, never fewer
     expect(mapDecision("worker_feedback", low, {}, effectiveThresholds({ incident: 0.15 })).flags).toEqual(["possible_incident"]);
+  });
+
+  it("notes and feedback ask one question, shown to the model as A/B (Laya #156); sentiment is gone", () => {
+    const q = LAYA_SCHEMAS.worker_feedback;
+    expect(Object.keys(q)).toEqual(["incident_detected"]);
+    expect(q.incident_detected).toMatchObject({ type: "noul", labels: { true: "A", false: "B" } });
+    // the names change what the model reads, not the answer: P(true) still drives the flag
+    expect(mapDecision("worker_feedback", answersOf("worker_feedback", { incident_detected: 0.61 }), {}, T).flags).toEqual(["possible_incident"]);
+  });
+
+  it("the settings probe gives the model criteria and A/B names (asked bare, multilingual said 'yes 48%')", () => {
+    expect(LAYA_PROBE_QUESTIONS.is_test).toMatchObject({
+      type: "noul", criteria: { true: expect.any(String), false: expect.any(String) }, labels: { true: "A", false: "B" },
+    });
   });
 
   it("documents: Laya suggests a type — it never says a document is valid, verified or expired", () => {
@@ -323,11 +337,11 @@ describe("mapping answers to suggestions and flags", () => {
 // ═════════════════════════════════════════ agent path ════════════════════════════════════════════
 describe("agent-trigger's laya fast path", () => {
   it("nothing to flag or suggest → no decision at all (no empty approvals)", () => {
-    const a = answersOf("worker_feedback", { incident_detected: 0.1, sentiment: [0.1, 0.8, 0.1] });
+    const a = answersOf("worker_feedback", { incident_detected: 0.1 });
     expect(layaAgentDecisions({ schema: "worker_feedback", mapped: mapDecision("worker_feedback", a, {}, T), answers: a, entity_type: "feedback_submission", entity_id: "f1", model: "multilingual", routing: null })).toEqual([]);
   });
   it("a flag becomes one pending-approval decision with the answers attached", () => {
-    const a = answersOf("worker_feedback", { incident_detected: 0.7, sentiment: [0.8, 0.1, 0.1] });
+    const a = answersOf("worker_feedback", { incident_detected: 0.7 });
     const d = layaAgentDecisions({ schema: "worker_feedback", mapped: mapDecision("worker_feedback", a, {}, T), answers: a, entity_type: "feedback_submission", entity_id: "f1", model: "multilingual", routing: null });
     expect(d).toHaveLength(1);
     expect(d[0]).toMatchObject({ action_type: "laya_incident_review", requires_approval: true, priority: "high", entity_id: "f1" });
@@ -391,16 +405,16 @@ describe("laya-engine (job mode)", () => {
 
   it("success: minimised text goes to Laya; the decision is recorded with answers, flags and model — and no text", async () => {
     const Q = LAYA_SCHEMAS.worker_feedback;
-    const laya = await stubLaya(() => ({ json: wireBody(Q, { incident_detected: 0.64, sentiment: [0.5, 0.4, 0.1] }) }));
+    const laya = await stubLaya(() => ({ json: wireBody(Q, { incident_detected: 0.64 }, "english") }));
     const { db, calls } = fakeDb({ laya_job_input: () => ({ data: job() }), laya_complete_decision: () => ({ data: { ok: true } }) });
     const res = await handleLayaEngine(post({ decision_id: DECISION }), deps(db, { LAYA_URL: laya.url, LAYA_API_KEY: "test-key" }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ status: "done", flags: ["possible_incident"], model: "multilingual" });
+    expect(await res.json()).toMatchObject({ status: "done", flags: ["possible_incident"], model: "english" });
     const sent = laya.seen[0].body as { state: string; model: string };
-    expect(sent.model).toBe("multilingual");
+    expect(sent.model).toBe("english"); // the default when LAYA_MODEL is not set
     expect(sent.state).toBe("[name] slipped in the shower and bruised her arm. [name] helped her up. Call [number].");
     const [rec] = completed(calls);
-    expect(rec).toMatchObject({ status: "done", flags: ["possible_incident"], model: "multilingual", redactions: 3, long_text: false });
+    expect(rec).toMatchObject({ status: "done", flags: ["possible_incident"], model: "english", redactions: 3, long_text: false });
     expect((rec.answers as Record<string, { p_true: number }>).incident_detected.p_true).toBe(0.64);
     expect(JSON.stringify(rec)).not.toMatch(/Rosa|Wendy|0412|shower/);
   });
@@ -448,7 +462,7 @@ describe("laya-engine (job mode)", () => {
   });
 
   it("if the outcome cannot be recorded, it says so (500) instead of reporting success", async () => {
-    const laya = await stubLaya(() => ({ json: wireBody(LAYA_SCHEMAS.worker_feedback, { incident_detected: 0.1, sentiment: uniform(3) }) }));
+    const laya = await stubLaya(() => ({ json: wireBody(LAYA_SCHEMAS.worker_feedback, { incident_detected: 0.1 }) }));
     const { db } = fakeDb({ laya_job_input: () => ({ data: job() }), laya_complete_decision: () => ({ error: { message: "permission denied" } }) });
     const res = await handleLayaEngine(post({ decision_id: DECISION }), deps(db, { LAYA_URL: laya.url }));
     expect(res.status).toBe(500);
@@ -501,8 +515,8 @@ describe("Settings → Laya connection status", () => {
   });
   it("healthy + a probe that really runs inference; never returns the key", async () => {
     const laya = await stubLaya((s) => (s.url === "/health"
-      ? { json: { status: "ok", loaded: ["multilingual"], device: "cpu" } }
-      : { json: wireBody({ is_test: { type: "noul", instructions: "Is this a test message?" } }, { is_test: 0.97 }) }));
+      ? { json: { status: "ok", loaded: ["english"], device: "cpu" } }
+      : { json: wireBody(LAYA_PROBE_QUESTIONS, { is_test: 0.97 }, "english") }));
     const r = await layaConnectionStatus((k) => ({ LAYA_URL: laya.url, LAYA_API_KEY: "secret-key" } as Record<string, string>)[k], { probe: true });
     expect(r).toMatchObject({ configured: true, healthy: true, model_loaded: true, region: "local", probe: { ok: true, p_true: 0.97 } });
     expect(JSON.stringify(r)).not.toContain("secret-key");
@@ -561,6 +575,14 @@ describe("laya-server hosting kit stays pinned and consistent", () => {
     expect(py).toMatch(/ALLOWED_MODELS = \("multilingual", "english"\)/);
     const cfg = readLayaConfig((k) => ({ LAYA_URL: "http://localhost:8000", LAYA_MODEL: "typed-decisions" } as Record<string, string>)[k]);
     expect(cfg.ok).toBe(false);
+  });
+  it("by default the image serves the checkpoint the client asks for by default (english)", () => {
+    const cfg = readLayaConfig((k) => ({ LAYA_URL: "http://localhost:8000" } as Record<string, string>)[k]);
+    expect(cfg).toMatchObject({ ok: true, config: { model: "english" } });
+    const args = [...read("laya-server/Dockerfile").matchAll(/^ARG LAYA_SERVED_MODELS=(\w+)/gm)].map((m) => m[1]);
+    expect(args).toEqual(["english", "english"]); // build stage and runtime stage
+    expect(read("laya-server/fetch_weights.py")).toContain('os.environ.get("LAYA_SERVED_MODELS", "english")');
+    expect(read("laya-server/protectorcare_laya.py")).toContain('os.environ.get("LAYA_SERVED_MODELS", "english")');
   });
   it("fly.toml runs in Sydney with a warm machine", () => {
     const fly = read("laya-server/fly.toml");
