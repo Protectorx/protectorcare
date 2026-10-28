@@ -562,12 +562,14 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
           };
         });
 
-        const { data: insertedShifts } = await dbUntyped.from("client_shifts")
+        const { data: insertedShifts, error: shiftsError } = await dbUntyped.from("client_shifts")
           .insert(shifts)
           .select("id, employee_id, title, shift_date, status");
-        
-        shiftCount = insertedShifts?.length || shifts.length;
-        assignedShiftCount = (insertedShifts || shifts).filter((shift: any) => !!shift.employee_id).length;
+        // A refused insert (a client or worker already booked at that time, a screening block) saves no
+        // shifts at all — say so, rather than reporting the shifts it meant to create.
+        if (shiftsError) saveWarnings.push(`The plan's shifts were not created (${shiftsError.message}) — roster them from the Schedule.`);
+        shiftCount = insertedShifts?.length ?? 0;
+        assignedShiftCount = (insertedShifts ?? []).filter((shift: any) => !!shift.employee_id).length;
 
         // Wire the allocation engine: shifts with no worker from the client's
         // rotation (e.g. a brand-new client with no client_assignments) are
@@ -582,6 +584,7 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
             try {
               const res = await autoAssignShift(tenantId, s.id, user.id);
               if (res.assigned) assignedShiftCount++;
+              else if (res.reason) saveWarnings.push(`A generated shift was left without a worker: ${res.reason}`);
             } catch (e) {
               console.warn("Auto-assign failed for shift", s.id, e);
             }

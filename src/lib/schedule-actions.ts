@@ -67,7 +67,7 @@ export async function workerClash(
 ): Promise<string | null> {
   type Clash = { shift_date: string; start_time: string | null; end_time: string | null; client_name: string | null };
   const describe = (c: Clash) =>
-    `The worker already has ${c.client_name ?? "a shift"} ${time12(c.start_time)}–${time12(c.end_time)} on ${dayText(c.shift_date)} — the hours overlap. A worker can only be on one shift at a time (group activities may overlap only when both shifts bill a group-support item).`;
+    `The worker already has ${c.client_name ?? "a shift"} ${time12(c.start_time)}–${time12(c.end_time)} on ${dayText(c.shift_date)} — the hours overlap. A worker can only be on one shift at a time (group activities may overlap only when both shifts bill a group-activity item).`;
   const rpc = await dbRpc<Clash | null>("worker_shift_clash", {
     _employee_id: employeeId, _shift_date: date, _start: start, _end: end,
     _exclude_shift_id: excludeShiftId, _item: billing.item, _service_type: billing.serviceType,
@@ -76,7 +76,8 @@ export async function workerClash(
   const code = (rpc.error as { code?: string }).code;
   if (code !== "PGRST202" && !/could not find the function/i.test(rpc.error.message)) throw new Error(rpc.error.message);
 
-  // Not deployed yet: their other shifts from the day before (overnight) to the day after.
+  // Not deployed yet: their other shifts from the day before (overnight) to the day after. (Aged-care
+  // group services can't be told apart here, so this fallback is the stricter of the two.)
   let q = dbUntyped.from("client_shifts")
     .select("id, shift_date, start_time, end_time, ndis_support_item_number, service_type, clients:client_id(name)")
     .eq("employee_id", employeeId).not("status", "in", "(cancelled,sick)")
@@ -88,8 +89,8 @@ export async function workerClash(
     id: string; shift_date: string; start_time: string | null; end_time: string | null;
     ndis_support_item_number: string | null; service_type: string | null; clients: { name: string | null } | null;
   };
-  const group = isGroupSupport(billing.item, billing.serviceType);
-  const candidates = ((others ?? []) as Other[]).filter((o) => !(group && isGroupSupport(o.ndis_support_item_number, o.service_type)));
+  const group = isGroupSupport(billing.item);
+  const candidates = ((others ?? []) as Other[]).filter((o) => !(group && isGroupSupport(o.ndis_support_item_number)));
   const clash = firstClash({ shift_date: date, start_time: start, end_time: end }, candidates);
   return clash ? describe({ ...clash, client_name: clash.clients?.name ?? null }) : null;
 }
