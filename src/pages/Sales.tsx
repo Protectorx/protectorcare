@@ -55,7 +55,7 @@ export default function Sales() {
   const { tenant, user } = useAuth();
   const { settings, formatCurrency, formatDate, generateNumber } = useTenantSettings();
   const queryClient = useQueryClient();
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<OrderFormData>({ resolver: zodResolver(orderSchema) });
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<z.input<typeof orderSchema>, unknown, OrderFormData>({ resolver: zodResolver(orderSchema) });
   const demo = isDemo();
 
   const openCreateOrder = () => {

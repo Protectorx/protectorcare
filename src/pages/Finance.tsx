@@ -102,7 +102,7 @@ export default function Finance() {
   const { tenant, user } = useAuth();
   const { settings, formatCurrency, formatDate, generateNumber, isFieldHidden } = useTenantSettings();
   const queryClient = useQueryClient();
-  const payForm = useForm<PaymentFormData>({ resolver: zodResolver(paymentSchema), defaultValues: { method: "bank_transfer" } });
+  const payForm = useForm<z.input<typeof paymentSchema>, unknown, PaymentFormData>({ resolver: zodResolver(paymentSchema), defaultValues: { method: "bank_transfer" } });
   const demo = isDemo();
   const { data: invoiceSettings } = useInvoiceSettings();
 

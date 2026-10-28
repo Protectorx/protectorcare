@@ -86,7 +86,7 @@ export default function Projects() {
   const { tenant, user } = useAuth();
   const queryClient = useQueryClient();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
-  const projectForm = useForm<ProjectFormData>({ resolver: zodResolver(projectSchema) });
+  const projectForm = useForm<z.input<typeof projectSchema>, unknown, ProjectFormData>({ resolver: zodResolver(projectSchema) });
   const taskForm = useForm<TaskFormData>({ resolver: zodResolver(taskSchema), defaultValues: { priority: "medium" } });
 
   const openCreateProject = () => {

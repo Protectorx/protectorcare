@@ -3,11 +3,11 @@ import { z } from "zod";
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 
 export const qipActionSchema = z.object({
-  centre_id: z.string().uuid(),
+  centre_id: z.guid(),
   area_number: z.number().int().min(1).max(7),
   title: z.string().min(3).max(200),
   description: z.string().max(2000).optional(),
-  owner_employee_id: z.string().uuid().optional(),
+  owner_employee_id: z.guid().optional(),
   due_date: dateOnly.optional(),
   priority: z.enum(["low", "medium", "high", "critical"]),
 });
@@ -15,7 +15,7 @@ export type QipActionInput = z.infer<typeof qipActionSchema>;
 
 export const educatorQualificationSchema = z
   .object({
-    employee_id: z.string().uuid(),
+    employee_id: z.guid(),
     qualification_type: z.enum([
       "wwcc", "first_aid", "cpr", "anaphylaxis", "asthma", "cert_iii", "diploma", "ect",
     ]),
@@ -23,7 +23,7 @@ export const educatorQualificationSchema = z
     state: z.enum(["ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"]).optional(),
     issued_date: dateOnly.optional(),
     expiry_date: dateOnly,
-    evidence_attachment_id: z.string().uuid().optional(),
+    evidence_attachment_id: z.guid().optional(),
   })
   .refine((d) => d.qualification_type !== "wwcc" || !!d.state, {
     message: "WWCC requires a state.",
@@ -40,7 +40,7 @@ export const allergyEntrySchema = z
     allergen: z.string().min(1).max(100),
     severity: z.enum(["mild", "moderate", "severe", "anaphylaxis"]),
     reaction: z.string().max(500).optional(),
-    action_plan_attachment_id: z.string().uuid().optional(),
+    action_plan_attachment_id: z.guid().optional(),
   })
   .refine((a) => a.severity !== "anaphylaxis" || !!a.action_plan_attachment_id, {
     message: "Anaphylaxis severity requires an action plan upload.",
@@ -56,7 +56,7 @@ export const medicalConditionSchema = z.object({
 
 export const childHealthRecordSchema = z
   .object({
-    enrolment_id: z.string().uuid(),
+    enrolment_id: z.guid(),
     allergies: z.array(allergyEntrySchema),
     medical_conditions: z.array(medicalConditionSchema),
     immunisation_status: z.enum([
@@ -87,7 +87,7 @@ export const childHealthRecordSchema = z
 export type ChildHealthRecordInput = z.infer<typeof childHealthRecordSchema>;
 
 export const acecqaAssessmentSchema = z.object({
-  centre_id: z.string().uuid(),
+  centre_id: z.guid(),
   assessed_at: dateOnly,
   overall_rating: z.enum([
     "excellent", "exceeding", "meeting", "working_towards", "significant_improvement_required",
@@ -105,7 +105,7 @@ export const acecqaAssessmentSchema = z.object({
 export type AcecqaAssessmentInput = z.infer<typeof acecqaAssessmentSchema>;
 
 export const rosteringOverrideSchema = z.object({
-  employee_id: z.string().uuid(),
+  employee_id: z.guid(),
   shift_start: z.string().datetime(),
   shift_end: z.string().datetime(),
   blocked_reasons: z
