@@ -92,6 +92,10 @@ export const SCREENS = [
       ["accounting", "Accounting"]]
     .map(([p, title]) => ({ id: `provider-${p || "home"}`, persona: "provider", route: `/provider-portal${p ? `/${p}` : ""}`, title })),
 
-  // ── Worker (desktop portal) ─────────────────────────────────────────────────────────────────────
-  { id: "worker-portal", persona: "worker", route: "/worker-portal", title: "Worker portal" },
+  // ── Worker (desktop portal at /worker; /worker-portal redirects there). One screen per tab (?tab=). ──
+  ...[["today", "Today"], ["upcoming", "Upcoming shifts"], ["offers", "Shift offers"], ["compliance", "Compliance"],
+      ["attendance", "Attendance"], ["profile", "Profile"], ["timesheets", "Timesheet"], ["unavailability", "Availability"],
+      ["leave", "Leave"], ["expenses", "Expenses"], ["payslips", "Payslips"], ["documents", "Documents"], ["skills", "My Skills"],
+      ["referrals", "Referrals"], ["messages", "Messages"], ["tickets", "Support"], ["help", "Help"]]
+    .map(([tab, title]) => ({ id: `worker-${tab}`, persona: "worker", route: `/worker?tab=${tab}`, title: `Worker portal: ${title}` })),
 ];

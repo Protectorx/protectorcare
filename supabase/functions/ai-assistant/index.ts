@@ -2,6 +2,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { chatFor, platformAnthropic } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { HELP_AI_MAX_TOKENS, HELP_AI_MODEL, buildHelpAiMessages, parseHelpAiReply, redactForAi, sanitiseCatalogue } from "../_shared/help-guide-ai.ts";
+import {
+  HELP_ANSWER_MAX_TOKENS, buildHelpAnswerMessages, parseHelpAnswerReply, redactHelpQuestion, sanitiseHelpHint, sanitiseHelpHistory,
+  sanitiseScreenContext, validateHelpAnswer,
+} from "../_shared/help-answer-ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -56,6 +60,44 @@ serveWithSentry("ai-assistant", async (req) => {
       });
 
     const body = await req.json();
+
+    // Written help answers (help assistant, every persona): organisation staff, plan managers and support
+    // coordinators (tenant-less entity members), providers and workers — so this runs BEFORE the
+    // organisation / entity gate below. The answer is grounded in the screen titles and labels the caller
+    // sends (from the captured screen library) and validated against them; the browser validates again
+    // against its own library before showing anything. Uses the organisation's own AI connection when it
+    // has one, otherwise ProtectorCare's (owner decision 2026-10-28: help answers for every organisation,
+    // not only those with the AI module). Rate limited per user; read-only auditors refused.
+    if (body?.mode === "help_answer") {
+      const json = (status: number, payload: Record<string, unknown>) =>
+        new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const { data: audRole, error: roleErr } = await adminClient
+        .from("user_roles").select("role").eq("user_id", user.id).eq("role", "auditor").maybeSingle();
+      if (roleErr) return json(503, { error: "Couldn't check your access.", code: "role_unreadable" });
+      if (audRole) return json(403, { error: "AI answers aren't available on read-only access.", code: "auditor_read_only" });
+      const { data: allowed, error: rlErr } = await adminClient.rpc("check_rate_limit_window", {
+        p_identifier: user.id, p_endpoint: "help-answer", p_max: 20, p_window_seconds: 300,
+      });
+      if (rlErr) return json(503, { error: "Couldn't check the request limit — try again in a minute.", code: "rate_limit_unavailable" });
+      if (allowed !== true) return rateLimited();
+      const screens = sanitiseScreenContext(body?.screens);
+      const question = typeof body?.question === "string" ? redactHelpQuestion(body.question) : "";
+      if (!screens || question.length < 2) return json(400, { error: "invalid_help_request" });
+      const res = await chatFor(adminClient, tenantId ?? null, {
+        model: HELP_AI_MODEL,
+        max_tokens: HELP_ANSWER_MAX_TOKENS,
+        response_format: { type: "json_object" },
+        messages: buildHelpAnswerMessages(question, screens, sanitiseHelpHistory(body?.history), sanitiseHelpHint(body?.hint)),
+        stream: false,
+      }, { platformProvider: platformAnthropic() ? "anthropic" : undefined });
+      if (!res.ok) {
+        console.error("help_answer AI error:", res.status, (await res.text()).slice(0, 300));
+        return json(503, { error: "AI answers are unavailable right now.", code: "ai_provider_error", provider_status: res.status });
+      }
+      const out = await res.json();
+      const answer = parseHelpAnswerReply(out?.choices?.[0]?.message?.content);
+      return json(200, { answer, verdict: validateHelpAnswer(answer, screens).kind });
+    }
 
     // G9 — tenant-less ENTITY callers (a support-coordination or other entity firm's member, whose
     // login deliberately has no profile tenant) may use ONLY plan extraction for their "Onboard
