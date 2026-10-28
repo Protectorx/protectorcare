@@ -64,8 +64,11 @@ export function swapError(message: string): string {
   if (m.includes("reason_required")) return "Give a reason when declining.";
   if (m.includes("note_too_long")) return "Keep the note under 500 characters.";
   if (m.includes("not allowed")) return "You don't have permission to do that.";
-  // The database's own roster refusals (worker double-booking guard, screening gate) are already plain
-  // words that name the clash — show them rather than hide them.
-  if (m.includes("already has a shift at that time") || m.startsWith("Cannot roster this worker")) return m;
+  // The database's own roster refusals (worker double-booking guard, screening gate, organisation check)
+  // are already plain words that name the problem — show them rather than hide them.
+  if (
+    m.includes("already has a shift at that time") || m.startsWith("Cannot roster this worker")
+    || m.includes("can't start and end at the same time") || m.includes("isn't part of this organisation")
+  ) return m;
   return "Something went wrong — try again.";
 }
