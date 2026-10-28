@@ -77,8 +77,8 @@ export default function Purchase() {
   const { formatCurrency } = useTenantSettings();
   const queryClient = useQueryClient();
   const poForm = useForm<POFormData>({ resolver: zodResolver(poSchema) });
-  const lineForm = useForm<LineFormData>({ resolver: zodResolver(lineSchema), defaultValues: { quantity: 1, unitPrice: 0 } });
-  const ruleForm = useForm<RuleFormData>({ resolver: zodResolver(ruleSchema), defaultValues: { minQty: 5, reorderQty: 20 } });
+  const lineForm = useForm<z.input<typeof lineSchema>, unknown, LineFormData>({ resolver: zodResolver(lineSchema), defaultValues: { quantity: 1, unitPrice: 0 } });
+  const ruleForm = useForm<z.input<typeof ruleSchema>, unknown, RuleFormData>({ resolver: zodResolver(ruleSchema), defaultValues: { minQty: 5, reorderQty: 20 } });
 
   // Queries
   const { data: orders = [], isLoading } = useQuery({

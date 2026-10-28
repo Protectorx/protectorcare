@@ -289,7 +289,7 @@ export function firstError(errors: FieldErrors | null | undefined): string | und
 }
 
 /** Collapse a zod SafeParse failure into FieldErrors (first issue per top-level path). */
-export function fieldErrorsFromZod(issues: ReadonlyArray<{ path: ReadonlyArray<string | number>; message: string }>): FieldErrors {
+export function fieldErrorsFromZod(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): FieldErrors {
   const out: FieldErrors = {};
   for (const issue of issues) {
     const key = issue.path[0] !== undefined ? String(issue.path[0]) : "_form";

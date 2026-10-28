@@ -6,7 +6,7 @@ import { z } from "zod";
 export const emailSchema = z.string().trim().email().max(255);
 export const phoneSchema = z.string().trim().min(8).max(20).regex(/^[+\d\s()-]+$/);
 export const nameSchema = z.string().trim().min(1).max(200);
-export const uuidSchema = z.string().uuid();
+export const uuidSchema = z.guid();
 export const urlSchema = z.string().url().max(2048);
 
 /**
