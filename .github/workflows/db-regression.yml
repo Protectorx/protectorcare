@@ -170,7 +170,17 @@ jobs:
             shift_cost_estimates_rls_regression.sql \
             ; do
             echo "Running $t…"
-            if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then
+            # Suites end in ROLLBACK, so a DEFERRABLE INITIALLY DEFERRED check never reaches commit. Run the
+            # worker double-booking guard (20261028090000) just before the rollback, so every suite's
+            # client_shifts writes are checked against it, not only its own suite's.
+            src="supabase/tests/$t"
+            if [ "$(grep -v '^[[:space:]]*$' "$src" | tail -n1)" = "rollback;" ]; then
+              tmp="$(mktemp --suffix=.sql)"
+              awk -v last="$(grep -n -v '^[[:space:]]*$' "$src" | tail -n1 | cut -d: -f1)" \
+                'NR == last { print "reset role;"; print "set constraints public.client_shift_worker_no_overlap immediate;" } { print }' "$src" > "$tmp"
+              src="$tmp"
+            fi
+            if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$src" 2>&1)"; then
               echo "$out"
               msg="$(printf '%s' "$out" | grep -E 'ERROR|FAIL' | head -5 | tr '\n' ' ' | cut -c1-900 || true)"
               echo "::error title=SQL regression failed: $t::${msg:-see log}"

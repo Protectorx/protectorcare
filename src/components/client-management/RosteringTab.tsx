@@ -20,6 +20,8 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { useActiveSegment } from "@/contexts/ActiveSegmentContext";
 import { normalizeSegment, segmentOf, terminologyFor, type Segment } from "@/lib/segment-config";
 import { addDays, mondayOf, todayIso } from "@/lib/rn-coverage-week";
+import { firstClash, time12 } from "@/lib/schedule";
+import { workerClash } from "@/lib/schedule-actions";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -243,12 +245,39 @@ export default function RosteringTab({ segment, weekStart: targetWeek }: { segme
         };
       });
 
-      await insertMutation("client_shifts", shifts);
-      return { count: shifts.length, weekStart };
+      // A worker can't be on two shifts at once (the database refuses it at save, and the whole week with
+      // it). Check each row first — against the worker's existing shifts and the rows already kept — and
+      // leave out the ones that clash, saying which. Template rows carry no billing item, so a group
+      // activity can't be told apart here: add those from the Schedule with a group-activity item.
+      const kept: typeof shifts = [];
+      const skipped: string[] = [];
+      for (const [i, row] of shifts.entries()) {
+        const who = (templateShifts[i] as any)?.employees?.full_name ?? "A worker";
+        const when = `${row.shift_date} ${time12(row.start_time)}–${time12(row.end_time)}`;
+        if (row.start_time === row.end_time) { skipped.push(`${when}: start and end time are the same`); continue; }
+        if (row.employee_id) {
+          const mine = kept.filter((k) => k.employee_id === row.employee_id);
+          if (firstClash(row, mine)) { skipped.push(`${who}, ${when}: overlaps another row of this template`); continue; }
+          const clash = await workerClash(row.employee_id, row.shift_date, row.start_time, row.end_time, null);
+          if (clash) { skipped.push(`${who}, ${when}: ${clash}`); continue; }
+        }
+        kept.push(row);
+      }
+      if (kept.length) await insertMutation("client_shifts", kept);
+      return { count: kept.length, skipped, weekStart };
     },
-    onSuccess: ({ count, weekStart }) => {
+    onSuccess: ({ count, skipped, weekStart }) => {
       for (const k of ["client_shifts", "roster_week_flags", "worker_capacity_week", "roster_week_shifts", "open-shifts"]) qc.invalidateQueries({ queryKey: [k] });
-      toast.success(`${count} shift${count === 1 ? "" : "s"} generated for the week ${weekStart} to ${addDays(weekStart, 6)}`, {
+      const range = `the week ${weekStart} to ${addDays(weekStart, 6)}`;
+      if (skipped.length) {
+        // Some rows were left out: say which, and don't call it a success.
+        toast.warning(`${count} shift${count === 1 ? "" : "s"} generated for ${range}; ${skipped.length} left out`, {
+          description: skipped.slice(0, 4).join(" · ") + (skipped.length > 4 ? ` · and ${skipped.length - 4} more` : ""),
+          duration: 15000,
+        });
+        return;
+      }
+      toast.success(`${count} shift${count === 1 ? "" : "s"} generated for ${range}`, {
         // Templates carry no billing item, so generated shifts are unbillable until one is set.
         description: "Set each shift's billing item before it is completed — generated shifts have no support item or rate yet. In the Schedule: Bulk edit → tick them → Set billing item.",
         duration: 10000,
