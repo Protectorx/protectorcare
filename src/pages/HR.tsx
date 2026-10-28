@@ -241,8 +241,8 @@ export default function HR() {
                         <TableCell>
                           {!demo && l.status === "pending" && (
                             <div className="flex items-center gap-1">
-                              <Button variant="ghost" size="icon" className="h-7 w-7 text-success" onClick={() => updateLeaveMutation.mutate({ id: l.id, status: "approved" })}><CheckCircle className="h-4 w-4" /></Button>
-                              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => updateLeaveMutation.mutate({ id: l.id, status: "rejected" })}><XCircle className="h-4 w-4" /></Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7 text-success" onClick={() => updateLeaveMutation.mutate({ id: l.id, status: "approved" })} aria-label="Approve leave request"><CheckCircle className="h-4 w-4" /></Button>
+                              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => updateLeaveMutation.mutate({ id: l.id, status: "rejected" })} aria-label="Reject leave request"><XCircle className="h-4 w-4" /></Button>
                             </div>
                           )}
                         </TableCell>

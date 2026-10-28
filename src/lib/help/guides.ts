@@ -11,7 +11,7 @@
 //    bump HELP_LIBRARY_VERSION when guides are added or removed.
 //  * Never describe a control that does not exist yet, and never invent data in examples.
 
-export const HELP_LIBRARY_VERSION = 1;
+export const HELP_LIBRARY_VERSION = 2;
 
 export type HelpRole = "platform_admin" | "company_admin" | "manager" | "employee" | "viewer";
 export const HELP_ROLES: readonly HelpRole[] = ["platform_admin", "company_admin", "manager", "employee", "viewer"];
@@ -38,6 +38,9 @@ export interface HelpGuide {
   surface: HelpSurface;
   /** The page the task happens on — the guide's "Take me there" link. */
   route: string;
+  /** One line shown above the steps when the question assumes something the app doesn't do
+   *  ("Clients aren't permanently deleted…"). */
+  lead?: string;
   steps: HelpStep[];
   notes?: string[];
   /** UI text each step relies on, and the file that renders it (verified by the test). */
@@ -367,7 +370,7 @@ export const HELP_GUIDES: HelpGuide[] = [
     version: 2,
     title: "Roster a shift",
     summary: "Create a shift for a client and assign a worker, or leave it vacant to offer later.",
-    keywords: ["shift", "roster", "rostering", "schedule", "calendar", "booking", "assign worker", "new shift", "create shift", "vacant shift"],
+    keywords: ["shift", "roster", "rostering", "schedule", "calendar", "booking", "assign worker", "new shift", "create shift", "vacant shift", "allocate worker", "allocate carer"],
     roles: MANAGERS,
     modules: ["client-management"],
     surface: "desktop",
@@ -388,6 +391,65 @@ export const HELP_GUIDES: HelpGuide[] = [
       { file: "src/components/schedule/ShiftFormDialog.tsx", text: "Broken shift" },
       { file: "src/components/schedule/ShiftFormDialog.tsx", text: "Create Shift" },
       { file: "src/pages/Planning.tsx", text: "Roster a shift" },
+    ],
+  },
+  {
+    id: "cancel-shift",
+    version: 1,
+    title: "Cancel a shift",
+    summary: "Cancel a rostered shift and record who cancelled it. The notice given is checked before you confirm.",
+    keywords: ["cancel shift", "cancel", "cancellation", "cancelled", "client cancelled", "short notice", "called off", "shift cancelled"],
+    roles: MANAGERS,
+    modules: ["client-management"],
+    surface: "desktop",
+    route: "/client-management?tab=schedule",
+    steps: [
+      { text: "In the left sidebar, open Client Management.", route: "/client-management" },
+      { text: "In the page's own menu, under Operations, click Schedule.", route: "/client-management?tab=schedule" },
+      { text: "Click the shift on the calendar to open its details." },
+      { text: "Click Cancel shift. Only scheduled and draft shifts can be cancelled this way." },
+      { text: "Choose who cancelled it under Cancelled by, add a Reason if you like, check the notice summary, then click Confirm cancellation. Click Keep the shift to back out." },
+    ],
+    checks: [
+      { file: "src/pages/ClientManagement.tsx", text: '{ id: "schedule", label: "Schedule"' },
+      { file: "src/components/schedule/ShiftDetailSheet.tsx", text: "/>Cancel shift</Button>" },
+      { file: "src/components/client-management/CancellationDialog.tsx", text: "<Label>Cancelled by</Label>" },
+      { file: "src/components/client-management/CancellationDialog.tsx", text: "<Label>Reason</Label>" },
+      { file: "src/components/client-management/CancellationDialog.tsx", text: "Confirm cancellation" },
+      { file: "src/components/client-management/CancellationDialog.tsx", text: "Keep the shift</Button>" },
+    ],
+  },
+  {
+    id: "remove-client",
+    version: 1,
+    title: "Delete a client, or mark them inactive",
+    summary: "Mark a client who has left as Inactive, or delete their record if you're a company admin.",
+    keywords: ["delete client", "remove client", "archive client", "deactivate client", "inactive", "client left", "discharge", "delete", "remove"],
+    roles: MANAGERS,
+    modules: ["client-management"],
+    surface: "desktop",
+    route: "/client-management?tab=clients",
+    lead: "Clients aren't permanently deleted: their records are always kept. Most of the time, set them to Inactive.",
+    steps: [
+      { text: "In the left sidebar, open Client Management.", route: "/client-management" },
+      { text: "In the page's own menu, expand Clinical and click Clients.", route: "/client-management?tab=clients" },
+      { text: "To mark a client as no longer active: click the pencil icon on their row, set Status to Inactive and click Update." },
+      { text: "To delete them (company admins only): click the bin icon (Delete client) on their row, read the warning and click Delete client." },
+    ],
+    notes: [
+      "Deleting removes the client from every roster, claim picker and portal. Their records are kept (a soft delete), but restoring them needs an administrator.",
+      "Managers see the bin icon greyed out: deleting is reserved for the workspace owner or a company admin.",
+    ],
+    checks: [
+      { file: "src/pages/ClientManagement.tsx", text: 'title: "Clinical"' },
+      { file: "src/pages/ClientManagement.tsx", text: '{ id: "clients", label: "Clients"' },
+      { file: "src/components/client-management/ClientsTab.tsx", text: 'className="text-sm font-medium">Status</label>' },
+      { file: "src/components/client-management/ClientsTab.tsx", text: '<SelectItem value="inactive">Inactive</SelectItem>' },
+      { file: "src/components/client-management/ClientsTab.tsx", text: '"Update" : "Create"' },
+      { file: "src/components/client-management/ClientsTab.tsx", text: 'aria-label="Delete client"' },
+      { file: "src/components/client-management/ClientsTab.tsx", text: 'confirmLabel="Delete client"' },
+      { file: "src/components/client-management/ClientsTab.tsx", text: "Their records are kept (soft delete), but restoring them needs an administrator." },
+      { file: "src/components/client-management/ClientsTab.tsx", text: "Client deletion is reserved for the workspace owner or company admin." },
     ],
   },
 
@@ -414,6 +476,29 @@ export const HELP_GUIDES: HelpGuide[] = [
       { file: "src/pages/HR.tsx", text: " Add Employee</Button>" },
       { file: "src/pages/HR.tsx", text: "Full Name *</Label>" },
       { file: "src/pages/HR.tsx", text: '{editing ? "Save" : "Add"}' },
+    ],
+  },
+  {
+    id: "approve-leave",
+    version: 1,
+    title: "Approve or reject a leave request",
+    summary: "Decide on the leave your workers have requested.",
+    keywords: ["leave", "approve leave", "reject leave", "leave request", "annual leave", "sick leave", "time off", "holiday request"],
+    roles: MANAGERS,
+    modules: ["hr"],
+    surface: "desktop",
+    route: "/hr",
+    steps: [
+      { text: "In the left sidebar, open Employees.", route: "/hr" },
+      { text: "Open the Leave Requests tab." },
+      { text: "On a pending request, click the green tick (Approve leave request) or the red cross (Reject leave request)." },
+    ],
+    notes: ["Only pending requests show the two buttons. The worker sees the new status straight away."],
+    checks: [
+      { file: "src/lib/modules.ts", text: 'name: "Employees"' },
+      { file: "src/pages/HR.tsx", text: '<TabsTrigger value="leaves">Leave Requests</TabsTrigger>' },
+      { file: "src/pages/HR.tsx", text: 'aria-label="Approve leave request"' },
+      { file: "src/pages/HR.tsx", text: 'aria-label="Reject leave request"' },
     ],
   },
   {

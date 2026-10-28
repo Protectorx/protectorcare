@@ -39,6 +39,22 @@ describe("help assistant AI model", () => {
     expect(block).toContain("redactForAi(body.question)");
   });
 
+  it("help_answer goes through chatFor (tenant connection first), refuses auditors, and is validated", () => {
+    const src = readFileSync(resolve(__dirname, "../../supabase/functions/ai-assistant/index.ts"), "utf8");
+    const start = src.indexOf('body?.mode === "help_answer"');
+    // It must run before the organisation / entity gate, or entity members and providers are refused.
+    expect(start).toBeGreaterThan(0);
+    expect(start).toBeLessThan(src.indexOf("tenant-less ENTITY callers"));
+    const block = src.slice(start, src.indexOf("tenant-less ENTITY callers"));
+    expect(block).toMatch(/chatFor\(adminClient, tenantId \?\? null, \{\s*model: HELP_AI_MODEL/);
+    expect(block).toContain('platformProvider: platformAnthropic() ? "anthropic" : undefined');
+    expect(block).toContain("auditor_read_only");
+    expect(block).toContain('"check_rate_limit_window"');
+    expect(block).toContain("buildHelpAnswerMessages(question, screens)");
+    expect(block).toContain("redactHelpQuestion(body.question)");
+    expect(block).toContain("validateHelpAnswer(answer, screens)");
+  });
+
   it("a tenant connection still wins over the platform provider preference", () => {
     const src = readFileSync(resolve(__dirname, "../../supabase/functions/_shared/tenant-ai.ts"), "utf8");
     expect(src).toMatch(/const conn = tenantId \? await resolveTenantAi\(svc, tenantId\) : null;\s*if \(!conn\) return await chatCompletions\(body, opts\?\.platformProvider/);
