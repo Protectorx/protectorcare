@@ -13,6 +13,7 @@ import type { ScheduleShift, StaffRowSource } from "@/lib/schedule";
 export const SCHEDULE_SHIFT_COLUMNS =
   "id, client_id, employee_id, shift_date, start_time, end_time, status, compliance_status, segment, ndis_support_item_number, " +
   "service_type, unit_price, title, notes, is_locked, shift_pay_locked, regulatory_override, is_sleepover, is_broken_shift, schads_level, " +
+  "authorization_status, coordinator_authorized_at, provider_authorized_at, " +
   "clients:client_id(name, segment, latitude, longitude), employees:employee_id(full_name)";
 
 export interface OpenAlert { id: string; shift_id: string | null; severity: string; alert_type: string; title: string }
