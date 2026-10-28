@@ -102,13 +102,7 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   });
   const conflictLabel = rosterConflict?.on_leave ? "on approved leave" : rosterConflict?.unavailable ? "marked unavailable" : null;
 
-  // The worker's other shifts at these hours (the database doesn't stop a worker being double-booked).
-  const clash = useQuery({
-    queryKey: ["worker_clash", workerId, form.shift_date, form.start_time, form.end_time, shift?.id ?? null],
-    queryFn: () => workerClash(workerId, form.shift_date, form.start_time || null, form.end_time || null, shift?.id ?? null),
-    enabled: open && !!workerId && !!form.shift_date && !!form.start_time && !!form.end_time,
-  });
-  // Same worker, new date: the database's screening gate only runs when the worker changes.
+  // Same worker, new date: re-screened for that day (the database refuses it too; this says why first).
   const dateMoved = editing && !!workerId && workerId === shift!.employee_id && form.shift_date !== shift!.shift_date;
   const screening = useQuery({
     queryKey: ["worker_compliance_gap", workerId, form.shift_date],
@@ -187,6 +181,17 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
     [clientSegment, form.billing_item_id, billingItems, viewSegment, editing],
   );
   const selectedItem = billing.ok ? billing.item : null;
+
+  // The worker's other shifts at these hours — refused at save (a worker can't be on two shifts at once;
+  // group activities billed as group items on both shifts excepted), so said here first.
+  const candidateBilling = billingLocked || !form.billing_item_id || !billing.ok
+    ? { item: shift?.ndis_support_item_number ?? null, serviceType: shift?.service_type ?? null }
+    : { item: billing.patch.ndis_support_item_number, serviceType: billing.patch.service_type };
+  const clash = useQuery({
+    queryKey: ["worker_clash", workerId, form.shift_date, form.start_time, form.end_time, shift?.id ?? null, candidateBilling.item, candidateBilling.serviceType],
+    queryFn: () => workerClash(workerId, form.shift_date, form.start_time || null, form.end_time || null, shift?.id ?? null, candidateBilling),
+    enabled: open && !!workerId && !!form.shift_date && !!form.start_time && !!form.end_time,
+  });
   const billingBlocked = !billingLocked && !!form.client_id && !billing.ok;
   const hours = shiftHours(form.start_time, form.end_time);
 
@@ -417,9 +422,8 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
             </div>
           )}
           {clash.data && (
-            <div className="flex items-start gap-2 rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-xs text-warning-emphasis">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{clash.data} Saving double-books them — only do this for a shared (group) support.</span>
+            <div role="alert" className="flex items-start gap-2 border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{clash.data}</span>
             </div>
           )}
           {(clash.error || rosterConflictError) && (
@@ -434,9 +438,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
             </div>
           )}
           {/* A disabled button swallows hover, so the reason lives on the wrapper. */}
-          <span title={missing ?? (isBlocked ? "The roster check blocks this worker — see above." : billingBlocked ? "Fix the billing item above." : screeningBlock ?? undefined)} className="inline-flex">
+          <span title={missing ?? (isBlocked ? "The roster check blocks this worker — see above." : billingBlocked ? "Fix the billing item above." : screeningBlock ?? clash.data ?? undefined)} className="inline-flex">
             <Button className="w-full" onClick={() => save.mutate()}
-              disabled={!!missing || save.isPending || isBlocked || billingBlocked || !!screeningBlock || (dateMoved && screening.isLoading)}>
+              disabled={!!missing || save.isPending || isBlocked || billingBlocked || !!screeningBlock || !!clash.data || (dateMoved && screening.isLoading)}>
               {save.isPending ? "Saving…" : editing ? "Save changes" : "Create Shift"}
             </Button>
           </span>

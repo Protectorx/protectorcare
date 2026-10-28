@@ -1,15 +1,16 @@
 // Writes the Schedule makes on existing shifts — a drag, the panel's Approve, Bulk edit. One place, so
-// every path runs the same pre-checks and reports per shift what happened. The database re-checks each
-// write it guards (client overlap, screening on a worker change, qualifications, subcontractor
-// partition, pay lock); the checks it does NOT make on these writes (the worker's other shifts, leave,
-// screening on a new date for the same worker) are made here first.
+// every path runs the same pre-checks and reports per shift what happened. The database enforces the
+// hard rules on every write (client and worker overlap, screening — including a same-worker date move —
+// qualifications, subcontractor partition, pay lock; migration 20261028090000 for the worker ones); the
+// pre-checks here give the reason before saving, and add the one soft rule the database leaves to
+// people (leave / unavailability, which Edit can override).
 import { format } from "date-fns";
 import { dbRpc, dbUntyped } from "@/integrations/supabase/db";
 import { updateMutation } from "@/lib/migrate-mutation";
 import { gateShiftFunding, commitShiftFunding } from "@/lib/budget-consumption";
 import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 import { addDays, shiftHours } from "@/lib/roster";
-import { approvalBlock, firstClash, moveBlock, time12, timeLock, type MovePatch, type ScheduleShift } from "@/lib/schedule";
+import { approvalBlock, firstClash, isGroupSupport, moveBlock, time12, timeLock, type MovePatch, type ScheduleShift } from "@/lib/schedule";
 import { resolveShiftBilling, segmentConfig, segmentOf, shiftBillingCode, type BillingItem } from "@/lib/segment-config";
 
 export interface ActionCtx { tenantId: string; userId: string | undefined }
@@ -26,11 +27,12 @@ const dayText = (iso: string) => format(new Date(`${iso}T00:00:00`), "EEE d MMM"
 
 /**
  * Why this worker can't take these hours, or null. A failed check is a refusal, never "clear".
- * `sameWorker` = the worker isn't changing (only the date is), so the screening gate — which the
- * database runs only when the worker changes — is checked here for the new date.
+ * `sameWorker` = the worker isn't changing (only the date is): the screening gate is checked for the
+ * new date (the database refuses it too; this says why before the save).
  */
 export async function workerBlock(
   employeeId: string, date: string, start: string | null, end: string | null, excludeShiftId: string | null, sameWorker: boolean,
+  billing: ShiftBilling = NO_BILLING,
 ): Promise<string | null> {
   if (sameWorker) {
     const { data, error } = await dbRpc<string | null>("worker_compliance_gap", { _employee: employeeId, _on: date });
@@ -44,32 +46,58 @@ export async function workerBlock(
   if (conflicts.data?.on_leave) return `The worker is on approved leave on ${dayText(date)}. Open the shift and use Edit to roster them anyway.`;
   if (conflicts.data?.unavailable) return `The worker has marked themselves unavailable then. Open the shift and use Edit to roster them anyway.`;
   try {
-    return await workerClash(employeeId, date, start, end, excludeShiftId);
+    return await workerClash(employeeId, date, start, end, excludeShiftId, billing);
   } catch (e) {
     return `Couldn't check the worker's other shifts: ${reasonOf(e)}`;
   }
 }
 
+/** What the shift bills — a group-activity item on both shifts lets one worker's shifts overlap. */
+export interface ShiftBilling { item: string | null; serviceType: string | null }
+const NO_BILLING: ShiftBilling = { item: null, serviceType: null };
+
 /**
  * The worker's other live shift whose hours overlap these, described, or null. Throws when the check
- * can't run. The database doesn't stop a worker being double-booked (only a client), so every
- * Schedule write checks here; the worker's offer-accept path refuses it the same way.
+ * can't run. Asks the database (worker_shift_clash — the same rule its guard enforces at save); until
+ * that function is deployed, the same rule is applied here from the worker's shifts.
  */
-export async function workerClash(employeeId: string, date: string, start: string | null, end: string | null, excludeShiftId: string | null): Promise<string | null> {
-  // Their other shifts from the day before (overnight) to the day after.
-  let q = dbUntyped.from("client_shifts").select("id, shift_date, start_time, end_time, clients:client_id(name)")
-    .eq("employee_id", employeeId).neq("status", "cancelled").gte("shift_date", addDays(date, -1)).lte("shift_date", addDays(date, 1));
+export async function workerClash(
+  employeeId: string, date: string, start: string | null, end: string | null, excludeShiftId: string | null,
+  billing: ShiftBilling = NO_BILLING,
+): Promise<string | null> {
+  type Clash = { shift_date: string; start_time: string | null; end_time: string | null; client_name: string | null };
+  const describe = (c: Clash) =>
+    `The worker already has ${c.client_name ?? "a shift"} ${time12(c.start_time)}–${time12(c.end_time)} on ${dayText(c.shift_date)} — the hours overlap. A worker can only be on one shift at a time (group activities may overlap only when both shifts bill a group-support item).`;
+  const rpc = await dbRpc<Clash | null>("worker_shift_clash", {
+    _employee_id: employeeId, _shift_date: date, _start: start, _end: end,
+    _exclude_shift_id: excludeShiftId, _item: billing.item, _service_type: billing.serviceType,
+  });
+  if (!rpc.error) return rpc.data ? describe(rpc.data) : null;
+  const code = (rpc.error as { code?: string }).code;
+  if (code !== "PGRST202" && !/could not find the function/i.test(rpc.error.message)) throw new Error(rpc.error.message);
+
+  // Not deployed yet: their other shifts from the day before (overnight) to the day after.
+  let q = dbUntyped.from("client_shifts")
+    .select("id, shift_date, start_time, end_time, ndis_support_item_number, service_type, clients:client_id(name)")
+    .eq("employee_id", employeeId).not("status", "in", "(cancelled,sick)")
+    .gte("shift_date", addDays(date, -1)).lte("shift_date", addDays(date, 1));
   if (excludeShiftId) q = q.neq("id", excludeShiftId);
   const { data: others, error } = await q;
   if (error) throw error;
-  type Other = { id: string; shift_date: string; start_time: string | null; end_time: string | null; clients: { name: string | null } | null };
-  const clash = firstClash({ shift_date: date, start_time: start, end_time: end }, (others ?? []) as Other[]);
-  return clash
-    ? `The worker already has ${clash.clients?.name ?? "a shift"} ${time12(clash.start_time)}–${time12(clash.end_time)} on ${dayText(clash.shift_date)} — the hours overlap.`
-    : null;
+  type Other = {
+    id: string; shift_date: string; start_time: string | null; end_time: string | null;
+    ndis_support_item_number: string | null; service_type: string | null; clients: { name: string | null } | null;
+  };
+  const group = isGroupSupport(billing.item, billing.serviceType);
+  const candidates = ((others ?? []) as Other[]).filter((o) => !(group && isGroupSupport(o.ndis_support_item_number, o.service_type)));
+  const clash = firstClash({ shift_date: date, start_time: start, end_time: end }, candidates);
+  return clash ? describe({ ...clash, client_name: clash.clients?.name ?? null }) : null;
 }
 
-/** Pending offers for a shift that is now filled or on another day are withdrawn, so no worker accepts a stale one. */
+/**
+ * Pending offers for a shift that is now filled or on another day are withdrawn, so no worker accepts a
+ * stale one. The database does this itself once 20261028090000 is deployed (then this matches 0 rows).
+ */
 export async function withdrawOffers(shiftId: string): Promise<string | undefined> {
   const { error } = await dbUntyped.from("shift_offers").update({ status: "expired", responded_at: new Date().toISOString() })
     .eq("shift_id", shiftId).eq("status", "pending");
@@ -84,7 +112,8 @@ export async function moveShift(s: ScheduleShift, patch: MovePatch, ctx: ActionC
   const employeeId = patch.employee_id !== undefined ? patch.employee_id : s.employee_id;
   const date = patch.shift_date ?? s.shift_date;
   if (employeeId) {
-    const why = await workerBlock(employeeId, date, s.start_time, s.end_time, s.id, patch.employee_id === undefined);
+    const why = await workerBlock(employeeId, date, s.start_time, s.end_time, s.id, patch.employee_id === undefined,
+      { item: s.ndis_support_item_number, serviceType: s.service_type });
     if (why) return { id: s.id, label, ok: false, reason: why };
   }
   try {

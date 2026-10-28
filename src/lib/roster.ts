@@ -10,6 +10,7 @@ export const FLAG_LABEL: Record<string, string> = {
   broken_span: "Span > 12 h",
   on_leave: "On leave",
   compliance: "Not compliant",
+  worker_overlap: "Double-booked",
   min_engagement: "Min engagement",
   daily_overtime: "Daily OT",
   weekly_overtime: "Weekly OT",

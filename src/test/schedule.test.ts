@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import {
   periodDays, periodWeeks, stepAnchor, periodLabel, buildRows, filterShifts, moveBlock, dropPatch, approvalBlock,
-  legacyScheduleTab, activeFilterCount, time12, DEFAULT_FILTERS, firstClash, timeLock, dropRefusal, isPriced,
+  legacyScheduleTab, activeFilterCount, time12, DEFAULT_FILTERS, firstClash, timeLock, dropRefusal, isPriced, isGroupSupport,
   type ScheduleShift, type StaffRowSource, type ScheduleRow,
 } from "@/lib/schedule";
 
@@ -179,5 +179,19 @@ describe("priced shifts keep their day and hours", () => {
     const own: ScheduleRow = { ...other, key: "c:c1", id: "c1" };
     expect(dropRefusal(shift({ unit_price: null }), { row: other, date: "2026-10-29" }, "client")).toMatch(/stays with its client/);
     expect(dropRefusal(shift({ unit_price: null }), { row: own, date: "2026-10-29" }, "client")).toBeNull();
+  });
+});
+
+describe("group activities (the one case a worker's shifts may overlap)", () => {
+  it("matches the NDIS group-activity items and an explicit group service, like the database", () => {
+    for (const item of ["04_102_0136_6_1", "04_106_0136_6_1", "04_600_0104_6_1", "04_604_0104_6_1"]) expect(isGroupSupport(item, null)).toBe(true);
+    expect(isGroupSupport(null, "group")).toBe(true);
+    expect(isGroupSupport(null, "Group")).toBe(true);
+  });
+  it("does not treat registration group 0136 alone, or a 1:1 item, as group", () => {
+    expect(isGroupSupport("04_450_0136_1_1", null)).toBe(false);
+    expect(isGroupSupport("04_049_0136_1_1", null)).toBe(false);
+    expect(isGroupSupport("01_011_0107_1_1", null)).toBe(false);
+    expect(isGroupSupport(null, null)).toBe(false);
   });
 });

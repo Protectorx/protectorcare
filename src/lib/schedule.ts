@@ -238,6 +238,15 @@ export function dropRefusal(
   return null;
 }
 
+/**
+ * A group-activity billing line — one worker with several participants at once, the only case where a
+ * worker's shifts may overlap. Mirrors the database's is_group_support() (which also recognises an
+ * aged-care service whose price-guide name says group). Registration group 0136 alone is NOT enough:
+ * it holds 1:1 items too (04_450_0136_1_1).
+ */
+export const isGroupSupport = (item: string | null | undefined, serviceType: string | null | undefined) =>
+  /^04_(10[2-6]_0136|60[0-4]_0104)_6_1$/.test(item ?? "") || (serviceType ?? "").toLowerCase() === "group";
+
 type Timed = { shift_date: string; start_time: string | null; end_time: string | null };
 const mins = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + (m || 0); };
 /**

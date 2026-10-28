@@ -166,6 +166,7 @@ jobs:
             demo_data_clear_regression.sql \
             legacy_pm_convert_revoked_regression.sql \
             laya_decisions_regression.sql \
+            worker_shift_guards_regression.sql \
             ; do
             echo "Running $t…"
             if ! out="$(psql "$DB_URL" -v ON_ERROR_STOP=1 -f "supabase/tests/$t" 2>&1)"; then
