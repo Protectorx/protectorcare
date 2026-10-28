@@ -33,6 +33,12 @@ beforeEach(() => {
   modulesError = null;
   invoke.mockReset();
   rpc.mockReset();
+  // Conversation history (PR C) is saved through the same RPC helper; answer it like the server would.
+  let seq = 0;
+  rpc.mockImplementation(async (fn: string) =>
+    fn === "help_conversation_start" ? { data: "conv-1", error: null }
+    : fn === "help_conversation_add_turn" ? { data: { id: `turn-${++seq}`, seq }, error: null }
+    : { data: null, error: null });
 });
 
 describe("HelpAssistant", () => {
@@ -113,7 +119,12 @@ describe("HelpAssistant", () => {
   });
 
   it("stores helpful / not helpful feedback per guide version and reports failures", async () => {
-    rpc.mockResolvedValueOnce({ data: null, error: { message: "boom" } }).mockResolvedValueOnce({ data: {}, error: null });
+    const base = rpc.getMockImplementation()!;
+    let feedbackCalls = 0;
+    rpc.mockImplementation(async (fn: string, args: unknown) =>
+      fn === "submit_help_guide_feedback"
+        ? (++feedbackCalls === 1 ? { data: null, error: { message: "boom" } } : { data: {}, error: null })
+        : base(fn, args));
     renderAt();
     openPanel();
     ask("create a client");
@@ -121,7 +132,7 @@ describe("HelpAssistant", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Couldn't save your feedback/));
     fireEvent.click(screen.getByRole("button", { name: "Not helpful: Create a client" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/improve this guide/));
-    expect(rpc).toHaveBeenLastCalledWith("submit_help_guide_feedback", expect.objectContaining({
+    expect(rpc.mock.calls.filter((c) => c[0] === "submit_help_guide_feedback").at(-1)?.[1]).toEqual(expect.objectContaining({
       _guide_id: "create-client", _guide_version: 1, _helpful: false, _surface: "desktop",
     }));
   });

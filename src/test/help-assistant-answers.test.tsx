@@ -50,12 +50,19 @@ const ask = (text: string) => {
 };
 const answer = (body: Record<string, unknown>) => invoke.mockResolvedValueOnce({ data: { answer: { off_topic: false, intro: null, steps: [], note: null, ...body } }, error: null });
 const missCalls = () => rpc.mock.calls.filter((c) => c[0] === "submit_help_guide_miss");
+const callsTo = (fn: string) => rpc.mock.calls.filter((c) => c[0] === fn).map((c) => c[1] as Record<string, unknown>);
+let seq = 0;
+// The server side of history (PR C): one conversation, numbered turns.
+const defaultRpc = async (fn: string): Promise<{ data: unknown; error: null }> =>
+  fn === "help_conversation_start" ? { data: "conv-1", error: null }
+  : fn === "help_conversation_add_turn" ? { data: { id: `turn-${++seq}`, seq }, error: null }
+  : { data: null, error: null };
 
 beforeEach(() => {
   auth = { user: { id: "u1" }, roles: ["manager"], isReadOnly: false, tenant: { id: "t1" } };
   invoke.mockReset();
   rpc.mockReset();
-  rpc.mockResolvedValue({ data: null, error: null });
+  rpc.mockImplementation(defaultRpc);
 });
 
 describe("HelpAssistant — written answers", () => {
@@ -140,5 +147,76 @@ describe("HelpAssistant — written answers", () => {
     auth = { user: { id: "u3" }, roles: ["provider"], isReadOnly: false, tenant: null };
     renderAt("/provider-portal/shifts");
     expect(screen.getByRole("button", { name: "Open the help assistant" })).toBeTruthy();
+  });
+});
+
+describe("HelpAssistant — history, follow-ups and learning (PR C)", () => {
+  it("saves the question and the written answer, in order, and a 'No' as the verdict and AI feedback", async () => {
+    answer({ steps: [{ text: "Click **Add Vehicle**.", screen_id: "fleet", label: "Add Vehicle" }] });
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    await screen.findByText(/Written by AI/);
+    await waitFor(() => expect(callsTo("help_conversation_add_turn")).toHaveLength(2));
+    expect(callsTo("help_conversation_start")[0]).toMatchObject({ _persona: "staff_admin" });
+    const [q, a] = callsTo("help_conversation_add_turn");
+    expect(q).toMatchObject({ _conversation_id: "conv-1", _kind: "question" });
+    expect(a).toMatchObject({ _kind: "written", _screen_ids: ["fleet"] });
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await waitFor(() => expect(callsTo("help_conversation_verdict")).toHaveLength(1));
+    expect(callsTo("help_conversation_verdict")[0]).toMatchObject({ _helpful: false });
+    expect(callsTo("record_ai_extraction_feedback")[0]).toMatchObject({ _flow: "help_answer", _action: "rejected" });
+  });
+
+  it("answers a follow-up in context: the last answer's screens and the earlier question go with it", async () => {
+    answer({ intro: "Use **Fleet**.", steps: [{ text: "Click **Add Vehicle**.", screen_id: "fleet", label: "Add Vehicle" }] });
+    answer({ steps: [{ text: "Use **Service due**.", screen_id: "fleet", label: "Service due" }] });
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    await screen.findAllByText(/Written by AI/);
+    ask("and when is it due back?"); // names no screen on its own
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    const body = (invoke.mock.calls[1][1] as { body: { screens: Array<{ id: string }>; history: Array<{ question: string; answer: string }> } }).body;
+    expect(body.screens.map((s) => s.id)).toEqual(["fleet"]);
+    expect(body.history).toEqual([{ question: "how do I add a vehicle to the fleet", answer: "Use Fleet." }]);
+  });
+
+  it("lists your questions and reopens one, re-checking it against today's screens", async () => {
+    rpc.mockImplementation(async (fn: string, args: unknown) =>
+      fn === "help_conversations_mine"
+        ? { data: [{ id: "c-old", title: "how do I add a vehicle", status: "answered", persona: "staff_admin", updated_at: "2026-10-20T00:00:00Z" },
+                   { id: "c-stale", title: "an older one", status: "answered", persona: "staff_admin", updated_at: "2026-10-01T00:00:00Z" }], error: null }
+      : fn === "help_conversation_get" && (args as { _id: string })._id === "c-old"
+        ? { data: { id: "c-old", title: "x", status: "answered", persona: "staff_admin", updated_at: "", turns: [
+            { id: "s1", seq: 1, kind: "question", text: "how do I add a vehicle", guide_ids: [], screen_ids: [], answer: null, verdict: null },
+            { id: "s2", seq: 2, kind: "written", text: null, guide_ids: [], screen_ids: ["fleet"], verdict: true,
+              answer: { intro: null, steps: [{ text: "Click **Add Vehicle**.", screenId: "fleet", label: "Add Vehicle" }], note: null } },
+          ] }, error: null }
+      : fn === "help_conversation_get"
+        ? { data: { id: "c-stale", title: "x", status: "answered", persona: "staff_admin", updated_at: "", turns: [
+            { id: "s3", seq: 1, kind: "question", text: "an older one", guide_ids: [], screen_ids: [], answer: null, verdict: null },
+            { id: "s4", seq: 2, kind: "written", text: null, guide_ids: [], screen_ids: ["fleet"], verdict: null,
+              answer: { intro: null, steps: [{ text: "Click **Sell Vehicle**.", screenId: "fleet", label: "Sell Vehicle" }], note: null } },
+          ] }, error: null }
+      : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Your questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /how do I add a vehicle/ }));
+    expect(await screen.findByAltText("Screenshot of Fleet, with Add Vehicle highlighted")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toMatch(/Glad that helped/); // the saved verdict
+    fireEvent.click(screen.getByRole("button", { name: /New question/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Your questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: /an older one/ }));
+    expect(await screen.findByText(/used screens that have changed since/)).toBeTruthy();
+    expect(screen.queryByText(/Sell Vehicle/)).toBeNull();
+  });
+
+  it("offers no history to a read-only auditor", () => {
+    auth.isReadOnly = true;
+    renderAt();
+    openPanel();
+    expect(screen.queryByRole("tab", { name: "Your questions" })).toBeNull();
   });
 });

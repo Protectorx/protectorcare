@@ -3,7 +3,8 @@ import { chatFor, platformAnthropic } from "../_shared/tenant-ai.ts";
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { HELP_AI_MAX_TOKENS, HELP_AI_MODEL, buildHelpAiMessages, parseHelpAiReply, redactForAi, sanitiseCatalogue } from "../_shared/help-guide-ai.ts";
 import {
-  HELP_ANSWER_MAX_TOKENS, buildHelpAnswerMessages, parseHelpAnswerReply, redactHelpQuestion, sanitiseScreenContext, validateHelpAnswer,
+  HELP_ANSWER_MAX_TOKENS, buildHelpAnswerMessages, parseHelpAnswerReply, redactHelpQuestion, sanitiseHelpHint, sanitiseHelpHistory,
+  sanitiseScreenContext, validateHelpAnswer,
 } from "../_shared/help-answer-ai.ts";
 
 const corsHeaders = {
@@ -86,7 +87,7 @@ serveWithSentry("ai-assistant", async (req) => {
         model: HELP_AI_MODEL,
         max_tokens: HELP_ANSWER_MAX_TOKENS,
         response_format: { type: "json_object" },
-        messages: buildHelpAnswerMessages(question, screens),
+        messages: buildHelpAnswerMessages(question, screens, sanitiseHelpHistory(body?.history), sanitiseHelpHint(body?.hint)),
         stream: false,
       }, { platformProvider: platformAnthropic() ? "anthropic" : undefined });
       if (!res.ok) {
