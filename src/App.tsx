@@ -193,6 +193,7 @@ const RegulatoryNotices = lazy(() => import("./pages/admin/RegulatoryNotices"));
 const RoiTelemetry = lazy(() => import("./pages/admin/RoiTelemetry"));
 const TenantBilling = lazy(() => import("./pages/admin/TenantBilling"));
 const SalesEnquiries = lazy(() => import("./pages/admin/SalesEnquiries"));
+const SupportInbox = lazy(() => import("./pages/admin/SupportInbox"));
 const Childcare = lazy(() => import("./pages/Childcare"));
 const ChildcareBilling = lazy(() => import("./pages/ChildcareBilling"));
 
@@ -622,6 +623,7 @@ const App = () => (
                   <Route path="/admin/audit-reports" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><AuditEvidence /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/admin/regulatory-notices" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><RegulatoryNotices /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/admin/sales-enquiries" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><SalesEnquiries /></PrtcasOnly></ModuleRoute>} />
+                  <Route path="/admin/support-inbox" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><SupportInbox /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/admin/roi" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><RoiTelemetry /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/admin/tenant-billing" element={<ModuleRoute roles={["platform_admin", "company_admin"]}><PrtcasOnly><TenantBilling /></PrtcasOnly></ModuleRoute>} />
                   <Route path="/group-reporting" element={<ModuleRoute moduleId="franchise" roles={["platform_admin", "company_admin"]}><GroupReportingPage /></ModuleRoute>} />

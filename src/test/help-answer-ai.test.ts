@@ -171,6 +171,8 @@ describe("screen search and personas", () => {
     expect(p("/entity", [], false, [])).toEqual([]);
     expect(p("/provider-portal/shifts", ["provider"], false)).toEqual(["provider"]);
     expect(p("/worker-portal", ["employee"])).toEqual(["worker"]);
+    expect(p("/worker", ["employee"])).toEqual(["worker"]); // where /worker-portal actually lands
+    expect(p("/workers", ["manager"])).toEqual(["staff_admin"]);
     expect(p("/dashboard", ["company_admin"], false)).toEqual([]); // no organisation yet
   });
 });

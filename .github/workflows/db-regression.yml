@@ -173,6 +173,7 @@ jobs:
             cross_tenant_function_guards_regression.sql \
             help_guide_misses_regression.sql \
             help_conversations_regression.sql \
+            help_handover_regression.sql \
             ; do
             echo "Running $t…"
             # Suites end in ROLLBACK, so a DEFERRABLE INITIALLY DEFERRED check never reaches commit. Run the

@@ -21,7 +21,8 @@ export function helpPersonasFor(opts: {
     return out;
   }
   if (path === "/provider-portal" || path.startsWith("/provider-portal/")) return ["provider"];
-  if (path === "/worker-portal" || path.startsWith("/worker-portal/")) return ["worker"];
+  // The worker portal lives at /worker (/worker-portal redirects there).
+  if (path === "/worker" || path === "/worker-portal" || path.startsWith("/worker-portal/")) return ["worker"];
   if (!opts.hasTenant) return [];
   if (opts.roles.some((r) => MANAGER_ROLES.includes(r))) return ["staff_admin"];
   if (opts.roles.some((r) => r === "employee" || r === "viewer")) return ["staff_employee"];
