@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { dbUntyped } from "@/integrations/supabase/db";
+import { orThrow } from "@/lib/db-result";
 import { RATES } from "@/lib/rates-engine";
 
 /**
@@ -183,8 +184,8 @@ export async function getSchadsRate(
       .lte("effective_from", new Date().toISOString().split("T")[0]);
     if (stream) q = q.eq("stream", stream);
     if (opts?.employmentType) q = q.eq("employment_type", opts.employmentType);
-    const { data } = await q.order("effective_from", { ascending: false }).limit(1).maybeSingle();
-    return data;
+    // A failed read is not "no rate": callers route a missing rate to review, which would hide an outage.
+    return orThrow(await q.order("effective_from", { ascending: false }).limit(1).maybeSingle(), "the SCHADS pay rate");
   };
 
   // A caller with a confirmed mapping passes the stream and resolves exactly
@@ -664,11 +665,11 @@ export function calculateSleepoverPayByDate(
 
 /** Closed active periods for a shift, as loading bands. */
 export async function fetchSleepoverBands(shiftId: string): Promise<SleepoverActiveBands> {
-  const { data } = await dbUntyped
+  const data = orThrow(await dbUntyped
     .from("sleepover_periods")
     .select("start_ts, end_ts")
     .eq("shift_id", shiftId)
-    .not("end_ts", "is", null);
+    .not("end_ts", "is", null), "the sleepover active periods");
   return computeSleepoverActiveBands((data ?? []) as Array<{ start_ts: string; end_ts: string | null }>);
 }
 
@@ -694,13 +695,15 @@ export async function resolveEmployeeAwardProfile(
   tenantId: string,
   employeeId: string,
 ): Promise<EmployeeAwardProfile> {
-  const { data: map } = await dbUntyped
+  // Each read throws on failure: falling through to the employee record (or to "none" → Level 2) on an
+  // outage would price the worker at the wrong classification without anyone seeing why.
+  const map = orThrow(await dbUntyped
     .from("schads_worker_mapping")
     .select("stream, classification_level, pay_point, employment_type")
     .eq("tenant_id", tenantId)
     .eq("employee_id", employeeId)
     .eq("status", "confirmed")
-    .maybeSingle();
+    .maybeSingle(), "the worker's confirmed award classification");
   if (map) {
     const m = map as { stream: string | null; classification_level: number | null; pay_point: number | null; employment_type: string | null };
     const employmentType = m.employment_type ?? "full_time_part_time";
@@ -714,12 +717,12 @@ export async function resolveEmployeeAwardProfile(
     };
   }
 
-  const { data: emp } = await dbUntyped
+  const emp = orThrow(await dbUntyped
     .from("employees")
     .select("schads_level, schads_pay_point, schads_employment_type")
     .eq("tenant_id", tenantId)
     .eq("id", employeeId)
-    .maybeSingle();
+    .maybeSingle(), "the worker's award details");
   if (emp) {
     const e = emp as { schads_level: number | null; schads_pay_point: number | null; schads_employment_type: string | null };
     const employmentType =
@@ -768,7 +771,8 @@ export async function calculateShiftSchadsPayForEmployee(args: {
   // Public holidays via the tenant's jurisdiction — same derivation as payroll.
   // Imported lazily to keep this module load-order safe for tests.
   const { fetchHolidayDates, jurisdictionFromTimezone } = await import("@/lib/holidays");
-  const { data: tenantRow } = await dbUntyped.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+  const tenantRow = orThrow(await dbUntyped.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(),
+    "the organisation's timezone");
   // One day past the shift date: a sleepover's post-midnight activity is
   // priced on the NEXT date's day type, so its holiday status matters here.
   const dayAfter = (() => { const d = new Date(shiftDate + "T00:00:00"); d.setDate(d.getDate() + 1);
@@ -799,11 +803,11 @@ export async function calculateShiftSchadsPayForEmployee(args: {
   // this entry point's contract is "resolve like payroll or the numbers
   // diverge", and payroll prices each date's piece at that date's day type.
   if (args.isSleepover && args.shiftId) {
-    const { data: periods } = await dbUntyped
+    const periods = orThrow(await dbUntyped
       .from("sleepover_periods")
       .select("start_ts, end_ts")
       .eq("shift_id", args.shiftId)
-      .not("end_ts", "is", null);
+      .not("end_ts", "is", null), "the sleepover active periods");
     const bandsByDate = computeSleepoverActiveBandsByDate(
       (periods ?? []) as Array<{ start_ts: string; end_ts: string | null }>,
     );

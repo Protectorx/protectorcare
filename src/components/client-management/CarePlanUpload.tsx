@@ -587,6 +587,7 @@ export default function CarePlanUpload({ segment, onPlanCreated, trigger }: Care
               else if (res.reason) saveWarnings.push(`A generated shift was left without a worker: ${res.reason}`);
             } catch (e) {
               console.warn("Auto-assign failed for shift", s.id, e);
+              saveWarnings.push(`A generated shift couldn't be auto-assigned: ${e instanceof Error ? e.message : String(e)}`);
             }
           }
         }
