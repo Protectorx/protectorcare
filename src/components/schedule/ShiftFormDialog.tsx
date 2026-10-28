@@ -321,7 +321,16 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
   });
 
   const set = (key: string, val: string) => setForm((f) => ({ ...f, [key]: val }));
-  const missing = !form.client_id ? `Choose the ${cfg.t.person}.` : !form.employee_id ? "Choose a worker, or Vacant to offer it later." : !form.shift_date ? "Pick the date." : null;
+  const missing = !form.client_id ? `Choose the ${cfg.t.person}.` : !form.employee_id ? "Choose a worker, or Vacant to offer it later."
+    : !form.shift_date ? "Pick the date."
+    : form.start_time && form.start_time === form.end_time ? "Start and end time can't be the same." : null;
+  // The database checks a double-booking only when something is booked: a new shift, or a change of
+  // worker, day, hours or billing item. An edit that books nothing (notes, flags) on a shift that already
+  // overlaps another is allowed, so it isn't blocked here either.
+  const rebooking = !editing || workerId !== (shift!.employee_id ?? "") || form.shift_date !== shift!.shift_date
+    || form.start_time !== (shift!.start_time ?? "").slice(0, 5) || form.end_time !== (shift!.end_time ?? "").slice(0, 5)
+    || (!billingLocked && !!form.billing_item_id);
+  const clashBlocks = !!clash.data && rebooking;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -421,11 +430,16 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{screeningBlock}</span>
             </div>
           )}
-          {clash.data && (
+          {clash.data && (clashBlocks ? (
             <div role="alert" className="flex items-start gap-2 border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{clash.data}</span>
             </div>
-          )}
+          ) : (
+            <div className="flex items-start gap-2 border border-warning/15 bg-warning/15 px-3 py-2 text-xs text-warning-emphasis">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{clash.data} This edit doesn't change the booking, so it can be saved — but the worker, day or hours can't change until the overlap is fixed.</span>
+            </div>
+          ))}
           {(clash.error || rosterConflictError) && (
             <p role="alert" className="text-xs text-destructive">
               Couldn't check this worker's {clash.error ? "other shifts" : "leave and availability"}: {((clash.error ?? rosterConflictError) as Error).message}
@@ -438,9 +452,9 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
             </div>
           )}
           {/* A disabled button swallows hover, so the reason lives on the wrapper. */}
-          <span title={missing ?? (isBlocked ? "The roster check blocks this worker — see above." : billingBlocked ? "Fix the billing item above." : screeningBlock ?? clash.data ?? undefined)} className="inline-flex">
+          <span title={missing ?? (isBlocked ? "The roster check blocks this worker — see above." : billingBlocked ? "Fix the billing item above." : screeningBlock ?? (clashBlocks ? clash.data : undefined))} className="inline-flex">
             <Button className="w-full" onClick={() => save.mutate()}
-              disabled={!!missing || save.isPending || isBlocked || billingBlocked || !!screeningBlock || !!clash.data || (dateMoved && screening.isLoading)}>
+              disabled={!!missing || save.isPending || isBlocked || billingBlocked || !!screeningBlock || clashBlocks || (dateMoved && screening.isLoading)}>
               {save.isPending ? "Saving…" : editing ? "Save changes" : "Create Shift"}
             </Button>
           </span>

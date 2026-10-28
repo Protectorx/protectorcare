@@ -140,6 +140,11 @@ describe("G21 shift swap wording", () => {
     const screening = "Cannot roster this worker: NDIS worker screening expired (screening gate — no role may override; renew the document or choose another worker)";
     expect(swapError(screening)).toBe(screening);
     expect(swapError("swap_blocked: Ben Swap already has a shift at that time")).toBe("Ben Swap already has a shift at that time");
+    const noHours = "A shift can't start and end at the same time (09:00). Set its real hours before rostering a worker.";
+    expect(swapError(noHours)).toBe(noHours);
+    const foreign = "That worker isn't part of this organisation, so they can't be rostered on its shifts.";
+    expect(swapError(foreign)).toBe(foreign);
+    expect(swapError("swap_blocked: the shift has no hours set (it starts and ends at 09:00)")).toBe("The shift has no hours set (it starts and ends at 09:00)");
     expect(swapError("some internal failure")).toBe("Something went wrong — try again.");
   });
 });
