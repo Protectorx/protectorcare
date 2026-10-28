@@ -1,4 +1,4 @@
--- Help assistant: unanswered-question log (20261028140000_help_guide_misses). Runs in CI against a database
+-- Help assistant: unanswered-question log (20261028170000_help_guide_misses). Runs in CI against a database
 -- built from migrations; everything is rolled back.
 --
 -- Pins:
