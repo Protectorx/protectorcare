@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp, CreditCard, LifeBuoy, Mail } from "lucide-react";
+import { Building2, LogOut, ChevronDown, Settings, Store, Layers, Plug, Inbox, Calculator, MessagesSquare, ClipboardCheck, Banknote, ShieldCheck, BookOpenText, HeartHandshake, HandCoins, Timer, Users, CalendarDays, ReceiptText, NotebookPen, FileCheck2, BriefcaseBusiness, UserCog, DoorOpen, FileSearch, Landmark, AlertTriangle, Webhook, Boxes, Siren, Ban, Palette, Bot, KeyRound, ScrollText, TrendingUp, CreditCard, LifeBuoy, Mail, Headset } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCoordinationAccess } from "@/hooks/use-coordination";
 import { showsCoordinationNav } from "@/lib/coordination";
@@ -145,6 +145,8 @@ const FIXED_LINKS: FixedLink[] = [
   { id: "profile-change-approvals", label: "Profile Change Approvals", icon: ShieldCheck, route: "/admin/profile-change-approvals", group: "hr", lead: true, show: (c) => umbrella(c) && c.isAdmin, badge: "profile_change_approvals" },
   // PRTCAS-only: public demo requests + Contact-sales enquiries (leads in the PRTCAS CRM).
   { id: "sales-enquiries", label: "Sales enquiries", icon: Inbox, route: "/admin/sales-enquiries", group: "operations", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin, badge: "sales_enquiries" },
+  // PRTCAS-only: help-assistant questions handed to ProtectorCare ("Talk to a person").
+  { id: "support-inbox", label: "Support inbox", icon: Headset, route: "/admin/support-inbox", group: "operations", lead: true, prtcasOnly: true, show: (c) => umbrella(c) && c.isAdmin, badge: "support_inbox" },
   { id: "form-submissions", label: "Form Submissions", icon: ClipboardCheck, route: "/admin/submissions", group: "operations", lead: true, show: umbrella },
   // The SEO Knowledge Hub publishes to the ONE shared public website, so it belongs to the platform
   // operator (PRTCAS) alone — not to every tenant admin. Matches the route + edge-function gates.

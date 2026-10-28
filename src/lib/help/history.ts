@@ -4,6 +4,7 @@
 
 import { dbRpc } from "@/integrations/supabase/db";
 import type { HelpPersona } from "./screens";
+import type { Handover } from "./handover";
 
 export type HelpTurnKind = "question" | "guides" | "written" | "none" | "off_topic";
 
@@ -13,6 +14,8 @@ export interface ConversationSummary {
   status: "open" | "answered" | "unanswered";
   persona: HelpPersona;
   updated_at: string;
+  /** Set once the conversation was sent to a person ("Talk to a person"); no messages in the list. */
+  handover?: Handover | null;
 }
 
 export interface StoredTurn {

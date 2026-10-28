@@ -1,0 +1,77 @@
+// "Talk to a person": hand a help-assistant conversation to a real person (migration
+// 20261028190000_help_handover). The server decides where it goes — a worker's own organisation (its
+// Helpdesk, or its admins and managers) or the ProtectorCare support team — builds what is sent from the
+// stored conversation, and redacts the optional message. Thin, typed wrappers; a failed call throws.
+
+import { dbRpc } from "@/integrations/supabase/db";
+
+export type HandoverTo = "organisation" | "protectorcare";
+
+/** Where "Talk to a person" would go for this person, or `to: null` when nobody could receive it. */
+export interface HandoverRoute {
+  to: HandoverTo | null;
+  /** Organisation route only: its Helpdesk, or (without the module) its admins and managers. */
+  desk?: "helpdesk" | "managers";
+}
+
+export interface HandoverMessage {
+  from: "you" | "person" | "system";
+  name?: string;
+  body: string;
+  at: string;
+}
+
+/** The person-to-person part of a conversation, as its owner sees it. */
+export interface Handover {
+  to: HandoverTo;
+  desk?: "helpdesk" | "managers";
+  ref: string;
+  status: "open" | "in_progress" | "waiting" | "resolved" | "closed";
+  sent_at: string;
+  /** Someone has replied since the person last wrote. */
+  replied: boolean;
+  /** Only when one conversation is opened. */
+  messages?: HandoverMessage[];
+}
+
+const REASONS: Record<string, string> = {
+  already_with_a_person: "This conversation is already with a person — reply below instead.",
+  no_support_contacts: "Nobody can take questions right now. Try again later.",
+  too_many_requests: "You've sent a lot of questions today. Reply on one you already sent instead.",
+  ticket_closed: "That request is closed. Ask a new question to start again.",
+  auditor_read_only: "Read-only access can't contact support.",
+  message_required: "Type a message first.",
+  message_too_long: "That message is too long — keep it under 2,000 characters.",
+};
+
+function fail(what: string, error: { message: string } | null): Error {
+  const code = error?.message.split(":")[0].trim() ?? "";
+  return new Error(REASONS[code] ?? `Couldn't ${what}. Try again in a minute.`);
+}
+
+/** Who this goes to, in words: "your organisation's Helpdesk", "the ProtectorCare support team"… */
+export function handoverAudience(h: { to: HandoverTo | null; desk?: string }): string {
+  if (h.to === "organisation") return h.desk === "helpdesk" ? "your organisation's Helpdesk" : "your organisation's admins and managers";
+  if (h.to === "protectorcare") return "the ProtectorCare support team";
+  return "nobody";
+}
+
+export async function handoverRoute(): Promise<HandoverRoute> {
+  const { data, error } = await dbRpc<HandoverRoute>("help_handover_route", {});
+  if (error || !data) throw fail("check who can answer", error);
+  return data;
+}
+
+export async function handOver(conversationId: string, message: string): Promise<{ to: HandoverTo; desk?: "helpdesk" | "managers"; ref: string }> {
+  const { data, error } = await dbRpc<{ to: HandoverTo; desk?: "helpdesk" | "managers"; ref: string }>("help_handover", {
+    _conversation_id: conversationId,
+    _message: message.trim() || null,
+  });
+  if (error || !data) throw fail("send your question", error);
+  return data;
+}
+
+export async function replyToPerson(conversationId: string, body: string): Promise<void> {
+  const { error } = await dbRpc("help_handover_reply", { _conversation_id: conversationId, _body: body });
+  if (error) throw fail("send your reply", error);
+}

@@ -220,3 +220,110 @@ describe("HelpAssistant — history, follow-ups and learning (PR C)", () => {
     expect(screen.queryByRole("tab", { name: "Your questions" })).toBeNull();
   });
 });
+
+describe("HelpAssistant — talk to a person (PR D)", () => {
+  const handedOver = (messages: Array<Record<string, unknown>>) => ({
+    id: "c-1", title: "how do I add a vehicle", status: "unanswered", persona: "staff_admin", updated_at: "",
+    turns: [{ id: "s1", seq: 1, kind: "question", text: "how do I add a vehicle", guide_ids: [], screen_ids: [], answer: null, verdict: null }],
+    handover: { to: "protectorcare", ref: "PS-000042", status: "in_progress", sent_at: "", replied: true, messages },
+  });
+  const theirReply = { from: "person", name: "Sam", body: "Open Fleet and use Add Vehicle.", at: "" };
+
+  it("hands the conversation to ProtectorCare after a 'No', with the person's message, once", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : fn === "help_handover" ? { data: { to: "protectorcare", ref: "PS-000042" }, error: null }
+      : defaultRpc(fn));
+    answer({ steps: [{ text: "Click **Add Vehicle**.", screen_id: "fleet", label: "Add Vehicle" }] });
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    await screen.findByText(/Written by AI/);
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    fireEvent.click(screen.getByRole("button", { name: /Talk to a person/ }));
+    expect(await screen.findByText(/goes to the ProtectorCare support team/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Message for the person (optional)"), { target: { value: "I need to retire a car" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send to a person/ }));
+    expect(await screen.findByText(/Sent to the ProtectorCare support team/)).toBeTruthy();
+    expect(screen.getByText(/Reference PS-000042/)).toBeTruthy();
+    // Sent after the conversation was saved, so the server builds the transcript from it.
+    expect(callsTo("help_handover")).toEqual([{ _conversation_id: "conv-1", _message: "I need to retire a car" }]);
+    expect(screen.queryByRole("button", { name: /Talk to a person/ })).toBeNull();
+  });
+
+  it("sends a worker who asks for a person to their own organisation, without asking the AI", async () => {
+    auth = { user: { id: "w1" }, roles: ["employee"], isReadOnly: false, tenant: { id: "t1" } };
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_handover_route" ? { data: { to: "organisation", desk: "helpdesk" }, error: null } : defaultRpc(fn));
+    renderAt("/worker");
+    openPanel();
+    ask("can I talk to a real person please");
+    expect(await screen.findByText(/goes to your organisation's Helpdesk/)).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalled();
+    await waitFor(() => expect(callsTo("help_conversation_start")).toHaveLength(1));
+    expect(callsTo("help_conversation_start")[0]).toMatchObject({ _persona: "worker" });
+  });
+
+  it("says so when nobody can take questions, and offers no send button", async () => {
+    rpc.mockImplementation(async (fn: string) => fn === "help_handover_route" ? { data: { to: null }, error: null } : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    ask("talk to support");
+    expect(await screen.findByText(/Nobody can take questions right now/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Send to a person/ })).toBeNull();
+  });
+
+  it("explains a refusal in words", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : fn === "help_handover" ? { data: null, error: { message: "too_many_requests" } }
+      : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    ask("speak to a human");
+    fireEvent.click(await screen.findByRole("button", { name: /Send to a person/ }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/sent a lot of questions today/);
+  });
+
+  it("shows a person's reply under Your questions and in the conversation, and sends a reply back", async () => {
+    let mine = false;
+    rpc.mockImplementation(async (fn: string) => {
+      if (fn === "help_conversations_mine") {
+        return { data: [{ id: "c-1", title: "how do I add a vehicle", status: "unanswered", persona: "staff_admin", updated_at: "2026-10-28T00:00:00Z",
+                          handover: { to: "protectorcare", ref: "PS-000042", status: "in_progress", sent_at: "", replied: true } }], error: null };
+      }
+      if (fn === "help_conversation_get") return { data: handedOver(mine ? [theirReply, { from: "you", body: "Thanks!", at: "" }] : [theirReply]), error: null };
+      if (fn === "help_handover_reply") { mine = true; return { data: { ok: true }, error: null }; }
+      return defaultRpc(fn);
+    });
+    renderAt();
+    openPanel();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Your questions" }));
+    const item = await screen.findByRole("button", { name: /how do I add a vehicle/ });
+    expect(item.textContent).toMatch(/A person replied/);
+    fireEvent.click(item);
+    expect(await screen.findByText("Open Fleet and use Add Vehicle.")).toBeTruthy();
+    expect(screen.getByText("Sam · ProtectorCare support")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Reply to the person"), { target: { value: "Thanks!" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    expect(await screen.findByText("Thanks!")).toBeTruthy();
+    expect(callsTo("help_handover_reply")).toEqual([{ _conversation_id: "c-1", _body: "Thanks!" }]);
+  });
+
+  it("opens on the conversation a reply notification links to (?help=)", async () => {
+    rpc.mockImplementation(async (fn: string) => fn === "help_conversation_get" ? { data: handedOver([theirReply]), error: null } : defaultRpc(fn));
+    renderAt("/dashboard?help=c-1");
+    expect(await screen.findByText("Open Fleet and use Add Vehicle.")).toBeTruthy();
+    expect(callsTo("help_conversation_get")).toEqual([{ _id: "c-1" }]);
+  });
+
+  it("offers read-only auditors no hand-over", () => {
+    auth.isReadOnly = true;
+    renderAt();
+    openPanel();
+    ask("can I talk to a person");
+    expect(screen.getByText("I don't have a guide for that.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Talk to a person/ })).toBeNull();
+    expect(rpc.mock.calls.some((c) => c[0] === "help_handover_route")).toBe(false);
+  });
+});

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
-import { ArrowRight, BookOpen, CircleHelp, Loader2, MessageSquarePlus, Send, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ArrowRight, BookOpen, CircleHelp, Headset, Loader2, MessageSquarePlus, Send, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { dbRpc } from "@/integrations/supabase/db";
 import { useAuth } from "@/contexts/AuthContext";
@@ -8,6 +8,7 @@ import { useTenantModules } from "@/hooks/use-tenant-modules";
 import { MODULE_REGISTRY } from "@/lib/modules";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HELP_LIBRARY_VERSION, type HelpGuide } from "@/lib/help/guides";
@@ -19,6 +20,7 @@ import {
   addTurn, getConversation, myConversations, setVerdict, startConversation,
   type ConversationSummary, type HelpTurnKind, type StoredConversation,
 } from "@/lib/help/history";
+import { handOver, handoverAudience, handoverRoute, replyToPerson, type Handover, type HandoverRoute } from "@/lib/help/handover";
 import { buildCorrectionHint, getAiStats, recordAiFeedback } from "@/lib/ai-learning";
 import {
   HELP_ANSWER_MAX_HISTORY, HELP_ANSWER_MAX_SCREENS, validateHelpAnswer,
@@ -34,17 +36,22 @@ type TurnBody =
   | { kind: "written"; question: string; answer: WrittenAnswer; screens: HelpScreen[]; verdict?: boolean | null }
   | { kind: "none"; question: string; note?: string; closest?: HelpScreen }
   | { kind: "off_topic"; question: string }
-  | { kind: "guide"; guide: HelpGuide; question?: string };
+  | { kind: "guide"; guide: HelpGuide; question?: string }
+  /** "Can I talk to a person?" — answered by opening the hand-over, never sent to the AI. */
+  | { kind: "person" };
 type Turn = TurnBody & { id: number };
 type AnsweredTurn = Extract<Turn, { kind: "answer" | "written" }>;
 
 const STARTERS = ["add-prices", "create-client", "turn-on-mfa", "update-my-details", "invite-team-member", "change-password"];
 
+const WANTS_PERSON = /\b(talk|speak|chat)\s+(to|with)\s+(a\s+|an\s+)?(real\s+)?(person|human|someone|somebody|support|agent|staff)\b|\b(real|actual)\s+(person|human)\b|\bcontact\s+support\b/i;
+
 /**
  * Floating help assistant, mounted once app-wide (App.tsx). It appears for every persona on their own
  * pages — organisation staff, plan managers and support coordinators (/entity), providers and
- * subcontractors (/provider-portal) and workers (/worker-portal) — and answers only from that persona's
- * screens. The /m phone app keeps its own Help page.
+ * subcontractors (/provider-portal) and workers (/worker) — and answers only from that persona's
+ * screens. When it can't help, "Talk to a person" hands the conversation to a real person (see
+ * src/lib/help/handover.ts). The /m phone app keeps its own Help page.
  */
 export function HelpAssistant() {
   const { user, roles, tenant } = useAuth();
@@ -113,6 +120,8 @@ function turnsFromStored(conv: StoredConversation, visible: HelpGuide[], screens
 
 function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
   const { roles, isReadOnly } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { isModuleEnabled, isLoading: modulesLoading, error: modulesError } = useTenantModules();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"ask" | "history">("ask");
@@ -120,6 +129,8 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [handover, setHandover] = useState<Handover | null>(null);
+  const [composing, setComposing] = useState(false);
   const nextId = useRef(1);
   const endRef = useRef<HTMLDivElement>(null);
   const conversation = useRef<string | null>(null);
@@ -242,6 +253,26 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     }
   };
 
+  // "Talk to a person": only once something was asked, never for read-only access, once per conversation.
+  const canHandOver = !isReadOnly && turns.some((t) => t.kind === "question");
+  const startHandover = () => { if (canHandOver && !handover) setComposing(true); };
+
+  // The conversation is saved before it can be handed over (the server builds what is sent from it).
+  const sendToPerson = async (message: string) => {
+    await saving.current;
+    if (!conversation.current) throw new Error("This conversation couldn't be saved, so it can't be sent yet. Try again in a minute.");
+    const sent = await handOver(conversation.current, message);
+    setHandover({ to: sent.to, desk: sent.desk, ref: sent.ref, status: "open", sent_at: new Date().toISOString(), replied: false, messages: [] });
+    setComposing(false);
+  };
+
+  const replyPerson = async (body: string) => {
+    if (!conversation.current) return;
+    await replyToPerson(conversation.current, body);
+    const conv = await getConversation(conversation.current); // shows the reply, and anything new from them
+    setHandover(conv.handover ?? null);
+  };
+
   const ask = async (raw: string) => {
     const question = raw.trim();
     if (!question || asking) return;
@@ -249,6 +280,12 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     const before = turns; // the conversation so far — the context a follow-up is asked in
     push({ kind: "question", text: question });
     saveQuestion(question);
+    // 0. Asking for a person gets the hand-over, not an AI answer.
+    if (!isReadOnly && WANTS_PERSON.test(question)) {
+      push({ kind: "person" });
+      if (!handover) setComposing(true);
+      return;
+    }
     // 1. A curated guide (verified steps) wins when one matches the words.
     const hits = searchGuides(question, visible, 3);
     if (hits.length > 0) { reply({ kind: "answer", question, guides: hits.map((h) => h.guide), via: "search" }); return; }
@@ -278,6 +315,8 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     conversation.current = null;
     serverTurn.current.clear();
     setHistoryError(null);
+    setHandover(null);
+    setComposing(false);
     setTab("ask");
   };
 
@@ -292,9 +331,24 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
       return { ...body, id: localId };
     });
     setTurns(next);
+    setHandover(conv.handover ?? null);
+    setComposing(false);
     setHistoryError(null);
     setTab("ask");
   };
+
+  // A reply notification links to the person's page with ?help=<conversation id>: open the assistant on it.
+  const helpParam = new URLSearchParams(location.search).get("help");
+  useEffect(() => {
+    if (!helpParam || isReadOnly) return;
+    const params = new URLSearchParams(location.search);
+    params.delete("help");
+    const search = params.toString();
+    navigate({ pathname: location.pathname, search: search ? `?${search}` : "" }, { replace: true });
+    setOpen(true);
+    openConversation(helpParam).catch(() => setHistoryError("Couldn't open that conversation. You'll find it under Your questions."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [helpParam]);
 
   const description = writtenAi
     ? "Ask how to do something. Answers come from screenshots of this app and point at the exact button — they never describe one that isn't there."
@@ -355,14 +409,26 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
                   if (t.kind === "off_topic") {
                     return <Bubble key={t.id} side="left"><p>I can only help with using this app. Try asking how to do something in it.</p></Bubble>;
                   }
+                  if (t.kind === "person") {
+                    return (
+                      <Bubble key={t.id} side="left">
+                        {handover ? "This conversation is already with a person — reply to them below." : "Sure — I'll pass this conversation to a person. Add anything that helps below."}
+                      </Bubble>
+                    );
+                  }
                   if (t.kind === "none") {
                     return (
                       <div key={t.id} className="space-y-2">
                         <Bubble side="left">
                           <p>{t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that."}</p>
                           <p className="mt-1 text-xs text-muted-foreground">{t.note ?? (staff
-                            ? "Try other words, or browse all guides below. For anything else, ask your manager or administrator."
+                            ? "Try other words, or browse all guides below."
                             : "Try asking another way.")}</p>
+                          {canHandOver && !handover && !composing && (
+                            <Button type="button" size="sm" variant="outline" className="mt-2 h-7 bg-background text-xs" onClick={startHandover}>
+                              <Headset className="mr-1 h-3.5 w-3.5" /> Talk to a person
+                            </Button>
+                          )}
                         </Bubble>
                         {t.closest && (
                           <div className="space-y-1.5 rounded-lg border border-border bg-card p-2">
@@ -378,7 +444,7 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
                     return (
                       <div key={t.id} className="space-y-2">
                         <WrittenAnswerCard answer={t.answer} screens={t.screens} onNavigate={() => setOpen(false)} />
-                        <DidItAnswer initial={t.verdict ?? null} onAnswer={(yes) => onVerdict(t, yes)} />
+                        <DidItAnswer initial={t.verdict ?? null} onAnswer={(yes) => onVerdict(t, yes)} onPerson={canHandOver && !handover ? startHandover : undefined} />
                       </div>
                     );
                   }
@@ -390,11 +456,13 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
                           : t.guides.length === 1 ? "Here's the guide:" : "These guides match — the best match is first:"}
                       </Bubble>
                       {t.guides.map((g, i) => <GuideCard key={g.id} guide={g} question={t.question} collapsed={i > 0} onNavigate={() => setOpen(false)} />)}
-                      <DidItAnswer initial={t.verdict ?? null} onAnswer={(yes) => onVerdict(t, yes)} />
+                      <DidItAnswer initial={t.verdict ?? null} onAnswer={(yes) => onVerdict(t, yes)} onPerson={canHandOver && !handover ? startHandover : undefined} />
                     </div>
                   );
                 })}
                 {asking && <Bubble side="left"><span className="inline-flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Looking for an answer…</span></Bubble>}
+                {handover && <HandoverThread handover={handover} onReply={replyPerson} />}
+                {composing && !handover && <HandoverComposer onSend={sendToPerson} onCancel={() => setComposing(false)} />}
 
                 {historyError && <p className="text-xs text-muted-foreground">{historyError}</p>}
                 {staff && modulesError && (
@@ -444,6 +512,21 @@ const STATUS_LABEL: Record<ConversationSummary["status"], string> = {
   open: "Asked",
 };
 
+/** A conversation sent to a person reads by where that stands, not by the assistant's answer. */
+function statusLabel(c: ConversationSummary): string {
+  if (!c.handover) return STATUS_LABEL[c.status];
+  if (c.handover.replied) return "A person replied";
+  return c.handover.status === "resolved" || c.handover.status === "closed" ? "Resolved by a person" : "With a person";
+}
+
+const HANDOVER_STATUS: Record<Handover["status"], string> = {
+  open: "waiting for a reply",
+  in_progress: "being looked at",
+  waiting: "waiting on you",
+  resolved: "resolved — reply if it isn't sorted",
+  closed: "closed",
+};
+
 function QuestionHistory({ onOpen }: { onOpen: (id: string) => Promise<void> }) {
   const [items, setItems] = useState<ConversationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -472,8 +555,8 @@ function QuestionHistory({ onOpen }: { onOpen: (id: string) => Promise<void> }) 
           <button type="button" onClick={() => void open(c.id)} disabled={opening !== null}
             className="w-full rounded-md border border-border bg-card px-3 py-2 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <span className="block truncate text-sm font-medium">{c.title}</span>
-            <span className="block text-xs text-muted-foreground">
-              {STATUS_LABEL[c.status]} · {new Date(c.updated_at).toLocaleDateString("en-AU", { day: "numeric", month: "short" })}
+            <span className={cn("block text-xs", c.handover?.replied ? "font-medium text-primary" : "text-muted-foreground")}>
+              {statusLabel(c)} · {new Date(c.updated_at).toLocaleDateString("en-AU", { day: "numeric", month: "short" })}
               {opening === c.id && " · opening…"}
             </span>
           </button>
@@ -532,10 +615,24 @@ function WrittenAnswerCard({ answer, screens, onNavigate }: { answer: WrittenAns
   );
 }
 
-function DidItAnswer({ initial = null, onAnswer }: { initial?: boolean | null; onAnswer: (yes: boolean) => void }) {
+function DidItAnswer({ initial = null, onAnswer, onPerson }: {
+  initial?: boolean | null; onAnswer: (yes: boolean) => void; onPerson?: () => void;
+}) {
   const [answered, setAnswered] = useState<null | boolean>(initial);
   if (answered !== null) {
-    return <p role="status" className="text-xs text-muted-foreground">{answered ? "Glad that helped." : "Sorry about that — try asking another way, with the words you see on screen."}</p>;
+    if (answered) return <p role="status" className="text-xs text-muted-foreground">Glad that helped.</p>;
+    return (
+      <div className="space-y-1.5">
+        <p role="status" className="text-xs text-muted-foreground">
+          Sorry about that — try asking another way, with the words you see on screen{onPerson ? ", or talk to a person." : "."}
+        </p>
+        {onPerson && (
+          <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={onPerson}>
+            <Headset className="mr-1 h-3.5 w-3.5" /> Talk to a person
+          </Button>
+        )}
+      </div>
+    );
   }
   const choose = (yes: boolean) => { setAnswered(yes); onAnswer(yes); };
   return (
@@ -544,6 +641,101 @@ function DidItAnswer({ initial = null, onAnswer }: { initial?: boolean | null; o
       <Button type="button" size="sm" variant="outline" className="h-7 px-2" onClick={() => choose(true)}>Yes</Button>
       <Button type="button" size="sm" variant="outline" className="h-7 px-2" onClick={() => choose(false)}>No</Button>
     </div>
+  );
+}
+
+/** "Talk to a person": says who it goes to (the server decides), takes an optional message, sends. */
+function HandoverComposer({ onSend, onCancel }: { onSend: (message: string) => Promise<void>; onCancel: () => void }) {
+  const [route, setRoute] = useState<HandoverRoute | null>(null);
+  const [message, setMessage] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    handoverRoute()
+      .then((r) => { if (live) setRoute(r); })
+      .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : "Couldn't check who can answer."); });
+    return () => { live = false; };
+  }, []);
+
+  const send = async () => {
+    setSending(true); setError(null);
+    try { await onSend(message); } catch (e) { setError(e instanceof Error ? e.message : "Couldn't send your question."); } finally { setSending(false); }
+  };
+
+  return (
+    <section aria-label="Talk to a person" className="space-y-2 rounded-lg border border-border bg-card px-3 py-2">
+      <p className="inline-flex items-center gap-1.5 text-sm font-medium"><Headset className="h-4 w-4" /> Talk to a person</p>
+      {!route && !error && <p className="inline-flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking who can answer…</p>}
+      {route?.to === null && <p className="text-xs text-muted-foreground">Nobody can take questions right now. Try again later.</p>}
+      {route?.to && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            This conversation goes to {handoverAudience(route)}. They'll see your questions and what I showed you, and your message below — nothing else.
+            Their reply appears here and under Your questions.
+          </p>
+          <label htmlFor="help-handover-message" className="sr-only">Message for the person (optional)</label>
+          <Textarea id="help-handover-message" rows={3} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)}
+            placeholder="Anything to add? What you're trying to do, or where you got stuck (optional)" />
+          <p className="text-[11px] text-muted-foreground">Don't include client names or personal details.</p>
+        </>
+      )}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <div className="flex gap-2">
+        {route?.to && (
+          <Button type="button" size="sm" disabled={sending} onClick={() => void send()}>
+            {sending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1 h-3.5 w-3.5" />} Send to a person
+          </Button>
+        )}
+        <Button type="button" size="sm" variant="ghost" disabled={sending} onClick={onCancel}>Cancel</Button>
+      </div>
+    </section>
+  );
+}
+
+/** The person-to-person part of a conversation: where it went, their replies, and a reply box. */
+function HandoverThread({ handover, onReply }: { handover: Handover; onReply: (body: string) => Promise<void> }) {
+  const [body, setBody] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const messages = handover.messages ?? [];
+  const who = handover.to === "protectorcare" ? "ProtectorCare support" : "Your organisation";
+
+  const send = async () => {
+    if (!body.trim()) return;
+    setSending(true); setError(null);
+    try { await onReply(body.trim()); setBody(""); } catch (e) { setError(e instanceof Error ? e.message : "Couldn't send your reply."); } finally { setSending(false); }
+  };
+
+  return (
+    <section aria-label="Conversation with a person" className="space-y-2 rounded-lg border border-border bg-card px-3 py-2">
+      <p className="inline-flex items-center gap-1.5 text-sm font-medium"><Headset className="h-4 w-4" /> Sent to {handoverAudience(handover)}</p>
+      <p className="text-xs text-muted-foreground">
+        Reference {handover.ref} · {HANDOVER_STATUS[handover.status] ?? handover.status}.
+        {!messages.some((m) => m.from === "person") && " A person will reply here, and you'll get a notification."}
+      </p>
+      {messages.map((m, i) => m.from === "system"
+        ? <p key={i} className="text-center text-[11px] text-muted-foreground">{m.body}</p>
+        : (
+          <Bubble key={i} side={m.from === "you" ? "right" : "left"}>
+            {m.from === "person" && <span className="block text-[11px] font-medium opacity-70">{m.name ? `${m.name} · ${who}` : who}</span>}
+            <span className="whitespace-pre-wrap break-words">{m.body}</span>
+          </Bubble>
+        ))}
+      {handover.status === "closed" ? (
+        <p className="text-xs text-muted-foreground">This request is closed. Ask a new question to start again.</p>
+      ) : (
+        <form className="space-y-1.5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+          <label htmlFor="help-handover-reply" className="sr-only">Reply to the person</label>
+          <Textarea id="help-handover-reply" rows={2} maxLength={2000} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Reply…" />
+          <Button type="submit" size="sm" variant="outline" disabled={!body.trim() || sending}>
+            {sending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1 h-3.5 w-3.5" />} Send reply
+          </Button>
+        </form>
+      )}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </section>
   );
 }
 
