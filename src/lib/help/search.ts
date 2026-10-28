@@ -2,6 +2,7 @@
 // no network: the help assistant works without AI and for every tenant.
 
 import { HELP_GUIDES, type HelpGuide, type HelpRole, type HelpSurface } from "./guides";
+import type { HelpScreen } from "./screens";
 
 const HELP_ROLE_SET = new Set<string>(["platform_admin", "company_admin", "manager", "employee", "viewer"]);
 
@@ -38,6 +39,8 @@ const SYNONYMS: Record<string, string[]> = {
   employee: ["worker", "staff", "carer"],
   leave: ["holiday", "vacation"],
   password: ["passcode"],
+  delete: ["archive", "erase"],
+  assign: ["allocate", "allocated", "allocating", "assigned"],
 };
 const CANON = new Map<string, string>();
 for (const [k, vs] of Object.entries(SYNONYMS)) { CANON.set(k, k); for (const v of vs) CANON.set(v, k); }
@@ -59,11 +62,40 @@ export function tokenize(text: string): string[] {
 // Verbs that say what to do but not what to do it to — a guide matching only these is not a match.
 const GENERIC = new Set(["add", "edit", "on", "off", "turn", "see", "find", "get", "use", "help"]);
 
+/** One typo apart: a letter added, dropped or changed, or two neighbours swapped ("deelete", "shfit"). */
+export function nearlySame(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const diff: number[] = [];
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push(i);
+    if (diff.length === 1) return true;
+    return diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]];
+  }
+  const [s, l] = a.length < b.length ? [a, b] : [b, a];
+  for (let i = 0, j = 0, skipped = false; j < l.length; j++) {
+    if (s[i] === l[j]) { i++; continue; }
+    if (skipped) return false;
+    skipped = true;
+  }
+  return true;
+}
+
+/** Words of five letters or more that match nothing are swapped for the vocabulary word one typo away. */
+function correctTypos(words: string[], vocab: Set<string>): string[] {
+  return words.map((w) => {
+    if (w.length < 5 || vocab.has(w)) return w;
+    for (const v of vocab) if (v.length >= 4 && nearlySame(w, v)) return v;
+    return w;
+  });
+}
+
 export type HelpMatch = { guide: HelpGuide; score: number };
 
 /** Ranked guides for a free-text question. Empty when nothing is a reasonable match. */
 export function searchGuides(query: string, guides: HelpGuide[], limit = 5): HelpMatch[] {
-  const q = Array.from(new Set(tokenize(query)));
+  const vocab = new Set(guides.flatMap((g) => [...tokenize(g.title), ...g.keywords.flatMap((k) => tokenize(k)), ...tokenize(g.summary)]));
+  const q = Array.from(new Set(correctTypos(tokenize(query), vocab)));
   if (q.length === 0) return [];
   const out: HelpMatch[] = [];
   for (const g of guides) {
@@ -85,6 +117,40 @@ export function searchGuides(query: string, guides: HelpGuide[], limit = 5): Hel
     if (topical && hits / q.length >= 0.34) out.push({ guide: g, score: score + hits / q.length });
   }
   return out.sort((a, b) => b.score - a.score || a.guide.title.localeCompare(b.guide.title)).slice(0, limit);
+}
+
+export type ScreenMatch = { screen: HelpScreen; score: number };
+
+/**
+ * Screens most likely to show how to do what the question asks, best first: words in the screen's title
+ * count most, words on its buttons / tabs / fields count too (capped, so a busy screen doesn't win on
+ * volume). Typos are corrected against the screens' own words. Empty when nothing topical matches.
+ */
+export function searchScreens(query: string, screens: HelpScreen[], limit = 6): ScreenMatch[] {
+  const indexed = screens.map((s) => ({
+    screen: s,
+    title: new Set(tokenize(s.title)),
+    labels: new Set(s.labels.flatMap((l) => tokenize(l.text))),
+  }));
+  const vocab = new Set(indexed.flatMap((i) => [...i.title, ...i.labels]));
+  const q = Array.from(new Set(correctTypos(tokenize(query), vocab)));
+  if (q.length === 0) return [];
+  const out: ScreenMatch[] = [];
+  for (const i of indexed) {
+    let titleHits = 0;
+    let labelHits = 0;
+    let topical = false;
+    for (const w of q) {
+      const inTitle = i.title.has(w);
+      const inLabels = i.labels.has(w);
+      if (inTitle) titleHits++;
+      else if (inLabels) labelHits++;
+      if ((inTitle || inLabels) && !GENERIC.has(w)) topical = true;
+    }
+    if (!topical) continue;
+    out.push({ screen: i.screen, score: titleHits * 3 + Math.min(labelHits, 4) + (titleHits + labelHits) / q.length });
+  }
+  return out.sort((a, b) => b.score - a.score || a.screen.title.localeCompare(b.screen.title)).slice(0, limit);
 }
 
 /** Strip things that look like personal data before a question leaves the browser. */
