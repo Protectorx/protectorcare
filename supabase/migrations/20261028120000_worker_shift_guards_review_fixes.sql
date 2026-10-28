@@ -388,9 +388,6 @@ as $function$
 $function$;
 
 
--- _respond_shift_offer_as: unchanged from production except the "already booked" check, which now uses
--- the guard's rule (it compared same-day times only, so an overnight clash passed here and failed at commit).
-
 -- _swap_blocker: 20261028110000's version, now on the tenant-scoped group rule and the shift's own
 -- organisation (it called the old two-argument is_group_support).
 create or replace function public._swap_blocker(_emp uuid, _shift uuid, _giving_up uuid)
@@ -428,6 +425,8 @@ revoke all on function public._swap_blocker(uuid, uuid, uuid) from public, anon,
 -- Nothing calls the old two-argument version any more.
 drop function public.is_group_support(text, text);
 
+-- _respond_shift_offer_as: unchanged from production except the "already booked" check, which now uses
+-- the guard's rule (it compared same-day times only, so an overnight clash passed here and failed at commit).
 CREATE OR REPLACE FUNCTION public._respond_shift_offer_as(v_emp uuid, v_uid uuid, p_offer_id uuid, p_accept boolean)
  RETURNS jsonb
  LANGUAGE plpgsql
