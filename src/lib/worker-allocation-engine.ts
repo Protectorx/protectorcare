@@ -4,6 +4,7 @@ import { dbUntyped } from "@/integrations/supabase/db";
 import { gateShiftFunding, commitShiftFunding, hoursBetween } from "@/lib/budget-consumption";
 import { logAuditAction } from "@/lib/audit-log";
 import { segmentOf } from "@/lib/segment-config";
+import { orThrow, writeOrThrow } from "@/lib/db-result";
 
 export interface AllocationCandidate {
   employeeId: string;
@@ -52,12 +53,14 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
   } = criteria;
 
   // 1. Fetch all active employees (dbUntyped — provider_id post-dates generated types).
-  const { data: employeesRaw } = await dbUntyped
+  // Every read below throws on failure: an empty exclusion, leave or compliance list on an outage would
+  // offer a client a worker they excluded, or a worker who is on leave or not cleared.
+  const employeesRaw = orThrow(await dbUntyped
     .from("employees")
     .select("id, full_name, schads_level, provider_id")
     .eq("tenant_id", tenantId)
     .eq("is_active", true)
-    .is("deleted_at", null);
+    .is("deleted_at", null), "the active workers");
 
   const allEmployees = (employeesRaw as Array<{ id: string; full_name: string; schads_level: number | null; provider_id: string | null }>) || [];
   if (!allEmployees.length) return [];
@@ -69,11 +72,11 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
   if (!employees.length) return [];
 
   // 2. Fetch exclusions for this client
-  const { data: exclusions } = await dbUntyped
+  const exclusions = orThrow(await dbUntyped
     .from("worker_exclusions")
     .select("employee_id")
     .eq("tenant_id", tenantId)
-    .eq("client_id", clientId);
+    .eq("client_id", clientId), "the client's excluded workers");
 
   const excludedSet = new Set([
     ...(exclusions?.map((e: any) => e.employee_id) || []),
@@ -82,11 +85,11 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
 
   // 3. Fetch availability for the shift day
   const dayOfWeek = new Date(shiftDate).getDay();
-  const { data: availabilities } = await dbUntyped
+  const availabilities = orThrow(await dbUntyped
     .from("worker_availability")
     .select("employee_id, start_time, end_time")
     .eq("tenant_id", tenantId)
-    .eq("day_of_week", dayOfWeek);
+    .eq("day_of_week", dayOfWeek), "the workers' availability");
 
   const availMap = new Map<string, { start: string; end: string }[]>();
   for (const a of availabilities || []) {
@@ -96,12 +99,12 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
   }
 
   // 4. Fetch existing shifts on that date to check conflicts
-  const { data: existingShifts } = await supabase
+  const existingShifts = orThrow(await supabase
     .from("client_shifts")
     .select("employee_id, start_time, end_time")
     .eq("tenant_id", tenantId)
     .eq("shift_date", shiftDate)
-    .not("status", "in", "(cancelled,sick)");
+    .not("status", "in", "(cancelled,sick)"), "the day's existing shifts");
 
   const busyMap = new Map<string, { start: string; end: string }[]>();
   for (const s of existingShifts || []) {
@@ -113,10 +116,10 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
 
   // 4b. Workers who are unavailable (recurring/one-off) or on approved leave for this slot — exclude.
   const conflictedSet = new Set<string>();
-  const { data: unavail } = await dbUntyped
+  const unavail = orThrow(await dbUntyped
     .from("worker_unavailability")
     .select("employee_id, is_recurring, day_of_week, start_date, end_date, start_time, end_time")
-    .eq("tenant_id", tenantId);
+    .eq("tenant_id", tenantId), "the workers' unavailability");
   for (const u of (unavail as any[]) || []) {
     const dayMatch = u.is_recurring
       ? u.day_of_week === dayOfWeek
@@ -125,11 +128,11 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
     const timeMatch = !u.start_time || !u.end_time || (startTime < u.end_time && endTime > u.start_time);
     if (timeMatch) conflictedSet.add(u.employee_id);
   }
-  const { data: approvedLeave } = await dbUntyped
+  const approvedLeave = orThrow(await dbUntyped
     .from("leave_requests")
     .select("employee_id")
     .eq("tenant_id", tenantId).eq("status", "approved")
-    .lte("start_date", shiftDate).gte("end_date", shiftDate);
+    .lte("start_date", shiftDate).gte("end_date", shiftDate), "approved leave");
   for (const l of (approvedLeave as any[]) || []) conflictedSet.add(l.employee_id);
 
   // 4c. Screening/compliance HARD FILTER — ahead of availability (addendum §3:
@@ -139,11 +142,11 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
   // non-compliant worker is never a candidate, so ranking can no longer pick
   // one and leave the shift unassigned, and rebidding never offers one.
   const screeningBlockedSet = new Set<string>();
-  const { data: blockingDocs } = await dbUntyped
+  const blockingDocs = orThrow(await dbUntyped
     .from("document_compliance")
     .select("employee_id, status, expiry_date")
     .eq("tenant_id", tenantId)
-    .eq("blocks_shifts", true);
+    .eq("blocks_shifts", true), "the workers' screening documents");
   for (const d of (blockingDocs as any[]) || []) {
     const badStatus = !d.status || !["valid", "verified", "approved"].includes(String(d.status));
     const expired = !!d.expiry_date && String(d.expiry_date) < shiftDate;
@@ -153,10 +156,10 @@ export async function rankCandidates(criteria: AllocationCriteria): Promise<Allo
   // 5. Fetch skills for all employees if required
   const skillMap = new Map<string, Set<string>>();
   if (requiredSkills.length > 0) {
-    const { data: skills } = await supabase
+    const skills = orThrow(await supabase
       .from("carer_skills")
       .select("employee_id, skill_type")
-      .eq("tenant_id", tenantId);
+      .eq("tenant_id", tenantId), "the workers' skills");
 
     for (const s of skills || []) {
       const set = skillMap.get(s.employee_id) || new Set();
@@ -234,11 +237,11 @@ export async function autoAssignShift(
   userId: string
 ): Promise<{ assigned: boolean; employeeId?: string; fullName?: string; reason?: string }> {
   // dbUntyped: is_sleepover/is_broken_shift postdate the generated client types.
-  const { data: shift } = await dbUntyped
+  const shift = orThrow(await dbUntyped
     .from("client_shifts")
     .select("client_id, shift_date, start_time, end_time, schads_level, unit_price, segment, ndis_support_item_number, service_type, notes, is_sleepover, is_broken_shift")
     .eq("id", shiftId)
-    .single();
+    .maybeSingle(), "the shift");
 
   if (!shift) return { assigned: false };
 
@@ -267,10 +270,10 @@ export async function autoAssignShift(
   });
   if (!gate.allowed) {
     const prior = (shift as { notes?: string | null }).notes;
-    await supabase.from("client_shifts").update({
+    writeOrThrow(await supabase.from("client_shifts").update({
       notes: `${prior ? prior + " " : ""}⚠ FUNDING REVIEW (${gate.reason}): not auto-allocated — needs support-coordinator review.`,
       updated_at: new Date().toISOString(),
-    }).eq("id", shiftId);
+    }).eq("id", shiftId), "flag the shift for funding review");
     logAuditAction(tenantId, userId, "shift_funding_blocked", "client_shift", shiftId, null, {
       reason: gate.reason, cost: gate.cost,
     });
@@ -278,11 +281,11 @@ export async function autoAssignShift(
   }
 
   // Get client location for distance scoring
-  const { data: client } = await supabase
+  const client = orThrow(await supabase
     .from("clients")
     .select("latitude, longitude")
     .eq("id", shift.client_id)
-    .single();
+    .maybeSingle(), "the client's location");
 
   const candidates = await rankCandidates({
     tenantId,
@@ -303,20 +306,21 @@ export async function autoAssignShift(
   // indemnity/WorkCover insurance) cannot be rostered. For a subcontractor worker this is a
   // two-strike compliance fault.
   const today = new Date().toISOString().slice(0, 10);
-  const { data: docs } = await dbUntyped.from("document_compliance")
+  const docs = orThrow(await dbUntyped.from("document_compliance")
     .select("expiry_date, status")
     .eq("tenant_id", tenantId)
     .eq("employee_id", best.employeeId)
-    .eq("blocks_shifts", true);
+    .eq("blocks_shifts", true), "the worker's screening documents");
   const hasComplianceGap = ((docs as Array<{ expiry_date: string | null; status: string | null }> | null) || [])
     .some((d) => (d.expiry_date && d.expiry_date < today) || !["valid", "verified", "approved"].includes(String(d.status)));
   if (hasComplianceGap) {
     const prior = (shift as { notes?: string | null }).notes;
-    await supabase.from("client_shifts").update({
+    writeOrThrow(await supabase.from("client_shifts").update({
       notes: `${prior ? prior + " " : ""}⚠ COMPLIANCE BLOCK: worker has an expired/invalid screening/insurance document — not auto-rostered. Needs review.`,
       updated_at: new Date().toISOString(),
-    }).eq("id", shiftId);
-    const { data: emp } = await dbUntyped.from("employees").select("provider_id").eq("id", best.employeeId).single();
+    }).eq("id", shiftId), "flag the shift for compliance review");
+    const emp = orThrow(await dbUntyped.from("employees").select("provider_id").eq("id", best.employeeId).maybeSingle(),
+      "the worker's provider");
     const pid = (emp as { provider_id?: string | null } | null)?.provider_id ?? null;
     if (pid) {
       try {
@@ -376,30 +380,31 @@ export async function triggerSickLeaveReplacement(
   incentiveAmount: number = 20
 ): Promise<AllocationCandidate[]> {
   // Mark shift as sick
-  await supabase
+  writeOrThrow(await supabase
     .from("client_shifts")
     .update({ status: "sick" as any, updated_at: new Date().toISOString() })
-    .eq("id", shiftId);
+    .eq("id", shiftId), "mark the shift as a sick call");
 
-  const { data: shift } = await supabase
+  const shift = orThrow(await supabase
     .from("client_shifts")
     .select("client_id, shift_date, start_time, end_time, schads_level")
     .eq("id", shiftId)
-    .single();
+    .maybeSingle(), "the shift");
 
   if (!shift) return [];
 
-  const { data: client } = await supabase
+  const client = orThrow(await supabase
     .from("clients")
     .select("latitude, longitude")
     .eq("id", shift.client_id)
-    .single();
+    .maybeSingle(), "the client's location");
 
   // Umbrella rule: re-offer the shift only to workers from the SAME provider as the
   // sick worker (null = in-house PRTCAS pool). A subcontractor's shift stays within
-  // that subcontractor; PRTCAS never silently reassigns it to another provider.
-  const { data: sickWorker } = await dbUntyped
-    .from("employees").select("provider_id").eq("id", sickEmployeeId).single();
+  // that subcontractor; PRTCAS never silently reassigns it to another provider —
+  // which is what a failed read here (provider read as null) would do.
+  const sickWorker = orThrow(await dbUntyped
+    .from("employees").select("provider_id").eq("id", sickEmployeeId).maybeSingle(), "the sick worker's provider");
   const providerId = (sickWorker as { provider_id?: string | null } | null)?.provider_id ?? null;
 
   const candidates = await rankCandidates({
@@ -420,7 +425,7 @@ export async function triggerSickLeaveReplacement(
   const topCandidates = candidates.filter(c => !c.isExcluded && c.isAvailable).slice(0, 5);
 
   for (const c of topCandidates) {
-    await dbUntyped.from("shift_bids").insert({
+    writeOrThrow(await dbUntyped.from("shift_bids").insert({
       tenant_id: tenantId,
       shift_id: shiftId,
       original_employee_id: sickEmployeeId,
@@ -429,11 +434,11 @@ export async function triggerSickLeaveReplacement(
       distance_km: c.distanceKm,
       match_score: c.matchScore,
       status: "pending",
-    });
+    }), "offer the shift to a replacement worker");
   }
 
   // Create alert
-  await dbUntyped.from("shift_alerts").insert({
+  writeOrThrow(await dbUntyped.from("shift_alerts").insert({
     tenant_id: tenantId,
     shift_id: shiftId,
     employee_id: sickEmployeeId,
@@ -442,7 +447,7 @@ export async function triggerSickLeaveReplacement(
     severity: "high",
     title: "Sick Leave — Replacement Required",
     description: `Worker called in sick. ${topCandidates.length} replacement candidates notified.`,
-  });
+  }), "raise the sick-leave alert");
 
   return topCandidates;
 }

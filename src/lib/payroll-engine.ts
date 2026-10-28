@@ -13,6 +13,7 @@ import { fetchHolidayDates, jurisdictionFromTimezone } from "@/lib/holidays";
 import { calculateWithholding, type TaxDeclaration } from "@/lib/payg-tax";
 import { insertMutation, updateMutation, softDeleteMutation, migrateMutation } from "@/lib/migrate-mutation";
 import { addKmToPayroll } from "@/lib/km-reimbursement";
+import { orThrow, writeOrThrow } from "@/lib/db-result";
 
 // Australian Superannuation Guarantee rate.
 // FY2025-26 onwards: 12.0% (legislated final step of the SG schedule).
@@ -171,11 +172,12 @@ export async function generateSchadsPayrollRun(
   // claims side uses, so what we pay and what we claim can never diverge.
   const sleepoverBandsByShift = new Map<string, Map<string, SleepoverActiveBands>>();
   if (sleepoverShiftIds.length > 0) {
-    const { data: spRows } = await dbUntyped
+    // A failed read must not pay an active sleepover night as the allowance alone.
+    const spRows = orThrow(await dbUntyped
       .from("sleepover_periods")
       .select("shift_id, start_ts, end_ts")
       .in("shift_id", sleepoverShiftIds)
-      .not("end_ts", "is", null);
+      .not("end_ts", "is", null), "the sleepover active periods");
     const byShift = new Map<string, Array<{ start_ts: string; end_ts: string | null }>>();
     for (const r of (spRows ?? []) as Array<{ shift_id: string; start_ts: string; end_ts: string | null }>) {
       const arr = byShift.get(r.shift_id) ?? [];
@@ -189,7 +191,9 @@ export async function generateSchadsPayrollRun(
   // derived from the tenant timezone; unknown falls back to nationally-observed holidays only.
   // The range extends one day past the period: the last night's sleepover activity crosses
   // midnight into a date whose holiday status still prices this run.
-  const { data: tenantRow } = await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle();
+  // A failed read would price every shift in the browser's timezone and drop state holidays.
+  const tenantRow = orThrow(await supabase.from("tenants").select("timezone").eq("id", tenantId).maybeSingle(),
+    "the organisation's timezone");
   const dayAfterPeriod = new Date(Date.parse(periodEnd) + 86400000).toISOString().slice(0, 10);
   const holidays = await fetchHolidayDates(
     jurisdictionFromTimezone((tenantRow as { timezone?: string } | null)?.timezone),
@@ -300,19 +304,19 @@ export async function generateSchadsPayrollRun(
   // strand its items 'paid' against a run that never pays anyone. Any item
   // held by a run still in 'draft' is fair game for this run; items held by
   // APPROVED runs are genuinely paid and stay untouched.
-  const { data: draftRuns } = await dbUntyped
+  const draftRuns = orThrow(await dbUntyped
     .from("payroll_runs")
     .select("id")
     .eq("tenant_id", tenantId)
-    .eq("status", "draft");
+    .eq("status", "draft"), "the draft payroll runs");
   const draftRunIds = (draftRuns ?? []).map((r: { id: string }) => r.id);
   if (draftRunIds.length) {
-    await dbUntyped
+    writeOrThrow(await dbUntyped
       .from("cancellation_pay_items")
       .update({ status: "pending", payroll_run_id: null, updated_at: new Date().toISOString() })
       .eq("tenant_id", tenantId)
       .eq("status", "paid")
-      .in("payroll_run_id", draftRunIds);
+      .in("payroll_run_id", draftRunIds), "release the cancellation pay held by abandoned draft runs");
   }
   const cancelRows = await fetchAllRows((from, to) => dbUntyped
     .from("cancellation_pay_items")
@@ -334,10 +338,10 @@ export async function generateSchadsPayrollRun(
   // Include employees who are ONLY on leave this period (no attendance) so their leave still pays.
   const leaveOnlyIds = [...leaveByEmp.keys()].filter((id) => !byEmployee.has(id));
   if (leaveOnlyIds.length) {
-    const { data: leaveEmps } = await supabase
+    const leaveEmps = orThrow(await supabase
       .from("employees")
       .select("id, full_name, schads_level, schads_pay_point, schads_employment_type")
-      .in("id", leaveOnlyIds);
+      .in("id", leaveOnlyIds), "the workers on paid leave");
     for (const emp of (leaveEmps ?? []) as any[]) {
       const map = mappingByEmp.get(emp.id);
       const employmentType = map?.employment_type ?? (String(emp?.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time");
@@ -357,10 +361,10 @@ export async function generateSchadsPayrollRun(
   // cancellation obligations don't care about employment type.
   const cancelOnlyIds = [...cancelByEmp.keys()].filter((id) => !byEmployee.has(id));
   if (cancelOnlyIds.length) {
-    const { data: cancelEmps } = await supabase
+    const cancelEmps = orThrow(await supabase
       .from("employees")
       .select("id, full_name, schads_level, schads_pay_point, schads_employment_type")
-      .in("id", cancelOnlyIds);
+      .in("id", cancelOnlyIds), "the workers owed cancellation pay");
     for (const emp of (cancelEmps ?? []) as any[]) {
       const map = mappingByEmp.get(emp.id);
       const employmentType = map?.employment_type ?? (String(emp?.schads_employment_type || "").toLowerCase() === "casual" ? "casual" : "full_time_part_time");
@@ -376,8 +380,9 @@ export async function generateSchadsPayrollRun(
   // BR-1 space: a PRTCAS subcontractor's workers are PRTCAS-held employee rows (employees.subcontractor_entity_id)
   // but are paid by their subcontractor — never through PRTCAS payroll (payroll_entries refuses them too).
   if (byEmployee.size) {
-    const { data: spaceRows } = await dbUntyped.from("employees").select("id")
-      .in("id", [...byEmployee.keys()]).not("subcontractor_entity_id", "is", null);
+    const spaceRows = orThrow(await dbUntyped.from("employees").select("id")
+      .in("id", [...byEmployee.keys()]).not("subcontractor_entity_id", "is", null),
+      "which workers are paid by their subcontractor");
     for (const r of (spaceRows ?? []) as { id: string }[]) byEmployee.delete(r.id);
   }
 
@@ -393,7 +398,8 @@ export async function generateSchadsPayrollRun(
   // Voluntary salary-sacrifice super the worker chose (0 = none). One read for the whole run.
   const sacrificePct = new Map<string, number>();
   if (byEmployee.size) {
-    const { data: vs } = await supabase.from("employees").select("id, voluntary_super_pct").in("id", [...byEmployee.keys()]);
+    const vs = orThrow(await supabase.from("employees").select("id, voluntary_super_pct").in("id", [...byEmployee.keys()]),
+      "the workers' salary-sacrifice choices");
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     for (const r of (vs ?? []) as any[]) sacrificePct.set(r.id, Number(r.voluntary_super_pct ?? 0));
   }
@@ -661,10 +667,12 @@ export async function generateSchadsPayrollRun(
     { gross: 0, tax: 0, super: 0, net: 0 }
   );
 
-  const { count } = await supabase
+  // A failed count would number this run PAY-0001 again.
+  const { count, error: countErr } = await supabase
     .from("payroll_runs")
     .select("id", { count: "exact", head: true })
     .eq("tenant_id", tenantId);
+  if (countErr) throw new Error(`Couldn't number the payroll run: ${countErr.message}`);
 
   const runNumber = `PAY-${String((count || 0) + 1).padStart(4, "0")}`;
 
@@ -726,43 +734,61 @@ export async function generateSchadsPayrollRun(
     .filter(([empId]) => foldedEmployeeIds.has(empId))
     .flatMap(([, c]) => c.ids);
   if (paidItemIds.length) {
-    await dbUntyped
+    // Unmarked, these items stay 'pending' while this run already pays them: approving it and running
+    // the next period would pay them twice. Stop here and say so.
+    const { error: markErr } = await dbUntyped
       .from("cancellation_pay_items")
       .update({ status: "paid", payroll_run_id: run.id, updated_at: new Date().toISOString() })
       .in("id", paidItemIds)
       .eq("status", "pending");
+    if (markErr) {
+      throw new Error(`Run ${run.run_number} was saved, but its cancellation pay couldn't be marked as paid ` +
+        `(${markErr.message}). Don't approve it — generate this period again.`);
+    }
   }
 
   // 5b. Fold in worker KM/travel reimbursements. These are ATO cents-per-km
   //     reimbursements — NOT taxed and NOT supered — so they add to NET pay only,
   //     never to gross. addKmToPayroll marks the pending reimbursements consumed
   //     and links them to this run (safe: there is no delete-run flow, so they
-  //     can't be double-consumed). Best-effort per employee.
+  //     can't be double-consumed). Best-effort per employee while nothing is consumed: a claim that
+  //     can't be linked stays pending for the next run. Once it IS linked to this run, the net pay
+  //     must carry it — a failed update there would lose the money, so it stops the run.
   let reimbursementTotal = 0;
   for (const e of entries) {
     const entryId = (insertedEntries || []).find((ie: any) => ie.employee_id === e.employeeId)?.id;
     if (!entryId) continue;
+    let km = 0;
     try {
-      const km = await addKmToPayroll(tenantId, run.id, e.employeeId);
-      if (km > 0) {
-        reimbursementTotal += km;
-        await supabase
-          .from("payroll_entries")
-          .update({
-            net_pay: Math.round((e.netPay + km) * 100) / 100,
-            breakdown_json: { ...e.breakdownJson, reimbursements: { km_travel: Math.round(km * 100) / 100 } },
-          } as any)
-          .eq("id", entryId);
-      }
+      km = await addKmToPayroll(tenantId, run.id, e.employeeId);
     } catch (kmErr) {
       console.warn("KM reimbursement fold failed for employee", e.employeeId, kmErr);
+      continue;
+    }
+    if (km > 0) {
+      reimbursementTotal += km;
+      const { error: kmPayErr } = await supabase
+        .from("payroll_entries")
+        .update({
+          net_pay: Math.round((e.netPay + km) * 100) / 100,
+          breakdown_json: { ...e.breakdownJson, reimbursements: { km_travel: Math.round(km * 100) / 100 } },
+        } as any)
+        .eq("id", entryId);
+      if (kmPayErr) {
+        throw new Error(`Run ${run.run_number}: ${e.employeeName}'s travel reimbursement was linked to the run but ` +
+          `couldn't be added to their net pay (${kmPayErr.message}). Don't approve it — generate this period again.`);
+      }
     }
   }
   if (reimbursementTotal > 0) {
-    await supabase
+    const { error: totalErr } = await supabase
       .from("payroll_runs")
       .update({ total_net: Math.round((totals.net + reimbursementTotal) * 100) / 100 } as any)
       .eq("id", run.id);
+    if (totalErr) {
+      throw new Error(`Run ${run.run_number}: the net total couldn't be updated for travel reimbursements ` +
+        `(${totalErr.message}). Don't approve it — generate this period again.`);
+    }
   }
 
   // 6. Create super records. Super accrues weekly, on the same date workers are
