@@ -1,4 +1,4 @@
--- Worker shift guards (migration 20261028090000). CI, rolled back.
+-- Worker shift guards (migration 20261028100000). CI, rolled back.
 --
 -- The invariants: a worker can't hold two overlapping live shifts (group activities billed as group
 -- items on both rows excepted), checked at commit so a two-row swap passes, and never re-checked for

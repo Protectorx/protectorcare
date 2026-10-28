@@ -72,7 +72,7 @@ begin
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
   values (v_a, v_client, v_plan, v_e1, current_date - 3, '09:00', '11:00', 'completed', 100, 'ndis', v_item) returning id into v_s1;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
-  -- Same worker as v_s1, so later the same day (a worker can't be on two shifts at once — 20261028090000).
+  -- Same worker as v_s1, so later the same day (a worker can't be on two shifts at once — 20261028100000).
   values (v_a, v_client2, v_plan2, v_e1, current_date - 3, '11:00', '13:00', 'completed', 100, 'ndis', v_item) returning id into v_s2;
   insert into public.client_shifts (tenant_id, client_id, care_plan_id, employee_id, shift_date, start_time, end_time, status, unit_price, segment, ndis_support_item_number)
   values (v_a, v_client2, v_plan2, v_e1, current_date - 2, '09:00', '12:00', 'completed', 100, 'ndis', v_item) returning id into v_s3;

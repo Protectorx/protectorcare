@@ -1,7 +1,7 @@
 // Writes the Schedule makes on existing shifts — a drag, the panel's Approve, Bulk edit. One place, so
 // every path runs the same pre-checks and reports per shift what happened. The database enforces the
 // hard rules on every write (client and worker overlap, screening — including a same-worker date move —
-// qualifications, subcontractor partition, pay lock; migration 20261028090000 for the worker ones); the
+// qualifications, subcontractor partition, pay lock; migration 20261028100000 for the worker ones); the
 // pre-checks here give the reason before saving, and add the one soft rule the database leaves to
 // people (leave / unavailability, which Edit can override).
 import { format } from "date-fns";
@@ -96,7 +96,7 @@ export async function workerClash(
 
 /**
  * Pending offers for a shift that is now filled or on another day are withdrawn, so no worker accepts a
- * stale one. The database does this itself once 20261028090000 is deployed (then this matches 0 rows).
+ * stale one. The database does this itself once 20261028100000 is deployed (then this matches 0 rows).
  */
 export async function withdrawOffers(shiftId: string): Promise<string | undefined> {
   const { error } = await dbUntyped.from("shift_offers").update({ status: "expired", responded_at: new Date().toISOString() })
