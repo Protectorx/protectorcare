@@ -55,9 +55,9 @@ export default function Inventory() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const { tenant, user } = useAuth();
   const queryClient = useQueryClient();
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<ProductFormData>({ resolver: zodResolver(productSchema), defaultValues: { stockQty: 0, price: 0, cost: 0 } });
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<z.input<typeof productSchema>, unknown, ProductFormData>({ resolver: zodResolver(productSchema), defaultValues: { stockQty: 0, price: 0, cost: 0 } });
   const whForm = useForm<WarehouseFormData>({ resolver: zodResolver(warehouseSchema) });
-  const moveForm = useForm<StockMoveFormData>({ resolver: zodResolver(stockMoveSchema), defaultValues: { type: "in", quantity: 1 } });
+  const moveForm = useForm<z.input<typeof stockMoveSchema>, unknown, StockMoveFormData>({ resolver: zodResolver(stockMoveSchema), defaultValues: { type: "in", quantity: 1 } });
 
   const { data: products = [], isLoading } = useQuery({
     queryKey: ["products"],

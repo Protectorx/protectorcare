@@ -113,7 +113,7 @@ export default function CRM() {
 
   const isDemo = isDemoMode(); // local dev_bypass preview only; never in a production build
 
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<DealFormData>({
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<z.input<typeof dealSchema>, unknown, DealFormData>({
     resolver: zodResolver(dealSchema),
     defaultValues: { stage: "new", probability: 20, value: 0 },
   });

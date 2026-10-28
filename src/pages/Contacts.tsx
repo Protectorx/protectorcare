@@ -55,7 +55,7 @@ export default function Contacts() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const { tenant, user } = useAuth();
   const queryClient = useQueryClient();
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<ContactFormData>({ resolver: zodResolver(contactSchema) });
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<z.input<typeof contactSchema>, unknown, ContactFormData>({ resolver: zodResolver(contactSchema) });
   const demo = isDemo();
 
   const { data: dbContacts = [], isLoading } = useQuery({

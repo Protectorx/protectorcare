@@ -36,8 +36,8 @@ export default function Fleet() {
   const [costOpen, setCostOpen] = useState(false);
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
-  const vehForm = useForm<VehicleForm>({ resolver: zodResolver(vehicleSchema) });
-  const costForm = useForm<CostForm>({ resolver: zodResolver(costSchema) });
+  const vehForm = useForm<z.input<typeof vehicleSchema>, unknown, VehicleForm>({ resolver: zodResolver(vehicleSchema) });
+  const costForm = useForm<z.input<typeof costSchema>, unknown, CostForm>({ resolver: zodResolver(costSchema) });
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],

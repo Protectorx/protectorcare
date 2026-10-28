@@ -69,7 +69,7 @@ export default function Expenses() {
   const { tenant, user } = useAuth();
   const { formatCurrency } = useTenantSettings();
   const queryClient = useQueryClient();
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<FormData>({
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<z.input<typeof schema>, unknown, FormData>({
     resolver: zodResolver(schema),
     defaultValues: { category: "other", expenseDate: format(new Date(), "yyyy-MM-dd") },
   });
