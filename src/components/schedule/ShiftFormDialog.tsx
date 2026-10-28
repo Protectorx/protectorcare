@@ -25,7 +25,7 @@ import { gateShiftFunding, commitShiftFunding } from "@/lib/budget-consumption";
 import { estimateAndStoreShiftCost } from "@/lib/shift-cost-estimate";
 import { shiftHours } from "@/lib/roster";
 import { timeLock, type ScheduleShift } from "@/lib/schedule";
-import { withdrawOffers, workerClash } from "@/lib/schedule-actions";
+import { authorisationResetNote, withdrawOffers, workerClash } from "@/lib/schedule-actions";
 import {
   normalizeSegment, segmentOf, segmentConfig, resolveShiftBilling, toBillingItem, shiftBillingCode,
   type Segment, type BillingItem,
@@ -263,6 +263,8 @@ export function ShiftFormDialog({ open, onOpenChange, segment, shift, initial, o
         commit = await gate(unitPrice, billing.patch);
       }
       await updateMutation("client_shifts", s.id, update, { tenantId: tenantId!, userId: user?.id });
+      const reset = await authorisationResetNote(s);
+      if (reset) toast.warning(reset);
       if (commit?.bucketId && !(await commitShiftFunding(commit.bucketId, commit.cost, tenantId!, user?.id ?? "", s.id))) {
         toast.warning(`Saved, but the budget hold of $${commit.cost.toFixed(2)} wasn't recorded — the ${cfg.t.budget} still shows it as available.`);
       }

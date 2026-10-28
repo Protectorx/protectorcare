@@ -31,6 +31,10 @@ export interface ScheduleShift {
   is_sleepover: boolean | null;
   is_broken_shift: boolean | null;
   schads_level: number | null;
+  /** 'pending' | 'authorized' | 'rejected' — a subcontractor shift's coordinator + PRTCAS authorisation, and its legs. */
+  authorization_status?: string | null;
+  coordinator_authorized_at?: string | null;
+  provider_authorized_at?: string | null;
   clients?: { name: string | null; segment: string | null; latitude: number | null; longitude: number | null } | null;
   employees?: { full_name: string | null } | null;
 }

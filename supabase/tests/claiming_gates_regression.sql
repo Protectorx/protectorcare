@@ -178,10 +178,13 @@ begin
   perform set_config('request.jwt.claims',
                      json_build_object('sub',v_admin,'role','authenticated','aal','aal2')::text, true);
 
-  -- Nobody rewrites the funder-payment date by hand; the definer RPC is the only path.
-  update public.provider_remittances set funder_paid_at = now() - interval '99 days' where id = v_rem;
-  get diagnostics n = row_count;
-  if n <> 0 then fails := fails || '[R3a funder_paid_at was writable directly] '; end if;
+  -- Nobody rewrites the funder-payment date by hand; the definer RPC is the only path. Since
+  -- 20261028160000 authenticated holds no UPDATE on the table at all, so the write is refused outright.
+  begin
+    update public.provider_remittances set funder_paid_at = now() - interval '99 days' where id = v_rem;
+    get diagnostics n = row_count;
+    if n <> 0 then fails := fails || '[R3a funder_paid_at was writable directly] '; end if;
+  exception when insufficient_privilege then null; end;
 
   begin
     perform public.mark_remittance_paid(v_rem);

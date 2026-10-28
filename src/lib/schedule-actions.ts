@@ -105,6 +105,27 @@ export async function withdrawOffers(shiftId: string): Promise<string | undefine
   return error ? `Its pending offers couldn't be withdrawn (${error.message}) — workers may still see them.` : undefined;
 }
 
+/**
+ * A subcontractor shift the support coordinator and PRTCAS have authorised goes back to their queue when its
+ * subcontractor, client, day, hours, price or support item changes (the database resets it, 20261028160000).
+ * Say so after a save, rather than let the change look like nothing else happened.
+ */
+export async function authorisationResetNote(
+  s: Pick<ScheduleShift, "id" | "authorization_status" | "coordinator_authorized_at" | "provider_authorized_at">,
+): Promise<string | undefined> {
+  const authorised = s.authorization_status === "authorized";
+  if (!authorised && !s.coordinator_authorized_at && !s.provider_authorized_at) return undefined;
+  const { data, error } = await dbUntyped.from("client_shifts")
+    .select("authorization_status, coordinator_authorized_at, provider_authorized_at").eq("id", s.id).maybeSingle();
+  if (error || !data) {
+    return `Saved, but whether its subcontractor authorisation still holds couldn't be checked${error ? ` (${error.message})` : ""} — look in the shift authorisation queue.`;
+  }
+  if (data.authorization_status === "authorized" || data.coordinator_authorized_at || data.provider_authorized_at) return undefined;
+  return authorised
+    ? "Its subcontractor authorisation no longer covers it — it's back in the shift authorisation queue for the support coordinator and PRTCAS."
+    : "The authorisation already given for it was cleared by this change — the support coordinator and PRTCAS give it again from the shift authorisation queue.";
+}
+
 /** Move (drag) or reassign a shift. Refreshes the roster-time cost snapshot for the new worker / day. */
 export async function moveShift(s: ScheduleShift, patch: MovePatch, ctx: ActionCtx): Promise<Outcome> {
   const label = shiftLabel(s);
@@ -122,7 +143,8 @@ export async function moveShift(s: ScheduleShift, patch: MovePatch, ctx: ActionC
   } catch (e) {
     return { id: s.id, label, ok: false, reason: reasonOf(e) };
   }
-  const warning = !s.employee_id && (employeeId || patch.shift_date) ? await withdrawOffers(s.id) : undefined;
+  const offers = !s.employee_id && (employeeId || patch.shift_date) ? await withdrawOffers(s.id) : undefined;
+  const warning = [offers, await authorisationResetNote(s)].filter(Boolean).join(" ") || undefined;
   await estimateAndStoreShiftCost({
     tenantId: ctx.tenantId, shiftId: s.id, userId: ctx.userId, employeeId,
     shiftDate: date, startTime: s.start_time ?? "", endTime: s.end_time ?? "",
@@ -185,7 +207,8 @@ export async function setBillingItem(s: ScheduleShift, itemId: string, items: re
       supportItemNumber: patch.ndis_support_item_number, serviceType: patch.service_type, segment: patch.segment,
       isSleepover: !!s.is_sleepover, isBrokenShift: !!s.is_broken_shift,
     });
-    return { id: s.id, label, ok: true, warning: held ? undefined : `The budget hold of $${gate.cost.toFixed(2)} wasn't recorded — the ${t.budget} still shows it as available.` };
+    const unheld = held ? undefined : `The budget hold of $${gate.cost.toFixed(2)} wasn't recorded — the ${t.budget} still shows it as available.`;
+    return { id: s.id, label, ok: true, warning: [unheld, await authorisationResetNote(s)].filter(Boolean).join(" ") || undefined };
   } catch (e) {
     return { id: s.id, label, ok: false, reason: reasonOf(e) };
   }
