@@ -98,11 +98,11 @@ begin
      or public.is_group_support(v_t, d, '01_011_0107_1_1', null) or public.is_group_support(v_t, d, null, null) then
     fails := fails || '[H5 is_group_support must decide NDIS lines by the group-activity items only] ';
   end if;
-  -- H6 aged care: the organisation's own price guide in force that day decides; another
-  -- organisation's rows don't.
+  -- H6 aged care: the organisation's own price guide decides; another organisation's rows don't. A
+  -- back-dated session (before the cap's effective_from) or a retired cap is still a group activity.
   if not public.is_group_support(v_t, d, null, 'WG-SSG') or public.is_group_support(v_t, d, null, 'WG-SSI')
-     or public.is_group_support(v_t2, d, null, 'WG-SSG') or public.is_group_support(v_t, d - 60, null, 'WG-SSG') then
-    fails := fails || '[H6 the aged-care group lookup must be scoped to the organisation and the date] ';
+     or public.is_group_support(v_t2, d, null, 'WG-SSG') or not public.is_group_support(v_t, d - 60, null, 'WG-SSG') then
+    fails := fails || '[H6 the aged-care group lookup must be the organisation''s own, on any date] ';
   end if;
 
   -- ---- T: a shift's worker belongs to the organisation ---------------------
@@ -112,6 +112,16 @@ begin
     fails := fails || '[T1 another organisation''s worker was rostered] ';
   exception when others then
     if sqlerrm not like 'That worker isn''t part of this organisation%' then fails := fails || format('[T1 wrong refusal: %s] ', sqlerrm); end if;
+  end;
+
+  -- T2 the same rule on SIL house coverage shifts — refused before the foreign worker is screened.
+  insert into public.sil_houses (tenant_id, name, capacity) values (v_t, 'WG House T', 2) returning id into v_house;
+  begin
+    insert into public.sil_coverage_shifts (tenant_id, house_id, employee_id, shift_date, start_time, end_time)
+    values (v_t, v_house, e_other, d + 20, '07:00', '15:00');
+    fails := fails || '[T2 another organisation''s worker was rostered on a house] ';
+  exception when others then
+    if sqlerrm not like 'That worker isn''t part of this organisation%' then fails := fails || format('[T2 wrong refusal: %s] ', sqlerrm); end if;
   end;
 
   -- ---- W: worker double-booking ------------------------------------------
@@ -220,12 +230,18 @@ begin
     if sqlerrm not like clash_msg then fails := fails || format('[W17 wrong refusal: %s] ', sqlerrm); end if;
   end;
 
-  -- W20 aged care: two group-service rows may overlap; a group row over an individual one may not.
+  -- W20 aged care: two group-service rows may overlap — still so after the cap is retired; a group row
+  -- over an individual one may not.
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment, service_type, unit_price)
     values (v_t, c8, e4, d + 3, '10:00', '12:00', 'scheduled', 'aged_care', 'WG-SSG', 30),
            (v_t, c9, e4, d + 3, '10:00', '12:00', 'scheduled', 'aged_care', 'WG-SSG', 30);
   exception when others then fails := fails || format('[W20 an aged-care group pair was refused: %s] ', sqlerrm); end;
+  update public.sah_price_guide set is_active = false, effective_to = d - 1 where tenant_id = v_t and service_code = 'WG-SSG';
+  if exists (select 1 from public._roster_flags(v_t, date_trunc('week', d + 3)::date) f
+              where f.code = 'worker_overlap' and f.employee_id = e4 and f.shift_date = d + 3) then
+    fails := fails || '[W20 retiring the price cap turned an aged-care group pair into a double-booking] ';
+  end if;
   begin
     insert into public.client_shifts (tenant_id, client_id, employee_id, shift_date, start_time, end_time, status, segment, service_type, unit_price)
     values (v_t, c6, e4, d + 3, '11:00', '12:00', 'scheduled', 'aged_care', 'WG-SSI', 60);
@@ -445,7 +461,7 @@ begin
   if (select status from public.shift_offers where id = o3) <> 'expired' then fails := fails || '[O4 an offer survived cancellation] '; end if;
 
   if fails <> '' then raise exception 'worker shift guards FAIL: %', fails; end if;
-  raise notice 'worker shift guards: H1-H6, T1, W1-W10, W12-W14, W16-W18, W20, I1, S1-S10, O1-O5 PASS';
+  raise notice 'worker shift guards: H1-H6, T1-T2, W1-W10, W12-W14, W16-W18, W20, I1, S1-S10, O1-O5 PASS';
 end $$;
 
 -- ---- W11 / W15: deferred to commit — a swap passes, a cross-move doesn't ----

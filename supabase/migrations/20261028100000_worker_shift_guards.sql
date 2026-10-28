@@ -1,7 +1,8 @@
 -- Worker shift guards — the database rules the Schedule (PR #66) pre-checks in the browser, so they hold
 -- on every write path (the app, raw API calls, imports, RPCs, offline replay), not just the calendar.
 --
---   1. A shift's worker belongs to the shift's own organisation (nothing tied the two before).
+--   1. A shift's worker belongs to the shift's own organisation (nothing tied the two before) — client
+--      shifts and SIL house coverage shifts.
 --   2. A worker can't be booked on two overlapping shifts. The database already refused a CLIENT
 --      overlap (client_shifts_no_client_overlap); nothing refused a WORKER overlap. One exception:
 --      group activities, where one worker supports several participants at once and each participant
@@ -31,8 +32,8 @@
 --     shifts don't overlap. A shift whose end equals its start is refused when booked (its span is empty,
 --     so it could never clash — billing already treats equal times as a data-entry slip).
 --   * Group activity = the billing ITEM (NDIS 04_102–106_0136_6_1, 04_600–604_0104_6_1), or for an
---     aged-care shift without an NDIS item, its service code whose name in the organisation's own active
---     price guide says group. Not client_shifts.service_type = 'group': on NDIS shifts that column holds
+--     aged-care shift without an NDIS item, its service code whose name in the organisation's own price
+--     guide says group. Not client_shifts.service_type = 'group': on NDIS shifts that column holds
 --     the umbrella fee tier, which care-plan uploads set to 'group' for 1:1 items in registration group 0136.
 --   * Everything is scoped to the shift's organisation: another organisation's rows never block, and
 --     never appear in a message.
@@ -56,12 +57,17 @@ as $$
     -- items (04_450_0136_1_1, intensive behaviour supports; 04_049_0136_1_1).
     when nullif(btrim(coalesce(_item, '')), '') is not null
       then _item ~ '^04_(10[2-6]_0136|60[0-4]_0104)_6_1$'
-    -- An aged-care line: its service code, in the organisation's own price guide in force that day.
-    else coalesce(_service_type, '') <> '' and exists (
-      select 1 from public.sah_price_guide g
-       where g.tenant_id = _tenant and g.service_code = _service_type and g.is_active
-         and g.effective_from <= _on and (g.effective_to is null or g.effective_to >= _on)
-         and g.service_name ~* '\mgroup\M')
+    -- An aged-care line: its service code's name in the organisation's OWN price guide — the row in
+    -- force on the shift's date if there is one, else the code's earliest row. Not filtered on
+    -- is_active / effective_to: a back-dated session, or one whose cap was later retired, is still the
+    -- group activity it was booked as.
+    else coalesce(_service_type, '') <> '' and coalesce((
+      select g.service_name ~* '\mgroup\M' from public.sah_price_guide g
+       where g.tenant_id = _tenant and g.service_code = _service_type
+       order by (g.effective_from <= _on) desc,
+                case when g.effective_from <= _on then g.effective_from end desc nulls last,
+                g.effective_from
+       limit 1), false)
   end;
 $$;
 revoke all on function public.is_group_support(uuid, date, text, text) from public, anon;
@@ -147,6 +153,12 @@ revoke all on function public.tg_client_shift_employee_tenant() from public, ano
 
 create trigger client_shift_employee_tenant
   before insert or update of employee_id, tenant_id on public.client_shifts
+  for each row execute function public.tg_client_shift_employee_tenant();
+
+-- SIL house coverage shifts: the same rule (the function reads only employee_id and tenant_id). The name
+-- sorts before trg_sil_coverage_screening_gate, so a foreign worker is refused before their screening is.
+create trigger sil_coverage_employee_tenant
+  before insert or update of employee_id, tenant_id on public.sil_coverage_shifts
   for each row execute function public.tg_client_shift_employee_tenant();
 
 -- ── 2. worker double-booking guard ──────────────────────────────────────────────────────────────
@@ -786,7 +798,8 @@ begin
     raise exception 'worker_shift_guards: trg_sil_coverage_screening_gate does not fire on shift_date and status';
   end if;
   if not exists (select 1 from pg_trigger where tgrelid = 'public.client_shifts'::regclass and tgname = 'client_shift_expire_offers')
-     or not exists (select 1 from pg_trigger where tgrelid = 'public.client_shifts'::regclass and tgname = 'client_shift_employee_tenant') then
+     or not exists (select 1 from pg_trigger where tgrelid = 'public.client_shifts'::regclass and tgname = 'client_shift_employee_tenant')
+     or not exists (select 1 from pg_trigger where tgrelid = 'public.sil_coverage_shifts'::regclass and tgname = 'sil_coverage_employee_tenant') then
     raise exception 'worker_shift_guards: a client_shifts trigger is missing';
   end if;
   if position('_worker_shift_clash' in pg_get_functiondef('public._respond_shift_offer_as(uuid, uuid, uuid, boolean)'::regprocedure)) = 0
