@@ -49,7 +49,7 @@ export default function HR() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const { tenant, user } = useAuth();
   const queryClient = useQueryClient();
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<EmployeeFormData>({ resolver: zodResolver(employeeSchema) });
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<z.input<typeof employeeSchema>, unknown, EmployeeFormData>({ resolver: zodResolver(employeeSchema) });
   const demo = isDemo();
 
   const { data: dbEmployees = [], isLoading } = useQuery({

@@ -44,7 +44,7 @@ export default function Timesheets() {
   const [billRate, setBillRate] = useState("");
   const { tenant, user } = useAuth();
   const queryClient = useQueryClient();
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<FormData>({
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<z.input<typeof schema>, unknown, FormData>({
     resolver: zodResolver(schema),
     defaultValues: { isBillable: false, date: format(new Date(), "yyyy-MM-dd") },
   });

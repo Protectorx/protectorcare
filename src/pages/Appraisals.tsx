@@ -38,7 +38,7 @@ export default function Appraisals() {
   const [isOpen, setIsOpen] = useState(false);
   const { tenant, user } = useAuth();
   const qc = useQueryClient();
-  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<Form>({ resolver: zodResolver(schema) });
+  const { register, handleSubmit, reset, setValue, formState: { errors } } = useForm<z.input<typeof schema>, unknown, Form>({ resolver: zodResolver(schema) });
 
   const { data: employees = [] } = useQuery({
     queryKey: ["employees"],
