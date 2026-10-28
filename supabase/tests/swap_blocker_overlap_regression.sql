@@ -87,7 +87,7 @@ begin
     -- so compare the cases without a return shift).
     if r.giving_up is null then
       select exists (select 1 from public.client_shifts s,
-                       lateral public._worker_shift_clash(v_b, s.shift_date, s.start_time, s.end_time, s.id,
+                       lateral public._worker_shift_clash(s.tenant_id, v_b, s.shift_date, s.start_time, s.end_time, s.id,
                                                           s.ndis_support_item_number, s.service_type) c
                       where s.id = r.shift_id) into v_guard;
       if v_guard <> r.want_clash then
