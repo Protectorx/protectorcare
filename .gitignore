@@ -55,3 +55,8 @@ prtcas-knowledge-hub-topics.csv
 
 # Vercel CLI link metadata (vercel link) — machine-local
 .vercel/
+
+# npm is the package manager (package-lock.json is what CI and Vercel install from). Bun
+# lockfiles were Lovable-era leftovers that drifted from package.json; keep them out.
+bun.lock
+bun.lockb
