@@ -10,6 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { GuidedOnboardingWizard } from "@/components/onboarding/GuidedOnboardingWizard";
 import { onboardingDemoToast } from "@/lib/demo-seed-status";
+import { describeAbnProblem, normalizeAbn } from "@/lib/abn";
 
 type Capability = "care.ndis" | "care.aged_care" | "care.childcare";
 const CAPABILITY_OPTIONS: { id: Capability; title: string; desc: string; icon: typeof ShieldCheck }[] = [
@@ -50,6 +51,10 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
   const [fullName, setFullName] = useState(
     () => user?.user_metadata?.full_name || ""
   );
+  // Optional. PRTCAS's own ABN joins its support login to the existing PRTCAS organisation (atomic-onboard
+  // → svc_platform_claim); any other ABN is stored on the new organisation.
+  const [abn, setAbn] = useState("");
+  const abnProblem = describeAbnProblem(abn, { required: false });
   const [loading, setLoading] = useState(false);
   // Signup creates a free workspace, which includes ONE care segment. Default
   // to a single selection; more segments unlock after upgrading, in
@@ -110,6 +115,7 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
           plan: pendingPlan || "free",
           seed_demo_data: isDemo,
           selected_capabilities: selectedCaps,
+          ...(normalizeAbn(abn) ? { abn: normalizeAbn(abn) } : {}),
         },
       });
 
@@ -137,6 +143,14 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
         } else {
           toast.error(data.error);
         }
+        return;
+      }
+
+      // PRTCAS's support login joined the existing PRTCAS organisation: nothing of this wizard's (plan,
+      // registration) applies to it.
+      if (data?.joined_platform) {
+        toast.success(`You've joined ${data.tenant_name ?? "Protector & Care Advocacy Services"} as its support operator. Reloading…`);
+        setTimeout(() => window.location.reload(), 1000);
         return;
       }
 
@@ -226,9 +240,15 @@ function InitialSetupWizard({ onComplete }: OnboardingWizardProps) {
                 <Label>Company Name</Label>
                 <Input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Acme Corporation" autoFocus />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="onboarding-company-abn">ABN (optional)</Label>
+                <Input id="onboarding-company-abn" value={abn} onChange={(e) => setAbn(e.target.value)} placeholder="51 824 753 556"
+                  inputMode="numeric" aria-invalid={!!abnProblem} aria-describedby={abnProblem ? "onboarding-company-abn-problem" : undefined} />
+                {abnProblem && <p id="onboarding-company-abn-problem" className="text-xs text-destructive">{abnProblem}</p>}
+              </div>
               <div className="flex gap-2">
                 <Button variant="outline" className="flex-1" onClick={() => setStep(0)}>Back</Button>
-                <Button className="flex-1" onClick={() => setStep(2)} disabled={companyName.length < 2}>
+                <Button className="flex-1" onClick={() => setStep(2)} disabled={companyName.length < 2 || !!abnProblem}>
                   Continue <ArrowRight className="h-4 w-4 ml-2" />
                 </Button>
               </div>

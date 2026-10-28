@@ -3,6 +3,15 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { serveWithSentry } from "../_shared/sentry-edge.ts";
 import { logger, getOrCreateRequestId } from "../_shared/log.ts";
+import { isValidAbn, normalizeAbn } from "../_shared/abn.ts";
+
+// Why a PRTCAS claim was refused (svc_platform_claim, 20261029100000), in words for the wizard.
+const CLAIM_REFUSALS: Record<string, string> = {
+  email_not_confirmed: "Confirm your email address first, using the link we sent you, then finish setting up.",
+  not_prtcas_email: "That ABN belongs to Protector & Care Advocacy Services. Only its support login can join it this way. Check the ABN, or leave it blank to set up your own organisation.",
+  invite_required: "Protector & Care Advocacy Services is on ProtectorCare. Ask support@prtcas.com.au to add you from Team instead of setting up a new organisation.",
+  already_member: "This login belongs to an organisation or portal, so it can't join Protector & Care Advocacy Services this way.",
+};
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
@@ -111,6 +120,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       plan = "free",
       seed_demo_data = false,
       selected_capabilities,
+      abn,
     } = await req.json();
 
     // Validate selected_capabilities (optional). Default = NDIS + Aged Care for backward compat.
@@ -224,6 +234,39 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
       }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
+    // An ABN, when given (optional). PRTCAS's own ABN is a claim on the existing PRTCAS organisation, never
+    // a second one: svc_platform_claim decides who may join — a public ABN alone never does. Any other
+    // valid ABN is stored on the new organisation below.
+    const abnDigits = normalizeAbn(abn);
+    if (abnDigits && !isValidAbn(abnDigits)) {
+      return new Response(JSON.stringify({
+        error: "invalid_abn",
+        detail: "That ABN fails the ATO checksum. Check for a mistyped or swapped digit.",
+      }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+    if (abnDigits) {
+      const { data: claim, error: claimErr } = await supabase.rpc("svc_platform_claim", {
+        _uid: userId, _abn: abnDigits, _full_name: full_name || null,
+      });
+      if (claimErr) {
+        console.error("[atomic-onboard] platform claim failed:", claimErr.message);
+        return new Response(JSON.stringify({ error: "claim_failed", detail: claimErr.message }), {
+          status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      if (claim?.claim === "joined") {
+        return new Response(JSON.stringify({
+          success: true, tenant_id: claim.tenant_id, joined_platform: true, tenant_name: claim.tenant_name, role: claim.role,
+        }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+      if (claim?.claim === "refused") {
+        return new Response(JSON.stringify({
+          error: `platform_claim_${claim.reason}`,
+          detail: CLAIM_REFUSALS[claim.reason] ?? "This ABN can't be used to set up an organisation here.",
+        }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+    }
+
     const slug = company_name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
@@ -235,7 +278,7 @@ serveWithSentry("atomic-onboard", async (req: Request) => {
     // is a 30-day trial of whichever plan it picked. TrialGate + expire_trials() enforce it.
     const { data: tenant, error: tenantErr } = await supabase
       .from("tenants")
-      .insert({ name: company_name, slug, plan: validPlan, max_modules: planConfig.maxModules })
+      .insert({ name: company_name, slug, plan: validPlan, max_modules: planConfig.maxModules, abn: abnDigits || null })
       .select("id, trial_ends_at")
       .single();
 
