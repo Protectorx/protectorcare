@@ -110,10 +110,16 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   own-tenant (mirror) visit is signed on its claim, both people agreeing the same amount and the same NDIS support
   item (a PAPL item current at the visit date), and billed only by `review_subcontractor_claim`, all or nothing.
 - The two people sign **what is billed**: the claims list shows a space visit's amount exactly as billing computes
-  it, and an attendance change on a submitted visit clears both sign-offs (as a price or time change does); a
-  different amount or item on a mirror visit clears the other sign-off.
-- A login that is or ever was an **auditor** (the auditor role, an auditor assignment, or a recorded auditor
-  session) never gives either sign-off.
+  it, and an attendance change or a price-guide change of its item on a staged visit (draft or submitted) clears both
+  sign-offs (as a price or time change does). A visit taken off its invoice (line removed, invoice deleted) is billed
+  again only after two fresh sign-offs: its claim goes back to pending review. On a mirror visit a different amount
+  clears the other sign-off, and a changed support item clears both and records nobody's (the next two sign-offs are
+  given on the new item). A claim whose engagement can't be billed (no or two active plans covering the date,
+  unconfirmed classification, no claim route, no item on the NDIA route) can't be signed at all.
+- An **auditor** login (the auditor role or an auditor assignment) never gives either sign-off. An audit-log row is
+  not an auditor marker (any login can write one); the durable marker comes with the two-person identity work.
+- Known limit: a sign-off is recorded for the value current when it is given; a change made between opening the list
+  and clicking is not detected before the first sign-off (changes after it clear it).
 - Enforced in `20261029120000_subcontractor_claim_two_legs.sql`; pinned by
   `supabase/tests/subcontractor_claim_two_legs_regression.sql`.
 
