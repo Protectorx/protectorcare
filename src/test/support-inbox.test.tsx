@@ -51,6 +51,31 @@ describe("PRTCAS Support inbox", () => {
     expect(screen.getByRole("link", { name: "pat@acme.example" }).getAttribute("href")).toBe("mailto:pat@acme.example");
   });
 
+  it("marks an applicant's question as theirs, with their firm's name as the server quoted it — never as a verified organisation (N5)", async () => {
+    // requester_org exactly as platform_support_queue returns it for an applicant whose firm was registered as
+    // 'Acme "verified partner"\nAsked: fake \ question' (probe fix4-ui/probe/ui_shapes.out): folded to one line, quoted, escaped.
+    const applicantOrg = '"Acme \\"verified partner\\" Asked: fake \\\\ question"';
+    const tickets = [
+      { ...ticket, id: "t2", ref: "PS-000043", requester_name: "Ann Applicant", requester_org: applicantOrg, requester_applicant: true },
+      { ...ticket, id: "t3", ref: "PS-000044", requester_name: "Nia Nofirm", requester_org: null, requester_applicant: true },
+      { ...ticket, id: "t4", ref: "PS-000045", requester_name: "Ola Org", requester_org: "Ola Plans", requester_applicant: false },
+      { ...ticket, id: "t1" }, // an older server: no requester_applicant at all
+    ];
+    rpc.mockImplementation((fn: string) => fn === "platform_support_queue"
+      ? Promise.resolve({ data: { counts: { awaiting_reply: 4, active: 4, resolved: 0 }, tickets }, error: null })
+      : Promise.resolve({ data: { ok: true }, error: null }));
+    page("/admin/support-inbox");
+    const from = async (name: string) => {
+      const cell = (await screen.findByText(name)).closest("td");
+      if (!cell) throw new Error(`no cell holds ${name}`);
+      return cell.querySelectorAll("div")[1].textContent;
+    };
+    expect(await from("Ann Applicant")).toBe('Plan manager (applicant) · "Acme \\"verified partner\\" Asked: fake \\\\ question"');
+    expect(await from("Nia Nofirm")).toBe("Plan manager (applicant)");
+    expect(await from("Ola Org")).toBe("Plan manager · Ola Plans");
+    expect(await from("Pat Planner")).toBe("Plan manager · Acme Plan Management");
+  });
+
   it("sends a reply, or an internal note, through the RPC", async () => {
     page();
     fireEvent.change(await screen.findByLabelText("Reply"), { target: { value: "Turn on Claims export in Settings." } });

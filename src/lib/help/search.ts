@@ -159,8 +159,8 @@ export function searchScreens(query: string, screens: HelpScreen[], limit = 6): 
  * own question scrubber (help-answer-ai.ts redactHelpQuestion: the one help redactor in
  * supabase/functions/_shared/pii-redact.ts — emails, dates, phone and ID numbers, BSBs, account numbers —
  * then the same 300-character cut), imported rather than copied: both files are plain TypeScript with no
- * Deno APIs, so the browser build bundles them as it does for validateHelpAnswer. Redacted first,
- * shortened after, so a cut never leaves half a number.
+ * Deno APIs, so the browser build bundles them (as it does help-answer-ai.ts's HELP_ANSWER_ACTIONS and limits
+ * for written-answer.ts). Redacted first, shortened after, so a cut never leaves half a number.
  */
 export function redactQuestion(text: string): string {
   return redactHelpQuestion(text);

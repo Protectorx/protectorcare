@@ -2,7 +2,7 @@
 // the captured screens of the asker's own persona, every step is re-validated in the browser, the cited
 // button is boxed on the screenshot, and anything unverifiable falls back to the closest screen. Runs on
 // a fixture screen library; help-assistant.test.tsx covers the guide flow on the real (empty) library.
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { HelpScreen } from "@/lib/help/screens";
@@ -552,8 +552,11 @@ describe("HelpAssistant — firms that were rejected or have exited (N2)", () =>
   };
 
   // The server's rule (_help_personas / _help_applicant_personas): any status but rejected or exited is
-  // someone to ask as, compared exactly as stored.
-  it.each<[string, boolean]>([["rejected", false], ["exited", false], ["invited", true], ["suspended", true], ["active", true], ["Rejected", true]])(
+  // someone to ask as, compared exactly as stored — so a status with a stray space is not closed (P05).
+  it.each<[string, boolean]>([
+    ["rejected", false], ["exited", false], ["invited", true], ["suspended", true], ["active", true], ["Rejected", true],
+    ["rejected ", true], [" exited", true],
+  ])(
     "a member of only a %s firm: panel offered = %s", async (status, offered) => {
       asEntityMember([{ entity_type: "plan_management", status }]);
       renderAt("/entity?section=claims");
@@ -742,16 +745,47 @@ describe("HelpAssistant — talk to a person (PR D)", () => {
     expect(callsTo("help_conversation_start")[0]).toMatchObject({ _persona: "worker" });
   });
 
-  it("says plainly that this login can't ask here when nobody can take its questions — never 'try again later' (N2)", async () => {
-    rpc.mockImplementation(async (fn: string) => fn === "help_handover_route" ? { data: { to: null }, error: null } : defaultRpc(fn));
+  // help_handover_route's {to: null} as the server sends it (probe fix4-ui/probe/ui_shapes.out): a login with no
+  // persona gets reason "no_route"; one that could ask, while ProtectorCare has no operator, "no_operators".
+  // A server older than round 4 sends no reason, and an unknown reason reads the same.
+  it.each<[string, Record<string, unknown>]>([
+    ["no_route", { to: null, reason: "no_route" }], ["no reason (an older server)", { to: null }], ["an unknown reason", { to: null, reason: "later" }],
+  ])("says plainly that this login can't ask here when the server has nobody it may ask (%s) — never 'try again later' (N2)", async (_what, route) => {
+    rpc.mockImplementation(async (fn: string) => fn === "help_handover_route" ? { data: route, error: null } : defaultRpc(fn));
     renderAt();
     openPanel();
     ask("talk to support");
     const composer = await screen.findByRole("region", { name: "Talk to a person" });
     expect(await within(composer).findByText("This login can't ask for help here.")).toBeTruthy();
-    expect(composer.textContent).not.toMatch(/try again|later|right now|Nobody can take/i);
+    expect(composer.textContent).not.toMatch(/try again|later|right now|Nobody/i);
     expect(screen.queryByRole("button", { name: /Send to a person/ })).toBeNull();
     expect(within(composer).getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("says nobody is available right now when ProtectorCare has no one to take questions — not that this login can't ask (O2)", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_handover_route" ? { data: { to: null, reason: "no_operators" }, error: null } : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    ask("talk to support");
+    const composer = await screen.findByRole("region", { name: "Talk to a person" });
+    expect(await within(composer).findByText("Nobody is available to take questions right now.")).toBeTruthy();
+    expect(composer.textContent).not.toMatch(/this login|can't ask|try again|later/i);
+    expect(screen.queryByRole("button", { name: /Send to a person/ })).toBeNull();
+    expect(within(composer).getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("the same words when the last operator went between 'who can answer' and Send (help_handover's no_support_contacts, O2)", async () => {
+    rpc.mockImplementation(async (fn: string) =>
+      fn === "help_handover_route" ? { data: { to: "protectorcare" }, error: null }
+      : fn === "help_handover" ? { data: null, error: { message: "no_support_contacts" } }
+      : defaultRpc(fn));
+    renderAt();
+    openPanel();
+    ask("talk to a person");
+    fireEvent.click(await screen.findByRole("button", { name: /Send to a person/ }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Nobody is available to take questions right now.");
+    expect(callsTo("help_handover")).toHaveLength(1);
   });
 
   it("a failed 'who can answer' lookup is an error, not 'nobody can take questions', and offers no Send (C-6)", async () => {
@@ -761,7 +795,7 @@ describe("HelpAssistant — talk to a person (PR D)", () => {
     openPanel();
     ask("talk to a person");
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn't check who can answer. Try again in a minute.");
-    expect(screen.queryByText(/Nobody can take questions right now|This login can't ask for help here/)).toBeNull();
+    expect(screen.queryByText(/Nobody can take questions right now|Nobody is available|This login can't ask for help here/)).toBeNull();
     expect(screen.queryByText(/Checking who can answer/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Send to a person/ })).toBeNull();
   });
@@ -938,6 +972,58 @@ describe("HelpAssistant — talk to a person (PR D)", () => {
     renderAt("/provider-portal?help=c-1");
     expect(await screen.findByText(/A person will reply here and under Your questions/)).toBeTruthy();
     expect(screen.queryByText(/you'll get a notification/)).toBeNull();
+  });
+});
+
+// An answer covers one screen of those offered with the question. What is saved with it, and what a "No"
+// counts against — the miss the PRTCAS summary lists, and the screen ids the learning signal counts — is
+// that one screen, never every screen that was offered (H06, H07).
+describe("HelpAssistant — an answer's screen ids are its own screen's", () => {
+  const bookings: HelpScreen = {
+    id: "vehicle-bookings", persona: "staff_admin", route: "/fleet/bookings", title: "Vehicle bookings", roles: null, modules: [],
+    image: "/help/screens/vehicle-bookings.jpg", labels: [{ text: "Book vehicle", kind: "button", box: [10, 10, 12, 5] }],
+  };
+  beforeEach(() => { FIXTURE.push(bookings); });
+  afterEach(() => { FIXTURE.splice(FIXTURE.indexOf(bookings), 1); });
+
+  it("saves the written turn under the answer's screen, and a 'No' counts against it alone", async () => {
+    answer("vehicle-bookings", [["Book vehicle", "click"]]);
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    expect(await screen.findByText(/chosen by AI/)).toBeTruthy();
+    // Two screens went with the question; the answer used the second.
+    const sent = (invoke.mock.calls[0][1] as { body: { screens: Array<{ id: string }> } }).body.screens.map((x) => x.id);
+    expect(sent).toEqual(["fleet", "vehicle-bookings"]);
+    expect(within(screen.getByRole("region", { name: "Answer" })).getByRole("listitem").textContent).toBe("On the Vehicle bookings screen, click Book vehicle.");
+
+    await waitFor(() => expect(callsTo("help_conversation_add_turn")).toHaveLength(2));
+    const written = callsTo("help_conversation_add_turn")[1];
+    expect(written._kind).toBe("written");
+    expect(written._screen_ids).toEqual(["vehicle-bookings"]);
+    expect(written._answer).toEqual({
+      screen_id: "vehicle-bookings", steps: [{ label: "Book vehicle", action: "click", text: "On the Vehicle bookings screen, click **Book vehicle**." }],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await waitFor(() => expect(missCalls()).toHaveLength(1));
+    expect(missCalls()[0][1]).toMatchObject({ _reason: "not_answered" });
+    expect((missCalls()[0][1] as Record<string, unknown>)._guide_ids).toEqual(["vehicle-bookings"]);
+    await waitFor(() => expect(callsTo("record_ai_extraction_feedback")).toHaveLength(1));
+    expect(callsTo("record_ai_extraction_feedback")[0]).toMatchObject({ _flow: "help_answer", _action: "rejected", _notes: "→ vehicle-bookings" });
+  });
+
+  it("an answer that couldn't be vouched for still counts against every screen offered (the closest one first)", async () => {
+    invoke.mockResolvedValueOnce({ data: { answer: HOSTILE_TEXT, verdict: "unverified", structured_answer: null }, error: null });
+    renderAt();
+    openPanel();
+    ask("how do I add a vehicle to the fleet");
+    expect(await screen.findByText("I couldn't find a sure answer.")).toBeTruthy();
+    await waitFor(() => expect(missCalls()).toHaveLength(1));
+    expect((missCalls()[0][1] as Record<string, unknown>)._guide_ids).toEqual(["fleet", "vehicle-bookings"]);
+    await waitFor(() => expect(callsTo("help_conversation_add_turn")).toHaveLength(2));
+    expect(callsTo("help_conversation_add_turn")[1]).toMatchObject({ _kind: "none" });
+    expect(callsTo("help_conversation_add_turn")[1]._screen_ids).toEqual(["fleet"]);
   });
 });
 

@@ -24,7 +24,7 @@ import {
   type ConversationSummary, type HelpTurnKind, type HistoryError, type StoredConversation,
 } from "@/lib/help/history";
 import {
-  HANDOVER_NOBODY, handOver, handoverAudience, handoverRefusal, handoverRoute, replyToPerson, type Handover, type HandoverRoute,
+  handOver, handoverAudience, handoverNobodyText, handoverRefusal, handoverRoute, replyToPerson, type Handover, type HandoverRoute,
 } from "@/lib/help/handover";
 import { helpDescription, helpIntro, helpNoAnswer, helpOffer, replyNotifies, type GuidePickerState } from "@/lib/help/capabilities";
 import {
@@ -953,9 +953,9 @@ function HandoverComposer({ onSend, onCancel, needsQuestion = false }: {
     <section aria-label="Talk to a person" className="space-y-2 rounded-lg border border-border bg-card px-3 py-2">
       <p className="inline-flex items-center gap-1.5 text-sm font-medium"><Headset className="h-4 w-4" /> Talk to a person</p>
       {!route && !error && <p className="inline-flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking who can answer…</p>}
-      {/* The server has nobody this login can ask (see HANDOVER_NOBODY): a refusal that lasts, so no
-          "try again later" (N2). */}
-      {route?.to === null && <p className="text-xs text-muted-foreground">{HANDOVER_NOBODY}</p>}
+      {/* Nobody to send it to, and why (help_handover_route's reason): this login can't ask here (N2), or
+          nobody can take questions right now (O2). Neither says "try again later". */}
+      {route?.to === null && <p className="text-xs text-muted-foreground">{handoverNobodyText(route)}</p>}
       {route?.to && (
         <>
           <p className="text-xs text-muted-foreground">

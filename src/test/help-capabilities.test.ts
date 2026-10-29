@@ -103,7 +103,9 @@ describe("helpPersonasFor — rejected and exited firms give no panel (N2)", () 
     expect(helpAnswerPersonasFor({ pathname: "/entity", roles: [], hasTenant: false, entities: [{ entity_type: "plan_management", status }] })).toEqual([]);
   });
 
-  it.each([["active"], ["invited"], ["onboarding"], ["submitted"], ["suspended"], ["Rejected"], [null], [undefined]])("a %s firm keeps the panel", (status) => {
+  // Compared exactly, as the server does (business_entities.status not in ('active', 'rejected', 'exited')):
+  // a status with a stray space or another case is not one of the closed ones (P05).
+  it.each([["active"], ["invited"], ["onboarding"], ["submitted"], ["suspended"], ["Rejected"], ["rejected "], [" exited"], ["exited\n"], [null], [undefined]])("a %j firm keeps the panel", (status) => {
     const e = status === undefined ? { entity_type: "plan_management" } : { entity_type: "plan_management", status };
     expect(panel([e])).toEqual(["plan_manager"]);
   });

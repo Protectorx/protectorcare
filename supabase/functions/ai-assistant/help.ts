@@ -302,8 +302,9 @@ async function helpAnswer(body: HelpBody, deps: HelpDeps, now: Date): Promise<He
   }
   const out = await res.json();
   // The model replies with structure only ({screen_id, steps: [{label, action}]}), checked strictly against
-  // the allowlisted screens; the step sentences are the server's own (help-answer-ai.ts helpAnswerReplyBody).
-  // Anything else refuses the whole answer. The browser validates the result again against its own library.
+  // the allowlisted screens (help-answer-ai.ts helpAnswerReplyBody); anything else refuses the whole answer.
+  // `answer` carries fixed-template sentences for pages older than written-answer.ts. The browser checks structured_answer again against its own library
+  // and writes the sentences itself (src/lib/help/written-answer.ts readHelpAnswerReply).
   const { body: answerBody, refusal } = helpAnswerReplyBody(out?.choices?.[0]?.message?.content, screens);
   // The refusal reason only — never the model's text, which a steered reply could fill with anything.
   if (refusal) console.warn(JSON.stringify({ level: "warn", fn: "ai-assistant", mode: "help_answer", unverified: refusal }));

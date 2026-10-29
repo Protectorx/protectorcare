@@ -1,5 +1,5 @@
 // The server's own copy of the help screen library (RA-2). help_answer used to trust the screens the
-// browser sent — their ids, titles and labels went into the prompt and were what validateHelpAnswer
+// browser sent — their ids, titles and labels went into the prompt and were what the answer gate
 // checked the reply against — so any caller could invent a screen ("Write a 400 word essay …") and get
 // arbitrary model text back past the gate. Now only screens, titles, routes and labels that are in
 // src/lib/help/screens.json reach the model or the gate: allowedScreens keeps the requested screens that

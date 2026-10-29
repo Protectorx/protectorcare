@@ -26,6 +26,12 @@
 --    after a date-of-birth word — → [date]; phone, NDIS, Medicare, TFN and long account numbers → [number];
 --    BSBs → [bsb]; digits after an account / acc / BSB keyword → [account]. Names and street addresses can't be told apart from
 --    ordinary words by a pattern, so they are not redacted; the assistant tells people not to type them.
+--    Both run the rules on the same form of the text, so they agree on every input, not just on rule text:
+--    Unicode NFKC (fullwidth digits, letters and @, as a Japanese or Chinese IME types them, become ASCII), every
+--    other decimal digit (Arabic-Indic, Devanagari, …) as its ASCII digit, and JavaScript's idea of whitespace
+--    (_help_redact says how); one shared case list (src/test/fixtures/pii-cases.json) pins both. The stored text
+--    is in that form. The written answer a browser stores is the one exception: redacted by the rules alone, as
+--    before, since normalising JSON text can reshape it and its labels must match the library exactly.
 --    submit_help_guide_miss and submit_help_guide_feedback had their own inline copies; they now call it.
 --    Each writer redacts the whole text first and shortens after, so a cut can't leave half a number behind.
 --
@@ -50,7 +56,8 @@
 --    family and participant logins have no help assistant (their questions go to their provider), and a
 --    login with no organisation, worker record, provider role or such firm membership — a fresh signup, a
 --    removed member, a rejected or exited firm — has nothing to ask as, whatever it claims. "Talk to a person"
---    (help_handover_route) answers {to: null} for all of them. One login starts at most 100 conversations
+--    (help_handover_route) answers {to: null, reason: 'no_route'} for all of them ('no_operators' when the
+--    login could ask but nobody can take questions right now). One login starts at most 100 conversations
 --    in any 24 hours (too_many_requests), and sends at most 10 requests to ProtectorCare in any 24 hours
 --    (unchanged, now serialised per login so parallel hand-overs can't race past it).
 --
@@ -64,7 +71,9 @@
 --    out (marked "[n earlier lines … left out to fit]", and what is kept starts at a question) instead of the
 --    request failing with description_too_long, which the person was told to retry. No single line is longer
 --    than 1,500 characters, so one long written answer can't push the questions out. The ProtectorCare route
---    uses the same limit.
+--    uses the same limit. Whatever an applicant typed for their firm's name reaches a person only on one line,
+--    cut to 120 characters and quoted (the request's applicant line, its requester_org and the operators'
+--    notification, which says "(applicant)"), and the request is marked requester_applicant for the inbox.
 --
 -- 6. The misses summary the PRTCAS view reads (W3, AI-8). help_guide_misses_summary errored ("cannot
 --    accumulate empty arrays") whenever a miss with no guide ids was in the window — the usual case — so
@@ -207,20 +216,63 @@ grant execute on function public.record_ai_field_review(text, uuid, jsonb, numer
 -- =============================================================================================
 -- 2. one redactor for every help writer
 -- =============================================================================================
--- The rules of supabase/functions/_shared/pii-redact.ts (PII_RULES), in the same order and character for
--- character (they are written to run unchanged in PostgreSQL's ARE engine; the lines below are generated from
--- PII_RULES, and src/test/help-pii-redact.test.ts fails when they differ). Order matters: e-mail addresses
--- first, then dates (before the number rule would eat an ISO date or a date of birth), then phone / ID
--- numbers, then BSBs and digits after an account keyword. The only difference: surrounding whitespace is
--- trimmed here.
-create or replace function public._help_redact(_text text)
+-- Every decimal digit (Unicode general category Nd) written as its ASCII digit. Unicode 16.0 has 76 sets of ten
+-- (each one contiguous, in order from its zero — a Unicode stability guarantee), listed below by the code point
+-- of their zero: ASCII is left out, then Arabic-Indic (0660), Extended Arabic-Indic (06F0), NKo, Devanagari
+-- (0966) and the other Indic scripts, Thai, Lao, Tibetan, Myanmar, Khmer, Mongolian, …, fullwidth (FF10), …,
+-- the mathematical digits (1D7CE-1D7FF, five sets) and the segmented ones (1FBF0). Only the digits the text
+-- actually has are looked up, so plain text costs one scan. Fullwidth and mathematical digits are already ASCII
+-- after NFKC (_help_redact normalises first); they are listed so the map is all of Nd on its own.
+create or replace function public._help_ascii_digits(_text text)
 returns text
 language plpgsql
 immutable
 set search_path to 'public', 'pg_catalog'
 as $$
-declare v text := btrim(coalesce(_text, ''));
+declare
+  v_from text;
+  v_to text;
 begin
+  select string_agg(c.ch, '' order by ascii(c.ch)), string_agg(chr(48 + ascii(c.ch) - z.zero), '' order by ascii(c.ch))
+    into v_from, v_to
+    from (select distinct m[1] as ch from regexp_matches(coalesce(_text, ''), '[^\x01-\x7F]', 'g') m) c
+    join (select ('x' || lpad(h, 8, '0'))::bit(32)::int as zero
+            from unnest('{0660,06F0,07C0,0966,09E6,0A66,0AE6,0B66,0BE6,0C66,0CE6,0D66,0DE6,0E50,0ED0,0F20,1040,1090,17E0,1810,1946,19D0,1A80,1A90,1B50,1BB0,1C40,1C50,A620,A8D0,A900,A9D0,A9F0,AA50,ABF0,FF10,104A0,10D30,10D40,11066,110F0,11136,111D0,112F0,11450,114D0,11650,116C0,116D0,116DA,11730,118E0,11950,11BF0,11C50,11D50,11DA0,11F50,16130,16A60,16AC0,16B50,16D70,1CCF0,1D7CE,1D7D8,1D7E2,1D7EC,1D7F6,1E140,1E2F0,1E4F0,1E5F1,1E950,1FBF0}'::text[]) h) z
+      on ascii(c.ch) between z.zero and z.zero + 9;
+  return coalesce(translate(_text, v_from, v_to), _text);
+end;
+$$;
+revoke all on function public._help_ascii_digits(text) from public, anon, authenticated;
+
+-- The rules of supabase/functions/_shared/pii-redact.ts (PII_RULES), in the same order and character for
+-- character (they are written to run unchanged in PostgreSQL's ARE engine; the lines below are generated from
+-- PII_RULES, and src/test/help-pii-redact.test.ts fails when they differ). Order matters: e-mail addresses
+-- first, then dates (before the number rule would eat an ISO date or a date of birth), then phone / ID
+-- numbers, then BSBs and digits after an account keyword.
+-- With _normalise (what _help_redact(text), the scrubber of every help writer, does) the rules see the text
+-- pii-redact.ts's do, so the two give the same result on every input: first the text in Unicode NFKC form
+-- (fullwidth letters, digits and @ — what a Japanese or Chinese IME types — become ASCII), then every other
+-- decimal digit as its ASCII digit (_help_ascii_digits: Arabic-Indic, Devanagari, …). And the rules' \s is
+-- made JavaScript's: on this database \s also matches U+001C-U+001F and NEL (U+0085), which JavaScript's
+-- doesn't, and misses U+FEFF, which JavaScript's matches; for the rules those six are swapped for characters
+-- that no NFKC text holds (the ligatures U+FB00-U+FB04, which nothing here matches, and U+2000, a space to
+-- both) and swapped back after. The redacted text is in that form (digits as ASCII, fullwidth as ASCII …).
+-- Without _normalise: the rules alone, on the text as it is — for help_conversation_add_turn's written answer,
+-- whose JSON text NFKC could reshape (a fullwidth quote becomes a real one) or break (a combining mark after
+-- \n), and whose labels the browser matches against its library character for character.
+-- The only other difference: surrounding spaces are trimmed here.
+create or replace function public._help_redact(_text text, _normalise boolean)
+returns text
+language plpgsql
+immutable
+set search_path to 'public', 'pg_catalog'
+as $$
+declare v text := coalesce(_text, '');
+begin
+  if _normalise then
+    v := translate(public._help_ascii_digits(normalize(v, NFKC)), U&'\001C\001D\001E\001F\0085\FEFF', U&'\FB00\FB01\FB02\FB03\FB04\2000');
+  end if;
+  v := btrim(v);
   v := regexp_replace(v, '[A-Za-z0-9._%+\u00C0-\u1FFF\u3040-\u9FFF\uAC00-\uD7AF-]+@[A-Za-z0-9.\u00C0-\u1FFF\u3040-\u9FFF\uAC00-\uD7AF-]+\.[A-Za-z\u00C0-\u1FFF\u3040-\u9FFF\uAC00-\uD7AF]{2,}', '[email]', 'g');  -- email
   v := regexp_replace(v, '(?<![0-9])(?:\d{1,2}[/.-]\d{1,2}[/.-](?:\d{4}|\d{2})|\d{4}[/.-]\d{1,2}[/.-]\d{1,2})(?![0-9])', '[date]', 'g');  -- date
   v := regexp_replace(v, '(?<![0-9])\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?[\s/.-]*(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?![A-Za-z])[\s,/.-]*(?:\d{4}(?![0-9])|''?\d{2}(?![0-9:A-Za-z]|\.[0-9]))', '[date]', 'gi');  -- date_words
@@ -229,12 +281,80 @@ begin
   v := regexp_replace(v, '\+?\(?\d[\d\s().-]{6,}\d', '[number]', 'g');  -- number
   v := regexp_replace(v, '(?<![0-9])\d{3}[ -]\d{3}(?![0-9])', '[bsb]', 'g');  -- bsb
   v := regexp_replace(v, '(?<=(?:account|acct|acc|a/c|bsb)(?:\s*(?:no\.?|number|num|#))?[\s:#.-]*)\d[\d -]{3,}\d', '[account]', 'gi');  -- account
+  if _normalise then
+    v := translate(v, U&'\FB00\FB01\FB02\FB03\FB04\2000', U&'\001C\001D\001E\001F\0085\FEFF');
+  end if;
   return v;
 end;
 $$;
+revoke all on function public._help_redact(text, boolean) from public, anon, authenticated;
+
+create or replace function public._help_redact(_text text)
+returns text
+language sql
+immutable
+set search_path to 'public', 'pg_catalog'
+as $$
+  select public._help_redact(_text, true);
+$$;
 revoke all on function public._help_redact(text) from public, anon, authenticated;
 comment on function public._help_redact(text) is
-  'The help assistant''s server-side personal-data scrubber (every help writer uses it; rule for rule the same as supabase/functions/_shared/pii-redact.ts, pinned on both sides): e-mail addresses, dates including dates of birth, phone numbers, BSB / account numbers, Medicare, NDIS and other ID numbers. Names and street addresses are not pattern-detectable and are not redacted.';
+  'The help assistant''s server-side personal-data scrubber (every help writer uses it; rule for rule the same as supabase/functions/_shared/pii-redact.ts, on the same NFKC / ASCII-digit form of the text, pinned on both sides with one shared case list): e-mail addresses, dates including dates of birth, phone numbers, BSB / account numbers, Medicare, NDIS and other ID numbers, in any decimal digits. Names and street addresses are not pattern-detectable and are not redacted.';
+
+-- Unchanged from 20261028180000 except: the written answer's JSON text is redacted by the rules alone
+-- (_help_redact(…, false)), as before — normalising JSON text could turn a fullwidth quote (U+FF02) into a
+-- real one and so reshape the answer, or compose a combining mark onto an escape and so refuse it, and the
+-- browser rebuilds a reopened answer from its labels, matched against the library character for character.
+create or replace function public.help_conversation_add_turn(
+  _conversation_id uuid, _kind text, _text text default null, _guide_ids text[] default '{}',
+  _screen_ids text[] default '{}', _answer jsonb default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+declare
+  v_uid uuid := public._help_require_writer();
+  v_conv public.help_conversations;
+  v_seq int;
+  v_answer jsonb;
+  v_id uuid;
+begin
+  select * into v_conv from public.help_conversations where id = _conversation_id for update;
+  if v_conv.id is null or v_conv.user_id <> v_uid then raise exception 'not_found' using errcode = '42704'; end if;
+  if _kind is null or _kind not in ('question', 'guides', 'written', 'none', 'off_topic') then
+    raise exception 'invalid_kind' using errcode = '22023';
+  end if;
+  if _answer is not null then
+    if _kind <> 'written' or jsonb_typeof(_answer) <> 'object' then raise exception 'invalid_answer' using errcode = '22023'; end if;
+    if length(_answer::text) > 12000 then raise exception 'answer_too_large' using errcode = '22023'; end if;
+    begin
+      v_answer := public._help_redact(_answer::text, false)::jsonb;
+    exception when others then
+      raise exception 'invalid_answer' using errcode = '22023';
+    end;
+  end if;
+  select coalesce(max(seq), 0) + 1 into v_seq from public.help_conversation_turns where conversation_id = v_conv.id;
+  if v_seq > 200 then raise exception 'conversation_full' using errcode = '22023'; end if;
+
+  insert into public.help_conversation_turns (conversation_id, user_id, seq, kind, text, guide_ids, screen_ids, answer)
+  values (v_conv.id, v_uid, v_seq, _kind, nullif(left(public._help_redact(_text), 400), ''),
+          public._help_clean_ids(_guide_ids), public._help_clean_ids(_screen_ids), v_answer)
+  returning id into v_id;
+
+  update public.help_conversations
+     set updated_at = now(),
+         status = case when _kind in ('guides', 'written') then 'answered'
+                       when _kind in ('none', 'off_topic') then 'unanswered'
+                       else status end
+   where id = v_conv.id;
+
+  return jsonb_build_object('id', v_id, 'seq', v_seq);
+end;
+$$;
+revoke all on function public.help_conversation_add_turn(uuid, text, text, text[], text[], jsonb) from public, anon;
+grant execute on function public.help_conversation_add_turn(uuid, text, text, text[], text[], jsonb) to authenticated;
 
 -- help_answer verdict notes already stored: reduced to their screen ids (section 1).
 update public.ai_extraction_feedback
@@ -607,13 +727,58 @@ end;
 $$;
 revoke all on function public._help_handover_body(uuid, text, int, text) from public, anon, authenticated;
 
--- The line a request from an applicant (_help_applicant_personas) carries under the legend: the persona,
--- labelled as an applicant, the status of the firm of that kind they belong to (the oldest one, through an
--- active membership), and then — last, so nothing in it can pass for the status — the firm's name as they
--- typed it when registering: the trading name, or the legal name when the trading name is blank; every run
--- of whitespace and line breaks folded to one space, trimmed, cut to 120 characters, and only then escaped —
--- each \ doubled, each " preceded by \ — so the quoted name can't be closed early and the cut can't split an
--- escape. The legend says the name is their own words.
+-- Text someone typed, put on one line for another person to read: every run of whitespace and line breaks
+-- (NEL, U+2028 and U+2029 too) folded to one space, trimmed, and only then cut to _max characters, so leading
+-- whitespace can't cost a character. NULL when nothing is left. The one treatment of a firm or organisation
+-- name, a requester's name and a question title wherever a hand-over puts them on one line.
+create or replace function public._help_one_line(_text text, _max int)
+returns text
+language sql
+immutable
+set search_path to 'public', 'pg_catalog'
+as $$
+  select nullif(left(btrim(regexp_replace(coalesce(_text, ''), '[\s\u0085\u2028\u2029]+', ' ', 'g')), _max), '');
+$$;
+revoke all on function public._help_one_line(text, int) from public, anon, authenticated;
+
+-- A name in someone's own words, quoted: each \ doubled and each " preceded by \, inside double quotes, so the
+-- quoted name can't be closed early. Applied after any cut (_help_one_line), so a cut can't split an escape.
+create or replace function public._help_quoted(_text text)
+returns text
+language sql
+immutable
+set search_path to 'public', 'pg_catalog'
+as $$
+  select '"' || replace(replace(coalesce(_text, ''), '\', '\\'), '"', '\"') || '"';
+$$;
+revoke all on function public._help_quoted(text) from public, anon, authenticated;
+
+-- The firm an applicant (_help_applicant_personas) asks about: of the persona's kind, still being onboarded (any
+-- status but active, rejected or exited), through an active membership — the oldest, and of two created at
+-- the same moment the one with the smaller id. Its status, and its name as they typed it when registering:
+-- the trading name, or the legal name when the trading name is blank, as one line of at most 120 characters
+-- (_help_one_line), not yet quoted. No row when the login has no such firm. The applicant line of the request
+-- (_help_applicant_note), the request's requester_org and the operators' notification all name this firm.
+create or replace function public._help_applicant_firm(_uid uuid, _persona text)
+returns table (status text, name text)
+language sql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select b.status, coalesce(public._help_one_line(b.trading_name, 120), public._help_one_line(b.legal_name, 120), '')
+    from public.business_entity_members m join public.business_entities b on b.id = m.entity_id
+   where m.user_id = _uid and m.active
+     and b.entity_type = case _persona when 'plan_manager' then 'plan_management' when 'support_coordinator' then 'support_coordination' end
+     and b.status not in ('active', 'rejected', 'exited')
+   order by b.created_at, b.id
+   limit 1;
+$$;
+revoke all on function public._help_applicant_firm(uuid, text) from public, anon, authenticated;
+
+-- The line a request from an applicant carries under the legend: the persona, labelled as an applicant, the
+-- status of their firm (_help_applicant_firm), and then — last, so nothing in it can pass for the status — the
+-- firm's name, quoted (_help_quoted). The legend says the name is their own words.
 create or replace function public._help_applicant_note(_uid uuid, _persona text)
 returns text
 language sql
@@ -621,22 +786,47 @@ stable
 security definer
 set search_path to 'public', 'pg_catalog'
 as $$
-  select 'Persona: ' || replace(_persona, '_', ' ') || ' (applicant) — their firm is not active (status: ' || b.status
-         || '); firm name: "' || replace(replace(left(n.name, 120), '\', '\\'), '"', '\"') || '"'
-    from public.business_entity_members m join public.business_entities b on b.id = m.entity_id
-         cross join lateral (
-           select coalesce(nullif(btrim(regexp_replace(b.trading_name, '[\s\u0085\u2028\u2029]+', ' ', 'g')), ''),
-                           btrim(regexp_replace(b.legal_name, '[\s\u0085\u2028\u2029]+', ' ', 'g')), '') as name) n
-   where m.user_id = _uid and m.active
-     and b.entity_type = case _persona when 'plan_manager' then 'plan_management' when 'support_coordinator' then 'support_coordination' end
-     and b.status not in ('active', 'rejected', 'exited')
-   order by b.created_at, b.id
-   limit 1;
+  select 'Persona: ' || replace(_persona, '_', ' ') || ' (applicant) — their firm is not active (status: ' || f.status
+         || '); firm name: ' || public._help_quoted(f.name)
+    from public._help_applicant_firm(_uid, _persona) f;
 $$;
 revoke all on function public._help_applicant_note(uuid, text) from public, anon, authenticated;
 
+-- Which ProtectorCare requests come from an applicant: their requester_org is then the firm's name in their own
+-- words, quoted. The support inbox shows them as "<persona> (applicant) · <requester_org>".
+alter table public.platform_support_tickets add column if not exists requester_applicant boolean not null default false;
+comment on column public.platform_support_tickets.requester_applicant is
+  'true: sent by an applicant (a member of a firm still being onboarded); requester_org is then that firm''s name as they typed it, on one line, quoted and escaped.';
+
+-- Unchanged from 20261028190000 except the requester_applicant key.
+create or replace function public._support_ticket_json(t public.platform_support_tickets, _with_messages boolean)
+returns jsonb
+language sql
+stable
+security definer
+set search_path to 'public', 'pg_catalog'
+as $$
+  select jsonb_build_object(
+    'id', t.id, 'ref', public._support_ref(t.ticket_no), 'subject', t.subject, 'description', t.description,
+    'status', t.status, 'persona', t.persona, 'requester_name', t.requester_name, 'requester_org', t.requester_org,
+    'requester_applicant', t.requester_applicant,
+    'requester_email', (select u.email from auth.users u where u.id = t.requester_user_id),
+    'assigned_to', t.assigned_to, 'assignee_name', (select p.full_name from public.profiles p where p.id = t.assigned_to),
+    'created_at', t.created_at, 'last_activity_at', t.last_activity_at, 'first_response_at', t.first_response_at,
+    'awaiting_reply', t.status in ('open', 'in_progress') and public._support_awaiting_reply(t.id))
+  || case when _with_messages then jsonb_build_object('messages', (
+       select coalesce(jsonb_agg(jsonb_build_object(
+                'id', m.id, 'author_kind', m.author_kind, 'author_name', m.author_name, 'body', m.body,
+                'is_internal', m.is_internal, 'created_at', m.created_at) order by m.created_at, m.id), '[]'::jsonb)
+         from public.platform_support_messages m where m.ticket_id = t.id)) else '{}'::jsonb end
+$$;
+revoke all on function public._support_ticket_json(public.platform_support_tickets, boolean) from public, anon, authenticated;
+
 -- Where "Talk to a person" would go. Unchanged from 20261028190000 except: nowhere ({to: null}) for a login
--- help_handover refuses — family and participant logins, and logins with no help persona at all.
+-- help_handover refuses — family and participant logins, and logins with no help persona at all — and a
+-- {to: null} answer says why, so the browser can tell the two apart: 'no_route' (this login can't ask for help
+-- here) or 'no_operators' (it could, but nobody can take questions right now: no organisation desk for it and
+-- no ProtectorCare operator).
 create or replace function public.help_handover_route()
 returns jsonb
 language plpgsql
@@ -648,12 +838,15 @@ declare v_uid uuid; v_route text; r record;
 begin
   v_uid := public._help_require_writer();
   if cardinality(public._help_personas(v_uid) || public._help_applicant_personas(v_uid)) = 0 then
-    return jsonb_build_object('to', null);
+    return jsonb_build_object('to', null, 'reason', 'no_route');
   end if;
   v_route := public._help_handover_route();
   if v_route = 'organisation' then
     select * into r from public._helpdesk_requester();
     return jsonb_build_object('to', 'organisation', 'desk', case when public._helpdesk_enabled(r.tenant) then 'helpdesk' else 'managers' end);
+  end if;
+  if v_route is null then
+    return jsonb_build_object('to', null, 'reason', 'no_operators');
   end if;
   return jsonb_build_object('to', v_route);
 end;
@@ -679,6 +872,7 @@ declare
   v_msg text := nullif(left(public._help_redact(_message), 1000), '');
   v_persona text;
   v_note text;
+  v_applicant boolean;
   v_subject text;
   v_body text;
   v_route text;
@@ -692,7 +886,8 @@ begin
   select * into v_conv from public.help_conversations where id = _conversation_id for update;
   if v_conv.id is null or v_conv.user_id <> v_uid then raise exception 'not_found' using errcode = '42704'; end if;
   v_persona := public._help_persona_for(v_uid, v_conv.persona);
-  if not (v_persona = any(public._help_personas(v_uid))) then
+  v_applicant := not (v_persona = any(public._help_personas(v_uid)));
+  if v_applicant then
     v_note := public._help_applicant_note(v_uid, v_persona);
   end if;
   if v_conv.helpdesk_ticket_id is not null or v_conv.support_ticket_id is not null then
@@ -726,18 +921,27 @@ begin
     end if;
     v_tenant := public.get_user_tenant_id(v_uid);
     select p.full_name into v_name from public.profiles p where p.id = v_uid;
-    v_org := coalesce(
-      (select t.name from public.tenants t where t.id = v_tenant),
-      (select coalesce(b.trading_name, b.legal_name) from public.business_entity_members m
-         join public.business_entities b on b.id = m.entity_id
-        where m.user_id = v_uid and m.active
-        order by coalesce(b.trading_name, b.legal_name) limit 1));
-    insert into public.platform_support_tickets (requester_user_id, requester_name, requester_org, requester_tenant_id, persona,
-                                                 help_conversation_id, subject, description)
-    values (v_uid, v_name, v_org, v_tenant, v_persona, v_conv.id, v_subject, v_body)
+    if v_applicant then
+      -- the firm the applicant line names, quoted: the name is their own words
+      select public._help_quoted(f.name) into v_org from public._help_applicant_firm(v_uid, v_persona) f;
+    else
+      -- their organisation, or else their oldest active firm (never one still being onboarded), on one line
+      v_org := public._help_one_line(coalesce(
+        (select t.name from public.tenants t where t.id = v_tenant),
+        (select coalesce(public._help_one_line(b.trading_name, 120), b.legal_name) from public.business_entity_members m
+           join public.business_entities b on b.id = m.entity_id
+          where m.user_id = v_uid and m.active and b.status = 'active'
+          order by b.created_at, b.id limit 1)), 120);
+    end if;
+    insert into public.platform_support_tickets (requester_user_id, requester_name, requester_org, requester_applicant,
+                                                 requester_tenant_id, persona, help_conversation_id, subject, description)
+    values (v_uid, v_name, v_org, v_applicant, v_tenant, v_persona, v_conv.id, v_subject, v_body)
     returning * into v_t;
+    -- one line: "<name> (<organisation>): <question>", or for an applicant "<name> (applicant) · "<firm>": <question>"
     perform public._support_notify_operators(v_t, 'New support question ' || public._support_ref(v_t.ticket_no),
-      coalesce(v_name, 'Someone') || coalesce(' (' || v_org || ')', '') || ': ' || v_conv.title, 'info');
+      coalesce(public._help_one_line(v_name, 120), 'Someone')
+      || case when v_applicant then ' (applicant) · ' || v_org else coalesce(' (' || v_org || ')', '') end
+      || ': ' || coalesce(public._help_one_line(v_conv.title, 120), ''), 'info');
     update public.help_conversations
        set support_ticket_id = v_t.id, handed_over_at = now(), updated_at = now()
      where id = v_conv.id;

@@ -7,11 +7,20 @@ import { dbRpc } from "@/integrations/supabase/db";
 
 export type HandoverTo = "organisation" | "protectorcare";
 
+/**
+ * Why help_handover_route answered {to: null}: "no_route", this login has nobody it may ask; "no_operators", it
+ * could ask, but nobody can take questions right now (ProtectorCare has no support team set up). Missing from
+ * a server older than round 4.
+ */
+export type HandoverNobodyReason = "no_route" | "no_operators";
+
 /** Where "Talk to a person" would go for this person, or `to: null` when nobody could receive it. */
 export interface HandoverRoute {
   to: HandoverTo | null;
   /** Organisation route only: its Helpdesk, or (without the module) its admins and managers. */
   desk?: "helpdesk" | "managers";
+  /** With `to: null` only: why (help_handover_route's `reason`). */
+  reason?: HandoverNobodyReason;
 }
 
 export interface HandoverMessage {
@@ -34,9 +43,17 @@ export interface Handover {
   messages?: HandoverMessage[];
 }
 
+/**
+ * What "Talk to a person" says when nobody can take questions right now: help_handover_route answered
+ * {to: null, reason: "no_operators"} (this login may ask, but ProtectorCare has no support team set up), or
+ * help_handover refused with no_support_contacts because that changed between the two calls. Not the login's
+ * fault, and nothing says when it will change, so it promises no "try again later" (O2).
+ */
+export const HANDOVER_NO_OPERATORS = "Nobody is available to take questions right now.";
+
 const REASONS: Record<string, string> = {
   already_with_a_person: "This conversation is already with a person — reply below instead.",
-  no_support_contacts: "Nobody can take questions right now. Try again later.",
+  no_support_contacts: HANDOVER_NO_OPERATORS,
   too_many_requests: "You've sent a lot of questions today. Reply on one you already sent instead.",
   ticket_closed: "That request is closed. Ask a new question to start again.",
   auditor_read_only: "Read-only access can't contact support.",
@@ -51,12 +68,18 @@ const REASONS: Record<string, string> = {
 };
 
 /**
- * What "Talk to a person" says when help_handover_route answers {to: null}: the server has nobody this login
- * can ask — the login has no organisation, worker record, provider account or firm it may ask for (a
- * rejected or exited firm among them), or ProtectorCare has no support team set up at all. Retrying fixes
- * neither, so it never says "try again later" (N2).
+ * What "Talk to a person" says when help_handover_route answers {to: null, reason: "no_route"}: the server has
+ * nobody this login can ask — the login has no organisation, worker record, provider account or firm it may
+ * ask for (a rejected or exited firm among them). Retrying can't fix that, so it never says "try again later"
+ * (N2). Also said for a {to: null} with no reason (a server older than round 4) or a reason this file doesn't
+ * know.
  */
 export const HANDOVER_NOBODY = "This login can't ask for help here.";
+
+/** The words for a {to: null} route: nobody on the platform to ask (O2), or this login can't ask here. */
+export function handoverNobodyText(route: Pick<HandoverRoute, "reason">): string {
+  return route.reason === "no_operators" ? HANDOVER_NO_OPERATORS : HANDOVER_NOBODY;
+}
 
 /** The words for a refusal code the hand-over RPCs raise, or null for one this file doesn't know. */
 export function handoverRefusal(code: string): string | null {

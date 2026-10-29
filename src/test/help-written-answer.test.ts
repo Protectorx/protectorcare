@@ -192,6 +192,9 @@ describe("readHelpAnswerReply — help_answer's 200 body", () => {
     const old = { answer: { off_topic: false, intro: "Ring 1300 PC HELP", steps: [{ text: "Click **New Client**.", screen_id: "clients", label: "New Client" }], note: null }, verdict: "answer" };
     expect(readHelpAnswerReply(old, LIB)).toEqual({ kind: "outdated_server" });
     expect(readHelpAnswerReply({ answer: old.answer }, LIB)).toEqual({ kind: "outdated_server" });
+    // An off-topic verdict carries no structure to read, so it is read as off-topic from any server that
+    // sends one (the browser's own words; nothing of `answer` is shown).
+    expect(readHelpAnswerReply({ answer: { off_topic: true, intro: "Ring 1300 PC HELP" }, verdict: "off_topic" }, LIB)).toEqual({ kind: "off_topic" });
   });
 });
 

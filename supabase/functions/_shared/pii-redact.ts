@@ -24,23 +24,72 @@
 // need two different sources. Letters outside the Basic Multilingual Plane are not covered.
 // Month names must be whole words (jan, january, sept …), so "3 separate 10 minute shifts" is not a date.
 //
+// Before any rule runs, the text is put in one canonical form (normalisePii): Unicode NFKC, which turns
+// fullwidth and other compatibility forms into plain ones (ｊａｎｅ＠ｅｘ．ｃｏｍ → jane@ex.com, ０４１２ → 0412,
+// superscript and mathematical digits → 0-9), then every Unicode decimal digit (General_Category Nd — Arabic-
+// Indic ٠١٢, Extended Arabic-Indic ۰۱۲, Devanagari ०१२ and the other sets in PII_DIGIT_ZEROS) written as its
+// ASCII digit. The rules then only ever see 0-9. This is what makes the two engines agree: JavaScript's \d
+// is ASCII only, PostgreSQL's \d matches every decimal digit it knows, so the same rule text used to redact
+// "call ０４１２ ３４５ ６７８" in SQL and not here. The returned text is the normalised one (it may show
+// ASCII digits and letters where the input had other forms); a pure-ASCII text is returned unchanged.
+// NFKC itself follows each engine's Unicode version, so a character newer than both is left alone by
+// both; the digit table is ours (Unicode 16.0), so digits never depend on it.
+//
 // What it can NOT catch, by design: people's names and street addresses. No regex tells "Jane Smith"
 // or "12 Smith St" from ordinary words in a how-to question without also eating real UI words, so the
 // assistant relies on its on-screen warning ("Don't type client names or personal details") for those.
 // Short bare numbers (a 6-7 digit account number with no keyword) are also left alone.
 //
-// The SQL redactors (public._help_redact and the inline copies in submit_help_guide_miss /
-// submit_help_guide_feedback) must give the same result. The patterns are written so they run
-// unchanged in PostgreSQL's ARE regex engine — no \b (it means backspace there), lookbehind/lookahead
-// only for the digit boundaries, no named groups — so the SQL twin is, for each rule in order:
+// The SQL redactor (public._help_redact) must give the same result on every input. The patterns are
+// written so they run unchanged in PostgreSQL's ARE regex engine — no \b (it means backspace there),
+// lookbehind/lookahead only for the digit boundaries, no named groups — so the SQL twin normalises the same
+// way (normalize(_t, NFKC), then public._help_ascii_digits over the same PII_DIGIT_ZEROS list) and then, for
+// each rule in order:
 //   _t := regexp_replace(_t, '<rule.source>', '<rule.replacement>', '<rule.flags>');
-// src/test/help-pii-redact.test.ts pins the TypeScript side.
+// (SQL also trims the ends, and swaps out the few characters its \s and JavaScript's disagree on.)
+// src/test/help-pii-redact.test.ts pins the TypeScript side and checks the SQL rule text, and
+// src/test/fixtures/pii-cases.json is ONE list of cases both engines must pass: the vitest test reads it,
+// supabase/tests/helpdesk_chatbot_fixes_regression.sql has the same cases inline, and the vitest test fails
+// if the two lists differ.
 //
 // Browsers: this module is also in the web bundle (help-answer-ai.ts is imported by HelpAssistant). Safari
 // only understands lookbehind from 16.4, and a RegExp it can't parse throws — so the rules are compiled
 // lazily (on the first redactPii call, never at import), and an engine without lookbehind gets each
 // rule's `compat` form: the same match with the left boundary captured and put back. Same results
 // (pinned), and never used in SQL.
+
+/**
+ * Every Unicode decimal digit set except ASCII 0-9 (General_Category Nd, Unicode 16.0), by the code point of
+ * its zero: each set is ten code points in a row, zero to nine (a Unicode stability guarantee). The test
+ * fails when the running engine knows a decimal digit that isn't here (a newer Unicode): add the set here
+ * and to public._help_ascii_digits' list (the shared cases have one row per set, so both engines are pinned).
+ */
+export const PII_DIGIT_ZEROS: readonly number[] = [
+  0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66, 0x0DE6,
+  0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0,
+  0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10, 0x104A0, 0x10D30, 0x10D40,
+  0x11066, 0x110F0, 0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0, 0x11650, 0x116C0, 0x116D0, 0x116DA, 0x11730,
+  0x118E0, 0x11950, 0x11BF0, 0x11C50, 0x11D50, 0x11DA0, 0x11F50, 0x16130, 0x16A60, 0x16AC0, 0x16B50, 0x16D70,
+  0x1CCF0, 0x1D7CE, 0x1D7D8, 0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E4F0, 0x1E5F1, 0x1E950, 0x1FBF0,
+];
+
+let digitMap: Map<string, string> | null = null;
+
+function digits(): Map<string, string> {
+  if (digitMap) return digitMap;
+  digitMap = new Map();
+  for (const zero of PII_DIGIT_ZEROS) for (let d = 0; d < 10; d++) digitMap.set(String.fromCodePoint(zero + d), String(d));
+  return digitMap;
+}
+
+/** What the rules see: NFKC, then every decimal digit as ASCII 0-9 (see the header). Pure ASCII is returned as is. */
+export function normalisePii(text: string): string {
+  if (!/[\u0080-\uFFFF]/.test(text)) return text; // ASCII is already NFKC and has only 0-9
+  const map = digits();
+  let out = "";
+  for (const ch of text.normalize("NFKC")) out += map.get(ch) ?? ch;
+  return out;
+}
 
 export type PiiRule = {
   name: string; source: string; flags: "g" | "gi"; replacement: string;
@@ -133,22 +182,7 @@ function rules(): Compiled {
 
 /** Replace the personal data this module can recognise with placeholders. Never throws. */
 export function redactPii(text: unknown): string {
-  let out = typeof text === "string" ? text : String(text ?? "");
+  let out = normalisePii(typeof text === "string" ? text : String(text ?? ""));
   for (const { re, replacement } of rules()) out = out.replace(re, replacement);
   return out;
-}
-
-/**
- * The names of the rules redactPii would apply to this text, in rule order — the same pass, so an ISO date
- * is a "date", never also a "number". Used by the written-answer gate (help-answer-ai.ts) to refuse model
- * text that carries contact or ID details. Never throws.
- */
-export function piiFound(text: unknown): string[] {
-  let out = typeof text === "string" ? text : String(text ?? "");
-  const found: string[] = [];
-  rules().forEach(({ re, replacement }, i) => {
-    const next = out.replace(re, replacement);
-    if (next !== out) { found.push(PII_RULES[i].name); out = next; }
-  });
-  return found;
 }
