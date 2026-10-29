@@ -110,12 +110,29 @@ owner chose "Any PRTCAS operator" (before this, platform_admin only).
   own-tenant (mirror) visit is signed on its claim, both people agreeing the same amount and the same NDIS support
   item (a PAPL item current at the visit date), and billed only by `review_subcontractor_claim`, all or nothing.
 - The two people sign **what is billed**: the claims list shows a space visit's amount exactly as billing computes
-  it, and an attendance change or a price-guide change of its item on a staged visit (draft or submitted) clears both
-  sign-offs (as a price or time change does). A visit taken off its invoice (line removed, invoice deleted) is billed
-  again only after two fresh sign-offs: its claim goes back to pending review. On a mirror visit a different amount
-  clears the other sign-off, and a changed support item clears both and records nobody's (the next two sign-offs are
-  given on the new item). A claim whose engagement can't be billed (no or two active plans covering the date,
-  unconfirmed classification, no claim route, no item on the NDIA route) can't be signed at all.
+  it, and a price-guide change of its item on a staged visit (draft or submitted) clears both sign-offs (as a price
+  or time change does). A visit taken off its invoice (line removed, invoice deleted) is billed again only after two
+  fresh sign-offs: its claim goes back to pending review. On a mirror visit a different amount clears the other
+  sign-off, and a changed support item clears both; the next sign-off, given by someone shown the new item who states
+  the amount, starts over on it in the same step. A claim whose engagement can't be billed (no or two active plans
+  covering the date, unconfirmed classification, no claim route, no item on the NDIA route) can't be signed at all.
+- **A sign-off covers the amount it was given for, never more (2026-10-29, review round 3).** When a leg is given,
+  the amount the shift would bill then is recorded with it. On any shift that holds a leg and is not on an invoice -
+  a staged space visit, a space visit signed on its shift card before delivery (before its claim exists), a
+  subcontractor's shift with no claim, an in-house shift - a change that would make it bill **more** than that, or by
+  another unit, clears both sign-offs: an attendance row added, raised, moved onto it or removed (the roster then
+  applies), an overrun approved, or a price-guide unit change of its item. Two fresh sign-offs on the new amount are
+  needed. "On an invoice" means a live invoice line for the visit; a per-shift invoice row naming it does not count,
+  and the app can no longer create one (visits are invoiced weekly).
+  - **A decrease does not clear them.** A shorter visit, an hour taken off, or a change that bills the same (check-in
+    or check-out times, a note) bills less than or exactly what both people were shown, so the sign-offs stand and
+    the visit bills the lower amount.
+  - **The worker's own check-in and check-out don't undo a sign-off given before delivery.** A sign-off on the shift
+    card before the visit is completed covers its rostered time plus the 30 minutes over the roster that attendance
+    accepts without a manager's approval (anything longer is held at the roster until an overrun is approved). A
+    check-out within that bills as recorded, and that amount is then what the sign-offs cover. A second check-in on
+    the same visit, staff raising the hours, or an approved overrun beyond it clears them. A sign-off given on a
+    completed visit covers exactly its amount.
 - An **auditor** login (the auditor role or an auditor assignment) never gives either sign-off. An audit-log row is
   not an auditor marker (any login can write one); the durable marker comes with the two-person identity work.
 - Known limit: a sign-off is recorded for the value current when it is given; a change made between opening the list
