@@ -1,8 +1,10 @@
 // Support inbox — PRTCAS platform admins only. "Talk to a person" in the help assistant sends an
 // organisation admin's, plan manager's, support coordinator's, provider's or subcontractor's conversation
 // here (20261028190000_help_handover); a worker's goes to their own organisation's Helpdesk instead.
-// Replies reach the person in their help assistant ("Your questions") and as a notification; internal
-// notes never do. Status changes are audit-logged server-side (platform_support_set_status).
+// Replies reach the person in their help assistant ("Your questions"), and as a notification where their
+// pages have the bell (not a provider portal without an organisation); internal notes never do. Status
+// changes are audit-logged server-side (platform_support_set_status). The "Unanswered questions & guide
+// feedback" tab reads what the assistant records (HelpInsights).
 import { Fragment, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useSearchParams } from "react-router-dom";
@@ -12,10 +14,12 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tag } from "@/components/workspace/primitives";
-import { DesignTable, Loading, StatCard, StatGrid, TableEmpty } from "@/components/admin/design";
+import { DesignTable, Loading, StatCard, StatGrid, TabStrip, TableEmpty } from "@/components/admin/design";
+import { HelpInsights } from "@/components/help/HelpInsights";
 import { QueryError } from "@/components/QueryError";
 import { dbRpc } from "@/integrations/supabase/db";
 import { rpcMessage } from "@/lib/admin-design";
+import { replyNotifies } from "@/lib/help/capabilities";
 
 type Status = "open" | "in_progress" | "resolved" | "closed";
 type Message = {
@@ -52,7 +56,30 @@ function nextStatuses(s: Status): { status: Status; label: string; variant?: "ou
   return [];
 }
 
+type View = "questions" | "insights";
+const VIEWS: { key: View; label: string }[] = [
+  { key: "questions", label: "Questions sent to us" }, { key: "insights", label: "Unanswered questions & guide feedback" },
+];
+
 export default function SupportInbox() {
+  const [params, setParams] = useSearchParams();
+  const view: View = params.get("view") === "insights" ? "insights" : "questions";
+  const setView = (v: View) => {
+    const next = new URLSearchParams(params);
+    if (v === "insights") next.set("view", v); else next.delete("view");
+    setParams(next, { replace: true });
+  };
+  return (
+    <div className="space-y-5">
+      <Helmet><title>Support inbox — ProtectorCare</title></Helmet>
+      <ModuleHeader title="Support inbox" description="Questions the help assistant couldn't answer, sent to ProtectorCare by organisation admins, plan managers, support coordinators and providers — and what people asked it that nobody answered." />
+      <TabStrip tabs={VIEWS} value={view} onChange={setView} />
+      {view === "insights" ? <HelpInsights /> : <SupportQueue />}
+    </div>
+  );
+}
+
+function SupportQueue() {
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const [filter, setFilter] = useState<Filter>("active");
@@ -76,12 +103,15 @@ export default function SupportInbox() {
   };
 
   const post = useMutation({
-    mutationFn: async ({ id }: { id: string }) => {
+    mutationFn: async ({ id }: { id: string; persona: string }) => {
       const { error } = await dbRpc("platform_support_post", { _ticket_id: id, _body: reply, _internal: internal });
       if (error) throw new Error(errorText(error.message));
     },
-    onSuccess: () => {
-      toast.success(internal ? "Internal note added — only PRTCAS sees it." : "Reply sent — they'll see it in their help assistant and get a notification.");
+    onSuccess: (_d, { persona }) => {
+      // Only promise a notification where their pages show one (W4). The queue doesn't say whether a
+      // provider has an organisation, so providers aren't promised one.
+      toast.success(internal ? "Internal note added — only PRTCAS sees it."
+        : `Reply sent — they'll see it in their help assistant${replyNotifies(persona, null) ? " and get a notification" : ""}.`);
       setReply(""); setInternal(false);
       refresh();
     },
@@ -102,9 +132,6 @@ export default function SupportInbox() {
 
   return (
     <div className="space-y-5">
-      <Helmet><title>Support inbox — ProtectorCare</title></Helmet>
-      <ModuleHeader title="Support inbox" description="Questions the help assistant couldn't answer, sent to ProtectorCare by organisation admins, plan managers, support coordinators and providers." />
-
       {q.isLoading ? <Loading /> : q.isError ? (
         <QueryError what="support questions" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
       ) : (
@@ -177,7 +204,7 @@ export default function SupportInbox() {
                             Internal note (not sent to them)
                           </label>
                           <div className="flex flex-wrap gap-2">
-                            <Button size="sm" disabled={!reply.trim() || post.isPending} onClick={() => post.mutate({ id: t.id })}>
+                            <Button size="sm" disabled={!reply.trim() || post.isPending} onClick={() => post.mutate({ id: t.id, persona: t.persona })}>
                               {internal ? "Add note" : "Send reply"}
                             </Button>
                             {nextStatuses(t.status).map((a) => (

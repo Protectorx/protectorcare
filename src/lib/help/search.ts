@@ -3,6 +3,7 @@
 
 import { HELP_GUIDES, type HelpGuide, type HelpRole, type HelpSurface } from "./guides";
 import type { HelpScreen } from "./screens";
+import { redactPii } from "../../../supabase/functions/_shared/pii-redact";
 
 const HELP_ROLE_SET = new Set<string>(["platform_admin", "company_admin", "manager", "employee", "viewer"]);
 
@@ -153,11 +154,11 @@ export function searchScreens(query: string, screens: HelpScreen[], limit = 6): 
   return out.sort((a, b) => b.score - a.score || a.screen.title.localeCompare(b.screen.title)).slice(0, limit);
 }
 
-/** Strip things that look like personal data before a question leaves the browser. */
+/**
+ * Strip things that look like personal data before a question leaves the browser — with the one help
+ * scrubber the server uses too (supabase/functions/_shared/pii-redact.ts: emails, dates, phone and ID
+ * numbers, BSBs, account numbers). Redacted first, shortened after, so a cut never leaves half a number.
+ */
 export function redactQuestion(text: string): string {
-  return text
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
-    .replace(/\+?\d[\d\s()-]{6,}\d/g, "[number]")
-    .slice(0, 300)
-    .trim();
+  return redactPii(text).slice(0, 300).trim();
 }

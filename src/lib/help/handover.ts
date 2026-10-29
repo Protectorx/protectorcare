@@ -42,7 +42,18 @@ const REASONS: Record<string, string> = {
   auditor_read_only: "Read-only access can't contact support.",
   message_required: "Type a message first.",
   message_too_long: "That message is too long — keep it under 2,000 characters.",
+  // Retrying can't fix these, so none of them says "try again" (W6).
+  description_too_long: "That's too long to send in one request — shorten your message and send it again.",
+  nothing_to_send: "There's no question in this conversation to send yet — ask it first.",
+  not_found: "This conversation isn't yours or no longer exists. Start a new question instead.",
+  // The server works out who is asking from the login (help_conversation_start / help_handover).
+  persona_required: "This login isn't set up to ask for help here yet — it has no organisation, worker record or provider account. Ask whoever invited you to finish setting it up.",
 };
+
+/** The words for a refusal code the hand-over RPCs raise, or null for one this file doesn't know. */
+export function handoverRefusal(code: string): string | null {
+  return Object.prototype.hasOwnProperty.call(REASONS, code) ? REASONS[code] : null;
+}
 
 function fail(what: string, error: { message: string } | null): Error {
   const code = error?.message.split(":")[0].trim() ?? "";

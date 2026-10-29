@@ -33,7 +33,10 @@ export interface StoredConversation extends ConversationSummary {
   turns: StoredTurn[];
 }
 
-const fail = (what: string, error: { message: string } | null) => new Error(`Couldn't ${what}${error ? `: ${error.message}` : ""}`);
+/** A failed call: the message for the person, and the server's refusal code (the text before any ":") as `code`. */
+export type HistoryError = Error & { code: string };
+const fail = (what: string, error: { message: string } | null): HistoryError =>
+  Object.assign(new Error(`Couldn't ${what}${error ? `: ${error.message}` : ""}`), { code: error?.message.split(":")[0].trim() ?? "" });
 
 export async function startConversation(persona: HelpPersona, question: string): Promise<string> {
   const { data, error } = await dbRpc<string>("help_conversation_start", { _persona: persona, _question: question });

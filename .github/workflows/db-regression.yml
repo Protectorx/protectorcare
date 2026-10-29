@@ -175,6 +175,7 @@ jobs:
             help_guide_misses_regression.sql \
             help_conversations_regression.sql \
             help_handover_regression.sql \
+            helpdesk_chatbot_fixes_regression.sql \
             platform_operator_claim_regression.sql \
             shift_authorisation_guard_regression.sql \
             ; do

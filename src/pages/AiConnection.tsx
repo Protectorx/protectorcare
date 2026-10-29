@@ -11,7 +11,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Plug, ShieldCheck, AlertTriangle, Info } from "lucide-react";
-import { describeHelpAssistantAi } from "@/lib/help/ai-model";
+import { QueryError } from "@/components/QueryError";
+import { useHelpStatus } from "@/lib/help/use-help-status";
+import { HELP_STATUS_ROLES, describeHelpStatus } from "@/lib/help/ai-model";
 
 type Status = {
   connected: boolean; provider?: string; endpoint_url?: string | null; model?: string | null;
@@ -42,13 +44,14 @@ export default function AiConnection() {
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
 
-  const { data: status, isLoading } = useQuery({
+  const { data: status, isLoading, error: statusError, refetch, isFetching } = useQuery({
     queryKey: ["ai-connection-status"],
     queryFn: async () => {
       const { data, error } = await dbRpc<Status>("ai_connection_status");
       if (error) throw new Error(error.message);
       return (data ?? { connected: false }) as Status;
     },
+    meta: { errorInline: true },
   });
 
   const connect = useMutation({
@@ -129,6 +132,9 @@ export default function AiConnection() {
         <Card><CardContent className="py-10 flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" /> Checking connection…
         </CardContent></Card>
+      ) : statusError ? (
+        // A failed check is not "No connection": saying so would invite connecting over a working one.
+        <QueryError what="your AI connection" error={statusError} onRetry={() => void refetch()} retrying={isFetching} />
       ) : (
         <>
           <Card>
@@ -152,9 +158,7 @@ export default function AiConnection() {
                     {status.endpoint_url ? <> · endpoint <code className="text-xs">{status.endpoint_url}</code></> : null}
                     {status.has_key ? " · key stored" : " · no key stored"}
                   </p>
-                  <p className="text-muted-foreground">
-                    Help assistant AI answers use this connection · model <strong>{describeHelpAssistantAi(status).model}</strong>
-                  </p>
+                  <HelpAssistantOnConnection />
                   {!status.verified_at && (
                     <p className="text-muted-foreground">
                       Not verified yet. A connection is only marked verified once a real call through it
@@ -246,5 +250,40 @@ export default function AiConnection() {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Whether the help assistant runs on this connection, as ai-assistant's help_status reports it (the same
+ * code path its calls use) — never inferred here. A failed check says so.
+ */
+function HelpAssistantOnConnection() {
+  const { roles } = useAuth();
+  const applies = roles.some((r) => HELP_STATUS_ROLES.includes(r));
+  const help = useHelpStatus(applies);
+  if (!applies) return null;
+  if (help.isLoading) {
+    return <p className="inline-flex items-center gap-2 text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking what the help assistant runs on…</p>;
+  }
+  if (help.isError || !help.data) {
+    return <p role="alert" className="text-destructive">Couldn't check what the help assistant runs on: {(help.error as Error | null)?.message ?? "no answer"}.</p>;
+  }
+  const h = help.data;
+  const view = describeHelpStatus(h);
+  if (h.provider === "tenant" && h.configured) {
+    return <p className="text-muted-foreground">Help assistant AI answers use this connection · model <strong>{view.model}</strong></p>;
+  }
+  if (h.provider === "tenant") {
+    return (
+      <p className="text-muted-foreground">
+        The help assistant can't use this connection right now, so it isn't asking any AI — it does not switch to ProtectorCare's AI instead.
+      </p>
+    );
+  }
+  return (
+    <p className="text-muted-foreground">
+      The help assistant doesn't run on this connection
+      {h.provider ? <> — it uses {view.ai} · model <strong>{view.model}</strong>.</> : ", and no other AI is set up, so it isn't asking any AI."}
+    </p>
   );
 }

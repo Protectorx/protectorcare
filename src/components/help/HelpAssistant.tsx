@@ -18,10 +18,17 @@ import { helpPersonasFor } from "@/lib/help/personas";
 import { findLabel, screensFor, type HelpPersona, type HelpScreen } from "@/lib/help/screens";
 import {
   addTurn, getConversation, myConversations, setVerdict, startConversation,
-  type ConversationSummary, type HelpTurnKind, type StoredConversation,
+  type ConversationSummary, type HelpTurnKind, type HistoryError, type StoredConversation,
 } from "@/lib/help/history";
-import { handOver, handoverAudience, handoverRoute, replyToPerson, type Handover, type HandoverRoute } from "@/lib/help/handover";
-import { buildCorrectionHint, getAiStats, recordAiFeedback } from "@/lib/ai-learning";
+import {
+  handOver, handoverAudience, handoverRefusal, handoverRoute, replyToPerson, type Handover, type HandoverRoute,
+} from "@/lib/help/handover";
+import { helpDescription, helpIntro, helpOffer, replyNotifies, type GuidePickerState } from "@/lib/help/capabilities";
+import {
+  HELP_AI_CLIENT_TIMEOUT_MS, helpAiFailureText, helpAiMissReason, readHelpAiFailure, type HelpAiFailure, type HelpAiLeg,
+} from "@/lib/help/ai-errors";
+import { fetchHelpStatus } from "@/lib/help/ai-model";
+import { recordAiFeedback } from "@/lib/ai-learning";
 import {
   HELP_ANSWER_MAX_HISTORY, HELP_ANSWER_MAX_SCREENS, validateHelpAnswer,
   type HelpHistoryTurn, type RawHelpAnswer, type ValidatedHelpAnswer,
@@ -34,15 +41,24 @@ type TurnBody =
   | { kind: "question"; text: string }
   | { kind: "answer"; question: string; guides: HelpGuide[]; via: "search" | "ai"; verdict?: boolean | null }
   | { kind: "written"; question: string; answer: WrittenAnswer; screens: HelpScreen[]; verdict?: boolean | null }
-  | { kind: "none"; question: string; note?: string; closest?: HelpScreen }
+  /**
+   * No answer. `aiFailed`: the AI was asked and failed (the note says why, by the server's error code).
+   * `noAnswers`: nothing has been written for this person's pages at all (no guides, no screens).
+   */
+  | { kind: "none"; question: string; note?: string; closest?: HelpScreen; aiFailed?: boolean; noAnswers?: boolean }
   | { kind: "off_topic"; question: string }
   | { kind: "guide"; guide: HelpGuide; question?: string }
   /** "Can I talk to a person?" — answered by opening the hand-over, never sent to the AI. */
   | { kind: "person" };
 type Turn = TurnBody & { id: number };
+/** help_status's answer on the guide picker, or why it couldn't be had. */
+type PickerCheck = { ok: true; available: boolean } | { ok: false; reason: string };
 type AnsweredTurn = Extract<Turn, { kind: "answer" | "written" }>;
 
 const STARTERS = ["add-prices", "create-client", "turn-on-mfa", "update-my-details", "invite-team-member", "change-password"];
+
+/** Organisation admins and managers: the only people whose verdicts the AI learns from (record_ai_extraction_feedback). */
+const LEARNING_WRITERS = ["platform_admin", "company_admin", "manager"];
 
 const WANTS_PERSON = /\b(talk|speak|chat)\s+(to|with)\s+(a\s+|an\s+)?(real\s+)?(person|human|someone|somebody|support|agent|staff)\b|\b(real|actual)\s+(person|human)\b|\bcontact\s+support\b/i;
 
@@ -58,24 +74,58 @@ export function HelpAssistant() {
   const location = useLocation();
   const onEntity = location.pathname === "/entity" || location.pathname.startsWith("/entity/");
   const [entityTypes, setEntityTypes] = useState<string[]>([]);
+  const [entityError, setEntityError] = useState<string | null>(null);
+  const [entityAttempt, setEntityAttempt] = useState(0);
 
   // Which firms (plan management / support coordination) the person belongs to decides their /entity screens.
   useEffect(() => {
     if (!user || !onEntity) return;
     let live = true;
-    void Promise.resolve(dbRpc<Array<{ entity_type: string }>>("get_my_entities")).then((res) => {
-      if (!live || !res) return;
-      if (res.error) { console.warn("help assistant: couldn't read your organisations", res.error.message); return; }
-      setEntityTypes((res.data ?? []).map((e) => e.entity_type));
-    });
+    setEntityError(null);
+    void Promise.resolve(dbRpc<Array<{ entity_type: string }>>("get_my_entities")).then(
+      (res) => {
+        if (!live || !res) return;
+        if (res.error) { setEntityError(res.error.message || "unknown error"); return; }
+        setEntityTypes((res.data ?? []).map((e) => e.entity_type));
+      },
+      (e: unknown) => { if (live) setEntityError(e instanceof Error ? e.message : "unknown error"); },
+    );
     return () => { live = false; };
-  }, [user, onEntity]);
+  }, [user, onEntity, entityAttempt]);
 
   if (!user || !helpAssistantVisibleOn(location.pathname)) return null;
+  // A failed lookup is an error, never "no assistant here" (TC-07): keep the button and say what went wrong.
+  if (onEntity && entityError) {
+    return <HelpAssistantUnavailable reason={`Couldn't check which organisations you belong to (${entityError}), so the help assistant can't tell which pages are yours.`} onRetry={() => setEntityAttempt((n) => n + 1)} />;
+  }
   const personas = helpPersonasFor({ pathname: location.pathname, roles, hasTenant: !!tenant, entityTypes });
   // No persona yet (mid-onboarding, or a page this account has no screens for): offering nothing beats dead ends.
   if (personas.length === 0) return null;
   return <HelpAssistantPanel personas={personas} />;
+}
+
+/** The help button when the assistant can't start: opening it says why, with a way to try again. */
+function HelpAssistantUnavailable({ reason, onRetry }: { reason: string; onRetry: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button type="button" variant="secondary" onClick={() => setOpen(true)}
+        className="fixed bottom-20 right-4 z-40 h-11 w-11 rounded-full border border-border p-0 shadow-lg"
+        aria-label="Open the help assistant" aria-haspopup="dialog" aria-expanded={open} title="Help — how do I…?">
+        <CircleHelp className="h-5 w-5" />
+      </Button>
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="right" className="flex w-full flex-col gap-3 p-4 sm:max-w-md">
+          <SheetHeader className="text-left">
+            <SheetTitle className="flex items-center gap-2 text-base"><CircleHelp className="h-4 w-4" /> Help assistant</SheetTitle>
+            <SheetDescription className="text-xs">The help assistant couldn't start on this page.</SheetDescription>
+          </SheetHeader>
+          <p role="alert" className="text-sm text-destructive">{reason}</p>
+          <div><Button type="button" size="sm" variant="outline" onClick={onRetry}>Try again</Button></div>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
 }
 
 /** One line on what an earlier answer said — the context a follow-up question is asked in. */
@@ -84,8 +134,15 @@ function summarise(t: AnsweredTurn): string {
   return `Guides shown: ${t.guides.map((g) => g.title).join("; ")}`.slice(0, 400);
 }
 
-/** A saved conversation back into turns, re-validated against today's screens and guides. */
-function turnsFromStored(conv: StoredConversation, visible: HelpGuide[], screens: HelpScreen[]): Array<{ body: TurnBody; serverId: string }> {
+/**
+ * A saved conversation back into turns, re-validated against today's screens and guides. `canAnswer` is
+ * whether the assistant can answer anything on these pages today: when it can't, every unanswered turn
+ * reads as "can't answer questions on this page yet" — never "try asking another way" (UX-R1), which no
+ * wording could make work.
+ */
+function turnsFromStored(
+  conv: StoredConversation, visible: HelpGuide[], screens: HelpScreen[], canAnswer: boolean,
+): Array<{ body: TurnBody; serverId: string }> {
   const out: Array<{ body: TurnBody; serverId: string }> = [];
   let question = "";
   for (const st of conv.turns) {
@@ -111,22 +168,25 @@ function turnsFromStored(conv: StoredConversation, visible: HelpGuide[], screens
     } else if (st.kind === "off_topic") {
       body = { kind: "off_topic", question };
     } else {
-      body = { kind: "none", question, note: st.text ?? undefined };
+      // The closest screen it was saved with, when the person can still open it (W10).
+      const closest = st.screen_ids.length ? screens.find((s) => s.id === st.screen_ids[0]) : undefined;
+      body = { kind: "none", question, note: st.text ?? undefined, ...(closest ? { closest } : {}) };
     }
+    if (body.kind === "none" && !canAnswer) body = { kind: "none", question, noAnswers: true };
     out.push({ body, serverId: st.id });
   }
   return out;
 }
 
 function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
-  const { roles, isReadOnly } = useAuth();
+  const { roles, isReadOnly, tenant } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const { isModuleEnabled, isLoading: modulesLoading, error: modulesError } = useTenantModules();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"ask" | "history">("ask");
   const [q, setQ] = useState("");
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurnsState] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [handover, setHandover] = useState<Handover | null>(null);
@@ -136,7 +196,16 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
   const conversation = useRef<string | null>(null);
   const serverTurn = useRef(new Map<number, string>());
   const saving = useRef<Promise<unknown>>(Promise.resolve());
-  const hint = useRef<string | null>(null);
+  // The turns as they are now, for code that runs after a render (sending to a person re-saves them).
+  const turnsRef = useRef<Turn[]>([]);
+  // A question or answer of this conversation failed to save, so what the server holds is incomplete.
+  const saveFailed = useRef(false);
+  // The AI guide picker is offered and called only when ai-assistant's help_status says it would run
+  // (UX-R6), asked when the panel opens; after a picker failure asking again can't fix, it is dropped for
+  // the rest of this session, description included.
+  const [pickerCheck, setPickerCheck] = useState<PickerCheck | null>(null);
+  const pickerRequest = useRef<Promise<PickerCheck> | null>(null);
+  const [pickerDown, setPickerDown] = useState(false);
 
   const staff = personas.includes("staff_admin") || personas.includes("staff_employee");
   // Cheap (a few dozen modules / guides / screens), so recomputed per render rather than memoised.
@@ -144,25 +213,53 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
   const visible = staff ? guidesFor({ roles, enabledModules, surface: "desktop" }) : [];
   const screens = personas.flatMap((p) => screensFor({ persona: p, roles, enabledModules }));
   // Written answers: every organisation (owner decision), from the captured screens; never for read-only auditors.
-  const writtenAi = !isReadOnly && screens.length > 0;
   // The older guide picker: staff whose organisation has the AI Assistant module on.
-  const guideAi = staff && !isReadOnly && !modulesLoading && isModuleEnabled("ai");
+  const picker: GuidePickerState = pickerDown || (pickerCheck?.ok && !pickerCheck.available) ? "unavailable"
+    : pickerCheck?.ok ? "available" : "unknown";
+  const offer = helpOffer({
+    guides: visible.length, screens: screens.length, staff, readOnly: isReadOnly, aiModuleOn: !modulesLoading && isModuleEnabled("ai"), picker,
+  });
+  const writtenAi = offer.writtenAnswers;
   const starters = STARTERS.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
+  // Where a person's reply will show: only some portals have the notification bell (W4).
+  const notifies = personas.some((p) => replyNotifies(p, !!tenant));
 
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [turns, asking]);
 
+  /** help_status's answer on the guide picker — one request at a time; a failed check is asked again next time. */
+  const checkPicker = (): Promise<PickerCheck> => {
+    if (!pickerRequest.current) {
+      const run = fetchHelpStatus().then(
+        (st): PickerCheck => ({ ok: true, available: st.guide_picker_available }),
+        (e: unknown): PickerCheck => {
+          pickerRequest.current = null;
+          return { ok: false, reason: e instanceof Error ? e.message : "something went wrong" };
+        },
+      );
+      pickerRequest.current = run;
+      void run.then(setPickerCheck);
+    }
+    return pickerRequest.current;
+  };
+  useEffect(() => {
+    if (open && offer.guidePickerPossible && !pickerCheck?.ok) void checkPicker();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, offer.guidePickerPossible]);
+
+  const setTurns = (next: Turn[]) => { turnsRef.current = next; setTurnsState(next); };
   const push = (t: TurnBody): number => {
     const id = nextId.current++;
-    setTurns((prev) => [...prev, { ...t, id }]);
+    setTurns([...turnsRef.current, { ...t, id }]);
     return id;
   };
 
   // History is saved in order (a question before its answer) and never holds the conversation up; if
   // saving fails the person is told once, rather than finding an empty "Your questions" later.
-  const save = (step: () => Promise<unknown>) => {
+  const save = (step: () => Promise<unknown>, partOfConversation = true) => {
     if (isReadOnly) return;
     saving.current = saving.current.then(step).catch((e: unknown) => {
       console.warn("help assistant: history not saved", e);
+      if (partOfConversation) saveFailed.current = true;
       setHistoryError("Your questions aren't being saved right now, so this conversation won't appear under Your questions.");
     });
   };
@@ -170,15 +267,17 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     if (!conversation.current) conversation.current = await startConversation(personas[0], redactQuestion(question));
     await addTurn(conversation.current, { kind: "question", text: redactQuestion(question) });
   });
+  /** How an answer-side turn is stored. */
+  const storedFor = (t: TurnBody): { kind: HelpTurnKind; text?: string | null; guideIds?: string[]; screenIds?: string[]; answer?: unknown } | null =>
+    t.kind === "written" ? { kind: "written", screenIds: t.answer.steps.map((s) => s.screenId), answer: { intro: t.answer.intro, steps: t.answer.steps, note: t.answer.note } }
+    : t.kind === "answer" ? { kind: "guides", guideIds: t.guides.map((g) => g.id) }
+    : t.kind === "off_topic" ? { kind: "off_topic" }
+    : t.kind === "none" ? { kind: "none", text: t.note ?? null, screenIds: t.closest ? [t.closest.id] : [] }
+    : null;
   /** Push an answer-side turn and save it. */
   const reply = (t: TurnBody) => {
     const id = push(t);
-    const stored: { kind: HelpTurnKind; text?: string | null; guideIds?: string[]; screenIds?: string[]; answer?: unknown } | null =
-      t.kind === "written" ? { kind: "written", screenIds: t.answer.steps.map((s) => s.screenId), answer: { intro: t.answer.intro, steps: t.answer.steps, note: t.answer.note } }
-      : t.kind === "answer" ? { kind: "guides", guideIds: t.guides.map((g) => g.id) }
-      : t.kind === "off_topic" ? { kind: "off_topic" }
-      : t.kind === "none" ? { kind: "none", text: t.note ?? null, screenIds: t.closest ? [t.closest.id] : [] }
-      : null;
+    const stored = storedFor(t);
     if (stored) {
       save(async () => {
         if (!conversation.current) return;
@@ -189,7 +288,7 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
   };
 
   // Questions nobody could answer go to the PRTCAS-only summary, so the next guides follow real demand.
-  const logMiss = (reason: "no_answer" | "not_answered", question: string, ids: string[]) => {
+  const logMiss = (reason: "no_answer" | "not_answered" | "ai_unavailable", question: string, ids: string[]) => {
     if (isReadOnly) return;
     void Promise.resolve(dbRpc("submit_help_guide_miss", {
       _reason: reason, _query: redactQuestion(question).slice(0, 200), _guide_ids: ids.slice(0, 5),
@@ -198,32 +297,57 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
   };
 
   const onVerdict = (t: AnsweredTurn, yes: boolean) => {
-    save(async () => { const sid = serverTurn.current.get(t.id); if (sid) await setVerdict(sid, yes); });
+    save(async () => { const sid = serverTurn.current.get(t.id); if (sid) await setVerdict(sid, yes); }, false);
     const ids = t.kind === "written" ? Array.from(new Set(t.answer.steps.map((s) => s.screenId))) : t.guides.map((g) => g.id);
     if (!yes) logMiss("not_answered", t.question, ids);
-    // The learning loop: verdicts on written answers feed the "didn't help" hint sent with the next questions.
-    if (t.kind === "written") {
-      void recordAiFeedback("help_answer", yes ? "approved" : "rejected", { notes: `${redactQuestion(t.question).slice(0, 200)} → ${ids.join(", ")}` });
+    // The learning loop: verdicts on written answers become the server's "didn't help" signal. Only
+    // organisation admins and managers may write it (record_ai_extraction_feedback refuses everyone else).
+    if (t.kind === "written" && tenant && roles.some((r) => LEARNING_WRITERS.includes(r))) {
+      // Only the screen ids: they are all the server keeps and learns from (the question is everyone's to read there).
+      void recordAiFeedback("help_answer", yes ? "approved" : "rejected", { notes: `→ ${ids.join(", ")}` });
     }
+  };
+
+  type AiFailureNote = { code: HelpAiFailure["code"]; text: string; retryable: boolean; miss: "no_answer" | "ai_unavailable" };
+  /** Why a failed AI call failed, from the server's error code — never a blanket "try again". */
+  const aiFailure = async (error: unknown, leg: HelpAiLeg): Promise<AiFailureNote> => {
+    const f: HelpAiFailure = await readHelpAiFailure(error);
+    return { code: f.code, ...helpAiFailureText(f, leg), miss: helpAiMissReason(f) };
   };
 
   const pickGuides = async (question: string) => {
     setAsking(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ai-assistant", {
-        body: {
-          mode: "help_guide",
-          question: redactQuestion(question),
-          catalogue: visible.map((g) => ({ id: g.id, title: g.title, summary: g.summary, keywords: g.keywords })),
-        },
-      });
-      if (error) throw error;
-      const ids: string[] = Array.isArray(data?.guide_ids) ? data.guide_ids : [];
+      let failure: AiFailureNote | null = null;
+      let ids: string[] = [];
+      try {
+        const { data, error } = await supabase.functions.invoke("ai-assistant", {
+          body: {
+            mode: "help_guide",
+            question: redactQuestion(question),
+            catalogue: visible.map((g) => ({ id: g.id, title: g.title, summary: g.summary, keywords: g.keywords })),
+          },
+          timeout: HELP_AI_CLIENT_TIMEOUT_MS,
+        });
+        if (error) failure = await aiFailure(error, "guide");
+        else ids = Array.isArray(data?.guide_ids) ? data.guide_ids : [];
+      } catch (e) {
+        failure = await aiFailure(e, "guide");
+      }
+      if (failure) {
+        // Other words can still find a guide by keyword — that is not "ask the AI again".
+        reply({ kind: "none", question, aiFailed: true, note: `${failure.text} No guide matched your words — try other words, or browse the guides below.` });
+        // When AI isn't on offer (not set up, switched off, allowance used up) the question went unanswered
+        // just like without AI; an outage is counted apart ('ai_unavailable'), so it doesn't read as a missing guide.
+        logMiss(failure.miss, question, []);
+        // Asking again can't fix it: stop offering and calling the picker for this session. An unknown failure
+        // (a gateway page) is worded without a retry promise but isn't known to last, so it doesn't count here.
+        if (!failure.retryable && failure.code !== "unknown") setPickerDown(true);
+        return;
+      }
       const picked = ids.map((id) => visible.find((g) => g.id === id)).filter(Boolean) as HelpGuide[];
       if (picked.length) reply({ kind: "answer", question, guides: picked, via: "ai" });
       else { reply({ kind: "none", question }); logMiss("no_answer", question, []); }
-    } catch {
-      reply({ kind: "none", question, note: "The AI search couldn't be reached just now, and no guide matched your words. Try different words, or browse the guides below." });
     } finally {
       setAsking(false);
     }
@@ -233,11 +357,24 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     const context = offered.map((s) => ({ id: s.id, title: s.title, route: s.route, labels: s.labels.map((l) => l.text) }));
     setAsking(true);
     try {
-      if (hint.current === null) hint.current = buildCorrectionHint(await getAiStats("help_answer"), "past help answers people said didn't help");
-      const { data, error } = await supabase.functions.invoke("ai-assistant", {
-        body: { mode: "help_answer", question: redactQuestion(question), screens: context, history, ...(hint.current ? { hint: hint.current } : {}) },
-      });
-      if (error) throw error;
+      let failure: AiFailureNote | null = null;
+      let data: { answer?: unknown } | null = null;
+      try {
+        // No hint goes with the question: the server builds the learning signal itself (SEC-3).
+        const res = await supabase.functions.invoke("ai-assistant", {
+          body: { mode: "help_answer", question: redactQuestion(question), screens: context, history },
+          timeout: HELP_AI_CLIENT_TIMEOUT_MS,
+        });
+        if (res.error) failure = await aiFailure(res.error, "answer");
+        else data = res.data;
+      } catch (e) {
+        failure = await aiFailure(e, "answer");
+      }
+      if (failure) {
+        reply({ kind: "none", question, closest: offered[0], aiFailed: true, note: failure.text });
+        logMiss(failure.miss, question, offered.map((s) => s.id));
+        return;
+      }
       // The server validated already; the browser checks again against its own library — this is the gate.
       const verdict = validateHelpAnswer((data?.answer ?? null) as RawHelpAnswer | null, context);
       if (verdict.kind === "answer") reply({ kind: "written", question, answer: verdict, screens: offered });
@@ -246,44 +383,109 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
         reply({ kind: "none", question, closest: offered[0], note: "I couldn't put together a reliable answer from this app's screens. This is the closest screen — or try asking another way." });
         logMiss("no_answer", question, offered.map((s) => s.id));
       }
-    } catch {
-      reply({ kind: "none", question, closest: offered[0], note: "The AI couldn't be reached just now. This is the closest screen — or try again in a minute." });
     } finally {
       setAsking(false);
     }
   };
 
-  // "Talk to a person": only once something was asked, never for read-only access, once per conversation.
-  const canHandOver = !isReadOnly && turns.some((t) => t.kind === "question");
+  // "Talk to a person": never for read-only access, once per conversation; once something was asked —
+  // or straight away where the assistant can't answer anything (then the question goes in the hand-over).
+  const canHandOver = !isReadOnly && (turns.some((t) => t.kind === "question") || !offer.canAnswer);
   const startHandover = () => { if (canHandOver && !handover) setComposing(true); };
+
+  /**
+   * The conversation as the server holds it, complete. When saving it failed earlier (the conversation was
+   * never created, or a question or answer of it wasn't stored), the whole conversation is saved again now,
+   * so sending it is worth trying again (W7) and the person gets everything they asked.
+   */
+  const ensureSaved = async (): Promise<string> => {
+    await saving.current;
+    if (conversation.current && !saveFailed.current) return conversation.current;
+    const local = turnsRef.current;
+    const first = local.find((t): t is Extract<Turn, { kind: "question" }> => t.kind === "question");
+    if (!first) throw new Error("Ask your question first, then send it to a person.");
+    const run = (async () => {
+      const id = await startConversation(personas[0], redactQuestion(first.text));
+      for (const t of local) {
+        const stored = t.kind === "question" ? { kind: "question" as const, text: redactQuestion(t.text) } : storedFor(t);
+        if (!stored) continue;
+        const saved = await addTurn(id, stored);
+        if (t.kind !== "question") serverTurn.current.set(t.id, saved.id);
+      }
+      conversation.current = id;
+      saveFailed.current = false;
+      setHistoryError(null);
+      return id;
+    })();
+    saving.current = run.catch(() => undefined);
+    try {
+      return await run;
+    } catch (e) {
+      // A refusal (who is asking, or too many conversations today) isn't fixed by pressing Send again.
+      const code = (e as Partial<HistoryError> | null)?.code ?? "";
+      if (code === "persona_required") throw new Error(handoverRefusal(code) ?? "");
+      if (code === "too_many_requests") {
+        throw new Error("You've started a lot of help conversations today, so this one can't be saved or sent. Carry on in one you already have under Your questions.");
+      }
+      throw new Error("This conversation couldn't be saved, so it can't be sent to a person yet. Check your connection and press Send again — it will try to save it again.");
+    }
+  };
 
   // The conversation is saved before it can be handed over (the server builds what is sent from it).
   const sendToPerson = async (message: string) => {
-    await saving.current;
-    if (!conversation.current) throw new Error("This conversation couldn't be saved, so it can't be sent yet. Try again in a minute.");
-    const sent = await handOver(conversation.current, message);
+    let note = message;
+    if (!turnsRef.current.some((t) => t.kind === "question")) {
+      // Nothing asked yet (the assistant can't answer on these pages): the message is the question.
+      const question = message.trim();
+      if (question.length < 2) throw new Error("Type your question first.");
+      push({ kind: "question", text: question });
+      saveQuestion(question);
+      note = "";
+    } else {
+      // Sending again after a failed send: that question is already in the conversation, so it isn't repeated.
+      const last = [...turnsRef.current].reverse().find((t): t is Extract<Turn, { kind: "question" }> => t.kind === "question");
+      if (last && note.trim() === last.text) note = "";
+    }
+    const id = await ensureSaved();
+    const sent = await handOver(id, note);
     setHandover({ to: sent.to, desk: sent.desk, ref: sent.ref, status: "open", sent_at: new Date().toISOString(), replied: false, messages: [] });
     setComposing(false);
   };
 
-  const replyPerson = async (body: string) => {
-    if (!conversation.current) return;
-    await replyToPerson(conversation.current, body);
-    const conv = await getConversation(conversation.current); // shows the reply, and anything new from them
-    setHandover(conv.handover ?? null);
+  /** Sends a reply. Resolves with a notice when it went through but the conversation couldn't be refreshed. */
+  const replyPerson = async (body: string): Promise<string | null> => {
+    const id = conversation.current;
+    if (!id) throw new Error("This conversation isn't open any more. Reopen it from Your questions to reply.");
+    await replyToPerson(id, body);
+    try {
+      const conv = await getConversation(id); // shows the reply, and anything new from them
+      setHandover(conv.handover ?? null);
+      return null;
+    } catch {
+      // The reply was accepted: show it, and say only the refresh failed — never invite a second send (W7).
+      setHandover((h) => (h ? { ...h, messages: [...(h.messages ?? []), { from: "you", body, at: new Date().toISOString() }] } : h));
+      return "Your reply was sent. Couldn't refresh the conversation, so anything newer won't show until you reopen it from Your questions.";
+    }
   };
 
   const ask = async (raw: string) => {
     const question = raw.trim();
     if (!question || asking) return;
     setQ("");
-    const before = turns; // the conversation so far — the context a follow-up is asked in
+    const before = turnsRef.current; // the conversation so far — the context a follow-up is asked in
     push({ kind: "question", text: question });
     saveQuestion(question);
     // 0. Asking for a person gets the hand-over, not an AI answer.
     if (!isReadOnly && WANTS_PERSON.test(question)) {
       push({ kind: "person" });
       if (!handover) setComposing(true);
+      return;
+    }
+    // Nothing to answer from on these pages: say so and offer the person straight away.
+    if (!offer.canAnswer) {
+      reply({ kind: "none", question, noAnswers: true });
+      logMiss("no_answer", question, []);
+      if (!isReadOnly && !handover) setComposing(true);
       return;
     }
     // 1. A curated guide (verified steps) wins when one matches the words.
@@ -304,8 +506,20 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
       await writeAnswer(question, offered, history);
       return;
     }
-    // 3. Staff without a screen match: the AI guide picker, when their organisation has AI on.
-    if (guideAi) { await pickGuides(question); return; }
+    // 3. Staff without a screen match: the AI guide picker, when help_status says it would run (UX-R6).
+    if (offer.guidePickerPossible) {
+      setAsking(true);
+      const check = await checkPicker(); // never rejects
+      setAsking(false);
+      if (check.ok && check.available) { await pickGuides(question); return; }
+      if (check.ok === false) {
+        // Not knowing is not "no": say the AI wasn't asked and why, rather than a plain "no guide".
+        reply({ kind: "none", question, aiFailed: true,
+          note: `Couldn't check whether AI search is available (${check.reason}), so the AI wasn't asked. No guide matched your words — try other words, or browse the guides below.` });
+        logMiss("ai_unavailable", question, []);
+        return;
+      }
+    }
     reply({ kind: "none", question });
     logMiss("no_answer", question, []);
   };
@@ -314,6 +528,7 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     setTurns([]);
     conversation.current = null;
     serverTurn.current.clear();
+    saveFailed.current = false;
     setHistoryError(null);
     setHandover(null);
     setComposing(false);
@@ -322,9 +537,10 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
 
   const openConversation = async (id: string) => {
     const conv = await getConversation(id);
-    const restored = turnsFromStored(conv, visible, screens);
+    const restored = turnsFromStored(conv, visible, screens, offer.canAnswer);
     conversation.current = conv.id;
     serverTurn.current.clear();
+    saveFailed.current = false;
     const next: Turn[] = restored.map(({ body, serverId }) => {
       const localId = nextId.current++;
       serverTurn.current.set(localId, serverId);
@@ -350,9 +566,8 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [helpParam]);
 
-  const description = writtenAi
-    ? "Ask how to do something. Answers come from screenshots of this app and point at the exact button — they never describe one that isn't there."
-    : `Step-by-step guides for this app. ${guideAi ? "If no guide matches your words, AI looks for the closest guide — it never makes up steps." : ""}`;
+  const description = helpDescription(offer);
+  const intro = helpIntro(offer, visible.map((g) => g.id));
 
   return (
     <>
@@ -391,7 +606,13 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
             <TabsContent value="ask" className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">
               <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
                 <Bubble side="left">
-                  <p>Ask how to do something — for example “how do I add prices?” or “turn on MFA”.</p>
+                  <p>{intro}</p>
+                  {/* Nothing to answer from here: the person comes first, before any question. */}
+                  {!offer.canAnswer && canHandOver && !handover && !composing && (
+                    <Button type="button" size="sm" className="mt-2 h-7 text-xs" onClick={startHandover}>
+                      <Headset className="mr-1 h-3.5 w-3.5" /> Talk to a person
+                    </Button>
+                  )}
                   {starters.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {starters.map((g) => (
@@ -407,7 +628,17 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
                 {turns.map((t) => {
                   if (t.kind === "question") return <Bubble key={t.id} side="right">{t.text}</Bubble>;
                   if (t.kind === "off_topic") {
-                    return <Bubble key={t.id} side="left"><p>I can only help with using this app. Try asking how to do something in it.</p></Bubble>;
+                    return (
+                      <Bubble key={t.id} side="left">
+                        <p>I can only help with using this app.{offer.canAnswer ? " Try asking how to do something in it." : ""}</p>
+                        {/* Like every other unanswered turn, a person stays on offer (UX-R7). */}
+                        {canHandOver && !handover && !composing && (
+                          <Button type="button" size="sm" variant="outline" className="mt-2 h-7 bg-background text-xs" onClick={startHandover}>
+                            <Headset className="mr-1 h-3.5 w-3.5" /> Talk to a person
+                          </Button>
+                        )}
+                      </Bubble>
+                    );
                   }
                   if (t.kind === "person") {
                     return (
@@ -420,10 +651,15 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
                     return (
                       <div key={t.id} className="space-y-2">
                         <Bubble side="left">
-                          <p>{t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that."}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">{t.note ?? (staff
-                            ? "Try other words, or browse all guides below."
-                            : "Try asking another way.")}</p>
+                          <p>{t.noAnswers ? "I can't answer questions on this page yet."
+                            : t.aiFailed ? "I couldn't get an answer from the AI."
+                            : t.closest ? "I couldn't find a sure answer." : "I don't have a guide for that."}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">{t.note ?? (t.noAnswers
+                            ? "Nothing has been written for these pages yet, so I won't guess. A person can answer instead."
+                            : staff
+                              ? "Try other words, or browse all guides below."
+                              : "Try asking another way, with the words you see on screen.")}</p>
+                          {t.aiFailed && t.closest && <p className="mt-1 text-xs text-muted-foreground">This is the closest screen to your question.</p>}
                           {canHandOver && !handover && !composing && (
                             <Button type="button" size="sm" variant="outline" className="mt-2 h-7 bg-background text-xs" onClick={startHandover}>
                               <Headset className="mr-1 h-3.5 w-3.5" /> Talk to a person
@@ -461,8 +697,11 @@ function HelpAssistantPanel({ personas }: { personas: HelpPersona[] }) {
                   );
                 })}
                 {asking && <Bubble side="left"><span className="inline-flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Looking for an answer…</span></Bubble>}
-                {handover && <HandoverThread handover={handover} onReply={replyPerson} />}
-                {composing && !handover && <HandoverComposer onSend={sendToPerson} onCancel={() => setComposing(false)} />}
+                {handover && <HandoverThread handover={handover} onReply={replyPerson} notifies={notifies} />}
+                {composing && !handover && (
+                  <HandoverComposer onSend={sendToPerson} onCancel={() => setComposing(false)}
+                    needsQuestion={!turns.some((t) => t.kind === "question")} />
+                )}
 
                 {historyError && <p className="text-xs text-muted-foreground">{historyError}</p>}
                 {staff && modulesError && (
@@ -644,8 +883,14 @@ function DidItAnswer({ initial = null, onAnswer, onPerson }: {
   );
 }
 
-/** "Talk to a person": says who it goes to (the server decides), takes an optional message, sends. */
-function HandoverComposer({ onSend, onCancel }: { onSend: (message: string) => Promise<void>; onCancel: () => void }) {
+/**
+ * "Talk to a person": says who it goes to (the server decides), takes an optional message, sends. With
+ * `needsQuestion` (nothing asked yet, on pages the assistant can't answer for) the message is the question
+ * and is required.
+ */
+function HandoverComposer({ onSend, onCancel, needsQuestion = false }: {
+  onSend: (message: string) => Promise<void>; onCancel: () => void; needsQuestion?: boolean;
+}) {
   const [route, setRoute] = useState<HandoverRoute | null>(null);
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -672,19 +917,21 @@ function HandoverComposer({ onSend, onCancel }: { onSend: (message: string) => P
       {route?.to && (
         <>
           <p className="text-xs text-muted-foreground">
-            This conversation goes to {handoverAudience(route)}. They'll see your questions and what I showed you, and your message below — nothing else.
-            Their reply appears here and under Your questions.
+            {needsQuestion
+              ? <>Your question goes to {handoverAudience(route)}. They'll see what you type below — nothing else.</>
+              : <>This conversation goes to {handoverAudience(route)}. They'll see your questions and what I showed you, and your message below — nothing else. A long conversation is shortened from its oldest part.</>}
+            {" "}Their reply appears here and under Your questions.
           </p>
-          <label htmlFor="help-handover-message" className="sr-only">Message for the person (optional)</label>
+          <label htmlFor="help-handover-message" className="sr-only">{needsQuestion ? "Your question for the person" : "Message for the person (optional)"}</label>
           <Textarea id="help-handover-message" rows={3} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)}
-            placeholder="Anything to add? What you're trying to do, or where you got stuck (optional)" />
+            placeholder={needsQuestion ? "What do you need help with?" : "Anything to add? What you're trying to do, or where you got stuck (optional)"} />
           <p className="text-[11px] text-muted-foreground">Don't include client names or personal details.</p>
         </>
       )}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <div className="flex gap-2">
         {route?.to && (
-          <Button type="button" size="sm" disabled={sending} onClick={() => void send()}>
+          <Button type="button" size="sm" disabled={sending || (needsQuestion && message.trim().length < 2)} onClick={() => void send()}>
             {sending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1 h-3.5 w-3.5" />} Send to a person
           </Button>
         )}
@@ -694,18 +941,32 @@ function HandoverComposer({ onSend, onCancel }: { onSend: (message: string) => P
   );
 }
 
-/** The person-to-person part of a conversation: where it went, their replies, and a reply box. */
-function HandoverThread({ handover, onReply }: { handover: Handover; onReply: (body: string) => Promise<void> }) {
+/**
+ * The person-to-person part of a conversation: where it went, their replies, and a reply box. `notifies`:
+ * whether this person's pages have the notification bell a reply also lands in (W4).
+ */
+function HandoverThread({ handover, onReply, notifies }: {
+  handover: Handover; onReply: (body: string) => Promise<string | null>; notifies: boolean;
+}) {
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const messages = handover.messages ?? [];
   const who = handover.to === "protectorcare" ? "ProtectorCare support" : "Your organisation";
 
   const send = async () => {
     if (!body.trim()) return;
-    setSending(true); setError(null);
-    try { await onReply(body.trim()); setBody(""); } catch (e) { setError(e instanceof Error ? e.message : "Couldn't send your reply."); } finally { setSending(false); }
+    setSending(true); setError(null); setNotice(null);
+    try {
+      // Once the reply is accepted the box is cleared, even if refreshing the conversation then failed.
+      setNotice(await onReply(body.trim()));
+      setBody("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't send your reply.");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -713,7 +974,9 @@ function HandoverThread({ handover, onReply }: { handover: Handover; onReply: (b
       <p className="inline-flex items-center gap-1.5 text-sm font-medium"><Headset className="h-4 w-4" /> Sent to {handoverAudience(handover)}</p>
       <p className="text-xs text-muted-foreground">
         Reference {handover.ref} · {HANDOVER_STATUS[handover.status] ?? handover.status}.
-        {!messages.some((m) => m.from === "person") && " A person will reply here, and you'll get a notification."}
+        {!messages.some((m) => m.from === "person") && (notifies
+          ? " A person will reply here, and you'll get a notification."
+          : " A person will reply here and under Your questions — open the help assistant to check.")}
       </p>
       {messages.map((m, i) => m.from === "system"
         ? <p key={i} className="text-center text-[11px] text-muted-foreground">{m.body}</p>
@@ -734,6 +997,7 @@ function HandoverThread({ handover, onReply }: { handover: Handover; onReply: (b
           </Button>
         </form>
       )}
+      {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </section>
   );

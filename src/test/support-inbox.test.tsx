@@ -74,4 +74,69 @@ describe("PRTCAS Support inbox", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark resolved" }));
     await waitFor(() => expect(toastFns.error).toHaveBeenCalledWith("This question is closed."));
   });
+
+  it("promises a notification only to people whose pages show one (W4)", async () => {
+    const r = page();
+    fireEvent.change(await screen.findByLabelText("Reply"), { target: { value: "Use Claims → Export." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+    await waitFor(() => expect(toastFns.success).toHaveBeenCalledWith("Reply sent — they'll see it in their help assistant and get a notification."));
+    r.unmount();
+    toastFns.success.mockReset();
+    rpc.mockImplementation((fn: string) => fn === "platform_support_queue"
+      ? Promise.resolve({ data: { counts: { awaiting_reply: 1, active: 1, resolved: 0 }, tickets: [{ ...ticket, persona: "provider" }] }, error: null })
+      : Promise.resolve({ data: { ok: true }, error: null }));
+    page();
+    expect(await screen.findByText(/Provider \/ subcontractor/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Use Shifts → Accept." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+    await waitFor(() => expect(toastFns.success).toHaveBeenCalledWith("Reply sent — they'll see it in their help assistant."));
+  });
+});
+
+describe("PRTCAS Support inbox — unanswered questions & guide feedback (W3)", () => {
+  const misses = [
+    { reason: "no_answer", query: "how do i export claims", times: 4, guide_ids: [], last_asked: "2026-10-28T03:00:00Z" },
+    { reason: "not_answered", query: "add prices", times: 2, guide_ids: ["add-prices", "gone-guide"], last_asked: "2026-10-27T03:00:00Z" },
+  ];
+  const feedback = [
+    { guide_id: "create-client", guide_version: 1, helpful: 3, not_helpful: 2, recent_unhelpful_questions: ["create a participant from a referral"] },
+  ];
+  const insights = (over: Record<string, unknown> = {}) => rpc.mockImplementation((fn: string, args: unknown) => {
+    if (fn in over) return Promise.resolve(over[fn]);
+    if (fn === "help_guide_misses_summary") return Promise.resolve({ data: misses, error: null, args });
+    if (fn === "help_guide_feedback_summary") return Promise.resolve({ data: feedback, error: null });
+    return Promise.resolve({ data: { counts: { awaiting_reply: 0, active: 0, resolved: 0 }, tickets: [] }, error: null });
+  });
+
+  it("lists the unanswered questions and guide votes the assistant recorded", async () => {
+    insights();
+    page("/admin/support-inbox?view=insights");
+    expect(await screen.findByText("how do i export claims")).toBeTruthy();
+    expect(screen.getByText("No answer found")).toBeTruthy();
+    expect(screen.getByText("Answer didn't help")).toBeTruthy();
+    expect(screen.getByText("Add prices (NDIS price guide items), gone-guide (no longer in the library)")).toBeTruthy();
+    expect(await screen.findByText("Create a client")).toBeTruthy();
+    expect(screen.getByText("create a participant from a referral")).toBeTruthy();
+    expect(rpc).toHaveBeenCalledWith("help_guide_misses_summary", { _days: 30 });
+    fireEvent.click(screen.getByRole("button", { name: "Last 7 days" }));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith("help_guide_misses_summary", { _days: 7 }));
+  });
+
+  it("opens from the tab, and shows a failed load as an error — never as 'nothing unanswered'", async () => {
+    insights({ help_guide_misses_summary: { data: null, error: { message: "prtcas_only" } } });
+    page("/admin/support-inbox");
+    fireEvent.click(await screen.findByRole("tab", { name: "Unanswered questions & guide feedback" }));
+    expect(await screen.findByText(/Couldn't load unanswered questions/)).toBeTruthy();
+    expect(screen.queryByText(/No unanswered questions/)).toBeNull();
+    expect(await screen.findByText("Create a client")).toBeTruthy(); // the other summary still shows
+  });
+
+  it("says so when there is nothing yet, and rejects an answer it can't read", async () => {
+    insights({ help_guide_misses_summary: { data: [], error: null }, help_guide_feedback_summary: { data: { not: "a list" }, error: null } });
+    page("/admin/support-inbox?view=insights");
+    expect(await screen.findByText("No unanswered questions in the last 30 days.")).toBeTruthy();
+    expect(await screen.findByText(/Couldn't load guide feedback/)).toBeTruthy();
+    expect(screen.getByText(/doesn't recognise/)).toBeTruthy();
+    expect(screen.queryByText("Nobody has rated a guide yet.")).toBeNull();
+  });
 });
