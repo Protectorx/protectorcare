@@ -415,7 +415,8 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
-    delete from public.user_roles where user_id = v_admin and role = 'company_admin';
+    -- Roles change only through revoke_user_role / grant_user_role (20261029130000_two_person_identity).
+    perform public.revoke_user_role(v_admin, 'company_admin', null);
     fails := fails || '[A1 the only company_admin removed their own role] ';
   exception when check_violation then
     if sqlerrm not like 'LAST_COMPANY_ADMIN%' then fails := fails || '[A1 unexpected: ' || sqlerrm || '] '; end if;
@@ -425,9 +426,8 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   begin
-    delete from public.user_roles where user_id = v_admin2 and role = 'company_admin';
-    get diagnostics v_n = row_count;
-    if v_n <> 1 then fails := fails || '[A2 could not remove a non-last company_admin] '; end if;
+    v_j := public.revoke_user_role(v_admin2, 'company_admin', null);
+    if (v_j->>'revoked')::boolean is not true then fails := fails || '[A2 could not remove a non-last company_admin: ' || coalesce(v_j::text, 'null') || '] '; end if;
   exception when others then fails := fails || '[A2 raised: ' || sqlerrm || '] '; end;
   perform set_config('role', 'postgres', true); reset role;
 

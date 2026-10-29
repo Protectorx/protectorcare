@@ -24237,6 +24237,14 @@ export type Database = {
         }
         Returns: string
       }
+      grant_user_role: {
+        Args: {
+          _reason?: string
+          _role: Database["public"]["Enums"]["app_role"]
+          _user_id: string
+        }
+        Returns: Json
+      }
       group_rollup: {
         Args: { _from?: string; _group_id: string; _to?: string }
         Returns: Json
@@ -24915,6 +24923,14 @@ export type Database = {
       revoke_entity_worker_invitation: {
         Args: { _invitation_id: string }
         Returns: undefined
+      }
+      revoke_user_role: {
+        Args: {
+          _reason?: string
+          _role: Database["public"]["Enums"]["app_role"]
+          _user_id: string
+        }
+        Returns: Json
       }
       roc_version_for: {
         Args: { _house: string; _on: string }
